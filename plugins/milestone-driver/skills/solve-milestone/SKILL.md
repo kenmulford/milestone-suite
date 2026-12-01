@@ -9,7 +9,7 @@ description: Drives one GitHub milestone from triage to a merged pull request wi
 |---|---|---|
 | 1 | `engine.js state --start --lock`, which names the step the run enters at, then the title read | A failed `state`, the usage line and the first title line print one red line and end the run with no step 16 or 17, because no lock was taken and nothing ran. Every end after `state` exits 0 runs steps 16 and 17, because `state` took the lock: the title read, a `step` value that is not in the table, the run branch check and the `integrationBranch` check among them. A title with a line break or a control character is the second title line of the red lines. |
 | 2 | `engine.js begin` | Tracked changes: the `stop` text names the files, and the run ends. Any other `stop`, `error` or stderr text is one red line, and the run ends. |
-| 3 | `engine.js brief`, then `triage-issues` | A null triage runs once more, then the issue is reported and not built. |
+| 3 | `engine.js brief`, then `triage-issues`, with the process audit beside it when due | A null triage runs once more, then the issue is reported and not built. A failed `--status`, a null or non-array audit reply or a failed `--verify` prints one line, writes no marker, and the run goes on. |
 | 4 | Post the Triage and Resolved comments. Run `/milestone-feeder:remediate <n>` once per blocked issue, then `brief` and triage for those once more | `milestone-feeder` absent: one line, and the issue parks. |
 | 5 | Raise each parked issue: `needs decision`, one `🔴 Parked - ` comment, one red line with the question and a default, one PushNotification. Run `brief` and launch `build` in the same turn | All parked and nothing folded: end. |
 | 6 | `build` | Three null returns in a row end the build with one red line and no label, and the run goes on with what was built. An issue that fails three tries is blocked in step 7. A `build` that returns `error` or does not run is one red line, and the run ends. |
@@ -90,6 +90,16 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/triage/SKILL.md` with the Read tool and follo
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/read-config.js" --repo "<root>"`
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" brief --run "<run branch>" --repo "<root>"`
+
+The process audit runs beside the triage and never in front of it, and an entry at 8, 10 or 15 does not run it, because those entries skip steps 3 to 7. Run the status line before the first `triage-issues` launch. On `due`, launch `milestone-driver:process-auditor` in the background with the Agent tool, in the same turn as that launch, with a brief of two lines and nothing else, because the auditor is read-only and a wider brief widens what it reads: `Repo root:` with `<root>`, and `Contract:` with the absolute path of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/process-contract.md`. On `current` launch nothing.
+
+`node "${CLAUDE_PLUGIN_ROOT}/scripts/process-check.js" --status --repo "<root>"`
+
+The audit does not delay `build`. Its reply is taken when the triage steps have ended, after the closing brief of step 4 and before the `build` launch of step 5, and a reply that is not there by then is not waited for: `build` launches, and the reply is taken when it arrives and before step 17. A null reply is no result. Any other reply is written unchanged to `<run folder>/process-rows.json` with the Write tool, because it is data, and then the verify line runs. It prints `{"kept":<n>,"dropped":<m>}` and exits 1 for a reply that is not one JSON array, the `CONTRACT NOT FOUND:` reply among them. Keep `kept` for the board.
+
+`node "${CLAUDE_PLUGIN_ROOT}/scripts/process-check.js" --verify --repo "<root>" --rows "<run folder>/process-rows.json" --out "<run folder>/process-issue.md"`
+
+A failed status line, a null or non-array reply, a failed verify line, or a reply that has not arrived when step 17 starts prints `Process check skipped: <reason>` as one line with no red marker, where `<reason>` is the stderr line or `no reply`, and the run goes on with no marker written. The check asks nothing, waits for nothing and gates nothing, because a run that stops on a stale instruction file helps nobody.
 
 ### Step 4
 
@@ -422,4 +432,5 @@ Call the PushNotification tool first, then print these lines in this order, each
 - Print the notices, one line for each `cuts` entry of `build` and each notice of `finish.json` and of the steps, `Notice: <text>`, and one line for each domain skill the expansion dropped.
 - One line for every open worktree, stash and saved ref, from `left` of step 16 and `unfolded` of step 1: `Left: worktree <path> at <sha>.`, `Left: stash <name>.` or `Left: saved ref <name>.`
 - One line for each close-out or Trello call that failed after its retry, as the board lines of `close-out.md` and `trello.md` word them, and one line for each comment or label call that failed after its retry.
+- Only when the `--verify` of this run printed `kept` above 0, because an earlier run's `process-issue.md` stays in the same run folder: read `<run folder>/process-issue.md` with the Read tool and print one line `Process: <file>, <row>, <change>` for each of its list items, then the one command `gh issue create --title "Update the project's process docs to match milestone-driver" --body-file "<run folder>/process-issue.md"`. A person runs that command and the main session never does. None of these lines starts with the red marker, because the check asks nothing, and nothing is printed for `current`, for 0 kept or for a skipped check.
 - One red line for every parked question with its default and one for every departure with its question, from the park lines of steps 5 and 7, from the `parked` and `failed` of the `state` result of step 1 that steps 5 and 7 did not raise (the question reads `see the newest Parked comment of #<n>` or the failure reads `see the newest Blocked comment of #<n>`), and from `<run folder>/departures.md`, as in the red lines. Each departure keeps the framework's own answer for the new work and leaves the existing component untouched.

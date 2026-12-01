@@ -130,7 +130,7 @@ test("the first part, which compaction keeps, holds the table, the stop rules, t
 const ROW_PINS = {
   1: [["engine.js state --start --lock"], ["one red line", "no step 16 or 17"]],
   2: [["engine.js begin"], ["Tracked changes", "names the files"]],
-  3: [["`engine.js brief`, then `triage-issues`"], ["A null triage runs once more, then the issue is reported and not built"]],
+  3: [["`engine.js brief`, then `triage-issues`", "with the process audit beside it when due"], ["A null triage runs once more, then the issue is reported and not built", "A failed `--status`, a null or non-array audit reply or a failed `--verify` prints one line, writes no marker, and the run goes on"]],
   4: [["Triage and Resolved comments", "/milestone-feeder:remediate <n>"], ["`milestone-feeder` absent: one line, and the issue parks"]],
   5: [["`needs decision`", "`\u{1F534} Parked - `", "PushNotification", "launch `build` in the same turn"], ["All parked and nothing folded: end"]],
   6: [["`build`"], ["Three null returns in a row end the build with one red line and no label"]],
@@ -353,7 +353,7 @@ test("the values name the argument, quote the title in single quotes with each q
 
 test("the final board names every issue, parked question, departure, open worktree, stash and saved ref, failed call and notice", () => {
   const board = sectionOf(M.body, "Final board");
-  for (const s of ["every issue with its state", "every parked question with its default", "every departure with its question", "every open worktree, stash and saved ref", "each close-out or Trello call that failed after its retry", "the notices", "the last message asks each question after a red marker"]) assert.ok(board.includes(s), s);
+  for (const s of ["every issue with its state", "every parked question with its default", "every departure with its question", "every open worktree, stash and saved ref", "each close-out or Trello call that failed after its retry", "Process: <file>, <row>, <change>", "the notices", "the last message asks each question after a red marker"]) assert.ok(board.includes(s), s);
 });
 
 test("the labels the skill creates carry the bytes of labels.json", () => {
