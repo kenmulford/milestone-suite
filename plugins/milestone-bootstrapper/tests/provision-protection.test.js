@@ -30,9 +30,22 @@ const enc = encodeURIComponent;
 const br = (b) => `repos/${SLUG}/branches/${enc(b)}`;
 const pr = (b) => `${br(b)}/protection`;
 const rl = (b) => `repos/${SLUG}/rules/branches/${enc(b)}`;
+const NOT_PROTECTED = "gh: Branch not protected (HTTP 404)\n";
+const UPGRADE =
+  "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)\n";
 const NOT_FOUND = "gh: Not Found (HTTP 404)\n";
 const FORBIDDEN = "gh: Forbidden (HTTP 403)\n";
 const SERVER = "gh: Server Error (HTTP 500)\n";
+// A 403 or 404 that is not the plan tier or an unprotected branch: a rate limit, an SSO block, a missing branch.
+const OTHER_403 = [
+  ["a rate limit", "gh: API rate limit exceeded (HTTP 403)\n"],
+  ["an SSO block", "gh: Resource protected by organization SAML enforcement (HTTP 403)\n"],
+  ["a bare Forbidden", FORBIDDEN],
+];
+const OTHER_404 = [
+  ["Branch not found", "gh: Branch not found (HTTP 404)\n"],
+  ["Not Found", NOT_FOUND],
+];
 
 const AUTH_OK = { match: ["auth", "status"] };
 const VIEW_OK = {
@@ -94,7 +107,7 @@ function mainTable({
 }) {
   const first =
     current === null
-      ? once(protFail(branch, 404, NOT_FOUND))
+      ? once(protFail(branch, 404, NOT_PROTECTED))
       : once(prot(branch, current));
   return [
     AUTH_OK,
@@ -502,7 +515,11 @@ test("a ci.yml that emit-ci-workflow accepts adds unit-tests and preflight and k
       checks: [{ context: "ext", app_id: 5 }],
     },
   });
-  const { stub, repo } = setup(t, mainTable({ current }));
+  const readBack = FLOOR(true, {
+    required_linear_history: { enabled: true },
+    required_status_checks: { strict: true, checks: [{ context: "ext", app_id: 5 }, ...CHECKS] },
+  });
+  const { stub, repo } = setup(t, mainTable({ current, readBack }));
   withCi(repo);
   const out = run(stub, repo);
   assert.equal(out.status, 0, out.stderr);
@@ -520,7 +537,10 @@ test("emit-ci-workflow --check exiting 3 adds no check", { skip }, (t) => {
   const current = FLOOR(false, {
     required_status_checks: { strict: false, contexts: ["ext"], checks: [{ context: "ext", app_id: 5 }] },
   });
-  const { stub, repo } = setup(t, mainTable({ current }));
+  const readBack = FLOOR(true, {
+    required_status_checks: { strict: false, checks: [{ context: "ext", app_id: 5 }] },
+  });
+  const { stub, repo } = setup(t, mainTable({ current, readBack }));
   const out = run(stub, repo);
   assert.equal(out.status, 0, out.stderr);
   assert.deepStrictEqual(JSON.parse(puts(stub)[0].stdin).required_status_checks, {
@@ -551,8 +571,10 @@ test("emit-ci-workflow --check exiting 1 adds no check", { skip }, (t) => {
 
 for (const [label, status, stderr, expected] of [
   ["200", 0, "", "available\n"],
-  ["404", 1, NOT_FOUND, "available\n"],
-  ["403", 1, FORBIDDEN, "unavailable: plan\n"],
+  ["404 Branch not protected", 1, NOT_PROTECTED, "available\n"],
+  ["404 Branch not found", 1, "gh: Branch not found (HTTP 404)\n", "available\n"],
+  ["404 Not Found", 1, NOT_FOUND, "available\n"],
+  ["403 Upgrade to GitHub", 1, UPGRADE, "unavailable: plan\n"],
 ]) {
   test(`--probe on a ${label} from the protection endpoint prints ${expected.trim()}`, { skip }, (t) => {
     const { stub, repo } = setup(
@@ -569,6 +591,16 @@ for (const [label, status, stderr, expected] of [
     assert.equal(out.status, 0, out.stderr);
     assert.equal(out.stdout, expected);
     assert.equal(puts(stub).length, 0);
+    assertSafe(stub);
+  });
+}
+
+for (const [label, stderr] of OTHER_403) {
+  test(`--probe on a 403 that is ${label} exits 1 and does not answer unavailable: plan`, { skip }, (t) => {
+    const { stub, repo } = setup(t, [AUTH_OK, VIEW_OK, ADMIN_OK, protFail("main", 1, stderr)], null);
+    const out = probe(stub, repo);
+    assertFail(out, /403/);
+    assert.equal(out.stdout, "");
     assertSafe(stub);
   });
 }
@@ -595,7 +627,7 @@ for (const [label, permissions] of [
   ["an object with no admin", {}],
 ]) {
   test(`permissions ${label}: apply exits 0 with 0 PUT and names the admin permission, probe prints unavailable: not admin`, { skip }, (t) => {
-    const table = [AUTH_OK, VIEW_OK, admin(permissions), exists("main"), protFail("main", 1, NOT_FOUND)];
+    const table = [AUTH_OK, VIEW_OK, admin(permissions), exists("main"), protFail("main", 1, NOT_PROTECTED)];
     const apply = setup(t, table);
     const out = run(apply.stub, apply.repo);
     assert.equal(out.status, 0, out.stderr);
@@ -613,7 +645,7 @@ for (const [label, permissions] of [
 
 test("a plan-tier 403 on the protection GET exits 0 with 0 PUT calls", { skip }, (t) => {
   const { stub, repo } = setup(t, mainTable({ current: null }).map((r) =>
-    r.match[1] === pr("main") ? protFail("main", 1, FORBIDDEN) : r,
+    r.match[1] === pr("main") ? protFail("main", 1, UPGRADE) : r,
   ));
   const out = run(stub, repo);
   assert.equal(out.status, 0, out.stderr);
@@ -738,8 +770,8 @@ test("both branches: the protected branch first with enforce_admins true, then t
     ADMIN_OK,
     exists("main"),
     exists("develop"),
-    once(protFail("main", 1, NOT_FOUND)),
-    once(protFail("develop", 1, NOT_FOUND)),
+    once(protFail("main", 1, NOT_PROTECTED)),
+    once(protFail("develop", 1, NOT_PROTECTED)),
     prot("main", FLOOR(true)),
     prot("develop", FLOOR(false)),
     rulesRow("main"),
@@ -787,9 +819,7 @@ test("an existing approval count above 0 and a restrictions allowlist stay in th
     },
     restrictions: { url: "u", users: [{ login: "cy" }], teams: [], apps: [{ slug: "app" }] },
   });
-  const readBack = FLOOR(true, {
-    required_pull_request_reviews: { required_approving_review_count: 2 },
-  });
+  const readBack = { ...current, enforce_admins: { url: "u", enabled: true } };
   const { stub, repo } = setup(t, mainTable({ current, readBack }));
   const out = run(stub, repo);
   assert.equal(out.status, 0, out.stderr);
@@ -814,7 +844,8 @@ test("protection met except for one missing check makes one PUT", { skip }, (t) 
   const current = FLOOR(true, {
     required_status_checks: { strict: false, checks: [{ context: "unit-tests", app_id: -1 }] },
   });
-  const { stub, repo } = setup(t, mainTable({ current }));
+  const readBack = FLOOR(true, { required_status_checks: { strict: false, checks: CHECKS } });
+  const { stub, repo } = setup(t, mainTable({ current, readBack }));
   withCi(repo);
   assert.equal(run(stub, repo).status, 0);
   assert.equal(puts(stub).length, 1);
@@ -1017,9 +1048,7 @@ test("a field the mapping does not name exits 1 naming it with 0 PUT calls", { s
 });
 
 test("a GET holding allowlists sends them as logins and slugs", { skip }, (t) => {
-  const readBack = FLOOR(true, {
-    required_pull_request_reviews: { required_approving_review_count: 2 },
-  });
+  const readBack = { ...FULL_GET, enforce_admins: { url: "u", enabled: true } };
   const current = { ...FULL_GET, enforce_admins: { url: "u", enabled: false } };
   const { stub, repo } = setup(t, mainTable({ current, readBack }));
   const out = run(stub, repo);
@@ -1043,7 +1072,11 @@ test("a GET holding required_linear_history and an unknown check keeps both", { 
     required_linear_history: { enabled: true },
     required_status_checks: { strict: false, checks: [{ context: "other-ci", app_id: 4 }] },
   });
-  const { stub, repo } = setup(t, mainTable({ current }));
+  const readBack = FLOOR(true, {
+    required_linear_history: { enabled: true },
+    required_status_checks: { strict: false, checks: [{ context: "other-ci", app_id: 4 }, ...CHECKS] },
+  });
+  const { stub, repo } = setup(t, mainTable({ current, readBack }));
   withCi(repo);
   assert.equal(run(stub, repo).status, 0);
   const body = JSON.parse(puts(stub)[0].stdin);
@@ -1141,4 +1174,98 @@ test("a local-only run with every answer none makes no gh call even with gh sign
   assert.equal(out.status, 0, out.stderr);
   assert.equal(stub.calls().length, 0);
   assert.equal(lines(out.stdout).length, 2);
+});
+
+for (const [label, stderr] of [...OTHER_403, ...OTHER_404]) {
+  test(`apply: a protection GET failing with ${label} exits 1 with 0 PUT calls`, { skip }, (t) => {
+    const table = mainTable({ current: null }).map((r) =>
+      r.match[1] === pr("main") ? protFail("main", 1, stderr) : r,
+    );
+    const { stub, repo } = setup(t, table);
+    assertFail(run(stub, repo), /protection read/);
+    assert.equal(puts(stub).length, 0);
+    assertSafe(stub);
+  });
+}
+
+function readBackRun(t, { current = null, readBack }) {
+  const { stub, repo } = setup(t, mainTable({ current, readBack }));
+  withCi(repo);
+  return { stub, out: run(stub, repo) };
+}
+
+test("a read-back missing one required check exits 1 naming the check", { skip }, (t) => {
+  const readBack = FLOOR(true, {
+    required_status_checks: { strict: false, checks: [{ context: "unit-tests", app_id: -1 }] },
+  });
+  const { stub, out } = readBackRun(t, { readBack });
+  assertFail(out, /required_status_checks\.checks\[preflight\]/);
+  assert.equal(puts(stub).length, 1);
+});
+
+test("a read-back with required_status_checks null after checks were sent exits 1", { skip }, (t) => {
+  const { out } = readBackRun(t, { readBack: FLOOR(true) });
+  assertFail(out, /required_status_checks/);
+});
+
+test("a read-back missing a carried field exits 1 naming it", { skip }, (t) => {
+  const current = FLOOR(false, { required_linear_history: { enabled: true } });
+  const readBack = FLOOR(true, { required_status_checks: CHECK_STATUS(CHECKS) });
+  const { out } = readBackRun(t, { current, readBack });
+  assertFail(out, /required_linear_history/);
+});
+
+test("a read-back with a carried flag flipped exits 1 naming it", { skip }, (t) => {
+  const current = FLOOR(false, { lock_branch: { enabled: true } });
+  const readBack = FLOOR(true, {
+    lock_branch: { enabled: false },
+    required_status_checks: CHECK_STATUS(CHECKS),
+  });
+  assertFail(readBackRun(t, { current, readBack }).out, /lock_branch/);
+});
+
+const ALLOW = (users) => ({ users: users.map((login) => ({ login })), teams: [], apps: [] });
+const CHECK_STATUS = (checks) => ({ strict: false, checks });
+
+test("a read-back with a restrictions list one entry shorter exits 1 naming the list", { skip }, (t) => {
+  const current = FLOOR(false, { restrictions: ALLOW(["a", "b"]) });
+  const readBack = FLOOR(true, {
+    restrictions: ALLOW(["a"]),
+    required_status_checks: CHECK_STATUS(CHECKS),
+  });
+  assertFail(readBackRun(t, { current, readBack }).out, /restrictions\.users/);
+});
+
+test("a read-back holding the same restrictions list in another order passes", { skip }, (t) => {
+  const current = FLOOR(false, { restrictions: ALLOW(["a", "b"]) });
+  const readBack = FLOOR(true, {
+    restrictions: ALLOW(["b", "a"]),
+    required_status_checks: CHECK_STATUS(CHECKS),
+  });
+  const { stub, out } = readBackRun(t, { current, readBack });
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(puts(stub).length, 1);
+});
+
+test("a read-back with an app_id that differs from a kept check exits 1 naming the check", { skip }, (t) => {
+  const current = FLOOR(false, {
+    required_status_checks: CHECK_STATUS([{ context: "ext", app_id: 5 }]),
+  });
+  const readBack = FLOOR(true, {
+    required_status_checks: CHECK_STATUS([{ context: "ext", app_id: 6 }, ...CHECKS]),
+  });
+  assertFail(readBackRun(t, { current, readBack }).out, /required_status_checks\.checks\[ext\]/);
+});
+
+test("a read-back that gives a real app_id to a check sent with -1 passes and the printed checks are the read-back's", { skip }, (t) => {
+  const readBack = FLOOR(true, {
+    required_status_checks: CHECK_STATUS([
+      { context: "unit-tests", app_id: 15368 },
+      { context: "preflight", app_id: 15368 },
+      { context: "bonus", app_id: 1 },
+    ]),
+  });
+  const { out } = readBackRun(t, { readBack });
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /required checks: unit-tests, preflight, bonus/);
 });

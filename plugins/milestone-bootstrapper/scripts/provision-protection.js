@@ -163,18 +163,32 @@ function applyFloor(body, { enforceAdmins, addChecks }) {
   return out;
 }
 
-// The first floor field the read-back does not meet, or null.
-function floorMismatch(readBack, target) {
-  const reviews = readBack.required_pull_request_reviews;
-  if (!isPlain(reviews)) return "required_pull_request_reviews";
-  const want = target.required_pull_request_reviews.required_approving_review_count;
-  if (!(reviews.required_approving_review_count >= want)) return "required_approving_review_count";
-  for (const field of ["allow_force_pushes", "allow_deletions"]) {
-    if (!isPlain(readBack[field]) || readBack[field].enabled !== false) return field;
+// The dotted name of the first field of the PUT target that the mapped read-back does not hold, or null. Objects are compared on the target's keys, so a field the API adds is fine; a list is compared in any order; an approval count may be higher; a check sent with app_id -1 matches any app.
+function readBackDifference(got, want, where = "") {
+  if (where === "required_status_checks.checks") {
+    if (!Array.isArray(got)) return where;
+    const missing = want.find(
+      (c) => !got.some((g) => g.context === c.context && (c.app_id === -1 || g.app_id === c.app_id)),
+    );
+    return missing ? `${where}[${missing.context}]` : null;
   }
-  if (!isPlain(readBack.enforce_admins) || readBack.enforce_admins.enabled !== target.enforce_admins)
-    return "enforce_admins";
-  return null;
+  if (Array.isArray(want)) {
+    if (!Array.isArray(got) || got.length !== want.length) return where;
+    const a = [...want].sort();
+    const b = [...got].sort();
+    return a.every((v, i) => v === b[i]) ? null : where;
+  }
+  if (isPlain(want)) {
+    if (!isPlain(got)) return where;
+    for (const [key, value] of Object.entries(want)) {
+      const found = readBackDifference(got[key], value, where === "" ? key : `${where}.${key}`);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  if (where.endsWith("required_approving_review_count"))
+    return typeof got === "number" && got >= want ? null : where;
+  return got === want ? null : where;
 }
 
 // gh --paginate prints one array per page back to back, so the pages are read one balanced array at a time.
@@ -291,6 +305,15 @@ const httpCode = (stderr) => {
   return m ? Number(m[1]) : null;
 };
 
+// found, plan (a 403 holding "Upgrade to GitHub"), none (a 404 holding "Branch not protected"), missing (any other 404) or failed. A rate limit's or SSO block's 403 is failed, so it never reads as the plan tier.
+function classifyProtectionRead(r) {
+  if (r.status === 0) return "found";
+  const code = httpCode(r.stderr);
+  if (code === 403 && r.stderr.includes("Upgrade to GitHub")) return "plan";
+  if (code === 404) return r.stderr.includes("Branch not protected") ? "none" : "missing";
+  return "failed";
+}
+
 function parseObject(text, what) {
   let value;
   try {
@@ -351,12 +374,13 @@ function applyBranch(repo, session, entry) {
   const protectionPath = `repos/${slug}/branches/${encoded}/protection`;
   const got = gh(["api", protectionPath], repo);
   let current = null;
-  if (got.status === 0) {
+  const kind = classifyProtectionRead(got);
+  if (kind === "found") {
     current = parseObject(got.stdout, `protection of ${branch}`);
-  } else if (httpCode(got.stderr) === 403) {
+  } else if (kind === "plan") {
     out(`protection ${branch}: skipped, the plan does not offer branch protection (HTTP 403)`);
     return;
-  } else if (httpCode(got.stderr) !== 404) {
+  } else if (kind !== "none") {
     throw new Failure(`protection read of ${branch} failed: ${oneLine(got.stderr)}`);
   }
 
@@ -384,11 +408,18 @@ function applyBranch(repo, session, entry) {
   const back = gh(["api", protectionPath], repo);
   if (back.status !== 0)
     throw new Failure(`read-back of ${branch} failed: ${oneLine(back.stderr)}`);
-  const field = floorMismatch(parseObject(back.stdout, `read-back of ${branch}`), target);
+  let mapped;
+  try {
+    mapped = mapProtection(parseObject(back.stdout, `read-back of ${branch}`));
+  } catch (err) {
+    if (!(err instanceof Failure)) throw err;
+    throw new Failure(`read-back of ${branch}: ${err.message}`);
+  }
+  const field = readBackDifference(mapped, target);
   if (field !== null)
-    throw new Failure(`read-back of ${branch} differs from the floor on ${field}`);
-  const checks = target.required_status_checks
-    ? target.required_status_checks.checks.map((c) => c.context).join(", ") || "none"
+    throw new Failure(`read-back of ${branch} differs from what was written on ${field}`);
+  const checks = mapped.required_status_checks
+    ? mapped.required_status_checks.checks.map((c) => c.context).join(", ") || "none"
     : "none";
   out(`protection ${branch}: wrote the ${entry.kind} floor, required checks: ${checks}`);
 }
@@ -428,9 +459,9 @@ function probe(repo, branch) {
     return;
   }
   const r = gh(["api", `repos/${session.slug}/branches/${encodeURIComponent(branch)}/protection`], repo);
-  const code = httpCode(r.stderr);
-  if (r.status === 0 || code === 404) out("available");
-  else if (code === 403) out("unavailable: plan");
+  const kind = classifyProtectionRead(r);
+  if (kind === "found" || kind === "none" || kind === "missing") out("available");
+  else if (kind === "plan") out("unavailable: plan");
   else throw new Failure(`protection read of ${branch} failed: ${oneLine(r.stderr)}`);
 }
 
@@ -446,6 +477,6 @@ function main(argv) {
   }
 }
 
-module.exports = { main, parseArgs, mapProtection, applyFloor, floorMismatch, parsePages };
+module.exports = { main, parseArgs, mapProtection, applyFloor, readBackDifference, parsePages };
 
 if (require.main === module) main(process.argv.slice(2));
