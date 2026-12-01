@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { execFileSync } = require('node:child_process');
 const { fetchOldRefs } = require('../scripts/old-refs.js');
 
@@ -53,7 +54,7 @@ before(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'old-refs-'));
   const remotes = path.join(tmp, 'remotes');
   fs.mkdirSync(remotes);
-  base = `file://${remotes}`;
+  base = pathToFileURL(remotes).href;
   commits = {};
   entries = [];
   for (const plugin of PLUGINS) {
@@ -61,7 +62,7 @@ before(() => {
     entries.push({ name: plugin, plugin, source: commits[plugin] });
   }
   const suiteDir = path.join(remotes, 'suite.git');
-  suiteRemote = `file://${suiteDir}`;
+  suiteRemote = pathToFileURL(suiteDir).href;
   commits['suite-pr-63'] = makeBare(suiteDir, 'refs/pull/63/head', 'pr63.txt');
   const work = `${suiteDir}.work`;
   fs.mkdirSync(work);
@@ -103,8 +104,8 @@ test('second run skips all seven refs and changes nothing, even with the remote 
   const before = git(cwd, ['for-each-ref', 'refs/old']);
   const result = fetchOldRefs({
     cwd,
-    base: `file://${path.join(tmp, 'gone')}`,
-    suiteRemote: `file://${path.join(tmp, 'gone', 'suite.git')}`,
+    base: pathToFileURL(path.join(tmp, 'gone')).href,
+    suiteRemote: pathToFileURL(path.join(tmp, 'gone', 'suite.git')).href,
     entries,
   });
   assert.deepEqual(result.fetched, []);

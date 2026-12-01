@@ -11,7 +11,7 @@ const script = path.resolve(__dirname, '..', 'contracts', 'runtime-dir.js');
 const DAY = 24 * 60 * 60 * 1000;
 
 function withRoot(fn) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-dir-test-'));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-dir-test-')));
   try {
     fn(root);
   } finally {
