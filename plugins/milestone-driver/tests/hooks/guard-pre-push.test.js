@@ -97,7 +97,7 @@ test("guard.js: a name outside the mode list exits 0 with no output, and the lis
     assert.equal(r.stdout + r.stderr, "");
   }
   const text = fs.readFileSync(GUARD, "utf8");
-  assert.match(text, /const MODES = \[\n  "edit",\n  "mcp",\n  "pre-push",\n  "prompt",\n  "session",\n\];/);
+  assert.match(text, /const MODES = \[\n  "edit",\n  "gh",\n  "mcp",\n  "pre-push",\n  "prompt",\n  "session",\n\];/);
 });
 
 test("isDenied and denyText: the denylist, the integration branch and the glob", () => {
