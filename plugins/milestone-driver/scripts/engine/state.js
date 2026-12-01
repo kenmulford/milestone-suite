@@ -759,6 +759,7 @@ module.exports = {
   runCanaries,
   canaryCommand,
   readLock,
+  lockPath,
   takeLock,
   lockGuardPath,
   filesSettle,
