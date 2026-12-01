@@ -645,6 +645,67 @@ test("the profile is read again after the lock, and only that reading decides th
   assert.equal(JSON.parse(r.stdout).gates[0].command, next);
 });
 
+// ---- the github-ci sentinel
+
+const na = (name) => ({ name, command: null, status: "n/a", exitCode: null, log: null });
+
+// A program named github-ci on PATH that leaves a mark when it runs.
+function stub(w, mark) {
+  const dir = temp("gate-github-ci-");
+  fs.writeFileSync(path.join(dir, "github-ci"), `#!/bin/sh\necho ran >> '${mark}'\n`, { mode: 0o755 });
+  return { PATH: `${dir}${path.delimiter}${w.repo.env.PATH}` };
+}
+
+test("a preflightCmd of exactly github-ci, trimmed, is n/a and has no log", () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  for (const value of ["github-ci", " github-ci ", "\tgithub-ci\n"]) {
+    profile(w, { unitTestCmd: counted(w, "unit"), preflightCmd: value });
+    const out = ok(gate(w));
+    assert.deepEqual(out.gates[1], na("preflight"), JSON.stringify(value));
+    assert.equal(out.gates[0].status, "pass");
+    assert.ok(!fs.existsSync(path.join(w.folder, "preflight.log")));
+  }
+});
+
+test("nothing is executed for the sentinel", POSIX, () => {
+  const w = world();
+  const mark = w.file("mark.txt");
+  profile(w, { unitTestCmd: counted(w, "unit"), preflightCmd: "github-ci" });
+  assert.deepEqual(ok(gate(w, [], stub(w, mark))).gates[1], na("preflight"));
+  assert.ok(!fs.existsSync(mark));
+});
+
+test("a green preflight entry made from another command is not kept when the key becomes the sentinel", () => {
+  const w = world();
+  profile(w, { preflightCmd: counted(w, "preflight") });
+  assert.equal(ok(gate(w)).gates[1].status, "pass");
+  profile(w, { preflightCmd: "github-ci" });
+  assert.deepEqual(ok(gate(w)).gates[1], na("preflight"));
+  assert.deepEqual(readGates(w).gates[1], na("preflight"));
+  assert.equal(count(w, "preflight"), 1);
+});
+
+test("only preflightCmd and only the exact spelling are the sentinel: the others run as commands", () => {
+  const w = world();
+  profile(w, { unitTestCmd: "github-ci", preflightCmd: "GitHub-CI" });
+  const out = ok(gate(w), 1);
+  assert.deepEqual(
+    out.gates.slice(0, 2).map((g) => [g.name, g.command, g.status]),
+    [["unit", "github-ci", "fail"], ["preflight", "GitHub-CI", "fail"]],
+  );
+  assert.ok(out.gates[0].log !== null && out.gates[1].log !== null);
+});
+
+test("unitTestCmd github-ci runs the program of that name", POSIX, () => {
+  const w = world();
+  const mark = w.file("mark.txt");
+  profile(w, { unitTestCmd: "github-ci" });
+  const out = ok(gate(w, [], stub(w, mark)));
+  assert.deepEqual(summary(out).slice(0, 1), [row("unit", "pass", 0)]);
+  assert.ok(fs.existsSync(mark));
+});
+
 // ---- environment
 
 test("e2eEnv reaches the e2e command alone, and no git variable reaches any command", () => {

@@ -16,6 +16,7 @@ const EXIT_PROFILE = 3;
 // The main session's call has a timeout of 7200000 ms, so the wait for a live holder has none of its own.
 const POLL_MS = 1000;
 const KILL_GRACE_MS = 2000;
+const DEFER_TO_CI = "github-ci";
 const NAMES = ["unit", "preflight", "e2e"];
 const COMMAND_KEY = { unit: "unitTestCmd", preflight: "preflightCmd", e2e: "e2eTestCmd" };
 const STATUS = ["pass", "fail", "n/a"];
@@ -412,7 +413,9 @@ async function gateCall(argv, opts, st) {
     const previous = readRunFile(repo, folder, "gates.json", validPrevious);
     const commands = NAMES.map((name) => {
       const set = config[COMMAND_KEY[name]];
-      return typeof set === "string" && set.trim() !== "" ? set : null;
+      if (typeof set !== "string" || set.trim() === "") return null;
+      // contracts/driver.schema.json defines this value of preflightCmd as deferring to the pull request's own CI, so it is an unset key here and no other key has such a value.
+      return name === "preflight" && set.trim() === DEFER_TO_CI ? null : set;
     });
     if (commands[2] !== null && !foldedIssues(repo, config, run).some((n) => isUi(folder, n))) commands[2] = null;
 
