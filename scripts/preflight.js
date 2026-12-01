@@ -158,21 +158,24 @@ function stripWord(word) {
 }
 
 // Every word of the body with a / is a path candidate, prose included, because a path in a sentence breaks the same way.
+// Returns word -> ownOnly: a word whose only slash is its leading ./ names a file beside this one, so the plugin root never resolves it.
 function pathWords(body) {
-  const words = new Set();
+  const words = new Map();
   for (const raw of body.split(/[\s"'`[\]()<>|=,;]+/)) {
-    const word = raw.replace(/^\*+|\*+$/g, "");
+    const starred = raw.replace(/^\*+|\*+$/g, "");
     if (
-      word.includes("${CLAUDE_PLUGIN_ROOT}") ||
-      word.includes("$CLAUDE_PLUGIN_ROOT")
+      starred.includes("${CLAUDE_PLUGIN_ROOT}") ||
+      starred.includes("$CLAUDE_PLUGIN_ROOT")
     )
       continue;
-    // The slash test runs before stripping, so ./run.js is a path word.
+    // A slash in a query or anchor is not a path separator, so it is cut first. A leading ./ still makes ./run.js a path word.
+    const word = starred.replace(/[#?].*$/, "");
     if (!word.includes("/")) continue;
     const clean = stripWord(word);
     if (clean.split("/").every((s) => s === "" || s === "." || s === ".."))
       continue;
-    words.add(clean);
+    const ownOnly = /^(?:\.\/)+[^/]+$/.test(word);
+    words.set(clean, ownOnly && (words.get(clean) ?? true));
   }
   return words;
 }
@@ -188,7 +191,7 @@ function inPlugin(pluginDir, target) {
 }
 
 // A word fails only when it names a file or folder that exists inside this plugin, so a consumer path that shares a first folder name passes.
-function insidePlugin(pluginDir, fileDir, word) {
+function insidePlugin(pluginDir, fileDir, word, ownOnly = false) {
   // These two also exist in every consumer repo.
   if (
     word === ".claude-plugin/plugin.json" ||
@@ -197,7 +200,7 @@ function insidePlugin(pluginDir, fileDir, word) {
     return false;
   // A bare top-level folder name such as tests/ also exists in a consumer repo, so only the file's own folder can fail it.
   const bare = /^[^/]+\/$/.test(word);
-  return (bare ? [fileDir] : [pluginDir, fileDir]).some((base) => {
+  return (bare || ownOnly ? [fileDir] : [pluginDir, fileDir]).some((base) => {
     const target = path.resolve(base, word);
     return inPlugin(pluginDir, target) && fs.existsSync(target);
   });
@@ -213,6 +216,9 @@ function rootProblems(body, pluginDir) {
       if (cut.test(body[i]) || (body[i] === ">" && !tail.includes("<"))) break;
       tail += body[i];
     }
+    // Emphasis stars around the path, and dots after a file name, are prose; a star before the variable marks them as emphasis, not a glob.
+    if (body[m.index - 1] === "*") tail = tail.replace(/\*+[.:]*$/, "");
+    tail = tail.replace(/(^|\/)([^/]*[^/.]\.[\w-]+)(?:…|\.{2,})$/, "$1$2");
     const segments = tail.split("/");
     const mark = segments.findIndex((s) => /[<*{]|\.\.\.|…/.test(s));
     // Only the segments before the first marked one are read, and they must stay inside the plugin and exist.
@@ -250,15 +256,22 @@ function checkMarkdown(name, pluginDir, rel, { frontmatter = true } = {}) {
     const fm = parseFrontmatter(text);
     for (const e of fm.errors) fail(name, "frontmatter", `${rel}: ${e}`);
     body = fm.body;
-    texts.push(...frontmatterStrings(fm.data));
+    // A skill's paths key holds consumer globs for when the skill loads, not plugin paths.
+    const data =
+      fm.data && path.basename(rel) === "SKILL.md"
+        ? Object.fromEntries(
+            Object.entries(fm.data).filter(([key]) => key !== "paths"),
+          )
+        : fm.data;
+    texts.push(...frontmatterStrings(data));
   }
   texts.push(body);
   const fileDir = path.dirname(path.join(pluginDir, rel));
   // A path named in both frontmatter and body is one failure.
   const lines = new Set();
   for (const t of texts) {
-    for (const word of pathWords(t)) {
-      if (insidePlugin(pluginDir, fileDir, word)) {
+    for (const [word, ownOnly] of pathWords(t)) {
+      if (insidePlugin(pluginDir, fileDir, word, ownOnly)) {
         lines.add(`${word} lacks the \${CLAUDE_PLUGIN_ROOT}/ prefix`);
       }
     }

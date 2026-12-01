@@ -816,6 +816,134 @@ test("path words: fails by what the word resolves to", opts, () => {
 });
 
 test(
+  "a word whose only slash is its leading ./ is read from the file's own folder alone",
+  opts,
+  () => {
+    pathCases(
+      [
+        [
+          "./README.md at the plugin root",
+          "Read `./README.md`.",
+          { "README.md": "" },
+          false,
+        ],
+        [
+          "./CHANGELOG.md at the plugin root",
+          "Read `./CHANGELOG.md`.",
+          { "CHANGELOG.md": "" },
+          false,
+        ],
+        [
+          "./tests at the plugin root",
+          "Read `./tests`.",
+          { "tests/x.js": "" },
+          false,
+        ],
+        [
+          "./run.js beside the file",
+          "Run `./run.js`.",
+          { "skills/a/run.js": "" },
+          true,
+        ],
+      ],
+      /^FAIL p: path: .*SKILL\.md: \S+ lacks the \$\{CLAUDE_PLUGIN_ROOT\}\/ prefix$/,
+    );
+  },
+);
+
+test("a query or anchor is cut before the slash test", opts, () => {
+  pathCases(
+    [
+      [
+        "slash in an anchor",
+        "[x](notes.md#a/b)",
+        { "skills/a/notes.md": "" },
+        false,
+      ],
+      [
+        "slash in a query",
+        "See README.md?x/y",
+        { "skills/a/README.md": "" },
+        false,
+      ],
+      [
+        "a real path with an anchor",
+        "[x](references/a.md#b)",
+        { "skills/a/references/a.md": "" },
+        true,
+      ],
+    ],
+    /^FAIL p: path: .*SKILL\.md: \S+ lacks the \$\{CLAUDE_PLUGIN_ROOT\}\/ prefix$/,
+  );
+});
+
+test(
+  "emphasis stars and dots around a root path are not part of it, and globs still are",
+  opts,
+  () => {
+    const script = { "scripts/run.js": "" };
+    const root = "${CLAUDE_PLUGIN_ROOT}";
+    pathCases(
+      [
+        [
+          "bold with a period",
+          `Run **${root}/scripts/missing.js**.`,
+          script,
+          true,
+        ],
+        ["italic", `Run *${root}/scripts/missing.js*`, script, true],
+        [
+          "three dots after a name",
+          `Run ${root}/scripts/missing.js...`,
+          script,
+          true,
+        ],
+        [
+          "bold with a period, existing",
+          `Run **${root}/scripts/run.js**.`,
+          script,
+          false,
+        ],
+        ["italic, existing", `Run *${root}/scripts/run.js*`, script, false],
+        [
+          "three dots after an existing name",
+          `Run ${root}/scripts/run.js...`,
+          script,
+          false,
+        ],
+        ["glob star", `Run \`${root}/scripts/*\``, script, false],
+        ["glob double star", `Run \`${root}/scripts/**\``, script, false],
+        ["glob prefix", `Run \`${root}/scripts/run*\``, script, false],
+        ["glob dots", `Run \`${root}/scripts/...\``, script, false],
+      ],
+      /^FAIL p: path: .*SKILL\.md: \$\{CLAUDE_PLUGIN_ROOT\}\/\S* names nothing inside the plugin$/,
+    );
+  },
+);
+
+test(
+  "a skill's top-level paths value is not read by the path rules, an agent's is",
+  opts,
+  () => {
+    const hooks = { "hooks/hooks.json": "{}\n" };
+    const skillRun = run(
+      plugin({
+        "skills/a/SKILL.md": skill("name: a\npaths: hooks/hooks.json"),
+        ...hooks,
+      }),
+    );
+    assert.equal(skillRun.status, 0, skillRun.stdout);
+    const agentRun = run(
+      plugin({
+        "agents/b.md": skill("name: b\npaths: hooks/hooks.json"),
+        ...hooks,
+      }),
+    );
+    assert.equal(agentRun.fails.length, 1, agentRun.stdout);
+  },
+);
+
+test(
   "another .md under a skill folder is path-checked and needs no frontmatter",
   opts,
   () => {

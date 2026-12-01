@@ -132,6 +132,28 @@ test("a longer fence closes only on the same character, at least as long, with n
   assert.deepEqual(parse(backtickInfo), [4]);
 });
 
+test("a fence of three opens and closes by the CommonMark rules, so a block after a closed fence is read", () => {
+  const afterMixed = ["```text", "~~~~", "```", block("number: 5")].join("\n");
+  assert.deepEqual(parse(afterMixed), [5]);
+  const longerClose = ["```text", "code", "````", block("number: 6")].join(
+    "\n",
+  );
+  assert.deepEqual(parse(longerClose), [6]);
+});
+
+test("a block quoted in a fence of three is not read, and a fence line with a trailing space opens nothing readable", () => {
+  for (const fence of ["~~~", "```md"]) {
+    const quoted = [fence, OPEN, "number: 1", CLOSE, fence.slice(0, 3), ""];
+    assert.throws(() => parse(quoted.join("\n")), {
+      message: "no md-epic-order block found",
+    });
+  }
+  const spaced = [`${OPEN} `, "number: 1", CLOSE, ""].join("\n");
+  assert.throws(() => parse(spaced), {
+    message: "no md-epic-order block found",
+  });
+});
+
 test("parse throws on an unterminated fence naming the open fence line", () => {
   assert.throws(() => parse(`prose\n\n${OPEN}\nnumber: 1\n`), {
     message: "unterminated md-epic-order fence opened at line 3",

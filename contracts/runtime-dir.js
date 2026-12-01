@@ -30,21 +30,15 @@ function lstatOrNull(p) {
 }
 
 // A folder's own mtime ignores rewritten files below it, so age is the newest mtime in the tree; a link counts as itself.
-// An entry that is gone counts as no entry.
 function newestMtime(p) {
-  try {
-    const st = fs.lstatSync(p);
-    let newest = st.mtimeMs;
-    if (st.isDirectory()) {
-      for (const child of fs.readdirSync(p)) {
-        newest = Math.max(newest, newestMtime(path.join(p, child)));
-      }
+  const st = fs.lstatSync(p);
+  let newest = st.mtimeMs;
+  if (st.isDirectory()) {
+    for (const child of fs.readdirSync(p)) {
+      newest = Math.max(newest, newestMtime(path.join(p, child)));
     }
-    return newest;
-  } catch (err) {
-    if (err.code === "ENOENT") return -Infinity;
-    throw err;
   }
+  return newest;
 }
 
 // A link on the path would let a write or removal land outside the repo, so each part is checked before and after it is created.
@@ -97,6 +91,8 @@ function runtimeDir(name, root = process.cwd(), now = Date.now()) {
           fs.rmSync(full, { recursive: true, force: true });
         }
       } catch (err) {
+        // An entry that changed during the scan is kept for the next run.
+        if (err.code === "ENOENT") continue;
         process.stderr.write(`could not remove ${full}: ${err.message}\n`);
       }
     }

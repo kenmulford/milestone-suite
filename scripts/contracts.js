@@ -89,6 +89,10 @@ function copyContracts(root) {
       throw new Error(`missing source contracts/${file}`);
     }
   }
+  for (const { rel, dest } of expectedCopies(root)) {
+    const st = lstatOrNull(dest);
+    if (st !== null && st.isDirectory()) throw new Error(`${rel} is a folder`);
+  }
   // Stale files go before the copies, because on a case-insensitive disk a stale Labels.json is the same file as the fresh labels.json.
   // A folder or link stays for findDrift to report, and nothing is deleted through a linked contracts folder.
   for (const { path: rel, problem } of findDrift(root)) {
@@ -101,6 +105,16 @@ function copyContracts(root) {
   }
   for (const { src, dest } of expectedCopies(root)) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
+    // A link at the copy's path would take the write to its target, so it goes first, unless a linked folder holds it.
+    const parent = lstatOrNull(path.dirname(dest));
+    const st = lstatOrNull(dest);
+    if (
+      parent !== null &&
+      parent.isDirectory() &&
+      st !== null &&
+      st.isSymbolicLink()
+    )
+      fs.unlinkSync(dest);
     fs.copyFileSync(src, dest);
   }
 }

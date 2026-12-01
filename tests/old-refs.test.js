@@ -179,6 +179,23 @@ test("a plugin ref at a different commit is fetched again and moved to its pin",
   assert.equal(result.fetched.length, 7);
 });
 
+test("a plugin ref that points at a blob is fetched again and the later entries are still fetched", () => {
+  const cwd = makeClone();
+  const blob = git(cwd, ["hash-object", "-w", "a.txt"]).trim();
+  git(cwd, ["update-ref", "refs/old/milestone-bootstrapper", blob]);
+  const result = fetchOldRefs({ cwd, base, suiteRemote, entries });
+  assert.deepEqual(result.failed, []);
+  assert.equal(result.fetched.length, 7);
+  assert.equal(
+    git(cwd, ["rev-parse", "refs/old/milestone-bootstrapper"]).trim(),
+    commits["milestone-bootstrapper"],
+  );
+  assert.equal(
+    git(cwd, ["rev-parse", "refs/old/suite-pr-53"]).trim(),
+    commits["suite-pr-53"],
+  );
+});
+
 test("a plugin ref at a different commit stays as it is when the fetch fails", () => {
   const cwd = makeClone();
   const other = git(cwd, ["rev-parse", "HEAD"]).trim();

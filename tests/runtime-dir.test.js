@@ -156,7 +156,36 @@ test("pruning one name leaves every other name as it was", () => {
   });
 });
 
-test("an entry that vanishes during the age check prints no removal line", (t) => {
+test("a folder that cannot be read during the age check, for a reason other than a missing entry, is kept and named on stderr", (t) => {
+  withRoot((root) => {
+    const dir = path.join(runtime(root), "driver");
+    const old = path.join(dir, "old");
+    fs.mkdirSync(old, { recursive: true });
+    fs.writeFileSync(path.join(old, "a.txt"), "x");
+    age(path.join(old, "a.txt"), 40);
+    age(old, 40);
+    const realReaddir = fs.readdirSync;
+    t.mock.method(fs, "readdirSync", (p, ...rest) => {
+      if (p === old) {
+        throw Object.assign(new Error("EACCES: permission denied"), {
+          code: "EACCES",
+        });
+      }
+      return realReaddir(p, ...rest);
+    });
+    const written = [];
+    t.mock.method(process.stderr, "write", (s) => {
+      written.push(String(s));
+      return true;
+    });
+    runtimeDir("driver", root);
+    assert.equal(written.length, 1);
+    assert.match(written[0], /could not remove .*old: EACCES/);
+    assert.ok(fs.existsSync(old));
+  });
+});
+
+test("an entry that vanishes during the age check keeps its folder and prints nothing", (t) => {
   withRoot((root) => {
     const dir = path.join(runtime(root), "driver");
     const old = path.join(dir, "old");
@@ -176,7 +205,7 @@ test("an entry that vanishes during the age check prints no removal line", (t) =
     });
     runtimeDir("driver", root);
     assert.deepEqual(written, []);
-    assert.ok(!fs.existsSync(old));
+    assert.ok(fs.existsSync(old));
   });
 });
 

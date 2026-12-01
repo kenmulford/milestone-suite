@@ -407,6 +407,70 @@ test("copyContracts deletes nothing through a linked plugin contracts folder", (
   });
 });
 
+test("copyContracts replaces a linked copy with a regular file and writes nothing through the link", () => {
+  withRoot(allPlugins, (root) => {
+    const plugin = allPlugins[0];
+    const file = files.find((f) => table[f].includes(plugin));
+    const dir = path.join(root, "plugins", plugin, "contracts");
+    const target = path.join(root, "target.txt");
+    fs.writeFileSync(target, "keep\n");
+    fs.mkdirSync(dir, { recursive: true });
+    try {
+      fs.symlinkSync(target, path.join(dir, file));
+    } catch {
+      return;
+    }
+    copyContracts(root);
+    const st = fs.lstatSync(path.join(dir, file));
+    assert.ok(st.isFile() && !st.isSymbolicLink());
+    assert.equal(fs.readFileSync(target, "utf8"), "keep\n");
+    assert.equal(
+      fs.readFileSync(path.join(dir, file), "utf8"),
+      readContract(file),
+    );
+  });
+});
+
+test("copyContracts throws on a folder at a copy's path before it deletes or copies anything", () => {
+  withRoot(allPlugins, (root) => {
+    const plugin = allPlugins[0];
+    const file = files.find((f) => table[f].includes(plugin));
+    const dir = path.join(root, "plugins", plugin, "contracts");
+    fs.mkdirSync(path.join(dir, file), { recursive: true });
+    fs.writeFileSync(path.join(dir, "stale.json"), "{}\n");
+    assert.throws(() => copyContracts(root), {
+      message: `plugins/${plugin}/contracts/${file} is a folder`,
+    });
+    assert.deepEqual(fs.readdirSync(dir).sort(), [file, "stale.json"].sort());
+    assert.deepEqual(fs.readdirSync(path.join(root, "plugins", plugin)), [
+      ".claude-plugin",
+      "contracts",
+    ]);
+  });
+});
+
+test("the contracts command exits 1 naming the path of a folder at a copy's path", () => {
+  withRoot(allPlugins, (root) => {
+    const plugin = allPlugins[0];
+    const file = files.find((f) => table[f].includes(plugin));
+    fs.mkdirSync(path.join(root, "plugins", plugin, "contracts", file), {
+      recursive: true,
+    });
+    fs.mkdirSync(path.join(root, "scripts"));
+    fs.copyFileSync(
+      path.join(repoRoot, "scripts", "contracts.js"),
+      path.join(root, "scripts", "contracts.js"),
+    );
+    const r = spawnSync(
+      process.execPath,
+      [path.join(root, "scripts", "contracts.js")],
+      { encoding: "utf8" },
+    );
+    assert.equal(r.status, 1);
+    assert.equal(r.stderr, `plugins/${plugin}/contracts/${file} is a folder\n`);
+  });
+});
+
 test("copyContracts replaces a differently cased stale copy, whatever the disk", () => {
   withRoot(allPlugins, (root) => {
     const dir = path.join(root, "plugins", allPlugins[0], "contracts");
@@ -437,6 +501,6 @@ test("the repo has no drift", () => {
   assert.deepEqual(
     drift,
     [],
-    `${drift.map((d) => `${d.path}: ${d.problem}`).join("\n")}\nan unexpected folder or link is removed by hand, an unexpected file is removed by node scripts/contracts.js, a file with no table row gets one in scripts/contracts.js, every other drift is fixed by node scripts/contracts.js`,
+    `${drift.map((d) => `${d.path}: ${d.problem}`).join("\n")}\nan unexpected folder or link, and a folder at a copy's path, are removed by hand, an unexpected file is removed by node scripts/contracts.js, a file with no table row gets one in scripts/contracts.js, every other drift is fixed by node scripts/contracts.js`,
   );
 });

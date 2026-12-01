@@ -5,8 +5,8 @@ const CLOSE_FENCE = "```";
 const ENTRY = /^number: (0|[1-9][0-9]*)$/;
 const BLANK = /^[ \t\n\v\f\r]*$/;
 
-// The first exact open-fence line outside a fence of four or more backticks or tildes, which a body can quote.
-// An unclosed longer fence hides the rest, so the parse fails closed.
+// The first exact open-fence line outside every other fence of three or more backticks or tildes, which a body can quote.
+// An unclosed fence hides the rest, so the parse fails closed.
 function findOpen(lines) {
   let quote = null;
   for (let i = 0; i < lines.length; i++) {
@@ -18,7 +18,7 @@ function findOpen(lines) {
     } else if (line === OPEN_FENCE) {
       return i;
     } else {
-      const m = /^ {0,3}(`{4,}|~{4,})(.*)$/.exec(line);
+      const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
       if (m && !(m[1][0] === "`" && m[2].includes("`"))) {
         quote = { char: m[1][0], length: m[1].length };
       }

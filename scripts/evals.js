@@ -42,7 +42,7 @@ function parseArgs(argv) {
   return opts;
 }
 
-// Folders under evals/results/; with `aggregate` only those holding an aggregate-result.json, otherwise any with content.
+// Folders under evals/results/, except old-* copies of an old arm; with `aggregate` only those holding an aggregate-result.json, otherwise any with content.
 function resultDirs(target, { aggregate = true } = {}) {
   const dir = path.join(target, "evals", "results");
   if (!fs.existsSync(dir)) return [];
@@ -51,6 +51,7 @@ function resultDirs(target, { aggregate = true } = {}) {
     .filter(
       (e) =>
         e.isDirectory() &&
+        !e.name.startsWith("old-") &&
         (aggregate
           ? fs.existsSync(path.join(dir, e.name, "aggregate-result.json"))
           : fs.readdirSync(path.join(dir, e.name)).length > 0),
@@ -258,10 +259,10 @@ function run({ root, argv, env = process.env }) {
       },
     );
     if (opts.old) {
-      const folders = resultDirs(target, { aggregate: false })
-        .filter((d) => !beforeAny.has(d))
-        .sort();
       try {
+        const folders = resultDirs(target, { aggregate: false })
+          .filter((d) => !beforeAny.has(d))
+          .sort();
         copyOldResults(target, pluginDir, folders);
       } catch (err) {
         keep = true;

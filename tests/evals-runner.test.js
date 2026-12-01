@@ -37,6 +37,18 @@ if (mode === 'stderr') {
   console.error('boom: not logged in');
   process.exit(2);
 }
+if (mode === 'resultsfile') {
+  fs.writeFileSync(path.join(evalsDir, 'results'), 'not a folder');
+  process.exit(0);
+}
+if (mode === 'oldfolder') {
+  for (const [name, caseName] of [['a-new', 'case-one'], ['old-ts', 'wrong']]) {
+    const folder = path.join(evalsDir, 'results', name);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, 'aggregate-result.json'), JSON.stringify({ cases: [{ name: caseName, aggregates: { score: 1 } }] }));
+  }
+  process.exit(0);
+}
 const dir = path.join(evalsDir, 'results', mode === 'fixed' ? 'fixed-ts' : String(Date.now()));
 fs.mkdirSync(dir, { recursive: true });
 if (mode === 'noagg') {
@@ -372,6 +384,39 @@ test(
     assert.match(
       text,
       /\| case-one \| 0\.83 \| old \| claude-sonnet-5-5 \| claude-sonnet-5-5 \|\n$/,
+    );
+  },
+);
+
+test(
+  "--old keeps the temp folder and prints the copy line when the scan of the export's results fails",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setupOld(t);
+    const out = s.exec([PLUGIN, "--old"], "resultsfile");
+    assert.equal(out.code, 1);
+    assert.equal(out.lines.length, 1);
+    const [call] = s.calls();
+    t.after(() => fs.rmSync(call.target, { recursive: true, force: true }));
+    assert.match(
+      out.lines[0],
+      /^could not copy the eval results, they stay in /,
+    );
+    assert.ok(out.lines[0].includes(call.target), out.lines[0]);
+    assert.ok(fs.existsSync(path.join(call.target, "evals", "results")));
+    assert.equal(fs.existsSync(s.results), false);
+  },
+);
+
+test(
+  "a results folder named old-<name> that appears during a new-arm run is not read",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setup(t);
+    assert.equal(s.exec([PLUGIN], "oldfolder").code, 0);
+    assert.equal(
+      fs.readFileSync(s.results, "utf8"),
+      `${HEADER}| case-one | 1.00 | new | claude-sonnet-5-5 | claude-sonnet-5-5 |\n`,
     );
   },
 );

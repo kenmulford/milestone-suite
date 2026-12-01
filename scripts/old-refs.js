@@ -49,8 +49,13 @@ function refExists(cwd, ref) {
   }
 }
 
+// null when the ref does not peel to a commit, so the caller fetches it again.
 function refCommit(cwd, ref) {
-  return git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
+  try {
+    return git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
+  } catch {
+    return null;
+  }
 }
 
 function firstErrorLine(err) {
