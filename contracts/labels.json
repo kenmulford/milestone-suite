@@ -1,0 +1,47 @@
+[
+  {
+    "name": "blocked",
+    "color": "B60205",
+    "description": "Can't proceed; waiting on something external (unmerged dependency, unverified E2E)"
+  },
+  {
+    "name": "needs design",
+    "color": "5319E7",
+    "description": "Design direction required before building"
+  },
+  {
+    "name": "needs decision",
+    "color": "D93F0B",
+    "description": "Non-design human decision required"
+  },
+  {
+    "name": "needs review",
+    "color": "0E8A16",
+    "description": "Built; a PR whose CI came back red, needing a human before it can merge"
+  },
+  {
+    "name": "judgment call",
+    "color": "FBCA04",
+    "description": "Borderline autonomous call - audit post-run"
+  },
+  {
+    "name": "ui",
+    "color": "5319E7",
+    "description": "UI-surface issue (design review applies)"
+  },
+  {
+    "name": "risk:light",
+    "color": "C2E0C6",
+    "description": "Reduced-ceremony build profile (driver override)"
+  },
+  {
+    "name": "risk:heavy",
+    "color": "B60205",
+    "description": "Full-ceremony build profile (driver override)"
+  },
+  {
+    "name": "md-epic",
+    "color": "FBCA04",
+    "description": "Parent/epic grouping issue"
+  }
+]

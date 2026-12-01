@@ -1,0 +1,6 @@
+{
+  "name": "fixture-suite",
+  "plugins": [
+    { "name": "unquoted-colon", "source": "./plugins/unquoted-colon" }
+  ]
+}

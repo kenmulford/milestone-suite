@@ -1,0 +1,28 @@
+{
+  "openers": {
+    "parked": "🔴 Parked - ",
+    "blocked": "🔴 Blocked - ",
+    "triage": "🔴 Triage",
+    "resolved": "🟢 Resolved",
+    "decisionLog": "📋 Decision Log"
+  },
+  "tableHeaders": {
+    "triage": [
+      "Lens / type",
+      "Blocker",
+      "Evidence",
+      "What clears it"
+    ],
+    "resolved": [
+      "Original gap",
+      "Resolution",
+      "Evidence",
+      "The edit a builder applies"
+    ],
+    "parked": [
+      "Reason",
+      "Evidence",
+      "What unblocks it"
+    ]
+  }
+}

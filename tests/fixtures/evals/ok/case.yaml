@@ -1,0 +1,4 @@
+schema_version: 1
+name: ok
+execution:
+  scaffold_script: fixture.sh

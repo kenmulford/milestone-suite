@@ -1,0 +1,6 @@
+{
+  "name": "fixture-suite",
+  "plugins": [
+    { "name": "old-one", "source": { "source": "url", "url": "https://example.test/old-one.git" } }
+  ]
+}
