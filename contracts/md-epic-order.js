@@ -7,16 +7,22 @@ const BLANK = /^[ \t\n\v\f\r]*$/;
 
 // The first exact open-fence line outside every other fence of three or more backticks or tildes, which a body can quote.
 // An unclosed fence hides the rest, so the parse fails closed.
+// A line that starts with `<!--` (up to three spaces in) outside a fence hides every line up to and including the first one holding `-->` anywhere, the opener line included so `<!-->` closes itself, as a CommonMark HTML block of type 2 does, because the rendered page does not show a block inside a comment. An unclosed comment hides the rest.
 function findOpen(lines) {
   let quote = null;
+  let comment = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (quote) {
+    if (comment) {
+      if (line.includes("-->")) comment = false;
+    } else if (quote) {
       const m = /^ {0,3}(`+|~+)[ \t]*$/.exec(line);
       if (m && m[1][0] === quote.char && m[1].length >= quote.length)
         quote = null;
     } else if (line === OPEN_FENCE) {
       return i;
+    } else if (/^ {0,3}<!--/.test(line)) {
+      comment = !line.includes("-->");
     } else {
       const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
       if (m && !(m[1][0] === "`" && m[2].includes("`"))) {
