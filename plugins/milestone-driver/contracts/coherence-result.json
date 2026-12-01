@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sources",
+    "findings",
+    "proposals"
+  ],
+  "properties": {
+    "sources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "app-grep",
+        "project-docs",
+        "domain-skills"
+      ],
+      "properties": {
+        "app-grep": {
+          "type": "string"
+        },
+        "project-docs": {
+          "type": "string"
+        },
+        "domain-skills": {
+          "type": "string"
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "symbol",
+          "lens",
+          "size",
+          "where",
+          "what",
+          "citation",
+          "fix"
+        ],
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "minLength": 1
+          },
+          "lens": {
+            "type": "string",
+            "minLength": 1
+          },
+          "size": {
+            "enum": [
+              "drift-trivial",
+              "drift-small",
+              "drift-medium",
+              "drift-large"
+            ]
+          },
+          "where": {
+            "type": "string",
+            "minLength": 1
+          },
+          "what": {
+            "type": "string",
+            "minLength": 1
+          },
+          "citation": {
+            "type": "string",
+            "anyOf": [
+              {
+                "pattern": "^\\.project/[^/\\s]+\\.md#\\S.*$"
+              },
+              {
+                "pattern": "^(?! |\\.project/[^/\\s]+\\.md#)(?:(?! \\().)+ \\(.+\\)$"
+              },
+              {
+                "pattern": "^domainSkills:\\S+$"
+              }
+            ]
+          },
+          "fix": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "proposals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "heading",
+          "rule",
+          "exemplar",
+          "sites",
+          "diverging",
+          "citation"
+        ],
+        "properties": {
+          "heading": {
+            "type": "string",
+            "minLength": 1
+          },
+          "rule": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exemplar": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sites": {
+            "type": "array",
+            "minItems": 3,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "diverging": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "citation": {
+            "type": "string",
+            "anyOf": [
+              {
+                "pattern": "^\\.project/[^/\\s]+\\.md#\\S.*$"
+              },
+              {
+                "pattern": "^(?! |\\.project/[^/\\s]+\\.md#)(?:(?! \\().)+ \\(.+\\)$"
+              },
+              {
+                "pattern": "^domainSkills:\\S+$"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+# name	path	agent_id	sourceGlobs	want
+# path: workspace-relative. agent_id: empty for the main thread. want: deny | allow
+deny-doublestar	skills/foo/bar.md		["skills/**","docs/**"]	deny
+allow-unmatched	README.md		["skills/**","docs/**"]	allow
+allow-docs	docs/smoke.md		["skills/**","docs/**"]	allow
+allow-subagent-context	skills/foo/bar.md	agent-571	["skills/**","docs/**"]	allow
+globstar-root	x.md		["**/*.md"]	deny
