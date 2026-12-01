@@ -33,6 +33,10 @@
     }
   },
   {
+    "match": ["api", "repos/{owner}/{repo}/milestones/7", "--jq", ".title"],
+    "stdout": "Harbor log export\n"
+  },
+  {
     "match": ["api", "repos/{owner}/{repo}/milestones/7"],
     "stdout": {
       "number": 7,
@@ -111,6 +115,22 @@
       "list",
       "--milestone",
       "Harbor log export",
+      "--state",
+      "all",
+      "--limit",
+      "1000",
+      "--json",
+      "number",
+      "--jq"
+    ],
+    "stdout": "41\n"
+  },
+  {
+    "match": [
+      "issue",
+      "list",
+      "--milestone",
+      "7",
       "--state",
       "all",
       "--limit",

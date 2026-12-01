@@ -48,6 +48,18 @@ The source rule: only `milestone-driver:implementer` writes a `sourceGlobs` path
 
 An unattended run needs auto mode, because in any other mode the first commit or test command waits at a prompt.
 
+## Epic children
+
+After the argument passes the usage and first title checks of Values, and before step 1, the run looks for an epic parent. A milestone is an epic child when its lowest-numbered issue, in any state, has a parent labeled `md-epic`. The lookup takes `<milestone>` as typed, because `gh issue list --milestone` takes a number or an exact title, so no call resolves a title first. It enters the line in single quotes with each `'` as `'\''`, as Values says. `<first>` is the number the list line prints, and `<first>` matches `^[1-9][0-9]*$` or no command runs. The text `null` means the milestone has no issue, and the run goes on with no second call.
+
+`gh issue list --milestone '<milestone>' --state all --limit 1000 --json number --jq 'map(.number) | min'`
+
+`gh api repos/{owner}/{repo}/issues/<first>/parent`
+
+A 404 answer is no parent. Any other failure of a line prints `Epic parent lookup failed: <first line of its error>` and the run goes on, because the lookup is a notice and gates nothing. An answer whose `labels` hold a name equal to `md-epic`, compared exactly, makes the run print the notice below once, right after the title read of step 1, because `<title>` is read there. It has no red marker and the run does not wait, because the milestone is built either way. The notice has no switch, so a call that `solve-issue` made for its epic prints it too. `<n>` is the `number` of the answer.
+
+`Milestone "<title>" belongs to epic #<n>. Run /milestone-driver:solve-issue <n> to build its milestones in order.`
+
 ## Values
 
 - The argument is `<number or exact title>`. A text that matches `^[1-9][0-9]*$` is a milestone number and any other text is an exact title, called `<milestone>`. A title that holds a double quote, a backtick, `$`, a backslash or a line break is the first title line of the red lines, because it stands inside the double quotes of a command line. No argument is the usage line. The usage line and the first title line end the run before `state`, with no step 16 or 17.
@@ -409,6 +421,8 @@ Each line below is printed alone on its line. `<line>` is the `stop`, `error` or
 `🔴 gh pr create for <run branch> failed: <first line of its error>`
 
 `🔴 Run branch <run branch> has more than one open pull request: <numbers>`
+
+`🔴 Epic #<n> stopped: milestone <number> is not shipped, so no later milestone was driven.`
 
 `🔴 Pull request #<pr> is still red after one fix. It is labeled needs review.`
 

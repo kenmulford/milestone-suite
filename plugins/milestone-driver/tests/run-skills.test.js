@@ -73,6 +73,7 @@ const FIXED_RED = [
   "\u{1F534} git push of <run branch> was denied: <first line of its error>",
   "\u{1F534} gh pr create for <run branch> failed: <first line of its error>",
   "\u{1F534} Run branch <run branch> has more than one open pull request: <numbers>",
+  "\u{1F534} Epic #<n> stopped: milestone <number> is not shipped, so no later milestone was driven.",
   "\u{1F534} Pull request #<pr> is still red after one fix. It is labeled needs review.",
   "\u{1F534} Pull request #<pr> was not merged: its state is <state>. It is left open, with no retry.",
   "\u{1F534} #<n> parked: <question> Default: <default>",
@@ -121,7 +122,7 @@ test("the step table is the first thing after the frontmatter, with 17 rows in s
 test("the first part, which compaction keeps, holds the table, the stop rules, the task items, the source rule and the auto mode in 15,000 characters", () => {
   assert.deepEqual(
     M.body.split("\n").filter((l) => l.startsWith("## ")),
-    ["## End and stop rules", "## Task items", "## Source rule", "## Auto mode", "## Values", "## Steps", "## Entries", "## Launch tables", "## Red lines", "## Final board"],
+    ["## End and stop rules", "## Task items", "## Source rule", "## Auto mode", "## Epic children", "## Values", "## Steps", "## Entries", "## Launch tables", "## Red lines", "## Final board"],
   );
   const first = M.body.slice(0, M.body.indexOf("\n## Values\n"));
   assert.ok(first.length <= 15000, `${first.length} characters`);
@@ -377,7 +378,8 @@ test("solve-issue states its differences, reads the table of solve-milestone and
   assert.ok(lines.some((l) => l.includes('state --start --lock --issue "<n>"')));
   assert.ok(lines.some((l) => l.includes('begin --issue "<n>"')));
   assert.ok(lines.includes("gh api repos/{owner}/{repo}/issues/<n> --jq .title"));
-  assert.ok(!lines.some((l) => l.includes("--milestone") && !l.includes("--milestone-guard")), "a milestone flag in solve-issue");
+  const outsideEpic = shellLines(I.body.replace(sectionOf(I.body, "Epic parents"), ""));
+  assert.ok(!outsideEpic.some((l) => l.includes("--milestone") && !l.includes("--milestone-guard")), "a milestone flag in solve-issue");
   assert.ok(!lines.some((l) => l.includes("changelog.js")));
 });
 
