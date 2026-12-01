@@ -100,6 +100,36 @@ test('render throws on an empty list and on an entry that is not a non-negative 
   }
 });
 
+test('parse throws on the second line holding the same number and counts interior lines from 1', () => {
+  assert.throws(() => parse(block('number: 4', 'number: 5', 'number: 4')), {
+    message: 'repeated number 4 at position 3',
+  });
+  assert.throws(() => parse(block('number: 4', '', 'number: 4')), {
+    message: 'repeated number 4 at position 3',
+  });
+  assert.throws(() => parse(block('number: 0', 'number: 0')), { message: 'repeated number 0 at position 2' });
+});
+
+test('parse reports a repeat before a later malformed line and a malformed line before the repeat', () => {
+  assert.throws(() => parse(block('number: 1', 'number: 1', 'bad')), {
+    message: 'repeated number 1 at position 2',
+  });
+  assert.throws(() => parse(block('number: 1', 'bad', 'number: 1')), {
+    message: "malformed line at position 2: 'bad'",
+  });
+});
+
+test('render throws on a list holding a number twice, after the type and range checks', () => {
+  assert.throws(() => render([3, 4, 3]), { message: 'repeated entry: 3' });
+  assert.throws(() => render([1, 1, 2, 2]), { message: 'repeated entry: 1' });
+  assert.throws(() => render([1, 1, -1]), { message: 'entry must be a non-negative safe integer: -1' });
+});
+
+test('parse and render give the same result as before for distinct numbers', () => {
+  assert.deepEqual(parse(block('number: 3', 'number: 1', 'number: 2')), [3, 1, 2]);
+  assert.equal(render([3, 1, 2]), block('number: 3', 'number: 1', 'number: 2'));
+});
+
 test('parse and render throw TypeError on a non-string body and a non-array list', () => {
   for (const bad of [undefined, null, 5, {}, ['number: 1']]) {
     assert.throws(() => parse(bad), TypeError);

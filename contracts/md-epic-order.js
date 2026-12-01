@@ -12,6 +12,7 @@ function parse(body) {
   if (open === -1) throw new Error('no md-epic-order block found');
 
   const numbers = [];
+  const seen = new Set();
   for (let i = open + 1; i < lines.length; i++) {
     const line = lines[i];
     if (line === CLOSE_FENCE) {
@@ -24,6 +25,8 @@ function parse(body) {
     if (!match || !Number.isSafeInteger(value)) {
       throw new Error(`malformed line at position ${i - open}: '${line}'`);
     }
+    if (seen.has(value)) throw new Error(`repeated number ${value} at position ${i - open}`);
+    seen.add(value);
     numbers.push(value);
   }
   throw new Error(`unterminated md-epic-order fence opened at line ${open + 1}`);
@@ -36,6 +39,11 @@ function render(list) {
     if (!Number.isSafeInteger(n) || n < 0) {
       throw new Error(`entry must be a non-negative safe integer: ${String(n)}`);
     }
+  }
+  const seen = new Set();
+  for (const n of list) {
+    if (seen.has(n)) throw new Error(`repeated entry: ${n}`);
+    seen.add(n);
   }
   return [OPEN_FENCE, ...list.map((n) => `number: ${n}`), CLOSE_FENCE, ''].join('\n');
 }
