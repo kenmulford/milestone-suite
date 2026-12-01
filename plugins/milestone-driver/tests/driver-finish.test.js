@@ -803,14 +803,25 @@ test("update: a second run on one input leaves both files byte-identical, and an
   assert.equal(finishText(e), `${JSON.stringify({ ...file, commit: headSha(), tree: treeSha() }, null, 2)}\n`);
 });
 
-test("update: an introduced entry already in the file with the same where and text is left as it is, and one with other text stops", () => {
+test("update: an introduced entry already held with the same where and text is set open with mustFix true unless an answer names it, and one with other text stops", () => {
   const s = scenario();
-  const held = FIND("verify-2-1", { where: "w", text: "t", state: "fixed" });
+  const held = FIND("verify-2-1", { where: "w", text: "t", state: "fixed", mustFix: false });
   putFinish(s, FILE([FIND("review-1"), held], { round: 2 }));
-  const r = update(s, [], [{ where: "w", text: "t" }, { where: "w2", text: "t2" }]);
+  const introduced = [{ where: "w", text: "t" }, { where: "w2", text: "t2" }];
+  const r = update(s, [], introduced);
   assert.equal(r.status, 0, r.stdout);
   const written = JSON.parse(finishText(s));
-  assert.deepEqual(written.findings, [FIND("review-1"), held, FIND("verify-2-2", { where: "w2", text: "t2" })]);
+  assert.deepEqual(written.findings, [FIND("review-1"), { ...held, state: "open", mustFix: true }, FIND("verify-2-2", { where: "w2", text: "t2" })]);
+  const after = picture(s);
+  const text = finishText(s);
+  assert.equal(update(s, [], introduced).status, 0);
+  assert.equal(finishText(s), text);
+  assert.deepEqual(picture(s), after);
+
+  const named = scenario();
+  putFinish(named, FILE([FIND("review-1"), held], { round: 2 }));
+  assert.equal(update(named, [{ id: "verify-2-1", state: "fixed" }], [{ where: "w", text: "t" }]).status, 0);
+  assert.deepEqual(JSON.parse(finishText(named)).findings, [FIND("review-1"), held]);
   stops(s, [], [{ where: "w", text: "other" }], /verify-2-1 with other text/);
   stops(s, [], [{ where: "other", text: "t" }], /verify-2-1 with other text/);
 });

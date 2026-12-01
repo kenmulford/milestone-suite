@@ -245,10 +245,47 @@ test("fix: a fix no review verified returns verified false and one entry for the
   const withOwn = await go({}, { verify: { ...ALL_FIXED, introduced: own } });
   assert.equal(withOwn.result.verified, true);
   assert.deepEqual(withOwn.result.introduced, own);
-  const none = await go({ list: [L2] }, { verify: { answers: [], introduced: [] } });
-  assert.equal(none.result.verified, true);
-  assert.deepEqual(none.result.answers, allOpen([L2]));
-  assert.deepEqual(none.result.introduced, []);
+  const some = await go({ list: [L1, L2] }, { verify: { answers: [{ id: "review-1", state: "fixed" }], introduced: [] } });
+  assert.equal(some.result.verified, true);
+  assert.deepEqual(some.result.answers, [{ id: "review-1", state: "fixed" }, { id: "gate-unit", state: "open" }]);
+  assert.deepEqual(some.result.introduced, []);
+});
+
+test("fix: a verify reply that gives no id of the list an answer is not usable, and one that answers a single id is", async () => {
+  const own = [{ where: "src/b.js (x)", text: "a new bug" }];
+  const empty = [
+    { answers: [], introduced: [] },
+    { answers: [], introduced: own },
+    { answers: [{ id: "zzz", state: "fixed" }], introduced: [] },
+    { answers: [{ id: "constructor", state: "fixed" }, null, "x", { state: "fixed" }], introduced: [] },
+  ];
+  for (const list of [[L2], LIST]) {
+    for (const verify of empty) {
+      const { result, calls } = await go({ list }, { verify });
+      assert.deepEqual(result, { dispatched: true, ran: true, verified: false, answers: allOpen(list), introduced: UNVERIFIED() }, JSON.stringify(verify));
+      assert.equal(logs(calls).length, 1);
+      assert.ok(logs(calls)[0].args[0].includes("the reply answers no id of the list"), logs(calls)[0].args[0]);
+    }
+  }
+  const one = await go({ list: LIST }, { verify: { answers: [{ id: "review-3", state: "open" }], introduced: own } });
+  assert.equal(one.result.verified, true);
+  assert.deepEqual(one.result.introduced, own);
+  assert.deepEqual(logs(one.calls), []);
+});
+
+const UNVERIFIED_LINE =
+  "An entry whose text is `No review verified the commits of this range. Review them.` is `fixed` only after every commit of the range in its `where` was reviewed, with each problem found there in `introduced`.";
+
+test("fix: the verify prompt holds the unverified-entry line on a line of its own, with or without such an entry in the list, and no other prompt does", async () => {
+  for (const list of [LIST, [...LIST, entry("verify-2-1", { text: "No review verified the commits of this range. Review them.", where: RANGE })]]) {
+    const fixRun = await go({ list });
+    const verifyLines = promptLines(byType(fixRun.calls, REVIEWER)[0].args[0]);
+    assert.equal(verifyLines.filter((l) => l === UNVERIFIED_LINE).length, 1);
+    assert.ok(!verifyLines.some((l) => l.startsWith("List: ") && l.includes(UNVERIFIED_LINE)));
+    assert.ok(!byType(fixRun.calls, IMPLEMENTER)[0].args[0].includes(UNVERIFIED_LINE));
+  }
+  const planner = await go({ mode: "redesign" });
+  assert.ok(!byType(planner.calls, PLANNER)[0].args[0].includes("No review verified"));
 });
 
 test("fix: answers hold one entry per list id in list order, and an unanswered id is open", async () => {
@@ -528,7 +565,7 @@ test("a list, redesign or text value never starts a prompt line of its own and n
   const redesignRun = await go({ mode: "redesign", list, ...ranges }, { planner: { redesign } });
   const prompts = [
     [byType(fixRun.calls, IMPLEMENTER)[0].args[0], 12],
-    [byType(fixRun.calls, REVIEWER)[0].args[0], 8],
+    [byType(fixRun.calls, REVIEWER)[0].args[0], 9],
     [byType(redesignRun.calls, PLANNER)[0].args[0], 6],
   ];
   for (const [prompt, count] of prompts) {

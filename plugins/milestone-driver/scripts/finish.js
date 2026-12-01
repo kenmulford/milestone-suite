@@ -505,6 +505,7 @@ function updateCommand(repo, flags) {
   const byId = new Map(file.findings.map((f) => [f.id, f]));
   for (const a of answers) if (!byId.has(a.id)) throw new StopError(`--answers names ${oneLine(a.id)}, which finish.json does not hold`);
   const added = [];
+  const again = new Set();
   introduced.forEach((e, i) => {
     const id = `verify-${round}-${i + 1}`;
     const held = byId.get(id);
@@ -512,12 +513,16 @@ function updateCommand(repo, flags) {
       added.push({ id, source: "review", severity: "important", where: e.where, text: e.text, mustFix: true, state: "open" });
     } else if (held.where !== e.where || held.text !== e.text) {
       throw new StopError(`finish.json already holds ${id} with other text`);
+    } else if (!answers.some((a) => a.id === id)) {
+      // The review found the same problem again, so a held entry that an earlier round marked fixed is open. checkFinish allows any boolean in mustFix, so it is set too.
+      again.add(id);
     }
   });
 
   const { commit, tree } = headOf(repo, run);
   const states = new Map(answers.map((a) => [a.id, a.state]));
-  const findings = [...file.findings.map((f) => (states.has(f.id) ? { ...f, state: states.get(f.id) } : f)), ...added];
+  const settled = (f) => (states.has(f.id) ? { ...f, state: states.get(f.id) } : again.has(f.id) ? { ...f, state: "open", mustFix: true } : f);
+  const findings = [...file.findings.map(settled), ...added];
   const pairs = [[finishFile, `${JSON.stringify({ ...file, commit, tree, round, findings }, null, 2)}\n`]];
   const writeUp = path.join(coherenceFolder(repo), `${unitOf(run)}.md`);
   const current = readPlain(writeUp, "the write-up", StopError);

@@ -15,7 +15,7 @@
 // Returns {dispatched: false} when the list holds no entry or only nit entries, and then calls no agent.
 // Otherwise fix mode returns {dispatched, ran, verified, answers, introduced} and redesign mode returns {dispatched, ran, redesign}, or {error}.
 // ran is false when the implementer reply was null, empty, "Skill execution completed" or a throw (no verify call is made) and when the planner reply was unusable.
-// verified is true only when the verify call gave a usable reply. The implementer may have committed even when ran is false, so no review saw those commits then.
+// verified is true only when the verify call gave a usable reply, and a reply that gives no list id an answer is not usable. The implementer may have committed even when ran is false, so no review saw those commits then.
 // answers holds one {id, state} per list id in list order; state is "fixed" only on an unambiguous answer of the verify reply, else "open".
 // introduced holds the {where, text} new must-fix problems of the verify reply, and a malformed entry makes the whole reply unusable, because a dropped finding is a lost finding.
 // With verified false, answers are all "open" and introduced holds one entry {where: args.range, text: "No review verified the commits of this range. Review them."},
@@ -186,6 +186,7 @@ function verdict(reply, list) {
     const state = STATES.includes(e.state) ? e.state : 'open';
     states.set(e.id, states.has(e.id) && states.get(e.id) !== state ? 'open' : state);
   }
+  if (states.size === 0) return { cause: 'the reply answers no id of the list' };
   return { answers: list.map((e) => ({ id: e.id, state: states.get(e.id) ?? 'open' })), introduced };
 }
 
@@ -198,6 +199,7 @@ async function verify(list) {
     `Issue files: ${data(args.issues)}`,
     `Range: ${args.range}`,
     'Run no code review.',
+    `An entry whose text is \`${UNVERIFIED_TEXT}\` is \`fixed\` only after every commit of the range in its \`where\` was reviewed, with each problem found there in \`introduced\`.`,
     dataNote(['List', 'Issue files']),
   ].join('\n');
   let result;
