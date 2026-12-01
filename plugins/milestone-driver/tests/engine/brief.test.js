@@ -8,6 +8,7 @@ const test = require("node:test");
 
 const { support, API, BASE, POSIX, T, issue, labels } = require("./support.js");
 const { parseEdges } = require("../../scripts/engine/brief.js");
+const { runWorkflow } = require("../../../../tests/helpers/workflow.js");
 
 const S = support();
 const RUN = ["--run", BASE];
@@ -49,7 +50,7 @@ test("run mode writes the three files and prints the line with every field", T, 
   assert.ok(out.files.every((f) => path.isAbsolute(f) && path.dirname(f) === out.runFolder));
   assert.deepEqual(out.issues, [{ number: 5, labels: ["a", "b"] }, { number: 6, labels: [] }]);
   assert.deepEqual(out.folded, []);
-  assert.deepEqual(out.edges, [{ issue: 6, dependsOn: 5 }]);
+  assert.deepEqual(out.edges, [{ issue: 6, dependsOn: [5] }]);
   assert.deepEqual(out.changed, []);
   assert.deepEqual(out.outside, [{ number: 6, login: "stranger" }]);
   assert.equal(out.omitted, 4);
@@ -255,7 +256,7 @@ test("title, body, edges and hash come from the GraphQL read, and that read runs
   assert.ok(text.startsWith("# #5 GQL title\n"));
   assert.ok(text.includes("## Body\ngql body\nDepends on #2\n"));
   assert.ok(!text.includes("REST") && !text.includes("rest body"));
-  assert.deepEqual(out.edges, [{ issue: 5, dependsOn: 2 }]);
+  assert.deepEqual(out.edges, [{ issue: 5, dependsOn: [2] }]);
   assert.equal(JSON.parse(read(out.runFolder, "bodies.json"))["5"], hashOf("gql body\nDepends on #2\n"));
   const argv = first.stub.argv();
   const at = (pred) => argv.findIndex(pred);
@@ -319,6 +320,26 @@ test("Depends on edges: list marker, first other word, #12 is not #1, fences, CR
   assert.deepEqual(e(9, "text Depends on #3\nDepends on the #3\nDepends on #x #4\n"), []);
   assert.deepEqual(e(9, "Depends on #1abc\n"), []);
   assert.deepEqual(e(9, null), []);
+});
+
+test("edges group one entry per issue, ascending and without repeats, and pass the argument check of build.js", T, async () => {
+  const w = world();
+  const issues = [issue(5), issue(6), issue(7, { body: "Depends on #6, #5, #6\n" }), issue(8, { body: "Depends on #5\nDepends on #7\n" })];
+  const out = ok(w, { issues });
+  assert.deepEqual(out.edges, [{ issue: 7, dependsOn: [5, 6] }, { issue: 8, dependsOn: [5, 7] }]);
+  const args = {
+    repo: w.root.replace(/\\/g, "/"),
+    runBranch: BASE,
+    runFolder: out.runFolder.replace(/\\/g, "/"),
+    engine: path.join(w.root, "engine.js").replace(/\\/g, "/"),
+    config: { parallel: false, domainSkills: [], nonNegotiables: [], projectPaths: [] },
+    issues: out.issues.map((i) => ({ number: i.number, dependsOn: [], labels: i.labels })),
+    open: out.issues.map((i) => i.number),
+    folded: [],
+    declaredEdges: out.edges,
+  };
+  const { result } = await runWorkflow(path.resolve(__dirname, "..", "..", "workflows", "build.js"), { args, agent: async () => null });
+  assert.ok(!/declaredEdges/.test(String(result.error ?? "")), String(result.error));
 });
 
 test("a spawned process prints one line with its exit code", POSIX, () => {

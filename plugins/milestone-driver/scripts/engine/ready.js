@@ -12,11 +12,10 @@ const { readConfig } = require("../read-config.js");
 const { oneLine, isObject, firstLine } = require("../shared/text.js");
 const { plainFolder } = require("../shared/files.js");
 const { HEX, text, engineEnv, start, must, verify } = require("../shared/git.js");
-const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, runCanaries, readRunFile, readRunLog, runFolderOf, issuesOf, openMustFix } = require("./state.js");
+const { ProbeError, RUN_BRANCH, SAFE_NAME, GATE_NAMES, GATE_STATUS, runCanaries, readRunFile, readRunLog, runFolderOf, issuesOf, openMustFix } = require("./state.js");
 const { trackedChanges, UNFINISHED } = require("./save.js");
 
 const LIMIT = 20000;
-const SAFE_NAME = /^[A-Za-z0-9._][A-Za-z0-9._/-]*$/;
 const GATE_JS = path.join(__dirname, "..", "gate.js");
 const FINISH_JS = path.join(__dirname, "..", "finish.js");
 

@@ -691,6 +691,7 @@ test("i18n.commitEncoding cannot change the merge commit: it has no encoding hea
 test("after each merge finish.js stamp runs, and a nonzero exit stops with its line", () => {
   const w = setup();
   settled(w);
+  writeFinish(w, { coherence: { findings: [], proposals: [] } });
   const writeUp = w.file(".milestone-config/.runtime/coherence/milestone-6.md");
   S.writeFile(writeUp, `# Coherence: milestone-6\n\nReviewed: ${"0".repeat(40)}\nTree: ${"0".repeat(40)}\n\n## Findings\n\nNone.\n\n## Proposals\n\nNone.\n`);
   pushed(w, BR, BR, "r.txt", "r\n");

@@ -482,6 +482,8 @@ test("the ui label is the whole token of the first Labels line before the body",
   profile(w, { e2eTestCmd: counted(w, "e2e") });
   const cases = [
     ["Labels: ui", true],
+    ["Labels: UI", true],
+    ["Labels: bug, Ui", true],
     ["Labels: bug, ui", true],
     ["Labels: ui-polish, bug", false],
     ["Labels: bug,ui", false],
@@ -922,4 +924,22 @@ test("a log that became a link is not written through, and its gate is a fail", 
   assert.deepEqual(summary(out), [row("unit", "pass", 0), row("preflight", "fail", null), row("e2e", "n/a", null)]);
   assert.equal(fs.readFileSync(w.file("outside.txt"), "utf8"), "keep\n");
   assert.equal(count(w, "preflight"), 0);
+});
+
+test("changed submodule content and a moved submodule commit make the tree dirty although ignore = all and diff.ignoreSubmodules=all hide them", () => {
+  const w = world();
+  const inner = newRepo();
+  w.git("-c", "protocol.file.allow=always", "submodule", "add", inner.root, "sub");
+  w.git("config", "-f", ".gitmodules", "submodule.sub.ignore", "all");
+  w.git("config", "diff.ignoreSubmodules", "all");
+  w.git("add", ".gitmodules");
+  w.git("commit", "-m", "add the submodule");
+  const sub = w.file("sub");
+  fs.writeFileSync(path.join(sub, "artifact.txt"), "built\n");
+  ok(gate(w));
+  fs.appendFileSync(path.join(sub, "README.md"), "changed\n");
+  refused(gate(w), 2, /not clean/);
+  w.repo.git(["checkout", "--", "README.md"], sub);
+  w.repo.git(["commit", "--allow-empty", "-m", "moved"], sub);
+  refused(gate(w), 2, /not clean/);
 });

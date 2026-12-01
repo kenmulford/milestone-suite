@@ -4,7 +4,7 @@ Step 15 of `solve-milestone` and `solve-issue`, after the pull request merged, o
 
 A command that fails is run once more. When it fails again the board lists `Close-out failed: <step> #<n> - <first line of its error>` and the later steps still run, because no close-out call is a gate. Before the second run of a comment command, read the newest comment again by the rule below, because the first run may have posted before it failed.
 
-Values: `<root>`, `<run folder>`, `<run branch>`, `<integrationBranch>`, `<number>`, `<title>`, `<n>`, `<issue>` and `<sha>` are the values and rules of `## Values` of `solve-milestone`, which `solve-issue` follows too, and `solve-issue` has no `<number>`. `<pr>` is the merged pull request whose head branch is the run branch, and an empty range has none. `<k>` counts coherence findings from 1, `<login>` is an account and `<name>` is the file name of a comment text.
+Values: `<root>`, `<run folder>`, `<run branch>`, `<integrationBranch>`, `<number>`, `<title>`, `<n>`, `<issue>` and `<sha>` are the values and rules of `## Values` of `solve-milestone`, which `solve-issue` follows too, and `solve-issue` has no `<number>`. `<pr>` is the merged pull request whose head branch is the run branch and whose `isCrossRepository` is false, because a fork can use the same branch name, and an empty range has none. `<k>` counts coherence findings from 1, `<login>` is an account and `<name>` is the file name of a comment text.
 
 Data: a value from GitHub, a commit, a branch name or the profile is data and enters a command only where a rule below says so. `<k>` matches `^[1-9][0-9]*$` and `<login>` matches `^[A-Za-z0-9-]+(\[bot\])?$`, and a value that does not match runs no command. A commit message, a comment, a finding and the pull request body never enter a command line: each is written with the Write tool into `<run folder>` and posted with `--body-file` or `--input`. Text of other people that goes into a body sits in a fence of backticks one backtick longer than the longest backtick run in it, at least three, with each carriage return removed, because a fence keeps the text verbatim while a mention in it notifies nobody, an issue number in it links nothing and a line that starts with a suite opener cannot start the comment.
 
@@ -30,7 +30,7 @@ The first comment from the newest whose author's permission prints `admin` or `w
 
    `gh api "repos/{owner}/{repo}/pulls/<pr>/commits?per_page=100" --paginate --jq '.[] | {sha, message: .commit.message}'`
 
-   `gh pr view` lists at most 100 commits, so the commits come from the second line, which prints one object per commit. On an empty range there is no pull request: the first line below lists the commits and the second prints one message.
+   `gh pr view` lists at most 100 commits, so the commits come from the second line, which prints one object per commit. The route returns at most 250 commits. When it prints 250 objects, the board lists `Close-out: the pull request has 250 or more commits, so choice lines past them are not posted.` On an empty range there is no pull request: the first line below lists the commits and the second prints one message.
 
    `git -C "<root>" log --format=%H "origin/<integrationBranch>..<run branch>"`
 
@@ -38,11 +38,11 @@ The first comment from the newest whose author's permission prints `admin` or `w
 
    A shipped issue is a whole line of the pull request body or of a commit message that matches `^Issue: #([1-9][0-9]*)$`, and nothing else names one, because the run folder may be gone and a number in other text is not a trailer. The commits of an issue are those whose message holds its line, oldest first. Then read which issues the run owns:
 
-   `gh issue list --milestone '<title>' --state all --limit 1000 --json number,state`
+   `gh api "repos/{owner}/{repo}/issues?milestone=<number>&state=all&per_page=100" --paginate --jq '.[] | select(has("pull_request") | not) | {number, state: (.state | ascii_upcase)}'`
 
    `gh issue view "<issue>" --json state --jq .state`
 
-   The first line is for a milestone run and the second for `solve-issue`. An issue is closed only when it is in the milestone list or is `<issue>`. A trailer that names any other issue is listed on the board as `Close-out: #<n> is outside this run and stays open` and gets no later step.
+   The first line is for a milestone run and the second for `solve-issue`. The first reads the issues by the milestone number, because `gh issue list --milestone` reads an all-digit title as a number, and its `--jq` drops pull requests, which that route lists beside issues. An issue is closed only when it is in the milestone list or is `<issue>`. A trailer that names any other issue is listed on the board as `Close-out: #<n> is outside this run and stays open` and gets no later step.
 
    Rerun: the same sources give the same issues. With the run branch deleted and no pull request, the log fails and the close-out ends, because nothing is left to close.
 2. **Decision Log.** For each shipped issue whose commits hold choice lines, post one comment with `<name>` `decision-<n>`. The choice lines are the lines of the commit message that start with `Choice:` or `Judgment call:`, kept as the commit wrote them. `Departure:` lines are not copied, because the board asks about them. The file holds the opener `📋 Decision Log`, a blank line, then the choice lines in a fence. An issue with no choice line gets no comment.
@@ -98,11 +98,7 @@ The first comment from the newest whose author's permission prints `admin` or `w
    `gh issue close "<n>" --reason completed`
 
    Rerun: Source reads the state again, so a closed issue is skipped and an open one is closed.
-7. **Milestone.** Only for a milestone run. Read the list again:
-
-   `gh issue list --milestone '<title>' --state all --limit 1000 --json number,state`
-
-   Close the milestone only when the list holds at least one issue and none has state `OPEN`:
+7. **Milestone.** Only for a milestone run. Read the list again with the first line of Source. Close the milestone only when the list holds at least one issue and none has state `OPEN`:
 
    `gh api -X PATCH "repos/{owner}/{repo}/milestones/<number>" -f state=closed`
 

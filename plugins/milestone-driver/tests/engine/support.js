@@ -70,7 +70,7 @@ function support() {
     add(["api", `${API}issues?milestone=${ms}&state=all&per_page=100`, "--paginate", "--slurp"], [list]);
     if (o.single) add(["api", `${API}issues/${o.single.number}`], o.single);
     const merged = o.merged ?? [];
-    add(["pr", "list", "--state", "merged", "--base", "main", "--limit", "1000", "--json", FIELDS], merged.map(({ commitMessages, ...row }) => row));
+    add(["pr", "list", "--state", "merged", "--base", "main", "--limit", "10000", "--json", FIELDS], merged.map(({ commitMessages, ...row }) => row));
     for (const p of [...merged, ...(o.open ?? [])]) {
       add(["api", `${API}pulls/${p.number}/commits?per_page=100`, "--paginate", "--slurp"], [p.commitMessages.map((message) => ({ commit: { message } }))]);
     }
@@ -234,7 +234,21 @@ function support() {
     return dir;
   }
 
-  return { world, table, exec, call, begin, save, brief, parsed, stopped, usage, plant, plantLocal, plantRemote, advanceOrigin, sha, exists, head, refs, runFolder, shimGit, mkStub, temp, writeFile };
+  // A committed and pushed submodule `sub`; with `hide`, `ignore = all` in .gitmodules and diff.ignoreSubmodules=all hide it from a status that follows the configuration.
+  function addSubmodule(w, { hide = false } = {}) {
+    const inner = newRepo();
+    w.git("-c", "protocol.file.allow=always", "submodule", "add", inner.root, "sub");
+    if (hide) {
+      w.git("config", "-f", ".gitmodules", "submodule.sub.ignore", "all");
+      w.git("config", "diff.ignoreSubmodules", "all");
+    }
+    w.git("add", ".gitmodules");
+    w.git("commit", "-m", "add the submodule");
+    w.git("push", "origin", "main");
+    return path.join(w.root, "sub");
+  }
+
+  return { world, table, exec, addSubmodule, call, begin, save, brief, parsed, stopped, usage, plant, plantLocal, plantRemote, advanceOrigin, sha, exists, head, refs, runFolder, shimGit, mkStub, temp, writeFile };
 }
 
 module.exports = { support, PLUGIN, API, PROFILE, TITLE, BASE, POSIX, T, issue, labels, openPr, mergedPr };

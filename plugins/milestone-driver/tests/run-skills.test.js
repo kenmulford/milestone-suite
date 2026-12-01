@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 
 const { spansOf, runLine, readText: read, sectionOf, ascending, ruleMatches } = require("../../../tests/helpers/skill-lines.js");
@@ -307,7 +308,7 @@ test("steps 8, 11, 12, 14 and 15 run their commands in the brief's order and wit
   assert.ok(forms(8).some((s) => s.startsWith('node "${CLAUDE_PLUGIN_ROOT}/scripts/changelog.js" --repo "<root>" --run "<run branch>" --title \'<title>\' --entry-file "<run folder>/changelog-entry.md"')));
   assert.deepEqual(forms(11), [PUSH]);
   assert.ok(forms(12).includes(CREATE));
-  assert.ok(forms(12).some((s) => s.startsWith("gh pr list --state open --head \"<run branch>\" --base \"<integrationBranch>\" --limit 2 --json number,isCrossRepository")));
+  assert.ok(forms(12).some((s) => s.startsWith("gh pr list --state open --head \"<run branch>\" --base \"<integrationBranch>\" --limit 100 --json number,isCrossRepository")));
   assert.deepEqual(forms(14), [MERGE, 'gh pr view "<pr>" --json state --jq .state']);
   assert.deepEqual(forms(15).slice(0, 4), [
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" save --run "<run branch>" --repo "<root>"',
@@ -328,11 +329,11 @@ test("the entries at 10, 13 and 15 name the values the run lacks and the one com
   for (const s of [
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" state --milestone "<milestone>" --repo "<root>"',
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" ready --run "<run branch>" --repo "<root>"',
-    'gh pr list --state merged --head "<run branch>" --base "<integrationBranch>" --limit 1 --json number --jq ".[0].number"',
+    'gh pr list --state merged --head "<run branch>" --base "<integrationBranch>" --limit 100 --json number,isCrossRepository',
   ]) assert.ok(spans.includes(s), s);
   for (const s of [
     "An entry at 10 first runs the save line, the status line and the switch line of step 8, with the tracked-changes stop of that step",
-    "An entry at 15 runs `state` once more after it and goes on where that says, and a second 15 ends the run",
+    "An entry at 15 runs the line of step 1 once more after it, which takes the lock for the branch that is built next, and goes on where that says, and a second 15 ends the run",
     "`<sha>` is the `commit` of `ready`",
     "`<pr>`",
     "`<round>` is the `round` of `<run folder>/finish.json`",
@@ -449,7 +450,7 @@ test("step 9 item 6 reads <before> from a rev-parse line run right before the fo
   const nine = stepOf(M.body, 9);
   const six = itemOf(nine, 6);
   assert.deepEqual(spansOf(six), [REVPARSE, FOLDFIX, UPDATE]);
-  ascending(six, ["Read `<before>`", `\`${REVPARSE}\``, "Run the fold line", `\`${FOLDFIX}\``, "Launch `fix`", "`<run folder>/answers-<k>.json`", "Run the update line", `\`${UPDATE}\``, "Start the gate line again"]);
+  ascending(six, ["Read `<before>`", `\`${REVPARSE}\``, "Run the fold line", `\`${FOLDFIX}\``, "Launch `fix`", "`<run folder>/answers-<k>.json`", "Run the update line", `\`${UPDATE}\``, "Run the save line of step 8", "start the gate line again"]);
   assert.ok(six.includes("it is the output of the rev-parse line below, run right before the fold, so the range covers the empty fold commit and what follows"));
   assert.ok(six.includes("`<before>..<run branch>`"));
 });
@@ -514,12 +515,12 @@ test("the board takes parked, failed and unfolded of the state result of step 1,
   assert.ok(board.includes("`unfolded` of step 1"));
 });
 
-test("departures are read once by the first of steps 15 and 16, before the close-out deletes the run branch, and step 9 no longer reads them", () => {
+test("departures are written before the close-out deletes the run branch, and step 9 no longer reads them", () => {
   const stop = sectionOf(M.body, "End and stop rules");
   for (const s of [
-    "`<run folder>/departures.md` is written by the first of steps 15 and 16 that the run reaches, before that step changes anything",
-    "because the close-out deletes the run branch",
-    "When the log line fails because the run branch does not exist, write no file",
+    "`<run folder>/departures.md` is written by each of steps 14, 15 and 16 before that step changes anything",
+    "because step 14's merge deletes the local run branch",
+    "When the log line fails because the run branch does not exist, the file that is there stays",
   ]) assert.ok(stop.includes(s), s);
   assert.ok(!itemOf(stepOf(M.body, 9), 3).includes("departures.md"));
   assert.ok(sectionOf(M.body, "Final board").includes("`<run folder>/departures.md`"));
@@ -534,4 +535,106 @@ test("the PushNotification of steps 5 and 7 runs only when an issue was raised",
   assert.ok(five.includes("When items 1 to 3 raised an issue, call the PushNotification tool once with the numbers of the issues raised. A run that raised no issue calls no PushNotification here."));
   const seven = stepOf(M.body, 7);
   assert.ok(seven.includes("call the PushNotification tool with the numbers of every issue raised or blocked in this step, and not when there are none"));
+});
+
+const contains = (text, strings) => {
+  for (const s of strings) assert.ok(text.includes(s), s);
+};
+const TRIAGE = read(path.join(PLUGIN, "skills", "triage", "SKILL.md"));
+const CLOSE = read(path.join(PLUGIN, "skills", "solve-milestone", "close-out.md"));
+
+test("triage, remediation, parking, label removal and build leave out the folded issues, because build refuses one", () => {
+  contains(stepOf(M.body, 3), ["`issues` in that file and in steps 4 and 5 means the `issues` of the brief without each number its `folded` lists, because a folded issue is built already and `build` refuses it"]);
+  contains(itemOf(stepOf(M.body, 5), 5), ["that its `folded` does not list"]);
+  contains(stepOf(M.body, 5), ["less each number its `folded` lists"]);
+  const build = sectionOf(M.body, "Launch tables").split(/^(?=### )/m).find((p) => p.startsWith("### build\n"));
+  contains(build, ["each clean and advisory-only issue that `folded` does not list, as `{number, dependsOn, labels}`"]);
+  contains(TRIAGE, ["each issue of the first brief that its `folded` does not list, as `{number, labels}` as printed", "Keep `runFolder`, `files`, `issues`, `folded`, `edges` and `outside` from its output"]);
+});
+
+test("the criteria fix reads a fresh range, a range that is no longer empty gets a full review, and the redesign reads a fresh range.diff", () => {
+  const nine = stepOf(M.body, 9);
+  contains(itemOf(nine, 9), [
+    "run the brief line and then the range line again, because `range.diff` is the one of before the fix",
+    "any other `kind` goes back to the CHANGELOG commit of step 8 and then to item 1 of step 9, a full review, not to step 10, because the fix committed code that no review saw",
+  ]);
+  contains(itemOf(nine, 6), ["Run the save line of step 8, because a fix that died with edits leaves an unclean tree, which the gate refuses, then start the gate line again as in item 3, where an empty range starts no gate"]);
+  contains(itemOf(nine, 7), ["run the brief line, because the planner reads `range.diff`"]);
+});
+
+test("departures.md is written by each of steps 14, 15 and 16 over what is there, and an entry at 15 with no branch reads the pull request", () => {
+  const stop = sectionOf(M.body, "End and stop rules");
+  contains(stop, [
+    "is written by each of steps 14, 15 and 16 before that step changes anything, over what is there, because a run folder outlives a run and a file of an earlier run on the same branch holds that run's lines",
+    "When the log line fails because the run branch does not exist, the file that is there stays, because step 14's merge deletes the local run branch",
+    "an entry at 15 with no local run branch takes the lines from the commits of the pull request, as item 1 of `close-out.md` reads them, and writes the file",
+  ]);
+  assert.ok(!stop.includes("a file that exists is not written again"));
+  for (const n of [14, 15, 16]) contains(stepOf(M.body, n), ["Write `departures.md` by the end rule first."]);
+  assert.ok(!stepOf(M.body, 16).includes("skips a file that exists"));
+});
+
+test("the final board reads the issues by the milestone number, so an all-digit title is no issue number, and drops pull requests", { skip: spawnSync("jq", ["--version"]).status !== 0 && "jq is not installed" }, () => {
+  const BOARD = 'gh api "repos/{owner}/{repo}/issues?milestone=<number>&state=all&per_page=100" --paginate --jq \'.[] | select(has("pull_request") | not) | {number, state: (.state | ascii_upcase), labels: [.labels[].name]}\'';
+  assert.equal(spansOf(M.body).filter((s) => s === BOARD).length, 1);
+  assert.ok(!spansOf(M.body).some((s) => s.includes("--milestone '<title>'")));
+  contains(I.body, ["The board lists the one issue, from `gh issue view \"<issue>\" --json state,labels`, and no milestone line"]);
+  const filter = /--jq '([^']+)'/.exec(BOARD)[1];
+  const input = JSON.stringify([{ number: 4, state: "open", labels: [{ name: "parked" }] }, { number: 5, state: "closed", pull_request: {}, labels: [] }, { number: 6, state: "closed", labels: [] }]);
+  const out = spawnSync("jq", ["-c", filter], { input, encoding: "utf8" });
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(out.stdout.split(/\r?\n/).filter(Boolean), ['{"number":4,"state":"OPEN","labels":["parked"]}', '{"number":6,"state":"CLOSED","labels":[]}']);
+});
+
+test("the brief before build holds a changed issue, drops an outside one and an issue no longer listed", () => {
+  contains(stepOf(M.body, 5), [
+    "each in its `changed`, which is held, and each in its `outside`, because a run builds only what was triaged as written",
+    "`Notice: #<n> changed after its triage, so it was not built in this run.`",
+    "an issue the brief no longer lists is dropped",
+  ]);
+});
+
+test("an entry runs the profile steps first, an entry at 8 and 10 runs the brief, and the sha at 13 and 14 is read from finish.json", () => {
+  const entries = sectionOf(M.body, "Entries");
+  contains(entries, [
+    "An entry at 8, 10, 13 or 15 first runs the read-config line, the `domainSkills` expansion and the `.project/` Glob of step 3, because the launch tables read their results and an entry skips steps 3 to 7",
+    "then the brief line of step 9 item 1, because the folded titles and the `issue-<n>.md` files come from it, then step 10",
+    "`<sha>`, which is the `commit` of `<run folder>/finish.json`, read with the Read tool",
+    "An entry at 13 or 14 does not run `ready`, because it merges a moved integration branch and prints a commit that was never pushed",
+  ]);
+  const eight = stepOf(M.body, 8);
+  assert.ok(eight.indexOf("An entry at 8 starts here.") >= 0 && eight.indexOf("An entry at 8 starts here.") < eight.indexOf("Run the save line"));
+  contains(eight, ["An entry at 8 runs the brief line of step 9 item 1 after the switch, because the folded titles and the `issue-<n>.md` files that the CHANGELOG commit reads come from it"]);
+});
+
+test("the ci fix file follows a fold that was not refused, the ci entry stays until a fix answer clears it, and the list drops nits and large drift", () => {
+  const thirteen = stepOf(M.body, 13);
+  contains(thirteen, [
+    "the file is written with that list after a `fold --fix` that was not refused, never before",
+    "The `ci-<pr>` entry stays in the list that item 5 rebuilds until a verify answer of `fix` is `fixed` for its id, so a fix that returned null is not followed by a push of the same content",
+  ]);
+  const five = itemOf(stepOf(M.body, 9), 5);
+  contains(five, ["every `open` finding of `<run folder>/finish.json` whose severity is neither `nit` nor `drift-large`"]);
+});
+
+test("the merged pull request is read with isCrossRepository and a limit of 100, and <number> is the key that state prints", () => {
+  const spans = spansOf(sectionOf(M.body, "Entries"));
+  assert.ok(spans.includes('gh pr list --state merged --head "<run branch>" --base "<integrationBranch>" --limit 100 --json number,isCrossRepository'));
+  contains(sectionOf(M.body, "Entries"), ["ignore each with `isCrossRepository` true, as step 12 does, and the first left is `<pr>`", "An entry at 15 runs the line of step 1 once more after it, which takes the lock for the branch that is built next"]);
+  contains(sectionOf(M.body, "Values"), ["`<number>` is the `number` that `state` prints, the milestone number on a milestone run and null on an issue run"]);
+  contains(stepOf(M.body, 1), ["Read `step`, `runBranch`, `runFolder`, `number`,"]);
+  contains(CLOSE, ["whose `isCrossRepository` is false, because a fork can use the same branch name"]);
+  assert.ok(spansOf(stepOf(M.body, 12)).some((s) => s.includes('--limit 100 --json number,isCrossRepository')));
+  contains(I.body, ["An entry at 15 runs the step 1 line once more after it, which takes the lock again for the branch that is built next"]);
+});
+
+test("each skill that reads another skill says what the plugin-root variable stands for in the read file", () => {
+  const line = "The Read tool substitutes no plugin-root variable, so a path that file writes with it is the same path under `${CLAUDE_PLUGIN_ROOT}`";
+  contains(stepOf(M.body, 3), [line]);
+  contains(I.body.slice(0, I.body.indexOf("\n## Differences")), [line]);
+});
+
+test("a refused redesign names bound, and a Write to an existing file is read first", () => {
+  contains(itemOf(stepOf(M.body, 9), 7), ["A redesign refused with `bound` changes nothing, and the loop goes on, and any other exit 1 is the red line of item 8"]);
+  contains(sectionOf(M.body, "Values"), ["Before a Write to a file that exists, Read it once first, because the Write tool refuses to overwrite an unread file"]);
 });

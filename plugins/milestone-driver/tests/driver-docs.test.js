@@ -287,7 +287,7 @@ test("live-check section makes the throwaway repo and the three seeded issues", 
   has(section, "gh repo create driver-live-check --public --source . --push");
   has(section, "three issues at width 2");
   has(section, '"parallel": true, "maxParallelWorkers": 2');
-  has(section, '"unitTestCmd": "sleep 240 && node --test test/"');
+  has(section, '"unitTestCmd": "sleep 240 && node --test"');
   has(section, "the 4-minute test command");
   has(section, "Seeded defect 1");
   has(section, "Seeded defect 2");
@@ -538,4 +538,35 @@ test("every skill, agent, subcommand and flag the docs name exists in the tree",
   }
   for (const name of ["triage-issues", "build", "review", "fix"])
     assert.ok(fs.existsSync(path.join(PLUGIN, "workflows", `${name}.js`)), `missing: workflow ${name}`);
+});
+
+test("the live check uses the test command that Node 22 runs, finds the pull request by its head branch, and states what triage and a null return do", () => {
+  const section = liveCheckSection();
+  assert.ok(!section.includes("node --test test/"), "wrong: node --test test/ fails on Node 22");
+  has(section, '"unitTestCmd": "sleep 240 && node --test"');
+  assert.ok(!section.includes("gh pr view 1"), "wrong: the pull request is number 4");
+  has(section, 'gh pr list --state all --head "milestone-1-live-check" --base develop --json number --jq ".[0].number"');
+  has(section, "`<pr>` is the number it prints, which is 4 because the three issues hold 1 to 3");
+  has(section, "finds no gap and posts no comment");
+  assert.ok(!section.includes("posts one comment on each"), "wrong: triage posts no comment when it finds no gap");
+  has(section, "The build counts a null return as no try and dispatches issue 3 again at once in the free slot, with no wait for the queue");
+  assert.ok(!section.includes("alone after the queue drains"), "wrong: a null return is not a retry");
+});
+
+test("the README names who parks in build, and lists every allow and deny rule of permission-rules.json by kind", () => {
+  const text = readme();
+  has(text, "An issue that parked in `build` gets a `🔴 Parked - ` comment, one that failed three tries gets a `🔴 Blocked - ` comment, and each gets `needs decision`.");
+  const rules = JSON.parse(read(ROOT, "contracts", "permission-rules.json"));
+  for (const [list, heading] of [["allow", "Allow"], ["deny", "Deny"]]) {
+    const kinds = new Map();
+    for (const rule of rules[list]) {
+      const kind = /^([A-Za-z]+)\(/.exec(rule)[1];
+      kinds.set(kind, [...(kinds.get(kind) ?? []), rule]);
+    }
+    for (const [kind, group] of kinds) {
+      const line = text.split("\n").find((l) => l.startsWith(`${heading}, ${kind}: `));
+      assert.ok(line, `missing: ${heading}, ${kind}:`);
+      for (const rule of group) has(line, `\`${rule}\``);
+    }
+  }
 });

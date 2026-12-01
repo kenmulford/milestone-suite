@@ -342,11 +342,24 @@ function stampedBytes(bytes, commit, tree) {
   return Buffer.from(lines.join("\n"), "latin1");
 }
 
+// A write-up that finish.json does not record as a coherence run is another run's, and stamping it would record a review that never happened.
+function coherenceRecorded(repo, run) {
+  const bytes = readPlain(path.join(runFolderOf(repo, run), "finish.json"), "finish.json", StopError);
+  if (bytes === null) return false;
+  let parsed;
+  try {
+    parsed = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw new StopError("finish.json is not JSON");
+  }
+  return checkFinish(parsed).coherence !== null;
+}
+
 function stampCommand(repo, flags) {
   const run = runOf(flags);
   const file = path.join(coherenceFolder(repo), `${unitOf(run)}.md`);
   const bytes = readPlain(file, "the write-up", StopError);
-  if (bytes === null) return { stamped: false, writeUp: null };
+  if (bytes === null || !coherenceRecorded(repo, run)) return { stamped: false, writeUp: null };
   const { commit, tree } = headOf(repo, run);
   replaceFiles([[file, stampedBytes(bytes, commit, tree)]]);
   return { stamped: true, writeUp: file, commit, tree };
@@ -455,7 +468,7 @@ function updateCommand(repo, flags) {
   const findings = [...file.findings.map(settled), ...added];
   const pairs = [[finishFile, `${JSON.stringify({ ...file, commit, tree, round, findings }, null, 2)}\n`]];
   const writeUp = path.join(coherenceFolder(repo), `${unitOf(run)}.md`);
-  const current = readPlain(writeUp, "the write-up", StopError);
+  const current = file.coherence === null ? null : readPlain(writeUp, "the write-up", StopError);
   if (current !== null) pairs.push([writeUp, stampedBytes(current, commit, tree)]);
   replaceFiles(pairs);
   return { commit, tree, round, finish: finishFile, writeUp: current === null ? null : writeUp, answered: answers.length, introduced: introduced.length };

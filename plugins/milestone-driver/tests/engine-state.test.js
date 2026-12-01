@@ -34,7 +34,7 @@ const PROFILE = { integrationBranch: "main", protectedBranch: "production", sour
 const TITLE = "Rewrite: Driver!";
 const BASE = "milestone-6-rewrite-driver";
 const MINE = "424242";
-const KEYS = ["step", "runBranch", "runFolder", "parked", "failed", "fixCount", "unfolded"];
+const KEYS = ["step", "runBranch", "runFolder", "parked", "failed", "fixCount", "unfolded", "number"];
 const NONE = { worktrees: [], stashes: [], savedRefs: [] };
 const SPAWN = { spawn: true };
 
@@ -108,7 +108,7 @@ function table(o = {}) {
   add(["api", `${API}issues?milestone=${ms}&state=all&per_page=100`, "--paginate", "--slurp"], [o.issues ?? []]);
   if (o.single) add(["api", `${API}issues/${o.single.number}`], o.single);
   const merged = o.merged ?? [];
-  add(["pr", "list", "--state", "merged", "--base", "main", "--limit", "1000", "--json", FIELDS], merged.map(({ commitMessages, ...row }) => row));
+  add(["pr", "list", "--state", "merged", "--base", "main", "--limit", "10000", "--json", FIELDS], merged.map(({ commitMessages, ...row }) => row));
   for (const p of merged) {
     add(["api", `${API}pulls/${p.number}/commits?per_page=100`, "--paginate", "--slurp"], [p.commitMessages.map((message) => ({ commit: { message } }))]);
   }
@@ -131,8 +131,10 @@ function childEnv(w, stub, env = {}) {
 }
 
 // An in-process call reads the gh stub's table here instead of starting the stub's node process for each of the call's eight or so gh calls; the table, its matching, the exit 99 for an unmatched call and the call log are the stub's own. A case that must show the real process runs with spawn.
+const ghEnvs = [];
 function stubbedSpawn(command, args, opts) {
   if (command === "gh") {
+    ghEnvs.push(opts && opts.env);
     const dir = String((opts && opts.env && opts.env.PATH) || "").split(path.delimiter).find((d) => d && fs.existsSync(path.join(d, "gh")));
     if (dir && fs.existsSync(path.join(dir, "table.json"))) {
       const rows = JSON.parse(fs.readFileSync(path.join(dir, "table.json"), "utf8"));
@@ -235,7 +237,7 @@ test("state prints one JSON line with the seven fields and exits 0", T, () => {
   assert.deepEqual(Object.keys(out), KEYS);
   assert.deepEqual(
     { ...out, runFolder: fwd(out.runFolder) },
-    { step: 2, runBranch: BASE, runFolder: fwd(folderOf(w)), parked: [], failed: [], fixCount: 0, unfolded: NONE },
+    { step: 2, runBranch: BASE, runFolder: fwd(folderOf(w)), parked: [], failed: [], fixCount: 0, unfolded: NONE, number: 6 },
   );
   assert.ok(path.isAbsolute(out.runFolder));
 });
@@ -447,7 +449,7 @@ test("merged pull requests are listed against the integration branch only", T, (
   const { r, stub } = go(w, { issues: [issue(5)] });
   parsed(r);
   const call = stub.argv().find((argv) => argv[0] === "pr" && argv[2] === "--state" && argv[3] === "merged");
-  assert.deepEqual(call, ["pr", "list", "--state", "merged", "--base", "main", "--limit", "1000", "--json", FIELDS]);
+  assert.deepEqual(call, ["pr", "list", "--state", "merged", "--base", "main", "--limit", "10000", "--json", FIELDS]);
 });
 
 test("an issue reopened after its pull request merged does not enter at 15, one reopened before it does", T, () => {
@@ -765,11 +767,71 @@ test("a failed git or gh probe stops with one line naming the probe and prints n
   }
 });
 
-test("exactly 1000 merged pull requests may be a cut list and stop, 999 do not", T, () => {
+test("exactly 10000 merged pull requests may be a cut list and stop, 9999 do not", T, () => {
   const w = fresh(B());
   const rows = (n) => Array.from({ length: n }, (_, i) => pr(`other-${i}`, { number: i + 1 }));
-  assert.equal(stepOf(w, { merged: rows(999) }), 15);
-  stopped(go(w, { merged: rows(1000) }).r, /1000/);
+  assert.equal(stepOf(w, { merged: rows(9999) }), 15);
+  stopped(go(w, { merged: rows(10000) }).r, /10000/);
+});
+
+test("a permission lookup that fails with HTTP 404 is no write access, and any other failure stops", T, () => {
+  const w = fresh(B());
+  const o = {
+    issues: [issue(5, { labels: labels("needs decision") })],
+    comments: { 5: [comment("some-app[bot]", "🔴 Parked - x")] },
+  };
+  const lookup = (stderr) => [{ match: ["api", `${API}collaborators/some-app[bot]/permission`], stdout: "", stderr, status: 1 }];
+  const gone = parsed(go(w, { ...o, override: lookup("gh: Not Found (HTTP 404)\n") }).r);
+  assert.deepEqual(gone.parked, []);
+  stopped(go(w, { ...o, override: lookup("gh: Server Error (HTTP 500)\n") }).r, /permission/);
+});
+
+test("every gh call drops GH_REPO and the variables that git calls drop", T, () => {
+  const w = fresh(B());
+  ghEnvs.length = 0;
+  const env = { GH_REPO: "o/r", GIT_DIR: path.join(w.home, "elsewhere"), GIT_WORK_TREE: w.home, GIT_INDEX_FILE: path.join(w.home, "index"), GIT_LITERAL_PATHSPECS: "1", KEEP_ME: "1" };
+  parsed(go(w, { issues: [issue(5)] }, { env }).r);
+  assert.ok(ghEnvs.length > 0);
+  for (const e of ghEnvs) {
+    for (const key of ["GH_REPO", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_LITERAL_PATHSPECS"]) assert.ok(!(key in e), key);
+    assert.equal(e.KEEP_ME, "1");
+  }
+});
+
+test("number is the milestone number on a milestone run and null on an issue run", T, () => {
+  const w = fresh(B());
+  assert.equal(stateOf(w, { issues: [issue(5)] }).number, 6);
+  const single = issue(5, { title: "Fix: the Thing" });
+  const out = parsed(exec(w, ["state", "--repo", w.root, "--issue", "5"], { stub: mkStub(table({ single })) }));
+  assert.equal(out.number, null);
+});
+
+test("an issue labeled md-epic in any letter case is not in the list of a milestone run, and an issue target is unchanged", T, () => {
+  const w = fresh(B());
+  assert.equal(stepOf(w, { issues: [issue(5, { labels: labels("MD-Epic") })] }), 15);
+  assert.equal(stepOf(w, { issues: [issue(5, { labels: labels("md-epic") }), issue(6)] }), 2);
+  const single = issue(5, { labels: labels("md-epic") });
+  const out = parsed(exec(w, ["state", "--repo", w.root, "--issue", "5"], { stub: mkStub(table({ single })) }));
+  assert.equal(out.step, 2);
+});
+
+test("--start stops on an unsafe integrationBranch and in a linked worktree before any gh call", T, () => {
+  const w = fresh(B());
+  const file = path.join(w.root, ".milestone-config", "driver.json");
+  writeJson(file, { ...PROFILE, integrationBranch: "bad name" });
+  try {
+    const { r, stub } = go(w, {}, { args: ["--start"] });
+    stopped(r, /^integrationBranch is not a safe branch name$/);
+    assert.equal(stub.argv().length, 0);
+  } finally {
+    writeJson(file, PROFILE);
+  }
+  const wt = w.repo.worktree;
+  writeJson(path.join(wt, ".milestone-config", "driver.json"), PROFILE);
+  const stub = mkStub(table({}));
+  const linked = exec(w, ["state", "--repo", wt, "--milestone", "6", "--start"], { stub });
+  stopped(linked, /^--repo is a linked worktree, so run state in the main checkout$/);
+  assert.equal(stub.argv().length, 0);
 });
 
 // ---- --start: canaries and permission rules

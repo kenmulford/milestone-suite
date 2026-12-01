@@ -36,7 +36,7 @@ The run is the 17 steps of `solve-milestone`. Each step names what happens when 
 4. The main session posts one Triage or Resolved comment per issue. A `blocker-resolver` agent answers a blocker from the record or returns the question with one default, and each blocked issue is remediated once by the feeder. Without the feeder the issue parks.
 5. A parked issue gets `needs decision`, one `🔴 Parked - ` comment and one red line with its question and default. Then `build` starts.
 6. `build` runs one implementer agent per clean issue, at the width the profile gives, and an issue gets three tries. Each commit folds onto the run branch with one `Issue: #<n>` line.
-7. An issue that parked or failed three tries in `build` gets a `🔴 Blocked - ` comment and `needs decision`.
+7. An issue that parked in `build` gets a `🔴 Parked - ` comment, one that failed three tries gets a `🔴 Blocked - ` comment, and each gets `needs decision`.
 8. `engine.js save`, a switch to the run branch, then one CHANGELOG entry under `## <milestone title>`.
 9. `gate.js` runs the unit, preflight and E2E commands once over the run branch, in the background, while `review` reviews the whole range. Every must-fix finding and every red gate goes to one `fix`, then a verify review, then the gates again. At 3 implementer dispatches and 1 planner dispatch the run halts with one red line, pushes nothing and opens no pull request. An empty range skips steps 10 to 14.
 10. `engine.js ready` merges the run branch and the integration branch where either holds a commit the other lacks, and exits 0 only when `gates.json` and `finish.json` match the tree and nothing is open.
@@ -109,7 +109,15 @@ The hooks do nothing in a repo with no `.milestone-config/driver.json`. They are
 
 The push denylist is `main`, `master`, `production`, `prod`, `staging`, `stage`, `testing`, `test`, `qa`, `uat`, `release/*`, `hotfix/*`, `protectedBranch` and `protectedBranches`. The integration branch always passes. On git older than 2.54 the git hook is a `pre-push` file in an untracked hooks folder, and one line is printed when the folder is tracked or already holds a `pre-push` hook.
 
-The plugin ships two allow rules, `Bash(gh pr merge * --squash --delete-branch --match-head-commit *)` and `Bash(gh issue close *)`, and a deny rule for `git push --no-verify` and `gh pr merge --admin`. They are in `contracts/permission-rules.json`, and the bootstrapper writes them to your settings.
+The plugin ships these rules in `contracts/permission-rules.json`, and the bootstrapper writes them to your settings.
+
+Allow, Bash: `Bash(gh pr merge * --squash --delete-branch --match-head-commit *)`, `Bash(gh issue close *)`
+
+Allow, Workflow: `Workflow(milestone-driver:triage-issues)`, `Workflow(milestone-driver:build)`, `Workflow(milestone-driver:review)`, `Workflow(milestone-driver:fix)`, `Workflow(milestone-feeder:breakdown)`, `Workflow(milestone-feeder:author)`, `Workflow(milestone-designer:wireframes)`
+
+Deny, Bash: `Bash(git push *--no-veri*)`, `Bash(git -C * push *--no-veri*)`, `Bash(gh pr merge *--admin*)`
+
+Deny, PowerShell: `PowerShell(git push *--no-veri*)`, `PowerShell(git -C * push *--no-veri*)`
 
 ## Known limits
 

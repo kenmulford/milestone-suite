@@ -7,11 +7,10 @@ const { readConfig } = require("../read-config.js");
 const { oneLine, isObject } = require("../shared/text.js");
 const { lstatOrNull } = require("../shared/files.js");
 const { folderName, ensureRunFolder } = require("../shared/run-folder.js");
-const { ProbeError, git, verifyRef, resolveTarget, loadIssues, runBranchName, hasOpenPullRequest, ghJson, commitMessages, trailerIssues, issuesOf, readRunLog, runFolderOf } = require("./state.js");
+const { ProbeError, PR_LIMIT, linkedWorktreeStop, git, verifyRef, resolveTarget, loadIssues, runBranchName, hasOpenPullRequest, ghJson, commitMessages, trailerIssues, issuesOf, readRunLog, runFolderOf } = require("./state.js");
 const { saveRun, LIST, BUILDER_HEAD, UNFINISHED, tryGit, trackedChanges, untrackedFiles } = require("./save.js");
 
 const EXCLUDE_LINE = ".claude/worktrees/";
-const PR_LIMIT = 1000;
 const ISSUE_HEAD = /^issue\/([1-9]\d*)(?:-.*)?$/;
 
 // What git printed when a call failed, as one line.
@@ -21,21 +20,6 @@ function unfinishedOperation(repo) {
   const dir = git(repo, ["rev-parse", "--absolute-git-dir"]).replace(/\r?\n$/, "");
   const found = UNFINISHED.find(([marker]) => lstatOrNull(path.join(dir, marker)) !== null);
   return found === undefined ? null : found[1];
-}
-
-const realOrSame = (p) => {
-  try {
-    return fs.realpathSync.native(p);
-  } catch {
-    return p;
-  }
-};
-
-// A linked worktree has a git dir of its own below the common one.
-function isLinkedWorktree(repo) {
-  const own = git(repo, ["rev-parse", "--path-format=absolute", "--absolute-git-dir"]).replace(/\r?\n$/, "");
-  const common = git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).replace(/\r?\n$/, "");
-  return realOrSame(own) !== realOrSame(common);
 }
 
 const STOP_MAX = 300;
@@ -199,8 +183,8 @@ function begin(repo, config, args) {
   const integ = config.integrationBranch;
   const origin = `refs/remotes/origin/${integ}`;
 
-  // Switching to the integration branch there would fail, or leave the main checkout where it was.
-  if (isLinkedWorktree(repo)) return { stop: "--repo is a linked worktree, so run begin in the main checkout" };
+  const linked = linkedWorktreeStop(repo, "begin");
+  if (linked !== null) return { stop: linked };
   saveRun(repo, config, runBranch);
   const unfinished = unfinishedOperation(repo);
   if (unfinished !== null) return { stop: `a ${unfinished} is unfinished in this checkout, so finish or abort it first` };
@@ -212,6 +196,11 @@ function begin(repo, config, args) {
   if (fetched.error || fetched.status !== 0) return { stop: `fetch failed: ${firstLine(fetched)}` };
   const originSha = verifyRef(repo, origin);
   if (originSha === null) return { stop: `${origin} is missing after the fetch` };
+
+  // A parallel implementer folds from its own worktree, which holds only what origin holds.
+  const profile = ".milestone-config/driver.json";
+  const held = tryGit(repo, ["cat-file", "-e", `${originSha}:${profile}`]);
+  if (held.error || held.status !== 0) return { stop: `${profile} is not on origin/${integ}: commit and push it first` };
 
   const other = otherBuilder(repo, config, runBranch, list, origin);
   if (other !== null) return { stop: other };

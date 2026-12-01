@@ -26,7 +26,7 @@ argument-hint: "<milestone title | issue number>"
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/read-config.js" --repo "<root>"`
 
    Expand `domainSkills` into names from the skill list of this session, because the read-only agents invoke exact names and cannot list skills. An entry ending in `:*` names every skill of that list that starts with the text before the `*`. Any other entry names itself when the list holds it. A name the list does not hold is passed to no agent, and the board names it. Then Glob `.project/**/*.md` in `<root>` and keep the paths relative to `<root>`, written with `/`, as `projectPaths`, or `[]` when there is none.
-5. **First brief.** Run the line of the argument's kind. Keep `runFolder`, `files`, `issues`, `edges` and `outside` from its output, and ignore its `changed`, because every issue is triaged from its current text now. With no open issue in `issues`, print the nothing-to-triage line of the board and end, because no workflow or remediation call follows an empty list. Every `brief` call of this run passes the same `--milestone` or `--issue` as this one, and the skill takes the run folder and the file paths from what that call prints and never lists the folder, because milestone 6 and issue 6 both use `triage-6`.
+5. **First brief.** Run the line of the argument's kind. Keep `runFolder`, `files`, `issues`, `folded`, `edges` and `outside` from its output, and ignore its `changed`, because every issue is triaged from its current text now. An issue its `folded` lists is built already, so it is left out of triage, remediation, comments and the board, because `build` refuses it. With no open issue in `issues`, print the nothing-to-triage line of the board and end, because no workflow or remediation call follows an empty list. Every `brief` call of this run passes the same `--milestone` or `--issue` as this one, and the skill takes the run folder and the file paths from what that call prints and never lists the folder, because milestone 6 and issue 6 both use `triage-6`.
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" brief --milestone "<title>" --repo "<root>"`
 
@@ -81,7 +81,7 @@ Call the Workflow tool with the workflow `milestone-driver:triage-issues` and on
 
 | Launch | `issues` | `triageCounts` | `resolverDone` |
 |---|---|---|---|
-| First | each issue of the first brief, as `{number, labels}` as printed | `{}` | `[]` |
+| First | each issue of the first brief that its `folded` does not list, as `{number, labels}` as printed | `{}` | `[]` |
 | Repeat | the issues whose row has status `null`, with the labels of the latest brief | the value of the launch it repeats | the value of the launch it repeats |
 | Second | each remediated issue the second brief lists, with its labels | `{"<n>": 1}` for each | each of them whose first row holds a non-empty `resolutions` list |
 

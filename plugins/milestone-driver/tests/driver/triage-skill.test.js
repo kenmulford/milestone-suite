@@ -18,7 +18,7 @@ const COMMENTS = path.join(PLUGIN, "contracts", "comments.json");
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to the skill fails this test until the new digest is recorded here.
 const SKILL_DIGEST =
-  "baa5db754f98c4755d412bfeb92ea8fa519d7443e94f2c0e54e45e4364c600bb";
+  "957728e2788342b408df2a8ce6aca06ad7ff1d2cf7f834e0707749107a7ab9dc";
 
 const skill = skillLines(SKILL_FILE);
 const { only, spansOf, argvOf } = skill;

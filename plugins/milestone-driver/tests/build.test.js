@@ -599,3 +599,10 @@ test("the script uses no Date, Math.random or import", () => {
   const text = require("node:fs").readFileSync(SCRIPT, "utf8").split("\n").filter((l) => !l.startsWith("//")).join("\n");
   assert.ok(!/\bDate\b|Math\.random|\bimport\b/.test(text));
 });
+
+test("a risk:light label is read ignoring case, and no other label adds the line", async () => {
+  const fixed = "This issue is risk:light: skip the failing-test-first step and record in the commit body how you verified the change.";
+  const r = await go(base({ issues: [iss(1, [], ["Risk:Light"]), iss(2, [], ["risk:lighter"])], config: width(1) }), (e) => ok(e.issue));
+  assert.deepEqual(lines(r.seen[0].prompt).filter((l) => l === fixed), [fixed]);
+  assert.equal(r.seen[1].prompt.includes("skip the failing-test-first"), false);
+});

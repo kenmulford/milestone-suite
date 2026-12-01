@@ -8,12 +8,13 @@ const { spawn, spawnSync } = require("node:child_process");
 const { gitEnv } = require("../hooks/guard/profile.js");
 const { readConfig } = require("./read-config.js");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
-const { RUN_BRANCH, GATE_NAMES, GATE_STATUS, DEFER_TO_CI, readRunFile, readRunLog, issuesOf, verifyRef } = require("./engine/state.js");
+const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, DEFER_TO_CI, readRunFile, readRunLog, issuesOf, verifyRef } = require("./engine/state.js");
 const { runGit } = require("../hooks/guard/profile.js");
 const { oneLine, isObject } = require("./shared/text.js");
 const { NOFOLLOW, lstatOrNull } = require("./shared/files.js");
 const { folderName } = require("./shared/run-folder.js");
 const { resolveRepo: topFolder } = require("./shared/cli.js");
+const { trackedChanges } = require("./engine/save.js");
 
 const EXIT_FAIL = 1;
 const EXIT_REFUSED = 2;
@@ -77,9 +78,14 @@ function judge(repo, run, tree = null) {
   const head = runGit(repo, ["-C", repo, "--no-optional-locks", "symbolic-ref", "-q", "HEAD"]);
   if (head.error || (head.status !== 0 && head.status !== 1)) throw new Refusal("git symbolic-ref HEAD failed");
   if (head.status !== 0 || head.stdout.replace(/\r?\n$/, "") !== `refs/heads/${run}`) throw new Refusal(`HEAD is not on ${run}`);
-  const status = runGit(repo, ["-C", repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"]);
-  if (status.error || status.status !== 0) throw new Refusal("git status failed");
-  if (status.stdout !== "") throw new Refusal("the tree is not clean: commit or revert the tracked changes first");
+  let changed;
+  try {
+    changed = trackedChanges(repo);
+  } catch (err) {
+    if (!(err instanceof ProbeError)) throw err;
+    throw new Refusal("git status failed");
+  }
+  if (changed.length > 0) throw new Refusal("the tree is not clean: commit or revert the tracked changes first");
   if (tree !== null && treeOf(repo) !== tree) throw new Refusal(`HEAD^{tree} is no longer ${tree}`);
 }
 
@@ -114,7 +120,7 @@ function isUi(folder, n) {
   const end = all.indexOf("## Body");
   const line = (end === -1 ? all : all.slice(0, end)).find((l) => l.startsWith("Labels:"));
   if (line === undefined) return true;
-  return line.slice("Labels:".length).replace(/^ /, "").split(", ").includes("ui");
+  return line.slice("Labels:".length).replace(/^ /, "").split(", ").some((label) => label.toLowerCase() === "ui");
 }
 
 // ---- the lock

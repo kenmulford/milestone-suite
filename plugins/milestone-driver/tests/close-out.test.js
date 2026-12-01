@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 
 const { spansOf, runLine, readText, ruleMatches } = require("../../../tests/helpers/skill-lines.js");
@@ -17,11 +18,12 @@ const contract = (name) => JSON.parse(fs.readFileSync(path.join(ROOT, "contracts
 const CLOSE = read("close-out.md");
 const TRELLO = read("trello.md");
 const newRepo = repoPool();
+const MILESTONE_LIST = 'gh api "repos/{owner}/{repo}/issues?milestone=<number>&state=all&per_page=100" --paginate --jq \'.[] | select(has("pull_request") | not) | {number, state: (.state | ascii_upcase)}\'';
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so each file is pinned whole.
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = {
-  "close-out.md": "515a1693e725e04889f9d497ef0138eb85e8c5c8fdb65270a833e5c85e98dab1",
+  "close-out.md": "729ab7e26ea30ca08af412e56c3642f6c7316ccf1fe7f21298468793e2911f9b",
   "trello.md": "95f13045907cbfcf0507bc1b172ba7a2d53648065fa6c59caffd646c56a3cfa5",
 };
 
@@ -111,7 +113,6 @@ test("no comment or issue body enters a command line: every body goes through a 
 
 test("a title enters a command only in single quotes", () => {
   const lines = spansOf(CLOSE).filter((s) => s.includes("<title>"));
-  assert.ok(lines.length >= 1);
   for (const l of lines) assert.ok(l.includes("'<title>'"), l);
   assert.match(read("SKILL.md"), /each `'` in it written `'\\''`/);
   assert.match(CLOSE.split("\n").find((l) => l.startsWith("Values:")), /`## Values` of `solve-milestone`/);
@@ -122,7 +123,7 @@ test("the shipped issues come only from whole Issue lines of the commits and the
   assert.ok(spansOf(CLOSE).includes(`gh api "repos/{owner}/{repo}/pulls/<pr>/commits?per_page=100" --paginate --jq '.[] | {sha, message: .commit.message}'`));
   assert.ok(spansOf(CLOSE).includes('gh pr view "<pr>" --json body --jq .body'));
   assert.ok(spansOf(CLOSE).includes('git -C "<root>" log --format=%H "origin/<integrationBranch>..<run branch>"'));
-  assert.ok(spansOf(CLOSE).includes('gh issue list --milestone \'<title>\' --state all --limit 1000 --json number,state'));
+  assert.ok(spansOf(CLOSE).includes(MILESTONE_LIST));
   assert.match(CLOSE, /is in the milestone list or is `<issue>`/);
   assert.match(CLOSE, /Close-out: #<n> is outside this run and stays open/);
 });
@@ -279,4 +280,21 @@ test("driver.schema.json says the driver never creates the in-review list", () =
   const key = schema.keys["integrations.trello.lists.inReview"];
   assert.equal(key.meaning, "Name of the in-review list on the board, matched case-sensitively; the driver moves the card to it and never creates it.");
   assert.equal(key.default, "In Review");
+});
+
+const jqFound = spawnSync("jq", ["--version"], { encoding: "utf8" }).status === 0;
+
+test("the milestone list is read by the milestone number, so an all-digit title is no issue number, and its jq drops pull requests", { skip: !jqFound && "jq is not installed" }, () => {
+  assert.equal(spansOf(CLOSE).filter((s) => s === MILESTONE_LIST).length, 1);
+  assert.ok(!spansOf(CLOSE).some((s) => s.startsWith("gh issue list --milestone")));
+  const filter = /--jq '([^']+)'/.exec(MILESTONE_LIST)[1];
+  const input = JSON.stringify([{ number: 4, state: "open" }, { number: 5, state: "closed", pull_request: {} }, { number: 6, state: "closed" }]);
+  const out = spawnSync("jq", ["-c", filter], { input, encoding: "utf8" });
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(out.stdout.split(/\r?\n/).filter(Boolean), ['{"number":4,"state":"OPEN"}', '{"number":6,"state":"CLOSED"}']);
+});
+
+test("a cross-repository pull request is never <pr>, and 250 commits are named on the board", () => {
+  assert.match(CLOSE, /whose `isCrossRepository` is false, because a fork can use the same branch name/);
+  assert.match(CLOSE, /returns at most 250 commits\. When it prints 250 objects, the board lists `Close-out: the pull request has 250 or more commits, so choice lines past them are not posted\.`/);
 });

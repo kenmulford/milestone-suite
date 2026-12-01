@@ -652,6 +652,8 @@ const STAMPED = (unit, rev, tree, eol) =>
 const put = (s, text) => {
   fs.mkdirSync(COHERENCE_DIR, { recursive: true });
   fs.writeFileSync(writeUpOf(s), Buffer.from(text, "latin1"));
+  // A write-up is stamped only when finish.json records a coherence run.
+  if (!fs.existsSync(finishPath(s))) putFinish(s, FILE([], { coherence: { findings: [], proposals: [] } }));
 };
 const bytes = (s) => fs.readFileSync(writeUpOf(s)).toString("latin1");
 const stamp = (s) => finish("stamp", "--run", s.branch, "--repo", REAL);
@@ -998,7 +1000,7 @@ test("update: a HEAD that is not the run branch, or a detached one, stops and wr
 
 test("update: finish.json and the write-up move together: a write-up that cannot be stamped leaves finish.json as it was", () => {
   const s = scenario();
-  putFinish(s, FILE([FIND("review-1")]));
+  putFinish(s, FILE([FIND("review-1")], { coherence: { findings: [], proposals: [] } }));
   put(s, "# Coherence: U\n\n## Findings\n");
   stops(s, [{ id: "review-1", state: "fixed" }], [], /Reviewed: or Tree: line/);
   put(s, STAMPED(s.unit, "a".repeat(40), "b".repeat(40), "\n"));
@@ -1014,7 +1016,7 @@ test("update: a finish.json, an input file or a write-up that is a link stops", 
   fs.symlinkSync(real, finishPath(s));
   stops(s, [{ id: "review-1", state: "fixed" }], [], /not a regular file/);
   fs.unlinkSync(finishPath(s));
-  putFinish(s, FILE([FIND("review-1")]));
+  putFinish(s, FILE([FIND("review-1")], { coherence: { findings: [], proposals: [] } }));
   const target = inFile("t.json", "[]");
   const link = path.join(temp("finish-link-"), "a.json");
   fs.symlinkSync(target, link);
@@ -1047,4 +1049,21 @@ test("the script is Node on built-ins only, exports its entry points and sets pr
   const mod = require(FINISH);
   assert.equal(typeof mod.main, "function");
   assert.equal(typeof mod.execute, "function");
+});
+
+test("stamp and update leave a write-up as it was when finish.json records no coherence run", () => {
+  const s = scenario();
+  const text = STAMPED(s.unit, "a".repeat(40), "b".repeat(40), "\n");
+  putFinish(s, FILE([FIND("review-1")]));
+  fs.mkdirSync(COHERENCE_DIR, { recursive: true });
+  fs.writeFileSync(writeUpOf(s), text);
+  const r = stamp(s);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(r.json, { stamped: false, writeUp: null });
+  assert.equal(fs.readFileSync(writeUpOf(s), "utf8"), text);
+  const u = update(s, [{ id: "review-1", state: "fixed" }], []);
+  assert.equal(u.status, 0, u.stdout + u.stderr);
+  assert.equal(u.json.writeUp, null);
+  assert.equal(JSON.parse(finishText(s)).findings[0].state, "fixed");
+  assert.equal(fs.readFileSync(writeUpOf(s), "utf8"), text);
 });

@@ -419,3 +419,14 @@ test("the file opens with its meta literal and its top comment states every args
     assert.ok(top.includes(word), word);
   }
 });
+
+test("a reply with a dependsOn number below 1 is an unusable reply, so it is repeated once and then a null row", async () => {
+  for (const dependsOn of [[0], [-3], [2, 0], [1.5]]) {
+    const { result, calls } = await runWorkflow(SCRIPT, {
+      args: baseArgs({ issues: [{ number: 1, labels: [] }] }),
+      agent: () => clean({ dependsOn }),
+    });
+    assert.equal(calls.filter((c) => c.fn === "agent").length, 2, JSON.stringify(dependsOn));
+    assert.equal(result.results[0].status, "null", JSON.stringify(dependsOn));
+  }
+});

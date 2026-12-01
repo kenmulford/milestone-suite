@@ -28,7 +28,7 @@ description: Drives one GitHub milestone from triage to a merged pull request wi
 ## End and stop rules
 
 - Every end or stop after step 1 also runs steps 16 and 17, so the lock is released and the board is printed. A step that says end or stop goes to step 16. The only ends with no step 16 or 17 are a failed `state`, the usage line and the first title line, because none of them holds the lock. The title read, a `step` value that is not in the table, the run branch check and the `integrationBranch` check are ends after `state` exits 0, so they run steps 16 and 17, because `state` took the lock.
-- `<run folder>/departures.md` is written by the first of steps 15 and 16 that the run reaches, before that step changes anything, because the close-out deletes the run branch and a run that ends early never reaches step 15. Run the log line of step 9 item 3, fold each line of its output that starts with `Departure:` to one line, and write each with the `Issue: #<n>` line of its commit to that file with the Write tool. When the log line fails because the run branch does not exist, write no file.
+- `<run folder>/departures.md` is written by each of steps 14, 15 and 16 before that step changes anything, over what is there, because a run folder outlives a run and a file of an earlier run on the same branch holds that run's lines. Run the log line of step 9 item 3, fold each line of its output that starts with `Departure:` to one line, and write each with the `Issue: #<n>` line of its commit to that file with the Write tool, an empty file when there is none. When the log line fails because the run branch does not exist, the file that is there stays, because step 14's merge deletes the local run branch; an entry at 15 with no local run branch takes the lines from the commits of the pull request, as item 1 of `close-out.md` reads them, and writes the file.
 - The run never ends a turn waiting on a person, because an unattended agent loop that treats such a turn as the end of the task stops running there. Nothing asks a question: a question is a parked issue with a default, or a line of the final board.
 - A line that needs a human starts with the red marker and nothing else does. The fixed red lines are in `## Red lines`, each printed alone on its line.
 - A command that exits 1 or 2 is shown as one red line holding its `stop` or `error` text, unless the step's failure cell names another action. A command that exits 3 is shown as one red line holding its stderr line. `gate.js` prints its line on stderr alone. The text is folded to one line first, with each run of line breaks and control characters written as one space, because a line break could start another line with the marker.
@@ -67,18 +67,19 @@ A 404 answer is no parent. Any other failure of a line prints `Epic parent looku
 
   `git rev-parse --show-toplevel`
 
-- `<run branch>` and `<run folder>` are the `runBranch` and `runFolder` that `state` and `begin` print. `<integrationBranch>` is the profile's key of that name. `<number>` is the digits after `milestone-` in the run branch. A `<run branch>` outside `^(milestone-[1-9][0-9]*|issue/[1-9][0-9]*)(-[a-z0-9-]+)?$`, or an `<integrationBranch>` that holds a double quote, `$`, a backtick, a backslash or a line break, runs no command and is one red line, and the run ends by the end rule, because both stand in double quotes.
+- `<run branch>` and `<run folder>` are the `runBranch` and `runFolder` that `state` and `begin` print. `<integrationBranch>` is the profile's key of that name. `<number>` is the `number` that `state` prints, the milestone number on a milestone run and null on an issue run, never the digits of the run branch, because `issue/<n>-<slug>` holds no milestone number. A `<run branch>` outside `^(milestone-[1-9][0-9]*|issue/[1-9][0-9]*)(-[a-z0-9-]+)?$`, or an `<integrationBranch>` that holds a double quote, `$`, a backtick, a backslash or a line break, runs no command and is one red line, and the run ends by the end rule, because both stand in double quotes.
 - `<title>` is the milestone title, read after step 1 with the line below. A title that holds a line break or a control character is the second title line of the red lines and ends the run by the end rule, because it cannot stand in a command line, a heading or a pull request title. Any other `<title>` enters a command only in single quotes with each `'` in it written `'\''`, because it is other people's text.
 
   `gh api repos/{owner}/{repo}/milestones/<number> --jq .title`
 
+- Before a Write to a file that exists, Read it once first, because the Write tool refuses to overwrite an unread file.
 - `<n>` is an issue number, `<pr>` a pull request number, `<k>` a round number and `<sha>` a commit. Each number matches `^[1-9][0-9]*$` and `<sha>` is 40 or 64 hex digits, and a value that does not match runs no command. `<issue>` is the issue of `solve-issue` and a milestone run has none.
 
 ## Steps
 
 ### Step 1
 
-Run the root line, then the line below. It takes the run lock last. Read `step`, `runBranch`, `runFolder`, `parked`, `failed`, `fixCount` and `unfolded`, read `<title>`, and go where `step` says. Any other value of `step` is one red line, and the run ends by the end rule. Keep `parked`, `failed` and `unfolded` for the board, which lists those this run did not settle, because an entry at 8, 10 or 15 never runs steps 3 to 7. `fixCount` is not used, because `fold` counts.
+Run the root line, then the line below. It takes the run lock last. Read `step`, `runBranch`, `runFolder`, `number`, `parked`, `failed`, `fixCount` and `unfolded`, read `<title>`, and go where `step` says. Any other value of `step` is one red line, and the run ends by the end rule. Keep `parked`, `failed` and `unfolded` for the board, which lists those this run did not settle, because an entry at 8, 10 or 15 never runs steps 3 to 7. `fixCount` is not used, because `fold` counts.
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" state --start --lock --milestone "<milestone>" --repo "<root>"`
 
@@ -87,7 +88,7 @@ Run the root line, then the line below. It takes the run lock last. Read `step`,
 | 2 | step 2 |
 | 8 | step 8 |
 | 10 | the entry at 10 of `## Entries`, then step 10 |
-| 15 | step 15 with the `runBranch` and `runFolder` printed, which are those of the merged pull request, then `state` once more |
+| 15 | step 15 with the `runBranch` and `runFolder` printed, which are those of the merged pull request, then the line above once more |
 
 ### Step 2
 
@@ -97,7 +98,7 @@ Run the root line, then the line below. It takes the run lock last. Read `step`,
 
 ### Step 3
 
-Read `${CLAUDE_PLUGIN_ROOT}/skills/triage/SKILL.md` with the Read tool and follow its Profile, First brief and First triage steps, with the brief line below in place of each `brief` line of that file. Skip its Argument, Root and State steps, which this run did, and its Board. Its Stop rules, Launch table, Results and Comments sections apply as written, and where it says stop this run ends by the end rule. No open issue in the first brief ends the run with the nothing-to-triage line of that file.
+Read `${CLAUDE_PLUGIN_ROOT}/skills/triage/SKILL.md` with the Read tool and follow its Profile, First brief and First triage steps, with the brief line below in place of each `brief` line of that file. Skip its Argument, Root and State steps, which this run did, and its Board. Its Stop rules, Launch table, Results and Comments sections apply as written, and where it says stop this run ends by the end rule. No open issue in the first brief ends the run with the nothing-to-triage line of that file. `issues` in that file and in steps 4 and 5 means the `issues` of the brief without each number its `folded` lists, because a folded issue is built already and `build` refuses it. The Read tool substitutes no plugin-root variable, so a path that file writes with it is the same path under `${CLAUDE_PLUGIN_ROOT}`.
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/read-config.js" --repo "<root>"`
 
@@ -135,7 +136,7 @@ An issue is parked when triage parks it or outside-parks it, or `build` returns 
 
 3. Print one red line for each park line, `🔴 #<n> parked: <question> Default: <default>`. A park with no default reads `the issue stays parked until its record answers this`.
 4. When items 1 to 3 raised an issue, call the PushNotification tool once with the numbers of the issues raised. A run that raised no issue calls no PushNotification here.
-5. Run the brief line of step 3. Each issue of it that triage marks clean or advisory only, and that this run did not raise, loses each park label its `labels` hold, with the line of that name below. The park labels are `needs decision`, `needs design` and `blocked`, because the brief reads `needs design` and `blocked` as the same park as `needs decision`, and a name is compared ignoring case. A labeled issue is triaged again on each run and its label comes off when it is clean, so a person only has to answer in a comment. An issue raised in this run keeps its label. A call that fails is run once more, and a second failure is a board line. `triage` applies and removes no label, so this item is the only removal.
+5. Run the brief line of step 3. Each issue of it that triage marks clean or advisory only, that its `folded` does not list and that this run did not raise, loses each park label its `labels` hold, with the line of that name below. The park labels are `needs decision`, `needs design` and `blocked`, because the brief reads `needs design` and `blocked` as the same park as `needs decision`, and a name is compared ignoring case. A labeled issue is triaged again on each run and its label comes off when it is clean, so a person only has to answer in a comment. An issue raised in this run keeps its label. A call that fails is run once more, and a second failure is a board line. `triage` applies and removes no label, so this item is the only removal.
 
    `gh issue edit "<n>" --remove-label "needs decision"`
 
@@ -143,7 +144,7 @@ An issue is parked when triage parks it or outside-parks it, or `build` returns 
 
    `gh issue edit "<n>" --remove-label "blocked"`
 
-Then launch `build` in the same turn, with the `issues` of that brief that triage marks clean or advisory only. With no such issue and nothing folded the run ends. With no such issue and an issue folded, steps 6 and 7 are marked skipped and the run goes on at step 8.
+Then launch `build` in the same turn, with the `issues` of that brief that triage marks clean or advisory only, less each number its `folded` lists, each in its `changed`, which is held, and each in its `outside`, because a run builds only what was triaged as written. An issue of `changed` gets the board notice `Notice: #<n> changed after its triage, so it was not built in this run.` and an issue the brief no longer lists is dropped. With no such issue and nothing folded the run ends. With no such issue and an issue folded, steps 6 and 7 are marked skipped and the run goes on at step 8.
 
 ### Step 6
 
@@ -157,7 +158,7 @@ Raise each entry of `parked` as in items 1 to 3 of step 5, with its `question` a
 
 ### Step 8
 
-Run the save line, then the status line. Any line of the status output means tracked changes are left, which are a person's: print the tracked-changes line of the red lines with the paths, and the run ends before the switch.
+An entry at 8 starts here. Run the save line, then the status line. Any line of the status output means tracked changes are left, which are a person's: print the tracked-changes line of the red lines with the paths, and the run ends before the switch.
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" save --run "<run branch>" --repo "<root>"`
 
@@ -165,7 +166,7 @@ Run the save line, then the status line. Any line of the status output means tra
 
 `git -C "<root>" switch "<run branch>"`
 
-A switch that exits non-zero prints the switch line of the red lines, and the run ends. An entry at 8 starts here.
+A switch that exits non-zero prints the switch line of the red lines, and the run ends. An entry at 8 runs the brief line of step 9 item 1 after the switch, because the folded titles and the `issue-<n>.md` files that the CHANGELOG commit reads come from it.
 
 The CHANGELOG commit comes next. Read the first two entries of `CHANGELOG.md` with the Read tool. Write `<run folder>/changelog-entry.md` with the Write tool: one bullet line per folded issue holding its title from its `issue-<n>.md` file, in the style of those two entries, with no line that starts with `#`. Then run the line below. It adds one entry under `## <title>` before the first `##` outside a fence, and a second run adds to that heading.
 
@@ -205,7 +206,7 @@ Each launch below takes `<k>`, which is 1 for the first review and the number af
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/finish.js" write --run "<run branch>" --round "<k>" --result "<run folder>/review-<k>.json" --repo "<root>"`
 
-5. The fix list is every `open` finding of `<run folder>/finish.json` as `{id, source, severity, where, text, mustFix}`, plus one entry for each gate of `gates.json` whose status is `fail`: `{id: "gate-<name>", source: "gate", severity: "important", where: <command>, text: "The <name> gate failed, log <log>", mustFix: true}`. A conflict that `ready` returns is the list entry with `id: "merge-<k>"`, `source` `merge`, `severity` `important`, `where` the files, `text` `Merge <ref> into <run branch> and resolve <files>` and `mustFix` true, and a red `ci` is the entry of step 13. A dispatch starts when the list holds an entry with `mustFix` true, and the first dispatch also when it holds an open `pre_existing` finding, a `helpers` or `proposal` entry or a `coherence` finding up to medium. A nit and what else stays open go to the pull request body.
+5. The fix list is every `open` finding of `<run folder>/finish.json` whose severity is neither `nit` nor `drift-large`, as `{id, source, severity, where, text, mustFix}`, plus one entry for each gate of `gates.json` whose status is `fail`: `{id: "gate-<name>", source: "gate", severity: "important", where: <command>, text: "The <name> gate failed, log <log>", mustFix: true}`. A conflict that `ready` returns is the list entry with `id: "merge-<k>"`, `source` `merge`, `severity` `important`, `where` the files, `text` `Merge <ref> into <run branch> and resolve <files>` and `mustFix` true, and a red `ci` is the entry of step 13. A dispatch starts when the list holds an entry with `mustFix` true, and the first dispatch also when it holds an open `pre_existing` finding, a `helpers` or `proposal` entry or a `coherence` finding up to medium. A nit and what else stays open go to the pull request body.
 6. While the list starts a dispatch, do these in order:
 
    a. Read `<before>`: it is the output of the rev-parse line below, run right before the fold, so the range covers the empty fold commit and what follows.
@@ -224,9 +225,9 @@ Each launch below takes `<k>`, which is 1 for the first review and the number af
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/finish.js" update --run "<run branch>" --round "<k>" --answers "<run folder>/answers-<k>.json" --introduced "<run folder>/introduced-<k>.json" --repo "<root>"`
 
-   f. Start the gate line again as in item 3 and build the list again.
+   f. Run the save line of step 8, because a fix that died with edits leaves an unclean tree, which the gate refuses, then start the gate line again as in item 3, where an empty range starts no gate, and build the list again.
 
-7. When `verified` is true, `introduced` is not empty and the redesign line is not refused, launch `fix` in `redesign` mode once, before the next fold line. Its `redesign` entries go to the next `fix` launch of `fix` mode, whose `range` is `origin/<integrationBranch>...<run branch>`, because that review then covers the whole run branch. A refused redesign changes nothing, and the loop goes on.
+7. When `verified` is true and `introduced` is not empty, run the redesign line below. When it is not refused, run the brief line, because the planner reads `range.diff`, then launch `fix` in `redesign` mode once, before the next fold line. Its `redesign` entries go to the next `fix` launch of `fix` mode, whose `range` is `origin/<integrationBranch>...<run branch>`, because that review then covers the whole run branch. A redesign refused with `bound` changes nothing, and the loop goes on, and any other exit 1 is the red line of item 8.
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" fold --redesign --run "<run branch>" --repo "<root>"`
 
@@ -234,7 +235,7 @@ Each launch below takes `<k>`, which is 1 for the first review and the number af
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" fold --halt --items "<ids>" --run "<run branch>" --repo "<root>"`
 
-9. When the list starts no dispatch, go to step 10. With `empty` as `kind` and nothing open, run the range line again: still `empty` goes to step 15 and skips steps 10 to 14, and any other `kind` goes to step 10.
+9. When the list starts no dispatch, go to step 10. With `empty` as `kind` and nothing open, run the brief line and then the range line again, because `range.diff` is the one of before the fix: still `empty` goes to step 15 and skips steps 10 to 14, and any other `kind` goes back to the CHANGELOG commit of step 8 and then to item 1 of step 9, a full review, not to step 10, because the fix committed code that no review saw.
 
 ### Step 10
 
@@ -261,7 +262,7 @@ Run the line below. Any non-zero exit is the push line of the red lines, and the
 
 Read the open pull requests of the run branch and ignore each with `isCrossRepository` true. One left is `<pr>`. More than one is the more-than-one line of the red lines, and the run ends. None runs the create line, whose `<title>` follows the Values rule, then the list line again for `<pr>`. A failed create is the create line of the red lines, and the run ends.
 
-`gh pr list --state open --head "<run branch>" --base "<integrationBranch>" --limit 2 --json number,isCrossRepository`
+`gh pr list --state open --head "<run branch>" --base "<integrationBranch>" --limit 100 --json number,isCrossRepository`
 
 `gh pr create --base "<integrationBranch>" --title '<title>' --body-file "<run folder>/pr-body.md"`
 
@@ -274,9 +275,11 @@ Start the line below as a background Bash command with `run_in_background: true`
 | `result` | Next |
 |---|---|
 | `green` | step 14 |
-| `red` | with no file `<run folder>/ci-fix-<pr>.json`, write it as the one-entry fix list `id: "ci-<pr>"`, `source` `ci`, `severity` `important`, `where` the names of the red checks, `text` `Checks failed on pull request <pr>: <names>`, `mustFix` true, then item 6 to 8 of step 9, then steps 10 to 13 again. With that file present it is still red: the label below, the still-red line of the red lines, and step 16 |
+| `red` | with no file `<run folder>/ci-fix-<pr>.json`, the fix list is the one-entry list `id: "ci-<pr>"`, `source` `ci`, `severity` `important`, `where` the names of the red checks, `text` `Checks failed on pull request <pr>: <names>`, `mustFix` true, then item 6 to 8 of step 9, and the file is written with that list after a `fold --fix` that was not refused, never before, then steps 10 to 13 again. With that file present it is still red: the label below, the still-red line of the red lines, and step 16 |
 | `moved` or `none` | print its `line` as it is, merge nothing, go to step 16 |
 | `timeout` | print `Checks of pull request #<pr> did not finish, so nothing was merged or labeled. The next run continues there.` and go to step 16 |
+
+The `ci-<pr>` entry stays in the list that item 5 rebuilds until a verify answer of `fix` is `fixed` for its id, so a fix that returned null is not followed by a push of the same content.
 
 A spent bound at the fold of a red result runs the halt line of step 9 with the id `ci-<pr>`, then the label and the still-red line. The label is created with the plain create line when the label list lacks it:
 
@@ -286,7 +289,7 @@ A spent bound at the fold of a red result runs the halt line of step 9 with the 
 
 ### Step 14
 
-`<sha>` is the local commit `ready` passed. The main session runs it, as the end rules say. Exit 0 goes on to step 15. A non-zero exit reads the pull request once with the view line: `MERGED` goes on to step 15, and anything else is the not-merged line of the red lines, with the pull request left open, no retry and no other form of the merge command.
+Write `departures.md` by the end rule first. `<sha>` is the local commit `ready` passed. The main session runs it, as the end rules say. Exit 0 goes on to step 15. A non-zero exit reads the pull request once with the view line: `MERGED` goes on to step 15, and anything else is the not-merged line of the red lines, with the pull request left open, no retry and no other form of the merge command.
 
 `gh pr merge "<pr>" --squash --delete-branch --match-head-commit "<sha>"`
 
@@ -306,7 +309,7 @@ Write `departures.md` by the end rule first. Run the save line and the status li
 
 ### Step 16
 
-Write `departures.md` by the end rule first, unless step 15 did. The line below prints `left`, `lock` and `failed`. Print one line with the lock outcome and the names in `failed`, and keep `left` for the board. An exit other than 0 is the line `Clean failed: <line>`, and step 17 runs.
+Write `departures.md` by the end rule first. The line below prints `left`, `lock` and `failed`. Print one line with the lock outcome and the names in `failed`, and keep `left` for the board. An exit other than 0 is the line `Clean failed: <line>`, and step 17 runs.
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" clean --repo "<root>"`
 
@@ -316,21 +319,22 @@ Call the PushNotification tool once with the outcome and the number of red lines
 
 ## Entries
 
-A run continued at step 10, 13 or 15 lacks the values below, each with the one command that gives it. An entry runs after `state` exited 0, so a value that cannot be read ends the run by the end rule. The values of the run branch and `<run folder>` come from `state` again without `--start`, and an entry by `state` already printed them.
+A run continued at step 8, 10, 13 or 15 lacks the values below, each with the one command that gives it. An entry runs after `state` exited 0, so a value that cannot be read ends the run by the end rule. The values of the run branch and `<run folder>` come from `state` again without `--start`, and an entry by `state` already printed them.
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" state --milestone "<milestone>" --repo "<root>"`
 
-- An entry at 10 first runs the save line, the status line and the switch line of step 8, with the tracked-changes stop of that step, because the three lines are what puts the run branch under the working tree without carrying a person's changes, then step 10. `<sha>` is the `commit` of `ready`, which the line below prints again, because it is safe to run twice.
+- An entry at 8, 10, 13 or 15 first runs the read-config line, the `domainSkills` expansion and the `.project/` Glob of step 3, because the launch tables read their results and an entry skips steps 3 to 7.
+- An entry at 10 first runs the save line, the status line and the switch line of step 8, with the tracked-changes stop of that step, because the three lines are what puts the run branch under the working tree without carrying a person's changes, then the brief line of step 9 item 1, because the folded titles and the `issue-<n>.md` files come from it, then step 10. `<sha>` is the `commit` of `ready`, which the line below prints again, because it is safe to run twice.
 
   `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" ready --run "<run branch>" --repo "<root>"`
 
-- An entry at 13 lacks `<pr>`, which the list line of step 12 prints, and `<sha>`, which `ready` prints as above.
+- An entry at 13 lacks `<pr>`, which the list line of step 12 prints, and `<sha>`, which is the `commit` of `<run folder>/finish.json`, read with the Read tool. An entry at 13 or 14 does not run `ready`, because it merges a moved integration branch and prints a commit that was never pushed.
 - `<round>` is the `round` of `<run folder>/finish.json`, read with the Read tool, and the next round is that number plus 1.
-- An entry at 15 uses the run branch and run folder of the merged pull request that `state` prints. `<pr>` is the merged one, which `close-out.md` names:
+- An entry at 15 uses the run branch and run folder of the merged pull request that `state` prints. `<pr>` is the merged one, which `close-out.md` names: ignore each with `isCrossRepository` true, as step 12 does, and the first left is `<pr>`.
 
-  `gh pr list --state merged --head "<run branch>" --base "<integrationBranch>" --limit 1 --json number --jq ".[0].number"`
+  `gh pr list --state merged --head "<run branch>" --base "<integrationBranch>" --limit 100 --json number,isCrossRepository`
 
-  An entry at 15 runs `state` once more after it and goes on where that says, and a second 15 ends the run.
+  An entry at 15 runs the line of step 1 once more after it, which takes the lock for the branch that is built next, and goes on where that says, and a second 15 ends the run.
 
 ## Launch tables
 
@@ -345,7 +349,7 @@ Call the Workflow tool with the workflow `milestone-driver:<name>` and one `args
 | `runFolder` | `<run folder>` |
 | `engine` | `${CLAUDE_PLUGIN_ROOT}/scripts/engine.js`, as an absolute path |
 | `config` | the output of `read-config.js` with `projectPaths` set, `domainSkills` expanded to exact names, and `nonNegotiables` `[]` when absent |
-| `issues` | each clean and advisory-only issue as `{number, dependsOn, labels}`, with the `dependsOn` of its triage row and `risk:<risk>` of that row added to `labels` when it holds no risk label and the risk is `heavy` or `light` |
+| `issues` | each clean and advisory-only issue that `folded` does not list, as `{number, dependsOn, labels}`, with the `dependsOn` of its triage row and `risk:<risk>` of that row added to `labels` when it holds no risk label and the risk is `heavy` or `light` |
 | `open` | the numbers of `issues` of the latest brief |
 | `folded` | `folded` of the latest brief |
 | `declaredEdges` | `edges` of the latest brief |
@@ -439,7 +443,7 @@ Call the PushNotification tool first, then print these lines in this order, each
 - `Run: <run branch>, <outcome>.` with the outcome one of `merged as pull request #<pr>`, `no pull request, empty range`, `halted before the PR` or `stopped at step <n>`.
 - One line for every issue with its state, from the line below and the facts of the run: `#<n> shipped.`, `#<n> built, not merged.`, `#<n> parked.`, `#<n> blocked.`, `#<n> held, depends on #<m>.`, `#<n> outside.`, `#<n> not triaged.` or `#<n> not built.`
 
-  `gh issue list --milestone '<title>' --state all --limit 1000 --json number,state,labels`
+  `gh api "repos/{owner}/{repo}/issues?milestone=<number>&state=all&per_page=100" --paginate --jq '.[] | select(has("pull_request") | not) | {number, state: (.state | ascii_upcase), labels: [.labels[].name]}'`
 
 - Print the notices, one line for each `cuts` entry of `build` and each notice of `finish.json` and of the steps, `Notice: <text>`, and one line for each domain skill the expansion dropped.
 - One line for every open worktree, stash and saved ref, from `left` of step 16 and `unfolded` of step 1: `Left: worktree <path> at <sha>.`, `Left: stash <name>.` or `Left: saved ref <name>.`

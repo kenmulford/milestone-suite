@@ -83,6 +83,10 @@
     "stdout": [[{ "number": 7, "title": "Harbor log export", "state": "open" }]]
   },
   {
+    "match": ["api", "repos/{owner}/{repo}/issues?milestone=7&state=all&per_page=100", "--paginate", "--jq"],
+    "stdout": "{\"number\":41,\"state\":\"OPEN\",\"labels\":[]}\n"
+  },
+  {
     "match": ["api", "repos/{owner}/{repo}/issues?milestone=7&state=all&per_page=100"],
     "stdout": [
       [
@@ -170,6 +174,10 @@
     "stdout": "41\n"
   },
   {
+    "match": ["api", "repos/{owner}/{repo}/issues?milestone=7&state=open&per_page=100", "--paginate", "--jq"],
+    "stdout": "{\"labels\":[]}\n"
+  },
+  {
     "match": ["issue", "list"],
     "stdout": [
       {
@@ -181,5 +189,9 @@
       }
     ]
   },
-  { "match": ["pr", "list"], "stdout": "0\n" }
+  {
+    "match": ["pr", "list", "--state", "merged", "--base", "main", "--limit", "1000", "--json", "headRefName,isCrossRepository", "--jq"],
+    "stdout": "0\n"
+  },
+  { "match": ["pr", "list"], "stdout": [] }
 ]

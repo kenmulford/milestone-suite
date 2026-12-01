@@ -297,3 +297,18 @@ test("exit codes and one JSON line come out of a spawned process", POSIX, () => 
   assert.deepEqual(Object.keys(JSON.parse(ok.stdout)), ["kept"]);
   assert.equal(S.save(w, [], { spawn: true }).status, 2);
 });
+
+test("trackedChanges ignores an untracked file inside a submodule and sees changed submodule content and a moved commit whatever the ignore settings say", T, () => {
+  const { trackedChanges } = require("../../scripts/engine/save.js");
+  const w = S.world();
+  const sub = S.addSubmodule(w, { hide: true });
+  assert.deepEqual(trackedChanges(w.root), []);
+  fs.writeFileSync(path.join(sub, "artifact.txt"), "built\n");
+  assert.deepEqual(trackedChanges(w.root), []);
+  fs.appendFileSync(path.join(sub, "README.md"), "changed\n");
+  assert.deepEqual(trackedChanges(w.root), ["sub"]);
+  w.repo.git(["checkout", "--", "README.md"], sub);
+  assert.deepEqual(trackedChanges(w.root), []);
+  w.repo.git(["commit", "--allow-empty", "-m", "moved"], sub);
+  assert.deepEqual(trackedChanges(w.root), ["sub"]);
+});

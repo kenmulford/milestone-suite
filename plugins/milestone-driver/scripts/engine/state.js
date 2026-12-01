@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const childProcess = require("node:child_process");
 
-const { runGit, readProfile, denyText } = require("../../hooks/guard/profile.js");
+const { runGit, readProfile, denyText, gitEnv } = require("../../hooks/guard/profile.js");
 const { readConfig } = require("../read-config.js");
 const { hasWriteAccess } = require("../../contracts/outside.js");
 const { oneLine, isObject, stripBom } = require("../shared/text.js");
@@ -18,7 +18,9 @@ const DEFER_TO_CI = "github-ci";
 const LOCK = "milestone-driver.lock";
 // `commits` is not listed here: gh pr list would ask GitHub for every commit of every pull request and pass its 500,000-node limit.
 const PR_FIELDS = "number,headRefName,isCrossRepository,mergedAt,body";
-const PR_LIMIT = 1000;
+// A repo with more merged pull requests than this stops the probe, because the list may be cut.
+const PR_LIMIT = 10000;
+const SAFE_NAME = /^[A-Za-z0-9._][A-Za-z0-9._/-]*$/;
 // The pulls/<n>/commits route returns at most 250 commits, so a count that reaches it may be a cut list.
 const COMMITS_CAP = 250;
 const CANARY_OK = "milestone-guard ok";
@@ -68,10 +70,10 @@ function verifyRef(repo, ref) {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-// The one place the plugin starts gh for the engine. Windows would otherwise run a gh.exe that the checkout holds, and GH_REPO would point gh at a repo other than --repo.
+// The one place the plugin starts gh for the engine. Windows would otherwise run a gh.exe that the checkout holds, GH_REPO would point gh at a repo other than --repo, and the variables git calls drop would redirect the git that gh starts.
 function startCommand(repo, command, args) {
   process.env.NoDefaultCurrentDirectoryInExePath = "1";
-  const env = { ...process.env };
+  const env = gitEnv({}, process.env);
   for (const key of Object.keys(env)) if (key.toUpperCase() === "GH_REPO") delete env[key];
   return childProcess.spawnSync(command, args, {
     cwd: repo,
@@ -145,7 +147,9 @@ function resolveTarget(repo, target) {
 function loadIssues(repo, t) {
   if (t.kind === "issue") return [t.item];
   const args = ["api", `${API}issues?milestone=${t.number}&state=all&per_page=100`, "--paginate", "--slurp"];
-  return ghPages(repo, args, (i) => isObject(i) && (i.pull_request !== undefined || validIssue(i))).filter((i) => i.pull_request === undefined);
+  const rows = ghPages(repo, args, (i) => isObject(i) && (i.pull_request !== undefined || validIssue(i))).filter((i) => i.pull_request === undefined);
+  // A parent is driven, never built.
+  return rows.filter((i) => !i.labels.some((l) => l.name.toLowerCase() === "md-epic"));
 }
 
 const slugOf = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -400,8 +404,14 @@ function parkedAndFailed(repo, open) {
   const canWrite = (login) => {
     if (!LOGIN.test(login)) return false;
     if (!access.has(login)) {
-      const got = ghJson(repo, ["api", `${API}collaborators/${login}/permission`], (v) => isObject(v) && typeof v.permission === "string");
-      access.set(login, hasWriteAccess(got.permission));
+      try {
+        const got = ghJson(repo, ["api", `${API}collaborators/${login}/permission`], (v) => isObject(v) && typeof v.permission === "string");
+        access.set(login, hasWriteAccess(got.permission));
+      } catch (err) {
+        // GitHub answers 404 for an account that is no collaborator, such as a bot; any other failure is not an answer.
+        if (!(err instanceof ProbeError) || !/HTTP 404/.test(err.message)) throw err;
+        access.set(login, false);
+      }
     }
     return access.get(login);
   };
@@ -748,8 +758,32 @@ function compute(repo, config, args) {
       failed: status.failed,
       fixCount: fixCount(printedLog),
       unfolded: unfoldedWork(repo, config, printedRef),
+      number: t.kind === "milestone" ? t.number : null,
     },
   };
+}
+
+// A linked worktree has a git dir of its own below the common one. Switching to the integration branch there would fail, or leave the main checkout where it was.
+function linkedWorktreeStop(repo, command) {
+  const realOrSame = (p) => {
+    try {
+      return fs.realpathSync.native(p);
+    } catch {
+      return p;
+    }
+  };
+  const own = git(repo, ["rev-parse", "--path-format=absolute", "--absolute-git-dir"]).replace(/\r?\n$/, "");
+  const common = git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).replace(/\r?\n$/, "");
+  return realOrSame(own) !== realOrSame(common) ? `--repo is a linked worktree, so run ${command} in the main checkout` : null;
+}
+
+// What a run that starts must settle before it builds anything, so it does not build everything and then stop.
+function startProblem(repo, config) {
+  const linked = linkedWorktreeStop(repo, "state");
+  if (linked !== null) return linked;
+  const integration = config.integrationBranch;
+  const safe = typeof integration === "string" && SAFE_NAME.test(integration) && runGit(repo, ["-C", repo, "check-ref-format", `refs/remotes/origin/${integration}`]).status === 0;
+  return safe ? null : "integrationBranch is not a safe branch name";
 }
 
 // Order: profile, probes, the two canaries, the permission-rule check, then the lock. The first failure stops the call.
@@ -759,6 +793,10 @@ function run(args) {
   const repo = args.repo;
   const config = readConfig(repo);
   try {
+    if (args.start === true) {
+      const early = startProblem(repo, config);
+      if (early !== null) return { stop: early };
+    }
     const { branch, result } = compute(repo, config, args);
     if (args.start === true) {
       const canary = runCanaries(repo);
@@ -808,6 +846,9 @@ module.exports = {
   readRunLog,
   runFolderOf,
   RUN_BRANCH,
+  PR_LIMIT,
+  SAFE_NAME,
+  linkedWorktreeStop,
   commitMessages,
   readRunFile,
   byName,

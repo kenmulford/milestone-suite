@@ -183,9 +183,9 @@ function brief(repo, config, args) {
     omitted += f.comments.length - shown.length;
     facts.set(item.number, { shown, isOut, title: f.title, body: f.body });
     if (isOut) outside.push({ number: item.number, login });
-    for (const dependsOn of parseEdges(item.number, f.body)) edges.push({ issue: item.number, dependsOn });
+    const dependsOn = parseEdges(item.number, f.body);
+    if (dependsOn.length > 0) edges.push({ issue: item.number, dependsOn });
   }
-  edges.sort((a, b) => a.issue - b.issue || a.dependsOn - b.dependsOn);
 
   // Everything is computed above and read below before the first write.
   const folder = ensureRunFolder(repo, mode === "run" ? folderName(runBranch) : `triage-${t.number}`, (message) => new ProbeError("run folder", message));

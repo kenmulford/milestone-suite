@@ -12,7 +12,15 @@ const DRIVER = ".milestone-config/driver.json";
 const LINE = ".claude/worktrees/";
 const OPEN = { issues: [issue(5)] };
 
-const world = () => S.world();
+// The profile is committed and pushed, as begin requires: a parallel implementer folds from its own worktree, which has only what origin holds.
+function world() {
+  const w = S.world();
+  w.git("add", DRIVER);
+  w.git("commit", "-m", "the profile");
+  w.git("push", "origin", "main");
+  w.repo.git(["merge", "--ff-only", "main"], w.repo.worktree);
+  return w;
+}
 const go = (w, o = {}, rest, opts) => S.begin(w, { ...OPEN, ...o }, rest, opts);
 const ok = (w, o, rest, opts) => S.parsed(go(w, o, rest, opts).r);
 const stop = (w, pattern, o, rest, opts) => S.stopped(go(w, o, rest, opts).r, pattern);
@@ -30,7 +38,7 @@ test("a clean checkout: the run branch is cut at origin's tip, the checkout stay
   assert.equal(S.head(w), "refs/heads/main");
   assert.equal(S.sha(w, `refs/heads/${BASE}`), S.sha(w, "refs/remotes/origin/main"));
   assert.ok(fs.statSync(out.runFolder).isDirectory());
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out.runFolder, "untracked.json"), "utf8")), [DRIVER]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out.runFolder, "untracked.json"), "utf8")), []);
 });
 
 test("a commit only the local integration branch holds is not on the run branch, and a fast-forward moves the checkout", T, () => {
@@ -263,7 +271,6 @@ test("a long list of tracked changes is cut at the end of a whole name, with the
 test("--repo as a linked worktree stops with one line before save, and nothing moves", T, () => {
   const w = world();
   const wt = w.repo.worktree;
-  S.writeFile(path.join(wt, ".milestone-config", "driver.json"), JSON.stringify(PROFILE));
   const loose = S.plant(w, ["loose"]);
   w.repo.git(["switch", "--detach", loose], wt);
   const before = picture(w);
@@ -402,7 +409,7 @@ test("the untracked files present at begin are recorded, an ignored file is not,
   fs.writeFileSync(w.file("ign.log"), "log\n");
   const out = ok(w);
   const list = JSON.parse(fs.readFileSync(path.join(out.runFolder, "untracked.json"), "utf8")).sort();
-  assert.deepEqual(list, [DRIVER, "dir/n.txt", "x y.txt"]);
+  assert.deepEqual(list, ["dir/n.txt", "x y.txt"]);
   w.git("switch", BASE);
   fs.writeFileSync(w.file("new.txt"), "new\n");
   assert.equal(S.parsed(S.save(w)).kept.length, 1);
@@ -457,4 +464,18 @@ test("stop and result lines come out of a spawned process with their exit codes"
   const r = go(bad, {}, undefined, { spawn: true }).r;
   assert.equal(r.status, 1);
   assert.deepEqual(Object.keys(JSON.parse(r.stdout)), ["stop"]);
+});
+
+test("an untracked file inside a submodule does not stop begin", T, () => {
+  const w = world();
+  const sub = S.addSubmodule(w);
+  fs.writeFileSync(path.join(sub, "artifact.txt"), "built\n");
+  assert.equal(ok(w).action, "cut");
+});
+
+test("begin stops when origin's integration branch does not hold the profile", T, () => {
+  const w = S.world();
+  const line = stop(w, /is not on origin\/main: commit and push it first/);
+  assert.ok(line.startsWith(`${DRIVER} is not on origin/main`), line);
+  assert.ok(!S.exists(w, `refs/heads/${BASE}`));
 });

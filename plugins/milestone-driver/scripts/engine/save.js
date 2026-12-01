@@ -35,7 +35,7 @@ function must(repo, args, probe = `git ${args[0]}`, input) {
 
 // Tracked paths with a change in the index or the work tree. The flags, not the user's status settings, decide what is listed.
 function trackedChanges(repo) {
-  const out = git(repo, ["status", "--porcelain=v1", "-z", "--untracked-files=no", "--no-renames", "--ignore-submodules=none"], "git status");
+  const out = git(repo, ["status", "--porcelain=v1", "-z", "--untracked-files=no", "--no-renames", "--ignore-submodules=untracked"], "git status");
   return out.split("\0").filter((entry) => entry !== "").map((entry) => entry.slice(3));
 }
 
