@@ -5,8 +5,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { makeTemp } = require("../../../tests/helpers/temp.js");
+const { tempPool } = require("../../../tests/helpers/temp.js");
 const { scan } = require("../scripts/write-project-docs.js");
+const { copyPlugin } = require("./helpers/plugin.js");
 
 const SCRIPT = path.join(__dirname, "..", "scripts", "write-project-docs.js");
 const TEMPLATES = path.join(__dirname, "..", "skills", "apply", "templates");
@@ -18,24 +19,67 @@ const CONTRACT = JSON.parse(
 );
 const DOCS = Object.keys(CONTRACT).map((d) => d.replace(/\.md$/, ""));
 
-const temps = [];
-test.after(() => {
-  for (const dir of temps) fs.rmSync(dir, { recursive: true, force: true });
-});
+const temp = tempPool();
 
-function temp(prefix) {
-  const dir = makeTemp(prefix);
-  temps.push(dir);
-  return dir;
+const lined = (lines) => lines.map((line) => `${line}\n`).join("");
+
+// The tests call the exported run in process; the spawned test below proves the exit code of each outcome through the script's main.
+function run(args, cwd) {
+  const r = require(SCRIPT).run(args, cwd || process.cwd());
+  return { code: r.code, out: lined(r.stdout), err: lined(r.stderr) };
 }
 
-function run(args, cwd) {
+function runSpawned(args, cwd) {
   const r = spawnSync(process.execPath, [SCRIPT, ...args], {
     cwd: cwd || process.cwd(),
     encoding: "utf8",
   });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
+
+test("run as a process, the script exits 0 on a write, 1 on bad arguments and 3 on an unmatched heading, as run does", () => {
+  const f = fx();
+  const unmatched = f.map({ "No such heading": { state: "tbd" } });
+  const cases = [
+    [["conventions", "--repo", f.repo], 0],
+    [["--bogus"], 1],
+    [["conventions", "--repo", f.repo, "--map", unmatched], 3],
+  ];
+  for (const [args, code] of cases) {
+    const spawned = runSpawned(args);
+    const direct = run(args);
+    assert.equal(spawned.code, code, spawned.err);
+    assert.equal(direct.code, code, direct.err);
+    assert.equal(spawned.err === "", direct.err === "");
+  }
+});
+
+test("run as a process, the script exits 2 on a .project that is a file and 4 on a differing block, as run does", () => {
+  const blocked = fx();
+  fs.writeFileSync(blocked.project, "not a folder");
+  const differing = fx();
+  assert.equal(differing.run("conventions", { Naming: cap("one") }).code, 0);
+  const cases = [
+    [["conventions", "--repo", blocked.repo], 2],
+    [
+      [
+        "conventions",
+        "--repo",
+        differing.repo,
+        "--map",
+        differing.map({ Naming: cap("two") }),
+      ],
+      4,
+    ],
+  ];
+  for (const [args, code] of cases) {
+    const spawned = runSpawned(args);
+    const direct = run(args);
+    assert.equal(spawned.code, code, spawned.err);
+    assert.equal(direct.code, code, direct.err);
+    assert.equal(spawned.err, direct.err);
+  }
+});
 
 // A repo folder plus a separate folder for map files, so "nothing written" is a check on the repo alone.
 function fx() {
@@ -63,7 +107,8 @@ function fx() {
       if (mapValue !== undefined) args.push("--map", this.map(mapValue));
       return run([...args, ...extra]);
     },
-    read: (name) => fs.readFileSync(path.join(repo, ".project", `${name}.md`), "utf8"),
+    read: (name) =>
+      fs.readFileSync(path.join(repo, ".project", `${name}.md`), "utf8"),
   };
 }
 
@@ -132,7 +177,11 @@ test("a captured or none entry fills its block and leaves every other section un
   const before = sections(tpl("conventions"));
   const after = sections(f.read("conventions"));
   assert.equal(after.length, before.length);
-  const named = new Set(["Naming", "Canonical exemplars (mirror these)", "Commits & PRs"]);
+  const named = new Set([
+    "Naming",
+    "Canonical exemplars (mirror these)",
+    "Commits & PRs",
+  ]);
   before.forEach((chunk, i) => {
     const heading = /^## (.*)$/m.exec(chunk);
     if (!heading || !named.has(heading[1])) {
@@ -146,7 +195,10 @@ test("a captured or none entry fills its block and leaves every other section un
   });
   assert.match(f.read("conventions"), /\nPascalCase types\.\n/);
   assert.match(f.read("conventions"), /\nNone\.\n/);
-  assert.match(f.read("conventions"), /\| a list \| src\/list\.js \| none \|\n/);
+  assert.match(
+    f.read("conventions"),
+    /\| a list \| src\/list\.js \| none \|\n/,
+  );
 });
 
 test("a tbd entry leaves its block and prints left [TBD]", () => {
@@ -190,12 +242,16 @@ test("no map, or a map naming no heading, seeds a missing doc and leaves an exis
 
 test("a map heading that is not a heading exits 3, names it, and writes nothing", () => {
   const f = fx();
-  const r = f.run("conventions", { Naming: cap("x"), Nope: cap("y"), Other: cap("z") });
+  const r = f.run("conventions", {
+    Naming: cap("x"),
+    Nope: cap("y"),
+    Other: cap("z"),
+  });
   assert.equal(r.code, 3);
-  assert.deepEqual(
-    r.err.split("\n").filter(Boolean).sort(),
-    ["unmatched heading: Nope", "unmatched heading: Other"],
-  );
+  assert.deepEqual(r.err.split("\n").filter(Boolean).sort(), [
+    "unmatched heading: Nope",
+    "unmatched heading: Other",
+  ]);
   assert.deepEqual(fs.readdirSync(f.repo), []);
 
   assert.equal(f.run("conventions").code, 0);
@@ -220,7 +276,8 @@ test("a heading line inside a fence or a comment is not a heading", () => {
 
 test("a ### line stays in its block", () => {
   const f = fx();
-  const text = "# T\n\n## A\nlead\n> [TBD]\n### Sub\n> [TBD]\n\n## B\nlead\n> [TBD]\n";
+  const text =
+    "# T\n\n## A\nlead\n> [TBD]\n### Sub\n> [TBD]\n\n## B\nlead\n> [TBD]\n";
   f.write("conventions", text);
   assert.equal(f.run("conventions", { Sub: cap("x") }).code, 3);
   assert.equal(f.run("conventions", { A: cap("new") }).code, 4);
@@ -244,7 +301,10 @@ test("a partly filled block counts as filled", () => {
 
 test("a table with only a header and a separator counts as unfilled", () => {
   const f = fx();
-  f.write("conventions", "## A\nlead\n| h1 | h2 |\n| :-- | --: |\n\n## B\nlead\n> [TBD]\n");
+  f.write(
+    "conventions",
+    "## A\nlead\n| h1 | h2 |\n| :-- | --: |\n\n## B\nlead\n> [TBD]\n",
+  );
   assert.equal(f.run("conventions", { A: cap("x") }).code, 0);
   assert.equal(f.read("conventions"), "## A\nlead\nx\n\n## B\nlead\n> [TBD]\n");
 
@@ -281,7 +341,9 @@ test("a heading whose only line is not the template's lead-in holds a filled blo
   assert.equal(r.code, 4);
   assert.equal(r.err, "differs: Naming\n");
   assert.equal(f.read("conventions"), text);
-  const r2 = f.run("conventions", { Naming: cap("Other text.") }, ["--replace"]);
+  const r2 = f.run("conventions", { Naming: cap("Other text.") }, [
+    "--replace",
+  ]);
   assert.equal(r2.code, 0, r2.err);
   assert.equal(f.read("conventions"), "## Naming\nOther text.\n");
 });
@@ -298,11 +360,7 @@ test("that one line equal to the content is already current", () => {
 });
 
 test("a doc with no lead-in is not extended by a second identical run", () => {
-  const contents = [
-    "one line",
-    "a\nb\nc",
-    "| h | i |\n|---|---|\n| 1 | 2 |",
-  ];
+  const contents = ["one line", "a\nb\nc", "| h | i |\n|---|---|\n| 1 | 2 |"];
   for (const content of contents) {
     const f = fx();
     f.write("conventions", "## Naming\n> [TBD]\n");
@@ -359,7 +417,10 @@ test("a doc holding the same heading twice exits 3 naming it", () => {
 
 test("a filled block that differs exits 4 without --replace, names each, and writes nothing", () => {
   const f = fx();
-  assert.equal(f.run("conventions", { Naming: cap("one"), Versioning: cap("v1") }).code, 0);
+  assert.equal(
+    f.run("conventions", { Naming: cap("one"), Versioning: cap("v1") }).code,
+    0,
+  );
   const before = f.read("conventions");
   const r = f.run("conventions", {
     Naming: cap("two"),
@@ -403,13 +464,19 @@ test("--replace with nothing to replace changes nothing", () => {
   assert.equal(f.run("conventions", { Naming: cap("one") }).code, 0);
   const before = f.read("conventions");
   assert.equal(f.run("conventions", undefined, ["--replace"]).code, 0);
-  assert.equal(f.run("conventions", { Naming: cap("one") }, ["--replace"]).code, 0);
+  assert.equal(
+    f.run("conventions", { Naming: cap("one") }, ["--replace"]).code,
+    0,
+  );
   assert.equal(f.read("conventions"), before);
 });
 
 test("a filled block equal to its entry is a no-op and a second run writes nothing", () => {
   const f = fx();
-  const map = { Naming: cap("one\ntwo"), Versioning: { state: "none", content: "None." } };
+  const map = {
+    Naming: cap("one\ntwo"),
+    Versioning: { state: "none", content: "None." },
+  };
   assert.equal(f.run("conventions", map).code, 0);
   const file = f.doc("conventions");
   const stamp = new Date(2020, 0, 1);
@@ -417,7 +484,10 @@ test("a filled block equal to its entry is a no-op and a second run writes nothi
   const inode = fs.statSync(file).ino;
   const bytes = fs.readFileSync(file);
   // Trailing blank lines and CRLF do not make a block differ.
-  const same = { Naming: cap("one\r\ntwo\r\n\r\n"), Versioning: cap("None.\n\n") };
+  const same = {
+    Naming: cap("one\r\ntwo\r\n\r\n"),
+    Versioning: cap("None.\n\n"),
+  };
   assert.equal(f.run("conventions", same).code, 0);
   assert.equal(f.run("conventions", map).code, 0);
   assert.ok(fs.readFileSync(file).equals(bytes));
@@ -428,7 +498,8 @@ test("a filled block equal to its entry is a no-op and a second run writes nothi
 test("filled sections survive a run that names other headings", () => {
   const f = fx();
   assert.equal(
-    f.run("conventions", { Naming: cap("kept"), Versioning: cap("kept too") }).code,
+    f.run("conventions", { Naming: cap("kept"), Versioning: cap("kept too") })
+      .code,
     0,
   );
   assert.equal(f.run("conventions", { "Commits & PRs": cap("fresh") }).code, 0);
@@ -444,7 +515,9 @@ test("a BOM and CRLF doc has its blocks recognized and is written back BOM-free 
   assert.equal(
     f.run("conventions", {
       Naming: cap("kept"),
-      "Canonical exemplars (mirror these)": cap("| a | b |\n|---|---|\n| 1 | 2 |"),
+      "Canonical exemplars (mirror these)": cap(
+        "| a | b |\n|---|---|\n| 1 | 2 |",
+      ),
     }).code,
     0,
   );
@@ -461,14 +534,18 @@ test("a BOM and CRLF doc has its blocks recognized and is written back BOM-free 
   // An unfilled table written with CRLF is still unfilled.
   const g = fx();
   g.write("conventions", `\uFEFF${tpl("conventions").replace(/\n/g, "\r\n")}`);
-  const r2 = g.run("conventions", { "Canonical exemplars (mirror these)": cap("x") });
+  const r2 = g.run("conventions", {
+    "Canonical exemplars (mirror these)": cap("x"),
+  });
   assert.equal(r2.code, 0, r2.err);
 });
 
 test("a BOM and CRLF doc whose map is already current is not rewritten", () => {
   const f = fx();
   assert.equal(f.run("conventions", { Naming: cap("kept") }).code, 0);
-  const crlf = Buffer.from(`\uFEFF${f.read("conventions").replace(/\n/g, "\r\n")}`);
+  const crlf = Buffer.from(
+    `\uFEFF${f.read("conventions").replace(/\n/g, "\r\n")}`,
+  );
   fs.writeFileSync(f.doc("conventions"), crlf);
   assert.equal(f.run("conventions", { Naming: cap("kept") }).code, 0);
   assert.ok(fs.readFileSync(f.doc("conventions")).equals(crlf));
@@ -508,12 +585,19 @@ test("content with a fenced or commented heading line is accepted", () => {
     Naming: cap("a\n```\n## B\n```\n<!-- ## C -->"),
   });
   assert.equal(r.code, 0, r.err);
-  assert.equal(f.run("conventions", { Naming: cap("a\n```\n## B\n```\n<!-- ## C -->") }).code, 0);
+  assert.equal(
+    f.run("conventions", { Naming: cap("a\n```\n## B\n```\n<!-- ## C -->") })
+      .code,
+    0,
+  );
 });
 
 test("a map heading of __proto__ is an unmatched heading", () => {
   const f = fx();
-  const r = f.run("conventions", '{"__proto__":{"state":"captured","content":"x"}}');
+  const r = f.run(
+    "conventions",
+    '{"__proto__":{"state":"captured","content":"x"}}',
+  );
   assert.equal(r.code, 3);
   assert.equal(r.err, "unmatched heading: __proto__\n");
   assert.deepEqual(fs.readdirSync(f.repo), []);
@@ -534,7 +618,13 @@ test("usage errors and an unknown doc exit 1 and write nothing", () => {
     ["conventions", "--repo"],
     ["conventions", "extra", "--repo", f.repo],
     ["conventions", "--map", map, "--map", map, "--repo", f.repo],
-    ["conventions", "--map", path.join(f.repo, "missing.json"), "--repo", f.repo],
+    [
+      "conventions",
+      "--map",
+      path.join(f.repo, "missing.json"),
+      "--repo",
+      f.repo,
+    ],
     ["conventions", "--map", f.repo, "--repo", f.repo],
   ];
   for (const args of bad) {
@@ -554,6 +644,28 @@ test("a --repo that does not exist exits 1 and creates nothing", () => {
   fs.writeFileSync(file, "x");
   assert.equal(run(["conventions", "--repo", file]).code, 1);
 });
+
+for (const [label, text] of [
+  ["absent", null],
+  ["malformed JSON", "{"],
+  ["not an object", "[]"],
+]) {
+  test(`a standing-docs.json that is ${label} exits 1 with one line naming the file`, () => {
+    const plugin = temp("pd-plugin-");
+    const copy = copyPlugin(plugin, "write-project-docs.js", {
+      "standing-docs.json": text,
+    });
+    const repo = temp("pd-repo-");
+    const r = spawnSync(process.execPath, [copy, "conventions"], {
+      cwd: repo,
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /^[^\n]*standing-docs\.json[^\n]*\n$/);
+    assert.deepEqual(fs.readdirSync(repo), []);
+  });
+}
 
 test("--repo defaults to the working directory", () => {
   const repo = temp("pd-cwd-");
@@ -580,25 +692,48 @@ test("a .project/<doc>.md that is a folder exits 2 and leaves no temp file", () 
   const f = fx();
   fs.mkdirSync(f.doc("conventions"), { recursive: true });
   assert.equal(f.run("conventions").code, 2);
-  assert.equal(f.run("conventions", { Naming: cap("x") }, ["--replace"]).code, 2);
+  assert.equal(
+    f.run("conventions", { Naming: cap("x") }, ["--replace"]).code,
+    2,
+  );
   assert.deepEqual(fs.readdirSync(f.project), ["conventions.md"]);
 });
 
-test("a .project/<doc>.md that is a link inside the repo is written at its real path and stays a link", { skip: process.platform === "win32" }, () => {
-  const f = fx();
-  fs.mkdirSync(f.project);
-  const realDir = path.join(f.repo, "real");
-  fs.mkdirSync(realDir);
-  const real = path.join(realDir, "conv.md");
-  fs.writeFileSync(real, tpl("conventions"));
-  fs.symlinkSync(real, f.doc("conventions"));
-  const r = f.run("conventions", { Naming: cap("linked") });
-  assert.equal(r.code, 0, r.err);
-  assert.ok(fs.lstatSync(f.doc("conventions")).isSymbolicLink());
-  assert.match(fs.readFileSync(real, "utf8"), /\nlinked\n/);
-  assert.deepEqual(fs.readdirSync(realDir), ["conv.md"]);
-  assert.deepEqual(fs.readdirSync(f.project), ["conventions.md"]);
-});
+test(
+  "a .project/<doc>.md that cannot be read exits 2 with one line and leaves it unchanged",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  () => {
+    const f = fx();
+    f.write("conventions", "kept\n");
+    fs.chmodSync(f.doc("conventions"), 0o000);
+    const r = f.run("conventions", { Naming: cap("x") });
+    assert.equal(r.code, 2);
+    assert.equal(r.err.trimEnd().split("\n").length, 1);
+    assert.match(r.err, /cannot read .*conventions\.md/);
+    fs.chmodSync(f.doc("conventions"), 0o644);
+    assert.equal(fs.readFileSync(f.doc("conventions"), "utf8"), "kept\n");
+  },
+);
+
+test(
+  "a .project/<doc>.md that is a link inside the repo is written at its real path and stays a link",
+  { skip: process.platform === "win32" },
+  () => {
+    const f = fx();
+    fs.mkdirSync(f.project);
+    const realDir = path.join(f.repo, "real");
+    fs.mkdirSync(realDir);
+    const real = path.join(realDir, "conv.md");
+    fs.writeFileSync(real, tpl("conventions"));
+    fs.symlinkSync(real, f.doc("conventions"));
+    const r = f.run("conventions", { Naming: cap("linked") });
+    assert.equal(r.code, 0, r.err);
+    assert.ok(fs.lstatSync(f.doc("conventions")).isSymbolicLink());
+    assert.match(fs.readFileSync(real, "utf8"), /\nlinked\n/);
+    assert.deepEqual(fs.readdirSync(realDir), ["conv.md"]);
+    assert.deepEqual(fs.readdirSync(f.project), ["conventions.md"]);
+  },
+);
 
 test("an existing tokens.json is never modified and a seeded one parses", () => {
   const f = fx();
@@ -634,54 +769,75 @@ function assertOneLineExit2(r) {
   assert.equal(r.err.trimEnd().split("\n").length, 1, r.err);
 }
 
-test("a doc that is a link to a file outside the repo exits 2 with one line and the outside file is unchanged", NO_LINKS, () => {
-  const f = fx();
-  fs.mkdirSync(f.project);
-  const out = temp("pd-out-");
-  const real = path.join(out, "conv.md");
-  fs.writeFileSync(real, tpl("conventions"));
-  fs.symlinkSync(real, f.doc("conventions"));
-  const before = fs.readFileSync(real);
-  assertOneLineExit2(f.run("conventions", { Naming: cap("x") }));
-  assert.ok(fs.readFileSync(real).equals(before));
-  assert.deepEqual(fs.readdirSync(out), ["conv.md"]);
-  assert.ok(fs.lstatSync(f.doc("conventions")).isSymbolicLink());
-});
+test(
+  "a doc that is a link to a file outside the repo exits 2 with one line and the outside file is unchanged",
+  NO_LINKS,
+  () => {
+    const f = fx();
+    fs.mkdirSync(f.project);
+    const out = temp("pd-out-");
+    const real = path.join(out, "conv.md");
+    fs.writeFileSync(real, tpl("conventions"));
+    fs.symlinkSync(real, f.doc("conventions"));
+    const before = fs.readFileSync(real);
+    assertOneLineExit2(f.run("conventions", { Naming: cap("x") }));
+    assert.ok(fs.readFileSync(real).equals(before));
+    assert.deepEqual(fs.readdirSync(out), ["conv.md"]);
+    assert.ok(fs.lstatSync(f.doc("conventions")).isSymbolicLink());
+  },
+);
 
 for (const withDoc of [true, false]) {
-  test(`a .project link leading outside the repo exits 2 and writes nothing outside (doc ${withDoc ? "present" : "absent"})`, NO_LINKS, () => {
-    const f = fx();
-    const out = temp("pd-out-");
-    if (withDoc) fs.writeFileSync(path.join(out, "conventions.md"), tpl("conventions"));
-    fs.symlinkSync(out, f.project, "dir");
-    const before = withDoc ? fs.readFileSync(path.join(out, "conventions.md")) : null;
-    assertOneLineExit2(f.run("conventions", { Naming: cap("x") }));
-    if (withDoc) {
-      assert.ok(fs.readFileSync(path.join(out, "conventions.md")).equals(before));
-      assert.deepEqual(fs.readdirSync(out), ["conventions.md"]);
-    } else {
-      assert.deepEqual(fs.readdirSync(out), []);
-    }
-  });
+  test(
+    `a .project link leading outside the repo exits 2 and writes nothing outside (doc ${withDoc ? "present" : "absent"})`,
+    NO_LINKS,
+    () => {
+      const f = fx();
+      const out = temp("pd-out-");
+      if (withDoc)
+        fs.writeFileSync(path.join(out, "conventions.md"), tpl("conventions"));
+      fs.symlinkSync(out, f.project, "dir");
+      const before = withDoc
+        ? fs.readFileSync(path.join(out, "conventions.md"))
+        : null;
+      assertOneLineExit2(f.run("conventions", { Naming: cap("x") }));
+      if (withDoc) {
+        assert.ok(
+          fs.readFileSync(path.join(out, "conventions.md")).equals(before),
+        );
+        assert.deepEqual(fs.readdirSync(out), ["conventions.md"]);
+      } else {
+        assert.deepEqual(fs.readdirSync(out), []);
+      }
+    },
+  );
 }
 
-test("a dangling doc link exits 2 with one line and creates nothing", NO_LINKS, () => {
-  const f = fx();
-  fs.mkdirSync(f.project);
-  fs.symlinkSync(path.join(f.repo, "nowhere"), f.doc("conventions"));
-  assertOneLineExit2(f.run("conventions", { Naming: cap("x") }));
-  assert.ok(!fs.existsSync(path.join(f.repo, "nowhere")));
-  assert.deepEqual(fs.readdirSync(f.project), ["conventions.md"]);
-});
+test(
+  "a dangling doc link exits 2 with one line and creates nothing",
+  NO_LINKS,
+  () => {
+    const f = fx();
+    fs.mkdirSync(f.project);
+    fs.symlinkSync(path.join(f.repo, "nowhere"), f.doc("conventions"));
+    assertOneLineExit2(f.run("conventions", { Naming: cap("x") }));
+    assert.ok(!fs.existsSync(path.join(f.repo, "nowhere")));
+    assert.deepEqual(fs.readdirSync(f.project), ["conventions.md"]);
+  },
+);
 
 for (const bits of [0o600, 0o664]) {
-  test(`mode ${bits.toString(8)} of an existing doc is kept on rewrite`, NO_LINKS, () => {
-    const f = fx();
-    f.write("conventions", tpl("conventions"));
-    fs.chmodSync(f.doc("conventions"), bits);
-    const r = f.run("conventions", { Naming: cap("kept") });
-    assert.equal(r.code, 0, r.err);
-    assert.match(f.read("conventions"), /\nkept\n/);
-    assert.equal(fs.statSync(f.doc("conventions")).mode & 0o777, bits);
-  });
+  test(
+    `mode ${bits.toString(8)} of an existing doc is kept on rewrite`,
+    NO_LINKS,
+    () => {
+      const f = fx();
+      f.write("conventions", tpl("conventions"));
+      fs.chmodSync(f.doc("conventions"), bits);
+      const r = f.run("conventions", { Naming: cap("kept") });
+      assert.equal(r.code, 0, r.err);
+      assert.match(f.read("conventions"), /\nkept\n/);
+      assert.equal(fs.statSync(f.doc("conventions")).mode & 0o777, bits);
+    },
+  );
 }

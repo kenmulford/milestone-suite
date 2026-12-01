@@ -1,15 +1,16 @@
 "use strict";
 
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { makeTemp } = require("./temp.js");
 
-const STUB_SOURCE = (table) => `#!/usr/bin/env node
+const STUB_SOURCE = `#!/usr/bin/env node
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const table = ${JSON.stringify(table)};
+const table = JSON.parse(fs.readFileSync(path.join(__dirname, 'table.json'), 'utf8'));
 const argv = process.argv.slice(2);
 const at = argv.indexOf('--input');
 let stdin = '';
@@ -38,9 +39,39 @@ if (!row) {
 }
 `;
 
+const skip =
+  process.platform === "win32" ? "the gh stub is a POSIX executable" : false;
+
+// A failing script prints one stderr line that starts with the red marker and names the cause.
+function assertOneFailure(out, pattern) {
+  assert.equal(out.status, 1, out.stdout + out.stderr);
+  const lines = out.stderr.split("\n").filter(Boolean);
+  assert.equal(lines.length, 1, out.stderr);
+  assert.ok(lines[0].startsWith("🔴 "), lines[0]);
+  assert.match(lines[0], pattern);
+}
+
+// The program is written once per process and linked into each stub folder, where it reads its own table.json; a refused link falls back to a copy.
+let program;
+function installProgram(target) {
+  if (program === undefined) {
+    const dir = makeTemp("gh-stub-program-");
+    program = path.join(dir, "gh");
+    fs.writeFileSync(program, STUB_SOURCE, { mode: 0o755 });
+    process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+  }
+  try {
+    fs.linkSync(program, target);
+  } catch {
+    fs.copyFileSync(program, target);
+    fs.chmodSync(target, 0o755);
+  }
+}
+
 function createGhStub(table) {
   const dir = makeTemp("gh-stub-");
-  fs.writeFileSync(path.join(dir, "gh"), STUB_SOURCE(table), { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, "table.json"), JSON.stringify(table));
+  installProgram(path.join(dir, "gh"));
   const log = path.join(dir, "calls.log");
   const stub = {
     dir,
@@ -79,6 +110,10 @@ function createGhStub(table) {
     argv() {
       return stub.calls().map((call) => call.argv);
     },
+    assertNoForce() {
+      for (const argv of stub.argv())
+        assert.ok(!argv.includes("--force"), JSON.stringify(argv));
+    },
     dispose() {
       fs.rmSync(dir, { recursive: true, force: true });
     },
@@ -86,4 +121,4 @@ function createGhStub(table) {
   return stub;
 }
 
-module.exports = { createGhStub };
+module.exports = { createGhStub, skip, assertOneFailure };

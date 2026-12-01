@@ -1,12 +1,13 @@
 "use strict";
 
-const { test, after } = require("node:test");
+const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { makeTemp } = require("../../../tests/helpers/temp.js");
+const { tempPool } = require("../../../tests/helpers/temp.js");
 const { cleanEnv, createRepo } = require("../../../tests/helpers/repo.js");
+const { copyPlugin } = require("./helpers/plugin.js");
 
 const SCRIPT = path.join(__dirname, "..", "scripts", "add-permission-rules.js");
 const RULES = require("../contracts/permission-rules.json");
@@ -15,27 +16,15 @@ const LINE = ".claude/settings.local.json";
 const SETTINGS = path.join(".claude", "settings.local.json");
 const NO_LINKS = { skip: process.platform === "win32" };
 
-const temps = [];
-function temp(prefix) {
-  const dir = makeTemp(prefix);
-  temps.push(dir);
-  return dir;
-}
-after(() => {
-  for (const dir of temps) fs.rmSync(dir, { recursive: true, force: true });
-});
+const temp = tempPool();
 
-// An empty file for both git config scopes and an empty HOME keep a global ignore file out of the ignore test.
+// An empty HOME keeps a global ignore file out of the ignore test.
 const envDir = temp("apr-env-");
-const emptyFile = path.join(envDir, "empty");
-fs.writeFileSync(emptyFile, "");
 const cwdDir = temp("apr-cwd-");
 
 function scratchEnv() {
   return {
     ...cleanEnv(),
-    GIT_CONFIG_GLOBAL: emptyFile,
-    GIT_CONFIG_SYSTEM: emptyFile,
     HOME: envDir,
     USERPROFILE: envDir,
     XDG_CONFIG_HOME: envDir,
@@ -73,24 +62,10 @@ function run(args, { cwd = cwdDir, script = SCRIPT } = {}) {
   return { status: out.status, stdout: out.stdout, stderr: out.stderr };
 }
 
-function pluginWith(rulesText) {
-  const dir = temp("apr-plugin-");
-  fs.mkdirSync(path.join(dir, "scripts"));
-  fs.mkdirSync(path.join(dir, "contracts"));
-  const script = path.join(dir, "scripts", "add-permission-rules.js");
-  fs.copyFileSync(SCRIPT, script);
-  fs.copyFileSync(
-    path.join(path.dirname(SCRIPT), "consumer.js"),
-    path.join(dir, "scripts", "consumer.js"),
-  );
-  if (rulesText !== null) {
-    fs.writeFileSync(
-      path.join(dir, "contracts", "permission-rules.json"),
-      rulesText,
-    );
-  }
-  return script;
-}
+const pluginWith = (rulesText) =>
+  copyPlugin(temp("apr-plugin-"), "add-permission-rules.js", {
+    "permission-rules.json": rulesText,
+  });
 
 function assertAdded(res, count) {
   assert.equal(res.status, 0, res.stderr);
@@ -151,7 +126,8 @@ test("the script requires only Node built-ins", () => {
   const source = fs.readFileSync(SCRIPT, "utf8");
   const required = [...source.matchAll(/require\(\s*["']([^"']+)["']\s*\)/g)];
   assert.ok(required.length > 0);
-  for (const [, name] of required) assert.match(name, /^(node:|\.\/consumer\.js$)/);
+  for (const [, name] of required)
+    assert.match(name, /^(node:|\.\/consumer\.js$)/);
   assert.match(source, /^"use strict";/);
 });
 
@@ -217,7 +193,12 @@ test("other keys and entries are kept unchanged and in order", () => {
   writeSettings(repo, JSON.stringify(original));
   assertAdded(run(["--repo", repo]), TOTAL);
   const result = readSettings(repo);
-  assert.deepEqual(Object.keys(result), ["model", "permissions", "env", "hooks"]);
+  assert.deepEqual(Object.keys(result), [
+    "model",
+    "permissions",
+    "env",
+    "hooks",
+  ]);
   assert.deepEqual(Object.keys(result.permissions), [
     "defaultMode",
     "allow",
@@ -260,15 +241,7 @@ test("a settings file holding some of the rules gets only the missing ones, afte
 
 test("a non-string entry and duplicates already in the user's lists are kept", () => {
   const repo = newRepo();
-  const own = [
-    1,
-    null,
-    { a: 1 },
-    "X",
-    "X",
-    RULES.allow[0],
-    RULES.allow[0],
-  ];
+  const own = [1, null, { a: 1 }, "X", "X", RULES.allow[0], RULES.allow[0]];
   writeSettings(
     repo,
     JSON.stringify({ permissions: { allow: own, deny: [false] } }),
@@ -349,14 +322,8 @@ test("an info/exclude with CRLF keeps its bytes and gets a CRLF line git honors"
   const start = "# keep\r\n*.log\r\n";
   fs.writeFileSync(excludeOf(repo), start);
   assertAdded(run(["--repo", repo]), TOTAL);
-  assert.equal(
-    fs.readFileSync(excludeOf(repo), "utf8"),
-    `${start}${LINE}\r\n`,
-  );
-  assert.equal(
-    git(repo, ["check-ignore", "-q", "--no-index", LINE]).status,
-    0,
-  );
+  assert.equal(fs.readFileSync(excludeOf(repo), "utf8"), `${start}${LINE}\r\n`);
+  assert.equal(git(repo, ["check-ignore", "-q", "--no-index", LINE]).status, 0);
 });
 
 test("from a linked worktree the line lands in the shared info/exclude", () => {
@@ -406,68 +373,115 @@ test("--repo defaults to the current directory", () => {
   assert.ok(fs.existsSync(path.join(repo, SETTINGS)));
 });
 
-test("a settings file that is a link to a file inside the repo fails with one line and writes nothing", NO_LINKS, () => {
-  const repo = newRepo();
-  fs.mkdirSync(path.join(repo, ".claude"));
-  fs.writeFileSync(path.join(repo, ".claude", "settings.json"), '{"k":1}');
-  fs.symlinkSync("settings.json", path.join(repo, SETTINGS));
-  const before = snapshot(repo);
-  assertFailed(run(["--repo", repo]), SETTINGS);
-  assert.deepEqual(snapshot(repo), before);
-});
-
-test("a settings file that is a link to a file outside the repo fails with one line and writes nothing", NO_LINKS, () => {
-  const repo = newRepo();
-  const targetDir = temp("apr-target-");
-  fs.writeFileSync(path.join(targetDir, "real.json"), '{"k":1}');
-  fs.mkdirSync(path.join(repo, ".claude"));
-  fs.symlinkSync(
-    path.join(targetDir, "real.json"),
-    path.join(repo, SETTINGS),
-  );
-  const before = snapshot(repo);
-  const targetBefore = snapshot(targetDir);
-  assertFailed(run(["--repo", repo]), SETTINGS);
-  assert.deepEqual(snapshot(repo), before);
-  assert.deepEqual(snapshot(targetDir), targetBefore);
-});
-
-test("a dangling settings link fails with one line and creates nothing", NO_LINKS, () => {
-  const repo = newRepo();
-  fs.mkdirSync(path.join(repo, ".claude"));
-  fs.symlinkSync(path.join(repo, "nowhere"), path.join(repo, SETTINGS));
-  const before = snapshot(repo);
-  assertFailed(run(["--repo", repo]), SETTINGS);
-  assert.deepEqual(snapshot(repo), before);
-  assert.ok(!fs.existsSync(path.join(repo, "nowhere")));
-});
-
-for (const withFile of [true, false]) {
-  test(`a .claude link leading outside the repo fails with one line and writes nothing outside (settings file ${withFile ? "present" : "absent"})`, NO_LINKS, () => {
+test(
+  "a settings file that is a link to a file inside the repo fails with one line and writes nothing",
+  NO_LINKS,
+  () => {
     const repo = newRepo();
-    const targetDir = temp("apr-claude-target-");
-    if (withFile) {
-      fs.writeFileSync(path.join(targetDir, "settings.local.json"), "{}");
-    }
-    fs.symlinkSync(targetDir, path.join(repo, ".claude"), "dir");
+    fs.mkdirSync(path.join(repo, ".claude"));
+    fs.writeFileSync(path.join(repo, ".claude", "settings.json"), '{"k":1}');
+    fs.symlinkSync("settings.json", path.join(repo, SETTINGS));
+    const before = snapshot(repo);
+    assertFailed(run(["--repo", repo]), SETTINGS);
+    assert.deepEqual(snapshot(repo), before);
+  },
+);
+
+test(
+  "a settings file that is a link to a file outside the repo fails with one line and writes nothing",
+  NO_LINKS,
+  () => {
+    const repo = newRepo();
+    const targetDir = temp("apr-target-");
+    fs.writeFileSync(path.join(targetDir, "real.json"), '{"k":1}');
+    fs.mkdirSync(path.join(repo, ".claude"));
+    fs.symlinkSync(
+      path.join(targetDir, "real.json"),
+      path.join(repo, SETTINGS),
+    );
     const before = snapshot(repo);
     const targetBefore = snapshot(targetDir);
-    assertFailed(run(["--repo", repo]), ".claude");
+    assertFailed(run(["--repo", repo]), SETTINGS);
     assert.deepEqual(snapshot(repo), before);
     assert.deepEqual(snapshot(targetDir), targetBefore);
-  });
+  },
+);
+
+test(
+  "a dangling settings link fails with one line and creates nothing",
+  NO_LINKS,
+  () => {
+    const repo = newRepo();
+    fs.mkdirSync(path.join(repo, ".claude"));
+    fs.symlinkSync(path.join(repo, "nowhere"), path.join(repo, SETTINGS));
+    const before = snapshot(repo);
+    assertFailed(run(["--repo", repo]), SETTINGS);
+    assert.deepEqual(snapshot(repo), before);
+    assert.ok(!fs.existsSync(path.join(repo, "nowhere")));
+  },
+);
+
+test(
+  "a settings link to a file outside the repo is refused as a link to replace, not as leading outside",
+  NO_LINKS,
+  () => {
+    const repo = newRepo();
+    const targetDir = temp("apr-target-");
+    fs.writeFileSync(path.join(targetDir, "real.json"), '{"k":1}');
+    fs.mkdirSync(path.join(repo, ".claude"));
+    fs.symlinkSync(
+      path.join(targetDir, "real.json"),
+      path.join(repo, SETTINGS),
+    );
+    assertFailed(run(["--repo", repo]), "is a link; replace it with a file");
+  },
+);
+
+test(
+  "a dangling settings link is refused as a link to replace, not as pointing nowhere",
+  NO_LINKS,
+  () => {
+    const repo = newRepo();
+    fs.mkdirSync(path.join(repo, ".claude"));
+    fs.symlinkSync(path.join(repo, "nowhere"), path.join(repo, SETTINGS));
+    assertFailed(run(["--repo", repo]), "is a link; replace it with a file");
+  },
+);
+
+for (const withFile of [true, false]) {
+  test(
+    `a .claude link leading outside the repo fails with one line and writes nothing outside (settings file ${withFile ? "present" : "absent"})`,
+    NO_LINKS,
+    () => {
+      const repo = newRepo();
+      const targetDir = temp("apr-claude-target-");
+      if (withFile) {
+        fs.writeFileSync(path.join(targetDir, "settings.local.json"), "{}");
+      }
+      fs.symlinkSync(targetDir, path.join(repo, ".claude"), "dir");
+      const before = snapshot(repo);
+      const targetBefore = snapshot(targetDir);
+      assertFailed(run(["--repo", repo]), ".claude");
+      assert.deepEqual(snapshot(repo), before);
+      assert.deepEqual(snapshot(targetDir), targetBefore);
+    },
+  );
 }
 
 for (const bits of [0o600, 0o664]) {
-  test(`mode ${bits.toString(8)} of an existing settings file is kept on rewrite`, NO_LINKS, () => {
-    const repo = newRepo();
-    writeSettings(repo, '{"k":1}');
-    const file = path.join(repo, SETTINGS);
-    fs.chmodSync(file, bits);
-    assertAdded(run(["--repo", repo]), TOTAL);
-    assert.equal(fs.statSync(file).mode & 0o777, bits);
-    assert.equal(readSettings(repo).k, 1);
-  });
+  test(
+    `mode ${bits.toString(8)} of an existing settings file is kept on rewrite`,
+    NO_LINKS,
+    () => {
+      const repo = newRepo();
+      writeSettings(repo, '{"k":1}');
+      const file = path.join(repo, SETTINGS);
+      fs.chmodSync(file, bits);
+      assertAdded(run(["--repo", repo]), TOTAL);
+      assert.equal(fs.statSync(file).mode & 0o777, bits);
+      assert.equal(readSettings(repo).k, 1);
+    },
+  );
 }
 
 for (const [name, text] of [
@@ -503,7 +517,10 @@ for (const [name, rulesText] of [
   ["unparsable", "{"],
   ["an array", "[]"],
   ["holding an allow that is not an array", '{"allow":"x","deny":[]}'],
-  ["holding an allow entry that is not a string", '{"allow":["ok",1],"deny":[]}'],
+  [
+    "holding an allow entry that is not a string",
+    '{"allow":["ok",1],"deny":[]}',
+  ],
   ["holding a deny entry that is not a string", '{"allow":[],"deny":[null]}'],
 ]) {
   test(`a permission-rules.json copy that is ${name} fails with one line and writes nothing`, () => {

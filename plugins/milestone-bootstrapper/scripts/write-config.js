@@ -3,7 +3,12 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { isDeepStrictEqual } = require("node:util");
-const { readText, resolveInside, writeFileAtomic } = require("./consumer.js");
+const {
+  isPlainObject,
+  readText,
+  resolveInside,
+  writeFileAtomic,
+} = require("./consumer.js");
 
 const KINDS = ["driver", "feeder", "designer"];
 const USAGE = `usage: node write-config.js <${KINDS.join("|")}> [--set <key>=<json>]... [--unset <key>]... [--repo <dir>]`;
@@ -15,19 +20,6 @@ const CHECKS = {
   integer: Number.isInteger,
   object: isPlainObject,
 };
-
-function isPlainObject(v) {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
-}
-
-function statOrNull(p) {
-  try {
-    return fs.statSync(p);
-  } catch (err) {
-    if (err.code === "ENOENT") return null;
-    throw err;
-  }
-}
 
 function parseArgs(argv) {
   const opts = { kind: null, sets: [], unsets: [], repo: null };
@@ -54,7 +46,8 @@ function parseArgs(argv) {
 }
 
 function loadSchema(kind) {
-  if (!KINDS.includes(kind)) throw new Error(`unknown kind ${JSON.stringify(kind)}`);
+  if (!KINDS.includes(kind))
+    throw new Error(`unknown kind ${JSON.stringify(kind)}`);
   const file = path.join(__dirname, "..", "contracts", `${kind}.schema.json`);
   try {
     return JSON.parse(fs.readFileSync(file, "utf8"));
@@ -68,7 +61,8 @@ function parseEdits(opts, schema) {
   const edits = [];
   const seen = new Set();
   const claim = (key) => {
-    if (seen.has(key)) throw new Error(`key ${JSON.stringify(key)} is named by two flags`);
+    if (seen.has(key))
+      throw new Error(`key ${JSON.stringify(key)} is named by two flags`);
     seen.add(key);
   };
 
@@ -77,10 +71,15 @@ function parseEdits(opts, schema) {
     const key = eq === -1 ? text : text.slice(0, eq);
     claim(key);
     if (!Object.hasOwn(schema.keys, key)) {
-      const why = Object.hasOwn(schema.retired, key) ? "is retired" : "is an unknown key";
+      const why = Object.hasOwn(schema.retired, key)
+        ? "is retired"
+        : "is an unknown key";
       throw new Error(`key ${JSON.stringify(key)} ${why}`);
     }
-    if (eq === -1) throw new Error(`key ${JSON.stringify(key)} needs a value as ${key}=<json>`);
+    if (eq === -1)
+      throw new Error(
+        `key ${JSON.stringify(key)} needs a value as ${key}=<json>`,
+      );
     let value;
     try {
       value = JSON.parse(text.slice(eq + 1));
@@ -89,10 +88,18 @@ function parseEdits(opts, schema) {
     }
     const spec = schema.keys[key];
     const check = CHECKS[spec.type];
-    if (!check) throw new Error(`schema type ${spec.type} of key ${JSON.stringify(key)} is not supported`);
-    if (!check(value)) throw new Error(`value for key ${JSON.stringify(key)} is not of type ${spec.type}`);
+    if (!check)
+      throw new Error(
+        `schema type ${spec.type} of key ${JSON.stringify(key)} is not supported`,
+      );
+    if (!check(value))
+      throw new Error(
+        `value for key ${JSON.stringify(key)} is not of type ${spec.type}`,
+      );
     if (Array.isArray(spec.enum) && !spec.enum.includes(value)) {
-      throw new Error(`value for key ${JSON.stringify(key)} is not one of ${spec.enum.join(", ")}`);
+      throw new Error(
+        `value for key ${JSON.stringify(key)} is not one of ${spec.enum.join(", ")}`,
+      );
     }
     edits.push({ key, value, unset: false });
   }
@@ -100,7 +107,9 @@ function parseEdits(opts, schema) {
   for (const key of opts.unsets) {
     claim(key);
     if (!Object.hasOwn(schema.retired, key)) {
-      const why = Object.hasOwn(schema.keys, key) ? "is not retired" : "is an unknown key";
+      const why = Object.hasOwn(schema.keys, key)
+        ? "is not retired"
+        : "is an unknown key";
       throw new Error(`key ${JSON.stringify(key)} ${why}`);
     }
     edits.push({ key, unset: true });
@@ -115,7 +124,9 @@ function setPath(doc, key, value) {
   for (const part of parts) {
     if (!Object.hasOwn(cur, part)) cur[part] = {};
     else if (!isPlainObject(cur[part])) {
-      throw new Error(`cannot set key ${JSON.stringify(key)}: ${part} is not an object`);
+      throw new Error(
+        `cannot set key ${JSON.stringify(key)}: ${part} is not an object`,
+      );
     }
     cur = cur[part];
   }
@@ -134,12 +145,8 @@ function unsetPath(doc, key) {
 }
 
 // A link is read through and written at its real path, so the link survives the rename.
-function readDoc(repo, kind) {
-  const target = path.join(repo, ".milestone-config", `${kind}.json`);
-  const { file: real, exists } = resolveInside(
-    repo,
-    path.join(".milestone-config", `${kind}.json`),
-  );
+function readDoc(repo, rel, target) {
+  const { file: real, exists } = resolveInside(repo, rel);
   if (!exists) return { real, original: {}, working: {} };
   const text = readText(real);
   let original;
@@ -148,8 +155,9 @@ function readDoc(repo, kind) {
   } catch {
     throw new Error(`${target} is not valid JSON`);
   }
-  if (!isPlainObject(original)) throw new Error(`${target} is not a JSON object`);
-  return { real, original, working: JSON.parse(text) };
+  if (!isPlainObject(original))
+    throw new Error(`${target} is not a JSON object`);
+  return { real, original, working: structuredClone(original) };
 }
 
 function run(argv, cwd = process.cwd()) {
@@ -159,12 +167,9 @@ function run(argv, cwd = process.cwd()) {
     const edits = parseEdits(opts, schema);
 
     const repo = path.resolve(cwd, opts.repo ?? ".");
-    const repoStat = statOrNull(repo);
-    if (repoStat === null || !repoStat.isDirectory()) {
-      throw new Error(`repo folder ${repo} does not exist`);
-    }
-    const target = path.join(repo, ".milestone-config", `${opts.kind}.json`);
-    const { real, original, working } = readDoc(repo, opts.kind);
+    const rel = path.join(".milestone-config", `${opts.kind}.json`);
+    const target = path.join(repo, rel);
+    const { real, original, working } = readDoc(repo, rel, target);
     for (const edit of edits) {
       if (edit.unset) unsetPath(working, edit.key);
       else setPath(working, edit.key, edit.value);

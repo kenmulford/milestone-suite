@@ -8,6 +8,8 @@ A branch name read from `driver.json` with a character other than a letter, a di
 
 CI runs before protection, because protection requires only the checks a generated workflow file reports.
 
+The skill writes `CLAUDE.md` and `.worktreeinclude` itself, and reads each with one leading BOM stripped and CRLF folded. It skips a file with `🔴 <name> skipped: <path> resolves outside the repo` when the path is a link whose target does not exist, or whose real path is outside the root, because a write would leave the repo; check it with `test -L`, `test -e` and `realpath`. An absent path that is no link is inside the root. A link to a file inside the repo is written through.
+
 ## docs
 
 - Target: `.project/<doc>.md` for each of conventions, design-philosophy, design-system, environment, library-manifest and config-catalog, and `.project/tokens.json`.
@@ -38,8 +40,8 @@ CI runs before protection, because protection requires only the checks a generat
 - Gate: gh.
 - Target: the nine labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` in the repo.
 - Command: `node "${CLAUDE_PLUGIN_ROOT}/scripts/provision-labels.js" --repo "<root>"`
-- Stdout: one `created label <name>` line per label made, then `labels: <n> created, <m> present`. A line starting `🔴 labels skipped` means the script found `gh` unusable.
-- Exit 0: written when `<n>` is above 0, unchanged when it is 0, and skipped on the `🔴 labels skipped` line.
+- Stdout: one `created label <name>` line per label made, then `labels: <n> created, <m> present`.
+- Exit 0: written when `<n>` is above 0, unchanged when it is 0, and skipped on a `🔴 labels skipped` line, which means the script found `gh` unusable.
 - Exit 1: failed, stderr starts with 🔴 and names the labels created before the failure.
 - Preview: `gh label list --json name --limit 1000` against the contract file, case-insensitive. An absent label is create and an extra label is live-only.
 
@@ -48,8 +50,8 @@ CI runs before protection, because protection requires only the checks a generat
 - Gate: gh.
 - Target: the `protectedBranch` and `integrationBranch` of `driver.json` on the remote.
 - Command: `node "${CLAUDE_PLUGIN_ROOT}/scripts/provision-branches.js" --repo "<root>"`
-- Stdout: one `created branch <name>` line per branch made, then `branches: <n> created, <m> present`. A line starting `🔴 branches skipped` means the script found `gh` unusable.
-- Exit 0: written when `<n>` is above 0, unchanged when it is 0, and skipped on the `🔴 branches skipped` line.
+- Stdout: one `created branch <name>` line per branch made, then `branches: <n> created, <m> present`.
+- Exit 0: written when `<n>` is above 0, unchanged when it is 0, and skipped on a `🔴 branches skipped` line, which means the script found `gh` unusable.
 - Exit 1: failed, stderr starts with 🔴, and an empty repo is named there.
 - Preview: the two names of `driver.json`, each read with `gh api repos/<owner>/<name>/git/ref/heads/<branch>`, with the owner and name from `gh repo view --json nameWithOwner,defaultBranchRef`. A 404 is create. The default branch is shown and never changed.
 
@@ -79,9 +81,8 @@ CI runs before protection, because protection requires only the checks a generat
 
 - Target: `CLAUDE.md` at the repo root.
 - Command: none, the skill writes the file.
-- Skip with `🔴 CLAUDE.md skipped: <path> resolves outside the repo` when the path is a link whose target does not exist, or whose real path is outside the root. Check it with `test -L`, `test -e` and `realpath`. An absent path that is no link is inside the root.
-- A link to a file inside the repo is written through.
-- Read the file with one leading BOM stripped and CRLF folded. A file that already names `.project/` is unchanged and nothing is asked.
+- Skip with `🔴 CLAUDE.md skipped: <path> resolves outside the repo`.
+- A file that already names `.project/` is unchanged and nothing is asked.
 - Otherwise build the block below with one line per doc that exists in `.project/` after the docs step and none for a doc that does not, show it, and ask once whether to add it. A yes appends it after one blank line at the end of the file, or creates `CLAUDE.md` holding only the block when the file is absent. A no, or a question nobody answered, leaves the file as it is.
 - The block names the docs as words and paths and never as an `@` import, because an import loads the whole doc at launch.
 - Preview: an absent file is create with the block, a file naming `.project/` is no change, and any other file is append the block.
@@ -105,10 +106,10 @@ Read the doc that matches the task before you change code.
 - Target: `.claude/settings.local.json` and `info/exclude` of the clone, holding the rules of `${CLAUDE_PLUGIN_ROOT}/contracts/permission-rules.json`; the declined answer is in `driver.json`.
 - Compare first, with reads only. `driver.json` holding `permissionRules` as `declined`, or `permissions.allow` and `permissions.deny` of the settings file holding every rule, makes the step unchanged and nothing is asked.
 - Otherwise show the rules and ask once per run whether to add them to `.claude/settings.local.json`.
-- Yes: `node "${CLAUDE_PLUGIN_ROOT}/scripts/add-permission-rules.js" --repo "<root>"`, which merges the rules and adds the file to `info/exclude` when nothing ignores it. Stdout is `permission rules added: <n>`, written when `<n>` is above 0 and unchanged when it is 0.
+- Yes: `node "${CLAUDE_PLUGIN_ROOT}/scripts/add-permission-rules.js" --repo "<root>"`, which merges the rules and adds the file to `info/exclude` when nothing ignores it. Stdout is `permission rules added: <n>`.
 - No: `node "${CLAUDE_PLUGIN_ROOT}/scripts/write-config.js" driver --set 'permissionRules="declined"' --repo "<root>"`. The settings file stays unchanged, the step is written, and the run never asks again because the compare finds `declined`. Exit 1 of this command is a failed step.
 - Unanswered: neither command runs, the step is skipped and the question is reported.
-- Exit 0: written when `<n>` is above 0 and unchanged when it is 0, as above.
+- Exit 0: written when `<n>` is above 0 and unchanged when it is 0.
 - Exit 1: failed, stderr is one line naming the file or the git call that failed.
 - Exit 2: failed, a usage error.
 - Preview: `declined` prints declined, not asked. Otherwise each missing `allow` or `deny` string is add, the exclude line is add when `git check-ignore -q --no-index .claude/settings.local.json` exits 1, and a rule the contract file does not hold is live-only.
@@ -117,8 +118,7 @@ Read the doc that matches the task before you change code.
 
 - Target: `.worktreeinclude` at the repo root, one file name per line.
 - Command: none, the skill writes the file.
-- Skip with `🔴 .worktreeinclude skipped: <path> resolves outside the repo` when the path is a link whose target does not exist, or whose real path is outside the root. Check it with `test -L`, `test -e` and `realpath`. An absent path that is no link is inside the root.
-- A link to a file inside the repo is written through.
+- Skip with `🔴 .worktreeinclude skipped: <path> resolves outside the repo`.
 - Names: the plan row's JSON array. A name that is not a string, is empty, is absolute (it starts with `/` or `\`, or with a drive letter and `:`), has a `..` part when split on `/` and `\`, or holds a line break is not written and is named in the report.
-- Read the file with one leading BOM stripped and CRLF folded. Append each valid name the file lacks, in plan order, one per line, and remove or reorder none. With no name to append the step is unchanged and the file is not written. Write the result with LF ends and a final newline.
+- Append each valid name the file lacks, in plan order, one per line, and remove or reorder none. With no name to append the step is unchanged and the file is not written. Write the result with LF ends and a final newline.
 - Preview: a missing name is add and an extra name is live-only.

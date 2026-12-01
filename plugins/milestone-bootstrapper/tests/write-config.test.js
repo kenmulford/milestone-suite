@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { makeTemp } = require("../../../tests/helpers/temp.js");
+const { copyPlugin } = require("./helpers/plugin.js");
 
 const script = path.resolve(__dirname, "..", "scripts", "write-config.js");
 const contracts = path.resolve(__dirname, "..", "contracts");
@@ -21,12 +22,34 @@ function withRoot(fn) {
   }
 }
 
+// The tests call the exported run in process; the spawned cases below prove the exit code and the stream of each outcome.
 function run(cwd, ...args) {
+  const r = runInProcess(args, cwd);
+  return { status: r.code, stdout: r.out, stderr: r.err };
+}
+
+function runSpawned(cwd, ...args) {
   return spawnSync(process.execPath, [script, ...args], {
     cwd,
     encoding: "utf8",
   });
 }
+
+test("the script run as a process exits 0 on a write and an unchanged file, and 1 on a refusal", () => {
+  withRoot((root) => {
+    const wrote = runSpawned(root, "driver", "--set", 'unitTestCmd="x"');
+    assert.equal(wrote.status, 0, wrote.stderr);
+    assert.equal(wrote.stdout, `wrote ${file(root)}\n`);
+    assert.equal(wrote.stderr, "");
+    const same = runSpawned(root, "driver", "--set", 'unitTestCmd="x"');
+    assert.equal(same.status, 0, same.stderr);
+    assert.equal(same.stdout, `unchanged ${file(root)}\n`);
+    const refused = runSpawned(root, "driver", "--bogus");
+    assert.equal(refused.status, 1);
+    assert.equal(refused.stdout, "");
+    assert.equal(refused.stderr.split("\n").filter(Boolean).length, 1);
+  });
+});
 
 function canon(obj) {
   return `${JSON.stringify(obj, null, 2)}\n`;
@@ -137,7 +160,10 @@ test("a --set of every key in each schema succeeds for its kind", () => {
         const value = sample(spec);
         const r = run(root, kind, "--set", `${key}=${JSON.stringify(value)}`);
         assert.equal(r.status, 0, `${kind} ${key}: ${r.stderr}`);
-        assert.deepEqual(readJson(file(root, `${kind}.json`)), nest(key, value));
+        assert.deepEqual(
+          readJson(file(root, `${kind}.json`)),
+          nest(key, value),
+        );
       });
     }
   }
@@ -212,7 +238,7 @@ test("an unknown key, wrong type, non-JSON value, out-of-enum value or retired k
 
 test("with several --set flags and one invalid, nothing is written", () => {
   withRoot((root) => {
-    const target = seed(root, "{ \"parallel\": true }");
+    const target = seed(root, '{ "parallel": true }');
     const before = fs.readFileSync(target);
     const r = run(
       root,
@@ -302,7 +328,10 @@ test("a dotted --unset removes the leaf and keeps its parents, and exits 0 with 
     });
   });
   withRoot((root) => {
-    seed(root, canon({ integrations: { trello: { lists: { inProgress: "x" } } } }));
+    seed(
+      root,
+      canon({ integrations: { trello: { lists: { inProgress: "x" } } } }),
+    );
     const r = run(
       root,
       "driver",
@@ -314,7 +343,11 @@ test("a dotted --unset removes the leaf and keeps its parents, and exits 0 with 
     });
     assert.equal(r.status, 0);
   });
-  for (const content of ["{ \"parallel\": true }", '{ "integrations": "x" }', '{ "integrations": { "trello": [] } }']) {
+  for (const content of [
+    '{ "parallel": true }',
+    '{ "integrations": "x" }',
+    '{ "integrations": { "trello": [] } }',
+  ]) {
     withRoot((root) => {
       const target = seed(root, content);
       const before = fs.readFileSync(target);
@@ -334,7 +367,12 @@ test("--unset removes a retired key and keeps every other key", () => {
   withRoot((root) => {
     seed(
       root,
-      canon({ versioning: false, integrationGranularity: "milestone", parallel: true, extra: 1 }),
+      canon({
+        versioning: false,
+        integrationGranularity: "milestone",
+        parallel: true,
+        extra: 1,
+      }),
     );
     const r = run(root, "driver", "--unset", "versioning");
     assert.equal(r.status, 0, r.stderr);
@@ -380,7 +418,14 @@ test("a result equal to the parsed file writes nothing: bytes stay and no temp f
   withRoot((root) => {
     const target = seed(root, '{\t"parallel":true,"unitTestCmd":"x" }');
     const before = fs.readFileSync(target);
-    const r = run(root, "driver", "--set", "parallel=true", "--set", 'unitTestCmd="x"');
+    const r = run(
+      root,
+      "driver",
+      "--set",
+      "parallel=true",
+      "--set",
+      'unitTestCmd="x"',
+    );
     assert.equal(r.status, 0, r.stderr);
     assertSameBytes(target, before);
     assert.deepEqual(names(path.dirname(target)), ["driver.json"]);
@@ -433,17 +478,17 @@ test("an unknown kind exits 1 naming it, and a missing schema copy exits 1 namin
     assert.deepEqual(names(root), []);
   });
   withRoot((root) => {
-    const plugin = path.join(root, "plugin");
-    fs.mkdirSync(path.join(plugin, "scripts"), { recursive: true });
-    const copy = path.join(plugin, "scripts", "write-config.js");
-    fs.copyFileSync(script, copy);
-    fs.copyFileSync(path.join(path.dirname(script), "consumer.js"), path.join(plugin, "scripts", "consumer.js"));
+    const copy = copyPlugin(path.join(root, "plugin"), "write-config.js");
     const repo = path.join(root, "repo");
     fs.mkdirSync(repo);
-    const r = spawnSync(process.execPath, [copy, "driver", "--set", "parallel=true"], {
-      cwd: repo,
-      encoding: "utf8",
-    });
+    const r = spawnSync(
+      process.execPath,
+      [copy, "driver", "--set", "parallel=true"],
+      {
+        cwd: repo,
+        encoding: "utf8",
+      },
+    );
     assertRefused(r, /driver\.schema\.json/);
     assert.deepEqual(names(repo), []);
   });
@@ -494,7 +539,14 @@ test("--repo targets that folder and the current folder is the default", () => {
     const target = path.join(root, "target");
     fs.mkdirSync(elsewhere);
     fs.mkdirSync(target);
-    const r = run(elsewhere, "driver", "--repo", target, "--set", "parallel=true");
+    const r = run(
+      elsewhere,
+      "driver",
+      "--repo",
+      target,
+      "--set",
+      "parallel=true",
+    );
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(readJson(file(target)), { parallel: true });
     assert.deepEqual(names(elsewhere), []);
@@ -503,7 +555,14 @@ test("--repo targets that folder and the current folder is the default", () => {
     assert.equal(d.status, 0, d.stderr);
     assert.deepEqual(readJson(file(elsewhere)), { parallel: false });
 
-    const rel = run(root, "driver", "--repo", "target", "--set", "parallel=false");
+    const rel = run(
+      root,
+      "driver",
+      "--repo",
+      "target",
+      "--set",
+      "parallel=false",
+    );
     assert.equal(rel.status, 0, rel.stderr);
     assert.deepEqual(readJson(file(target)), { parallel: false });
   });
@@ -512,12 +571,18 @@ test("--repo targets that folder and the current folder is the default", () => {
 test("--repo naming a folder that does not exist, or a file, exits 1 and creates nothing", () => {
   withRoot((root) => {
     const missing = path.join(root, "missing");
-    assertRefused(run(root, "driver", "--repo", missing, "--set", "parallel=true"), /missing/);
+    assertRefused(
+      run(root, "driver", "--repo", missing, "--set", "parallel=true"),
+      /missing/,
+    );
     assert.deepEqual(names(root), []);
 
     const plain = path.join(root, "plain");
     fs.writeFileSync(plain, "x");
-    assertRefused(run(root, "driver", "--repo", plain, "--set", "parallel=true"), /plain/);
+    assertRefused(
+      run(root, "driver", "--repo", plain, "--set", "parallel=true"),
+      /plain/,
+    );
     assert.deepEqual(names(root), ["plain"]);
     assert.equal(fs.readFileSync(plain, "utf8"), "x");
   });
@@ -542,7 +607,10 @@ test(
     withRoot((root) => {
       const real = path.join(root, "real");
       fs.mkdirSync(real);
-      fs.writeFileSync(path.join(real, "driver.json"), canon({ parallel: true }));
+      fs.writeFileSync(
+        path.join(real, "driver.json"),
+        canon({ parallel: true }),
+      );
       fs.mkdirSync(path.join(root, ".milestone-config"));
       const link = file(root);
       fs.symlinkSync(path.join("..", "real", "driver.json"), link);
@@ -580,62 +648,81 @@ function twoFolders(root) {
   return { repo, out };
 }
 
-test("a <kind>.json link to a file outside the repo exits 1 with one line and changes nothing", NO_LINKS, () => {
-  withRoot((root) => {
-    const { repo, out } = twoFolders(root);
-    const real = path.join(out, "driver.json");
-    fs.writeFileSync(real, canon({ parallel: true }));
-    fs.mkdirSync(path.join(repo, ".milestone-config"));
-    fs.symlinkSync(real, file(repo));
-    const before = fs.readFileSync(real);
-    const r = run(repo, "driver", "--set", 'unitTestCmd="x"');
-    assertRefused(r, /driver\.json/);
-    oneLine(r);
-    assertSameBytes(real, before);
-    assert.deepEqual(names(out), ["driver.json"]);
-    assert.ok(fs.lstatSync(file(repo)).isSymbolicLink());
-  });
-});
-
-for (const withFile of [true, false]) {
-  test(`a .milestone-config link leading outside the repo exits 1 and writes nothing outside (file ${withFile ? "present" : "absent"})`, NO_LINKS, () => {
+test(
+  "a <kind>.json link to a file outside the repo exits 1 with one line and changes nothing",
+  NO_LINKS,
+  () => {
     withRoot((root) => {
       const { repo, out } = twoFolders(root);
       const real = path.join(out, "driver.json");
-      if (withFile) fs.writeFileSync(real, canon({ parallel: true }));
-      fs.symlinkSync(out, path.join(repo, ".milestone-config"), "dir");
+      fs.writeFileSync(real, canon({ parallel: true }));
+      fs.mkdirSync(path.join(repo, ".milestone-config"));
+      fs.symlinkSync(real, file(repo));
+      const before = fs.readFileSync(real);
       const r = run(repo, "driver", "--set", 'unitTestCmd="x"');
       assertRefused(r, /driver\.json/);
       oneLine(r);
-      assert.deepEqual(names(out), withFile ? ["driver.json"] : []);
-      if (withFile) assert.deepEqual(readJson(real), { parallel: true });
+      assertSameBytes(real, before);
+      assert.deepEqual(names(out), ["driver.json"]);
+      assert.ok(fs.lstatSync(file(repo)).isSymbolicLink());
     });
-  });
+  },
+);
+
+for (const withFile of [true, false]) {
+  test(
+    `a .milestone-config link leading outside the repo exits 1 and writes nothing outside (file ${withFile ? "present" : "absent"})`,
+    NO_LINKS,
+    () => {
+      withRoot((root) => {
+        const { repo, out } = twoFolders(root);
+        const real = path.join(out, "driver.json");
+        if (withFile) fs.writeFileSync(real, canon({ parallel: true }));
+        fs.symlinkSync(out, path.join(repo, ".milestone-config"), "dir");
+        const r = run(repo, "driver", "--set", 'unitTestCmd="x"');
+        assertRefused(r, /driver\.json/);
+        oneLine(r);
+        assert.deepEqual(names(out), withFile ? ["driver.json"] : []);
+        if (withFile) assert.deepEqual(readJson(real), { parallel: true });
+      });
+    },
+  );
 }
 
-test("a dangling <kind>.json link exits 1 with one line and creates nothing", NO_LINKS, () => {
-  withRoot((root) => {
-    fs.mkdirSync(path.join(root, ".milestone-config"));
-    fs.symlinkSync(path.join(root, "nowhere"), file(root));
-    const r = run(root, "driver", "--set", 'unitTestCmd="x"');
-    assertRefused(r, /driver\.json/);
-    oneLine(r);
-    assert.ok(!fs.existsSync(path.join(root, "nowhere")));
-    assert.ok(fs.lstatSync(file(root)).isSymbolicLink());
-  });
-});
+test(
+  "a dangling <kind>.json link exits 1 with one line and creates nothing",
+  NO_LINKS,
+  () => {
+    withRoot((root) => {
+      fs.mkdirSync(path.join(root, ".milestone-config"));
+      fs.symlinkSync(path.join(root, "nowhere"), file(root));
+      const r = run(root, "driver", "--set", 'unitTestCmd="x"');
+      assertRefused(r, /driver\.json/);
+      oneLine(r);
+      assert.ok(!fs.existsSync(path.join(root, "nowhere")));
+      assert.ok(fs.lstatSync(file(root)).isSymbolicLink());
+    });
+  },
+);
 
 for (const bits of [0o600, 0o664]) {
-  test(`mode ${bits.toString(8)} of an existing file is kept on rewrite`, NO_LINKS, () => {
-    withRoot((root) => {
-      const target = seed(root, canon({ parallel: true }));
-      fs.chmodSync(target, bits);
-      const r = run(root, "driver", "--set", 'unitTestCmd="x"');
-      assert.equal(r.status, 0, r.stderr);
-      assert.equal(fs.statSync(target).mode & 0o777, bits);
-      assert.deepEqual(readJson(target), { parallel: true, unitTestCmd: "x" });
-    });
-  });
+  test(
+    `mode ${bits.toString(8)} of an existing file is kept on rewrite`,
+    NO_LINKS,
+    () => {
+      withRoot((root) => {
+        const target = seed(root, canon({ parallel: true }));
+        fs.chmodSync(target, bits);
+        const r = run(root, "driver", "--set", 'unitTestCmd="x"');
+        assert.equal(r.status, 0, r.stderr);
+        assert.equal(fs.statSync(target).mode & 0o777, bits);
+        assert.deepEqual(readJson(target), {
+          parallel: true,
+          unitTestCmd: "x",
+        });
+      });
+    },
+  );
 }
 
 test("the temp file is removed when the rename fails", (t) => {

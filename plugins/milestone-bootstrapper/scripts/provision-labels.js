@@ -1,17 +1,18 @@
 "use strict";
 
-const fs = require("node:fs");
 const path = require("node:path");
-const { readText, start } = require("./consumer.js");
+const {
+  Failure,
+  authLine,
+  gh,
+  ghReady,
+  isFolder,
+  oneLine,
+  readText,
+} = require("./consumer.js");
 
 const USAGE = "usage: node provision-labels.js [--repo <dir>]";
 const LABELS_FILE = path.join(__dirname, "..", "contracts", "labels.json");
-
-class Failure extends Error {}
-
-function oneLine(text) {
-  return String(text).replace(/\s+/g, " ").trim();
-}
 
 function parseArgs(argv) {
   let repo = ".";
@@ -52,27 +53,6 @@ function readLabels(file) {
   return labels;
 }
 
-// ENOENT from the spawn is a missing gh; any other spawn error is a failure.
-function gh(args, cwd) {
-  const r = start("gh", args, { cwd });
-  if (r.error) {
-    if (r.error.code === "ENOENT") return { missing: true };
-    throw new Failure(
-      `gh ${args.slice(0, 2).join(" ")} could not start: ${oneLine(r.error.message)}`,
-    );
-  }
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
-}
-
-function ghReady(cwd) {
-  const r = gh(["auth", "status"], cwd);
-  if (!r.missing && r.status === 0) return true;
-  process.stdout.write(
-    "🔴 labels skipped: gh is missing or signed out; run gh auth login, then run this step again\n",
-  );
-  return false;
-}
-
 function listPresent(cwd) {
   const r = gh(["label", "list", "--json", "name", "--limit", "1000"], cwd);
   if (r.status !== 0)
@@ -97,9 +77,11 @@ function main(argv) {
   try {
     const repo = parseArgs(argv);
     const labels = readLabels(LABELS_FILE);
-    if (!fs.statSync(repo, { throwIfNoEntry: false })?.isDirectory())
-      throw new Failure(`--repo ${repo} is not a folder`);
-    if (!ghReady(repo)) return;
+    if (!isFolder(repo)) throw new Failure(`--repo ${repo} is not a folder`);
+    if (!ghReady(repo)) {
+      process.stdout.write(`${authLine("labels")}\n`);
+      return;
+    }
     const present = listPresent(repo);
     const created = [];
     let existing = 0;
@@ -136,7 +118,5 @@ function main(argv) {
     process.exitCode = 1;
   }
 }
-
-module.exports = { main, parseArgs, readLabels };
 
 if (require.main === module) main(process.argv.slice(2));

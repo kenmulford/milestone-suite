@@ -4,6 +4,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { isDeepStrictEqual } = require("node:util");
 const {
+  Failure,
+  isFolder,
+  isPlainObject,
+  lstatOrNull,
   readText,
   resolveInside,
   start,
@@ -27,28 +31,12 @@ const GIT_REDIRECTS = [
   "GIT_INDEX_FILE",
 ];
 
-// A Failure message is printed as the run's one line.
-class Failure extends Error {}
-
 function fail(message) {
   throw new Failure(message);
 }
 
-function isPlainObject(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function firstLine(text) {
   return text.trim().split(/\r?\n/)[0];
-}
-
-function statOrNull(p, stat) {
-  try {
-    return stat(p);
-  } catch (err) {
-    if (err.code === "ENOENT") return null;
-    throw err;
-  }
 }
 
 function readJson(file, label = file) {
@@ -88,7 +76,7 @@ function resolveRepo(arg) {
   } catch {
     return fail(`${arg}: not a folder`);
   }
-  if (!fs.statSync(real).isDirectory()) fail(`${arg}: not a folder`);
+  if (!isFolder(real)) fail(`${arg}: not a folder`);
   const top = git(real, ["rev-parse", "--show-toplevel"]);
   if (top.status !== 0) {
     fail(`${real}: not a git work tree (${firstLine(top.stderr)})`);
@@ -103,24 +91,15 @@ function resolveRepo(arg) {
 }
 
 function readSettings(repo) {
-  const claudeDir = path.join(repo, ".claude");
-  // stat follows a link, so a link to a folder passes and a link to a file does not.
-  const dirStat = statOrNull(claudeDir, fs.statSync);
-  if (dirStat !== null && !dirStat.isDirectory()) {
-    fail(`${claudeDir}: not a folder`);
-  }
-  const file = path.join(claudeDir, "settings.local.json");
-  // The link can name the committed .claude/settings.json or the user's settings, and the rules are for one clone.
-  if (statOrNull(file, fs.lstatSync)?.isSymbolicLink()) {
+  const rel = path.join(".claude", "settings.local.json");
+  const file = path.join(repo, rel);
+  // The link can name the committed .claude/settings.json or the user's settings, and the rules are for one clone. It is checked before resolveInside so a link that leads outside or points nowhere gets this message too.
+  if (lstatOrNull(file)?.isSymbolicLink()) {
     fail(`${file}: is a link; replace it with a file`);
   }
-  const { file: target, exists } = resolveInside(
-    repo,
-    path.join(".claude", "settings.local.json"),
-  );
+  const { file: target, exists } = resolveInside(repo, rel);
   let original = null;
   if (exists) {
-    if (!fs.statSync(target).isFile()) fail(`${file}: not a file`);
     original = readJson(target, file);
     if (!isPlainObject(original)) fail(`${file}: expected a JSON object`);
     const permissions = original.permissions;
@@ -159,15 +138,15 @@ function mergeRules(original, rules) {
 
 // Returns the exclude file to append to, or null when git already ignores the settings file.
 function excludeTarget(repo) {
-  const where = git(repo, ["rev-parse", "--git-path", "info/exclude"]);
-  if (where.status !== 0) {
-    fail(`git rev-parse --git-path failed: ${firstLine(where.stderr)}`);
-  }
   // --no-index: a tracked file otherwise reads as not ignored, and the line would be added on every run.
   const check = git(repo, ["check-ignore", "-q", "--no-index", SETTINGS_PATH]);
   if (check.status === 0) return null;
   if (check.status !== 1) {
     fail(`git check-ignore failed: ${firstLine(check.stderr)}`);
+  }
+  const where = git(repo, ["rev-parse", "--git-path", "info/exclude"]);
+  if (where.status !== 0) {
+    fail(`git rev-parse --git-path failed: ${firstLine(where.stderr)}`);
   }
   return path.resolve(repo, where.stdout.replace(/\r?\n$/, ""));
 }
@@ -229,7 +208,5 @@ function main(argv) {
     process.exitCode = 1;
   }
 }
-
-module.exports = { addPermissionRules, mergeRules };
 
 if (require.main === module) main(process.argv.slice(2));

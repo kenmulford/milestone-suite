@@ -14,9 +14,9 @@ const IDENTITY = [
   "commit.gpgsign=false",
 ];
 const STEPS = [
-  ["init", ["init", "-q", "-b", "main"]],
-  ["add", ["add", "-A"]],
-  ["commit", [...IDENTITY, "commit", "-q", "-m", "seed"]],
+  ["init", "-q", "-b", "main"],
+  ["add", "-A"],
+  ["commit", "-q", "-m", "seed"],
 ];
 
 // Returns the failure reason, or null.
@@ -27,12 +27,12 @@ function scaffold(folder) {
   } catch (err) {
     return `copy of ${folder} failed: ${err.message}`;
   }
-  for (const [label, args] of STEPS) {
-    const out = spawnSync("git", args, { encoding: "utf8" });
-    if (out.error) return `git ${label} did not run: ${out.error.message}`;
+  for (const args of STEPS) {
+    const out = spawnSync("git", [...IDENTITY, ...args], { encoding: "utf8" });
+    if (out.error) return `git ${args[0]} did not run: ${out.error.message}`;
     if (out.status !== 0) {
       const detail = String(out.stderr || "").trim();
-      return `git ${label} exited ${out.status}${detail ? `: ${detail}` : ""}`;
+      return `git ${args[0]} exited ${out.status}${detail ? `: ${detail}` : ""}`;
     }
   }
   return null;

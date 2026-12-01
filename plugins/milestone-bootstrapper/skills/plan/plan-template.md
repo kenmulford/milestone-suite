@@ -14,7 +14,7 @@ One block per heading of the 36 in `${CLAUDE_PLUGIN_ROOT}/contracts/standing-doc
 
 - The header is `### <doc>.md#<heading>`.
 - The next line is `State: <state>`, then `Evidence: <text>`, then a blank line, then the block text.
-- A `captured` block holds the text to write. A `none` block with no text means the heading is already filled and nothing is written; its evidence is the path that holds it. A heading that does not apply is `none` with the text `None` and its reason, which the writer fills in. A `[TBD]` block has no text, and its evidence is the question `apply` reports, with the proposal when there is one.
+- A `captured` block holds the text to write. A `none` block with no text means the heading is already filled and nothing is written, because the writer never changes a filled block without a yes; its evidence is the path that holds it. A heading that does not apply is `none` with the text `None` and its reason, which the writer fills in. A `[TBD]` block has no text, and its evidence is the question `apply` reports, with the proposal when there is one.
 - A `###` line that is not one of the 36 is part of the block text.
 
 ## Tables

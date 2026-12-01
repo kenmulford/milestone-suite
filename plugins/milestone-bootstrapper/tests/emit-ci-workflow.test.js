@@ -5,9 +5,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { makeTemp } = require("../../../tests/helpers/temp.js");
+const { tempPool } = require("../../../tests/helpers/temp.js");
 
 const SCRIPT = path.join(__dirname, "..", "scripts", "emit-ci-workflow.js");
+const { run: runInProcess, checkWorkflow, scanWorkflow, yamlSquote } = require(
+  SCRIPT,
+);
+const CWD = path.dirname(SCRIPT);
 const BASE = {
   integrationBranch: "develop",
   protectedBranch: "main",
@@ -15,15 +19,11 @@ const BASE = {
   preflightCmd: "npm run lint",
 };
 
-const dirs = [];
-test.after(() => {
-  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
-});
+const temp = tempPool();
 
 // driver is an object (serialized LF), a string (written as is) or null (no driver.json).
 function scratch(driver, files = {}) {
-  const dir = makeTemp("emit-ci-");
-  dirs.push(dir);
+  const dir = temp("emit-ci-");
   if (driver !== null) {
     fs.mkdirSync(path.join(dir, ".milestone-config"));
     const text =
@@ -38,7 +38,12 @@ function scratch(driver, files = {}) {
   return dir;
 }
 
+// The tests call the exported run in process; the spawned test below proves the exit code of each outcome through the script's main.
 function run(args, cwd) {
+  return runInProcess(args, cwd ?? process.cwd());
+}
+
+function runSpawned(args, cwd) {
   const out = spawnSync(process.execPath, [SCRIPT, ...args], {
     cwd,
     encoding: "utf8",
@@ -47,12 +52,41 @@ function run(args, cwd) {
   return { code: out.status, stdout: out.stdout, stderr: out.stderr };
 }
 
+test("run as a process, the script exits 0 on a write, 1 on a bad argument and 3 on --check with no file, as run does", () => {
+  const cases = [
+    [(dir) => ["--repo", dir], 0],
+    [() => ["--bogus"], 1],
+    [(dir) => ["--check", "--branch", "develop", "--repo", dir], 3],
+  ];
+  for (const [args, code] of cases) {
+    const spawned = runSpawned(args(scratch(BASE)), CWD);
+    const direct = run(args(scratch(BASE)), CWD);
+    assert.equal(spawned.code, code, spawned.stderr);
+    assert.equal(direct.code, code, direct.stderr);
+    assert.equal(spawned.stderr === "", direct.stderr === "");
+    assert.equal(spawned.stdout === "", direct.stdout === "");
+  }
+});
+
+test("run as a process, the script exits 2 on a .github that is a file and 4 on an unset key, as run does", () => {
+  const { unitTestCmd, ...unset } = BASE;
+  const cases = [
+    [() => scratch(BASE, { ".github": "a file\n" }), 2],
+    [() => scratch(unset), 4],
+  ];
+  for (const [make, code] of cases) {
+    const spawned = runSpawned(["--repo", make()], CWD);
+    const direct = run(["--repo", make()], CWD);
+    assert.equal(spawned.code, code, spawned.stderr);
+    assert.equal(direct.code, code, direct.stderr);
+    assert.equal(spawned.stderr === "", direct.stderr === "");
+    assert.equal(spawned.stdout === "", direct.stdout === "");
+  }
+});
+
 const ciPath = (dir) => path.join(dir, ".github", "workflows", "ci.yml");
 const readCi = (dir) => fs.readFileSync(ciPath(dir), "utf8");
-const emit = (dir) => run(["--repo", dir], os_cwd());
-function os_cwd() {
-  return path.dirname(SCRIPT);
-}
+const emit = (dir) => run(["--repo", dir], CWD);
 
 function emitted(driver, files) {
   const dir = scratch(driver, files);
@@ -173,17 +207,14 @@ const SETUP = {
     stack: "node",
     version: ".nvmrc",
     files: { "package-lock.json": "{}\n" },
-    steps: [
-      "          node-version-file: '.nvmrc'",
-      "        run: npm ci",
-    ],
+    steps: ["          node-version-file: '.nvmrc'", "        run: npm ci"],
   },
   nodeNoLock: {
     stack: "node",
     steps: [
       "          node-version: 'lts/*'",
       "      - name: Install dependencies (no lockfile committed)",
-      "          echo \"::warning::milestone-bootstrapper: no package-lock.json committed",
+      '          echo "::warning::milestone-bootstrapper: no package-lock.json committed',
       "          npm install",
     ],
     absent: ["npm ci"],
@@ -215,7 +246,10 @@ const SETUP = {
   },
   dotnet: {
     stack: "dotnet",
-    steps: ["      - name: Set up .NET", "        uses: actions/setup-dotnet@v5"],
+    steps: [
+      "      - name: Set up .NET",
+      "        uses: actions/setup-dotnet@v5",
+    ],
     absent: ["global-json-file"],
   },
   dotnetFile: {
@@ -297,7 +331,7 @@ test("a command holding YAML-significant characters is a single-quoted scalar wi
     "make: all",
     "npm test # not a comment",
     "-x --flag",
-    "echo ${{ github.sha }} | grep \"a: b\"",
+    'echo ${{ github.sha }} | grep "a: b"',
     "''",
   ];
   for (const cmd of cmds) {
@@ -314,19 +348,19 @@ test("a command holding YAML-significant characters is a single-quoted scalar wi
 test("--check reads the written file back for both branches and rejects any other", () => {
   const { dir } = emitted(BASE);
   for (const b of ["develop", "main"]) {
-    const res = run(["--repo", dir, "--check", "--branch", b], os_cwd());
+    const res = run(["--repo", dir, "--check", "--branch", b], CWD);
     assert.equal(res.code, 0, res.stdout + res.stderr);
   }
-  const other = run(["--repo", dir, "--check", "--branch", "dev"], os_cwd());
+  const other = run(["--repo", dir, "--check", "--branch", "dev"], CWD);
   assert.equal(other.code, 3);
   assert.match(other.stdout + other.stderr, /dev/);
   const single = emitted({ ...BASE, protectedBranch: "develop" });
   assert.equal(
-    run(["--repo", single.dir, "--check", "--branch", "develop"], os_cwd()).code,
+    run(["--repo", single.dir, "--check", "--branch", "develop"], CWD).code,
     0,
   );
   assert.equal(
-    run(["--repo", single.dir, "--check", "--branch", "main"], os_cwd()).code,
+    run(["--repo", single.dir, "--check", "--branch", "main"], CWD).code,
     3,
   );
 });
@@ -348,11 +382,11 @@ test("branch names with a quote, a slash and a leading hash read back with the d
       ),
     );
     for (const name of [a, b]) {
-      const res = run(["--repo", dir, "--check", "--branch", name], os_cwd());
+      const res = run(["--repo", dir, "--check", "--branch", name], CWD);
       assert.equal(res.code, 0, `${name}: ${res.stdout}${res.stderr}`);
     }
     assert.equal(
-      run(["--repo", dir, "--check", "--branch", a + "'"], os_cwd()).code,
+      run(["--repo", dir, "--check", "--branch", a + "'"], CWD).code,
       3,
     );
   }
@@ -360,7 +394,7 @@ test("branch names with a quote, a slash and a leading hash read back with the d
 
 test("--check without a ci.yml exits 3 naming the file and creates nothing", () => {
   const dir = scratch(BASE);
-  const res = run(["--repo", dir, "--check", "--branch", "develop"], os_cwd());
+  const res = run(["--repo", dir, "--check", "--branch", "develop"], CWD);
   assert.equal(res.code, 3);
   assert.ok((res.stdout + res.stderr).includes(ciPath(dir)));
   assert.ok(!fs.existsSync(path.join(dir, ".github")));
@@ -369,7 +403,7 @@ test("--check without a ci.yml exits 3 naming the file and creates nothing", () 
 test("--check ignores driver.json and a missing repo exits 3", () => {
   const dir = scratch(null);
   const missing = path.join(dir, "no-such-repo");
-  const res = run(["--repo", missing, "--check", "--branch", "develop"], os_cwd());
+  const res = run(["--repo", missing, "--check", "--branch", "develop"], CWD);
   assert.equal(res.code, 3);
   assert.ok((res.stdout + res.stderr).includes("ci.yml"));
 });
@@ -418,13 +452,13 @@ test("a marked file from an older generator reads as generated and a hand-writte
   const old = scratch(null, { ".github/workflows/ci.yml": OLD_GENERATED });
   for (const b of ["develop", "main"]) {
     assert.equal(
-      run(["--repo", old, "--check", "--branch", b], os_cwd()).code,
+      run(["--repo", old, "--check", "--branch", b], CWD).code,
       0,
       b,
     );
   }
   const hand = scratch(null, { ".github/workflows/ci.yml": HAND_WRITTEN });
-  const res = run(["--repo", hand, "--check", "--branch", "develop"], os_cwd());
+  const res = run(["--repo", hand, "--check", "--branch", "develop"], CWD);
   assert.equal(res.code, 3);
   const text = res.stdout + res.stderr;
   assert.match(text, /marker/);
@@ -433,70 +467,153 @@ test("a marked file from an older generator reads as generated and a hand-writte
 
 test("--check exits 3 for each of: no marker, no unit-tests, no preflight, a branch not listed", () => {
   const cases = {
-    noMarker: OLD_GENERATED.replace("Emitted by milestone-bootstrapper", "Written by hand"),
+    noMarker: OLD_GENERATED.replace(
+      "Emitted by milestone-bootstrapper",
+      "Written by hand",
+    ),
     noUnit: OLD_GENERATED.replace("  unit-tests:", "  unit-test:"),
     noPreflight: OLD_GENERATED.replace("  preflight:", "  pre-flight:"),
     noBranch: OLD_GENERATED.replace("['develop', 'main']", "['main']"),
   };
   for (const [name, text] of Object.entries(cases)) {
     const dir = scratch(null, { ".github/workflows/ci.yml": text });
-    const res = run(["--repo", dir, "--check", "--branch", "develop"], os_cwd());
+    const res = run(["--repo", dir, "--check", "--branch", "develop"], CWD);
     assert.equal(res.code, 3, name);
   }
 });
 
-const { checkWorkflow, scanWorkflow, yamlSquote } = (() => {
-  try {
-    return require(SCRIPT);
-  } catch {
-    return {};
-  }
-})();
-
-function frame({ on, jobs = "jobs:\n  unit-tests:\n    name: a\n  preflight:\n    name: b\n", marker = "# CI gate. Emitted by milestone-bootstrapper\n" }) {
+function frame({
+  on,
+  jobs = "jobs:\n  unit-tests:\n    name: a\n  preflight:\n    name: b\n",
+  marker = "# CI gate. Emitted by milestone-bootstrapper\n",
+}) {
   return `name: CI\n${marker}${on}${jobs}`;
 }
 
 const READS = [
-  ["flow list, bare names", "on:\n  pull_request:\n    branches: [develop, main]\n", ["develop", "main"]],
-  ["flow list, single quotes", "on:\n  pull_request:\n    branches: ['develop', 'main']\n", ["develop", "main"]],
-  ["flow list, double quotes", 'on:\n  pull_request:\n    branches: ["develop", "main"]\n', ["develop", "main"]],
-  ["flow list, one entry", 'on:\n  pull_request:\n    branches: ["develop"]\n', ["develop"]],
-  ["flow list, trailing comment", "on:\n  pull_request:\n    branches: [develop, 'a#b'] # not, an, entry\n", ["develop", "a#b"]],
-  ["flow list across lines", "on:\n  pull_request:\n    branches: [develop,\n      main]\n", ["develop", "main"]],
-  ["flow list with a quoted comma and bracket", "on:\n  pull_request:\n    branches: ['a, b]', c]\n", ["a, b]", "c"]],
-  ["flow list, doubled quote", "on:\n  pull_request:\n    branches: ['it''s']\n", ["it's"]],
-  ["block list", "on:\n  pull_request:\n    branches:\n      - develop\n      - 'main' # kept\n", ["develop", "main"]],
-  ["block list at the key indent", "on:\n  pull_request:\n    branches:\n    - develop\n    - \"main\"\n", ["develop", "main"]],
-  ["block list stops at the next key", "on:\n  pull_request:\n    branches:\n      - develop\n    paths:\n      - src\n", ["develop"]],
-  ["longer on map", "on:\n  push:\n    branches: [nope]\n  pull_request:\n    types: [opened]\n    branches: [develop]\n  workflow_dispatch:\n", ["develop"]],
-  ["quoted keys", "\"on\":\n  'pull_request':\n    \"branches\": [develop]\n", ["develop"]],
-  ["four-space indent", "on:\n    pull_request:\n        branches: [develop]\n", ["develop"]],
-  ["CRLF and BOM", "\uFEFFon:\r\n  pull_request:\r\n    branches: [develop]\r\n", ["develop"]],
+  [
+    "flow list, bare names",
+    "on:\n  pull_request:\n    branches: [develop, main]\n",
+    ["develop", "main"],
+  ],
+  [
+    "flow list, single quotes",
+    "on:\n  pull_request:\n    branches: ['develop', 'main']\n",
+    ["develop", "main"],
+  ],
+  [
+    "flow list, double quotes",
+    'on:\n  pull_request:\n    branches: ["develop", "main"]\n',
+    ["develop", "main"],
+  ],
+  [
+    "flow list, one entry",
+    'on:\n  pull_request:\n    branches: ["develop"]\n',
+    ["develop"],
+  ],
+  [
+    "flow list, trailing comment",
+    "on:\n  pull_request:\n    branches: [develop, 'a#b'] # not, an, entry\n",
+    ["develop", "a#b"],
+  ],
+  [
+    "flow list across lines",
+    "on:\n  pull_request:\n    branches: [develop,\n      main]\n",
+    ["develop", "main"],
+  ],
+  [
+    "flow list with a quoted comma and bracket",
+    "on:\n  pull_request:\n    branches: ['a, b]', c]\n",
+    ["a, b]", "c"],
+  ],
+  [
+    "flow list, doubled quote",
+    "on:\n  pull_request:\n    branches: ['it''s']\n",
+    ["it's"],
+  ],
+  [
+    "block list",
+    "on:\n  pull_request:\n    branches:\n      - develop\n      - 'main' # kept\n",
+    ["develop", "main"],
+  ],
+  [
+    "block list at the key indent",
+    'on:\n  pull_request:\n    branches:\n    - develop\n    - "main"\n',
+    ["develop", "main"],
+  ],
+  [
+    "block list stops at the next key",
+    "on:\n  pull_request:\n    branches:\n      - develop\n    paths:\n      - src\n",
+    ["develop"],
+  ],
+  [
+    "longer on map",
+    "on:\n  push:\n    branches: [nope]\n  pull_request:\n    types: [opened]\n    branches: [develop]\n  workflow_dispatch:\n",
+    ["develop"],
+  ],
+  [
+    "quoted keys",
+    '"on":\n  \'pull_request\':\n    "branches": [develop]\n',
+    ["develop"],
+  ],
+  [
+    "four-space indent",
+    "on:\n    pull_request:\n        branches: [develop]\n",
+    ["develop"],
+  ],
+  [
+    "CRLF and BOM",
+    "\uFEFFon:\r\n  pull_request:\r\n    branches: [develop]\r\n",
+    ["develop"],
+  ],
 ];
 
 test("scanWorkflow reads the pull_request branches", () => {
   assert.equal(typeof scanWorkflow, "function");
   for (const [name, on, want] of READS) {
     const text = on.startsWith("\uFEFF") ? on : frame({ on });
-    const got = scanWorkflow(text.replace(/^name: CI\n/, (m) => m));
+    const got = scanWorkflow(text);
     assert.deepEqual(got.branches, want, name);
   }
 });
 
 const NOT_READ = [
-  ["no branches key (every pull request)", "on:\n  pull_request:\n    types: [opened]\n"],
+  [
+    "no branches key (every pull request)",
+    "on:\n  pull_request:\n    types: [opened]\n",
+  ],
   ["on is a list", "on: [pull_request]\n"],
   ["on is a scalar", "on: pull_request\n"],
   ["branches-ignore", "on:\n  pull_request:\n    branches-ignore: [develop]\n"],
-  ["pull_request_target", "on:\n  pull_request_target:\n    branches: [develop]\n"],
+  [
+    "pull_request_target",
+    "on:\n  pull_request_target:\n    branches: [develop]\n",
+  ],
   ["push only", "on:\n  push:\n    branches: [develop]\n"],
-  ["pull_request commented", "on:\n  # pull_request:\n  #   branches: [develop]\n  push:\n"],
-  ["branches commented", "on:\n  pull_request:\n    # branches: [develop]\n    types: [opened]\n"],
-  ["pull_request nested under workflow_call", "on:\n  workflow_call:\n    pull_request:\n      branches: [develop]\n"],
-  ["branches nested under another key", "on:\n  pull_request:\n    types:\n      branches: [develop]\n"],
-  ["pull_request under another top-level key", "other:\n  pull_request:\n    branches: [develop]\non:\n  push:\n"],
-  ["pull_request inside a block scalar", "on:\n  push:\n    note: |\n      pull_request:\n      branches: [develop]\n"],
+  [
+    "pull_request commented",
+    "on:\n  # pull_request:\n  #   branches: [develop]\n  push:\n",
+  ],
+  [
+    "branches commented",
+    "on:\n  pull_request:\n    # branches: [develop]\n    types: [opened]\n",
+  ],
+  [
+    "pull_request nested under workflow_call",
+    "on:\n  workflow_call:\n    pull_request:\n      branches: [develop]\n",
+  ],
+  [
+    "branches nested under another key",
+    "on:\n  pull_request:\n    types:\n      branches: [develop]\n",
+  ],
+  [
+    "pull_request under another top-level key",
+    "other:\n  pull_request:\n    branches: [develop]\non:\n  push:\n",
+  ],
+  [
+    "pull_request inside a block scalar",
+    "on:\n  push:\n    note: |\n      pull_request:\n      branches: [develop]\n",
+  ],
 ];
 
 test("scanWorkflow reads no branches where a pull_request branches entry does not stand", () => {
@@ -509,24 +626,67 @@ const ON_OK = "on:\n  pull_request:\n    branches: [develop]\n";
 
 test("scanWorkflow counts a job key and the marker only where they stand", () => {
   const jobs = (text) => scanWorkflow(frame({ on: ON_OK, jobs: text }));
-  assert.deepEqual(jobs("jobs:\n  unit-tests:\n  preflight:\n").jobs, ["unit-tests", "preflight"]);
-  assert.deepEqual(jobs("jobs:\n  'unit-tests':\n  \"preflight\": # c\n").jobs, ["unit-tests", "preflight"]);
-  assert.deepEqual(jobs("jobs:\n    unit-tests:\n    preflight:\n").jobs, ["unit-tests", "preflight"]);
-  assert.deepEqual(jobs("jobs:\n  # unit-tests:\n  preflight:\n").jobs, ["preflight"]);
+  assert.deepEqual(jobs("jobs:\n  unit-tests:\n  preflight:\n").jobs, [
+    "unit-tests",
+    "preflight",
+  ]);
+  assert.deepEqual(
+    jobs("jobs:\n  'unit-tests':\n  \"preflight\": # c\n").jobs,
+    ["unit-tests", "preflight"],
+  );
+  assert.deepEqual(jobs("jobs:\n    unit-tests:\n    preflight:\n").jobs, [
+    "unit-tests",
+    "preflight",
+  ]);
+  assert.deepEqual(jobs("jobs:\n  # unit-tests:\n  preflight:\n").jobs, [
+    "preflight",
+  ]);
   assert.deepEqual(jobs("# jobs:\n#   unit-tests:\n").jobs, []);
-  assert.deepEqual(jobs("jobs:\n  build:\n    steps:\n      - run: |\n          unit-tests:\n          preflight:\n").jobs, []);
-  assert.deepEqual(jobs("jobs:\n  build:\n    unit-tests:\n    preflight:\n").jobs, []);
-  assert.deepEqual(jobs("on_call:\n  workflow_call:\n    jobs:\n      unit-tests:\n").jobs, []);
+  assert.deepEqual(
+    jobs(
+      "jobs:\n  build:\n    steps:\n      - run: |\n          unit-tests:\n          preflight:\n",
+    ).jobs,
+    [],
+  );
+  assert.deepEqual(
+    jobs("jobs:\n  build:\n    unit-tests:\n    preflight:\n").jobs,
+    [],
+  );
+  assert.deepEqual(
+    jobs("on_call:\n  workflow_call:\n    jobs:\n      unit-tests:\n").jobs,
+    [],
+  );
   assert.deepEqual(jobs("other:\n  unit-tests:\n  preflight:\n").jobs, []);
-  assert.deepEqual(jobs("name2: x\njobs:\n  unit-tests-extra:\n  preflight2:\n").jobs, []);
+  assert.deepEqual(
+    jobs("name2: x\njobs:\n  unit-tests-extra:\n  preflight2:\n").jobs,
+    [],
+  );
   assert.equal(scanWorkflow(frame({ on: ON_OK, marker: "" })).marker, false);
-  assert.equal(scanWorkflow(frame({ on: ON_OK, marker: "# hand written, Emitted by milestone-bootstrapper\n" })).marker, true);
   assert.equal(
-    scanWorkflow(frame({ on: ON_OK, marker: "x: |\n  # Emitted by milestone-bootstrapper\n" })).marker,
+    scanWorkflow(
+      frame({
+        on: ON_OK,
+        marker: "# hand written, Emitted by milestone-bootstrapper\n",
+      }),
+    ).marker,
+    true,
+  );
+  assert.equal(
+    scanWorkflow(
+      frame({
+        on: ON_OK,
+        marker: "x: |\n  # Emitted by milestone-bootstrapper\n",
+      }),
+    ).marker,
     false,
   );
   assert.equal(
-    scanWorkflow(frame({ on: ON_OK, marker: "run: echo Emitted by milestone-bootstrapper\n" })).marker,
+    scanWorkflow(
+      frame({
+        on: ON_OK,
+        marker: "run: echo Emitted by milestone-bootstrapper\n",
+      }),
+    ).marker,
     false,
   );
 });
@@ -585,12 +745,18 @@ test("preflightCmd github-ci exits 4 naming preflightCmd and github-ci, and --ch
   const lines = (res.stdout + res.stderr).split("\n").filter(Boolean);
   assert.equal(lines.length, 1);
   assert.ok(lines[0].startsWith("\u{1F534}"));
-  assert.ok(lines[0].includes("preflightCmd") && lines[0].includes("github-ci"));
+  assert.ok(
+    lines[0].includes("preflightCmd") && lines[0].includes("github-ci"),
+  );
   assert.ok(!fs.existsSync(path.join(dir, ".github")));
-  const check = run(["--repo", dir, "--check", "--branch", "develop"], os_cwd());
+  const check = run(["--repo", dir, "--check", "--branch", "develop"], CWD);
   assert.equal(check.code, 3);
   const other = scratch({ ...BASE, unitTestCmd: "github-ci" });
-  assert.equal(emit(other).code, 0, "only preflightCmd treats github-ci as unset");
+  assert.equal(
+    emit(other).code,
+    0,
+    "only preflightCmd treats github-ci as unset",
+  );
 });
 
 test("an unset key is reported even when a ci.yml exists, and that file is kept", () => {
@@ -631,7 +797,7 @@ test("a driver.json that is missing, malformed or not an object exits 1 naming t
 test("a --repo that does not exist exits 1 naming driver.json", () => {
   const dir = scratch(null);
   const missing = path.join(dir, "gone");
-  const res = run(["--repo", missing], os_cwd());
+  const res = run(["--repo", missing], CWD);
   assert.equal(res.code, 1);
   assert.ok((res.stdout + res.stderr).includes("driver.json"));
   assert.ok(!fs.existsSync(missing));
@@ -679,7 +845,7 @@ test("a BOM and CRLF generated file reads the same under --check", () => {
     ".github/workflows/ci.yml": "\uFEFF" + GOLDEN.replace(/\n/g, "\r\n"),
   });
   assert.equal(
-    run(["--repo", dir, "--check", "--branch", "main"], os_cwd()).code,
+    run(["--repo", dir, "--check", "--branch", "main"], CWD).code,
     0,
   );
 });
@@ -725,7 +891,11 @@ test("a command, branch name or stackVersionFile with a control character exits 
     assert.ok(!fs.existsSync(path.join(dir, ".github")), key);
   }
   const unused = scratch({ ...BASE, stack: "none", stackVersionFile: "a\nb" });
-  assert.equal(emit(unused).code, 0, "an unused stackVersionFile is not emitted");
+  assert.equal(
+    emit(unused).code,
+    0,
+    "an unused stackVersionFile is not emitted",
+  );
 });
 
 test("a control character in a key reports exit 1 before an unset key reports 4", () => {
@@ -738,7 +908,10 @@ test(".github as a file exits 2, leaves it unchanged and creates no temp file", 
   const res = emit(dir);
   assert.equal(res.code, 2);
   assert.equal(fs.readFileSync(path.join(dir, ".github"), "utf8"), "a file\n");
-  assert.deepEqual(fs.readdirSync(dir).sort(), [".github", ".milestone-config"]);
+  assert.deepEqual(fs.readdirSync(dir).sort(), [
+    ".github",
+    ".milestone-config",
+  ]);
 });
 
 test("ci.yml as a directory exits 2 and leaves no temp file", () => {
@@ -771,70 +944,82 @@ test(
 
 const NO_LINKS = { skip: process.platform === "win32" };
 const check = (dir) =>
-  run(["--repo", dir, "--check", "--branch", "develop"], os_cwd());
+  run(["--repo", dir, "--check", "--branch", "develop"], CWD);
 const lineCount = (text) => text.trimEnd().split("\n").length;
 
-function outsideDir() {
-  const dir = makeTemp("emit-out-");
-  dirs.push(dir);
-  return dir;
-}
+const outsideDir = () => temp("emit-out-");
 
-test("a ci.yml that is a link to a file outside the repo exits 2 on the write path and 3 under --check, with one line", NO_LINKS, () => {
-  const generated = emitted(BASE).text;
-  const dir = scratch(BASE);
-  const out = outsideDir();
-  const real = path.join(out, "ci.yml");
-  fs.writeFileSync(real, generated);
-  fs.mkdirSync(path.dirname(ciPath(dir)), { recursive: true });
-  fs.symlinkSync(real, ciPath(dir));
-  const w = emit(dir);
-  assert.equal(w.code, 2, w.stdout + w.stderr);
-  assert.equal(w.stdout, "");
-  assert.equal(lineCount(w.stderr), 1, w.stderr);
-  const c = check(dir);
-  assert.equal(c.code, 3, c.stdout + c.stderr);
-  assert.equal(lineCount(c.stdout + c.stderr), 1);
-  assert.equal(fs.readFileSync(real, "utf8"), generated);
-  assert.deepEqual(fs.readdirSync(out), ["ci.yml"]);
-});
-
-for (const linked of [".github", ".github/workflows"]) {
-  test(`a ${linked} link leading outside the repo exits 2 on the write path and 3 under --check, and nothing is created outside`, NO_LINKS, () => {
+test(
+  "a ci.yml that is a link to a file outside the repo exits 2 on the write path and 3 under --check, with one line",
+  NO_LINKS,
+  () => {
+    const generated = emitted(BASE).text;
     const dir = scratch(BASE);
     const out = outsideDir();
-    const at = path.join(dir, ...linked.split("/"));
-    fs.mkdirSync(path.dirname(at), { recursive: true });
-    fs.symlinkSync(out, at, "dir");
+    const real = path.join(out, "ci.yml");
+    fs.writeFileSync(real, generated);
+    fs.mkdirSync(path.dirname(ciPath(dir)), { recursive: true });
+    fs.symlinkSync(real, ciPath(dir));
     const w = emit(dir);
     assert.equal(w.code, 2, w.stdout + w.stderr);
+    assert.equal(w.stdout, "");
     assert.equal(lineCount(w.stderr), 1, w.stderr);
-    assert.equal(check(dir).code, 3);
-    assert.deepEqual(fs.readdirSync(out), []);
-  });
+    const c = check(dir);
+    assert.equal(c.code, 3, c.stdout + c.stderr);
+    assert.equal(lineCount(c.stdout + c.stderr), 1);
+    assert.equal(fs.readFileSync(real, "utf8"), generated);
+    assert.deepEqual(fs.readdirSync(out), ["ci.yml"]);
+  },
+);
+
+for (const linked of [".github", ".github/workflows"]) {
+  test(
+    `a ${linked} link leading outside the repo exits 2 on the write path and 3 under --check, and nothing is created outside`,
+    NO_LINKS,
+    () => {
+      const dir = scratch(BASE);
+      const out = outsideDir();
+      const at = path.join(dir, ...linked.split("/"));
+      fs.mkdirSync(path.dirname(at), { recursive: true });
+      fs.symlinkSync(out, at, "dir");
+      const w = emit(dir);
+      assert.equal(w.code, 2, w.stdout + w.stderr);
+      assert.equal(lineCount(w.stderr), 1, w.stderr);
+      assert.equal(check(dir).code, 3);
+      assert.deepEqual(fs.readdirSync(out), []);
+    },
+  );
 }
 
-test("a dangling ci.yml link exits 2 with one line and creates nothing", NO_LINKS, () => {
-  const dir = scratch(BASE);
-  fs.mkdirSync(path.dirname(ciPath(dir)), { recursive: true });
-  fs.symlinkSync(path.join(dir, "nowhere"), ciPath(dir));
-  const w = emit(dir);
-  assert.equal(w.code, 2);
-  assert.equal(lineCount(w.stderr), 1, w.stderr);
-  assert.ok(!fs.existsSync(path.join(dir, "nowhere")));
-});
+test(
+  "a dangling ci.yml link exits 2 with one line and creates nothing",
+  NO_LINKS,
+  () => {
+    const dir = scratch(BASE);
+    fs.mkdirSync(path.dirname(ciPath(dir)), { recursive: true });
+    fs.symlinkSync(path.join(dir, "nowhere"), ciPath(dir));
+    const w = emit(dir);
+    assert.equal(w.code, 2);
+    assert.equal(lineCount(w.stderr), 1, w.stderr);
+    assert.ok(!fs.existsSync(path.join(dir, "nowhere")));
+  },
+);
 
-test("a ci.yml that is a link to a file inside the repo is followed", NO_LINKS, () => {
-  const generated = emitted(BASE).text;
-  const dir = scratch(BASE, { "real-ci.yml": generated });
-  fs.mkdirSync(path.dirname(ciPath(dir)), { recursive: true });
-  fs.symlinkSync(path.join(dir, "real-ci.yml"), ciPath(dir));
-  const w = emit(dir);
-  assert.equal(w.code, 0, w.stderr);
-  assert.match(w.stdout, /already matches/);
-  assert.equal(check(dir).code, 0);
-  assert.ok(fs.lstatSync(ciPath(dir)).isSymbolicLink());
-});
+test(
+  "a ci.yml that is a link to a file inside the repo is followed",
+  NO_LINKS,
+  () => {
+    const generated = emitted(BASE).text;
+    const dir = scratch(BASE, { "real-ci.yml": generated });
+    fs.mkdirSync(path.dirname(ciPath(dir)), { recursive: true });
+    fs.symlinkSync(path.join(dir, "real-ci.yml"), ciPath(dir));
+    const w = emit(dir);
+    assert.equal(w.code, 0, w.stderr);
+    assert.match(w.stdout, /already matches/);
+    assert.equal(check(dir).code, 0);
+    assert.ok(fs.lstatSync(ciPath(dir)).isSymbolicLink());
+  },
+);
 
 test("a write that creates .github/workflows leaves exactly ci.yml in it", () => {
   const dir = scratch(BASE);

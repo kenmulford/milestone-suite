@@ -4,23 +4,14 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readText: read } = require("../scripts/consumer.js");
 const { scan } = require("../scripts/write-project-docs.js");
 
 const PLUGIN = path.join(__dirname, "..");
 const TEMPLATES = path.join(PLUGIN, "skills", "apply", "templates");
 const CONTRACT = JSON.parse(
-  fs.readFileSync(
-    path.join(PLUGIN, "contracts", "standing-docs.json"),
-    "utf8",
-  ),
+  fs.readFileSync(path.join(PLUGIN, "contracts", "standing-docs.json"), "utf8"),
 );
-
-function read(file) {
-  return fs
-    .readFileSync(file, "utf8")
-    .replace(/^\uFEFF/, "")
-    .replace(/\r\n/g, "\n");
-}
 
 function templateHeadings() {
   const out = {};
@@ -94,7 +85,11 @@ test("the pin check fails on a rename, a reorder, an addition and a removal", ()
 
   const dropped = clone();
   delete dropped["config-catalog.md"];
-  assert.ok(pinProblems(dropped, CONTRACT).includes("missing template config-catalog.md"));
+  assert.ok(
+    pinProblems(dropped, CONTRACT).includes(
+      "missing template config-catalog.md",
+    ),
+  );
 });
 
 test("each template is a title, a short comment, then a lead-in and a [TBD] block per heading", () => {
@@ -124,7 +119,10 @@ test("each template is a title, a short comment, then a lead-in and a [TBD] bloc
 test("a template names no slash command, no plugin path and no em dash", () => {
   for (const doc of [...Object.keys(CONTRACT), "tokens.json"]) {
     const text = read(path.join(TEMPLATES, doc));
-    assert.ok(!text.includes(String.fromCharCode(0x2014)), `${doc} has an em dash`);
+    assert.ok(
+      !text.includes(String.fromCharCode(0x2014)),
+      `${doc} has an em dash`,
+    );
     assert.ok(!/(^|\s)\/[a-z-]+:[a-z-]+/.test(text), `${doc} slash command`);
     assert.ok(!/skills\/|scripts\/|plugins\//.test(text), `${doc} plugin path`);
   }
@@ -140,11 +138,6 @@ test("tokens.json parses and keeps the old keys", () => {
     "radius",
     "breakpoint",
   ]);
-  assert.deepEqual(Object.keys(tokens.color), [
-    "brand",
-    "text",
-    "bg",
-    "state",
-  ]);
+  assert.deepEqual(Object.keys(tokens.color), ["brand", "text", "bg", "state"]);
   assert.deepEqual(Object.keys(tokens.type), ["family", "scale", "weight"]);
 });

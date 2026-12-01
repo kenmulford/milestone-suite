@@ -5,11 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { makeTemp } = require("./temp.js");
-const { createGhStub } = require("./gh.js");
+const { createGhStub, skip } = require("./gh.js");
 const { createRepo } = require("./repo.js");
-
-const skip =
-  process.platform === "win32" ? "the gh stub is a POSIX executable" : false;
 
 test("env() adds no trailing separator when the base has no PATH or an empty one", () => {
   const stub = createGhStub([]);
@@ -25,11 +22,7 @@ test("env() adds no trailing separator when the base has no PATH or an empty one
   }
 });
 
-function runGh(stub, args) {
-  return stub.run("gh", args);
-}
-
-function runGhWith(stub, args, opts) {
+function runGh(stub, args, opts) {
   return stub.run("gh", args, opts);
 }
 
@@ -192,9 +185,9 @@ test(
     const stub = createGhStub([{ match: ["api"], stdout: "{}" }]);
     try {
       const put = ["api", "-X", "PUT", "repos/o/r", "--input", "-"];
-      runGhWith(stub, put, { input: '{"a":1}' });
-      runGhWith(stub, ["api", "repos/o/r"], { input: "ignored" });
-      runGhWith(stub, ["api", "repos/o/r", "--input", "body.json"], {
+      runGh(stub, put, { input: '{"a":1}' });
+      runGh(stub, ["api", "repos/o/r"], { input: "ignored" });
+      runGh(stub, ["api", "repos/o/r", "--input", "body.json"], {
         input: "ignored",
       });
       assert.deepEqual(stub.calls(), [

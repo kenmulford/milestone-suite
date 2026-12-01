@@ -1,17 +1,19 @@
 "use strict";
 
-const path = require("node:path");
-const { readText, refFormatProblem, start } = require("./consumer.js");
+const {
+  Failure,
+  authLine,
+  checkBranchName,
+  gh,
+  ghReady,
+  isPlainObject,
+  oneLine,
+  readDriver,
+} = require("./consumer.js");
 
 const USAGE = "usage: node provision-branches.js [--repo <dir>]";
 // Protected first: the integration branch is cut from its head.
 const BRANCH_KEYS = ["protectedBranch", "integrationBranch"];
-
-class Failure extends Error {}
-
-function oneLine(text) {
-  return String(text).replace(/\s+/g, " ").trim();
-}
 
 function parseArgs(argv) {
   let repo = ".";
@@ -28,15 +30,7 @@ function parseArgs(argv) {
 
 // A branch name is never guessed: a key that is not a non-empty string is absent.
 function readBranches(repo) {
-  const file = path.join(repo, ".milestone-config", "driver.json");
-  let driver;
-  try {
-    driver = JSON.parse(readText(file));
-  } catch (err) {
-    throw new Failure(`${file} could not be read: ${oneLine(err.message)}`);
-  }
-  if (driver === null || typeof driver !== "object" || Array.isArray(driver))
-    throw new Failure(`${file} must hold a JSON object`);
+  const { file, driver } = readDriver(repo);
   const bad = BRANCH_KEYS.filter(
     (key) => typeof driver[key] !== "string" || driver[key].trim() === "",
   );
@@ -44,35 +38,8 @@ function readBranches(repo) {
     throw new Failure(
       `${file} needs a non-empty string for ${bad.join(" and ")}`,
     );
-  for (const key of BRANCH_KEYS) {
-    const problem = refFormatProblem(driver[key]);
-    if (problem !== null)
-      throw new Failure(
-        `${file}: ${key} ${JSON.stringify(driver[key])} is not a valid branch name, it ${problem}`,
-      );
-  }
+  for (const key of BRANCH_KEYS) checkBranchName(driver[key], `${file}: ${key}`);
   return [...new Set(BRANCH_KEYS.map((key) => driver[key]))];
-}
-
-// ENOENT from the spawn is a missing gh; any other spawn error is a failure.
-function gh(args, cwd) {
-  const r = start("gh", args, { cwd });
-  if (r.error) {
-    if (r.error.code === "ENOENT") return { missing: true };
-    throw new Failure(
-      `gh ${args.slice(0, 2).join(" ")} could not start: ${oneLine(r.error.message)}`,
-    );
-  }
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
-}
-
-function ghReady(cwd) {
-  const r = gh(["auth", "status"], cwd);
-  if (!r.missing && r.status === 0) return true;
-  process.stdout.write(
-    "🔴 branches skipped: gh is missing or signed out; run gh auth login, then run this step again\n",
-  );
-  return false;
 }
 
 function viewRepo(cwd) {
@@ -106,18 +73,17 @@ function readRef(cwd, slug, branch) {
   const error = `ref read of ${branch} failed: ${oneLine(r.stderr)}`;
   if (r.status === 0) {
     let body;
-    let sha;
     try {
       body = JSON.parse(r.stdout);
-      sha = body.object.sha;
     } catch {
-      sha = undefined;
+      body = undefined;
     }
     // A name holding .. or a trailing component could read another endpoint, so only the exact ref counts as present.
-    if (body !== null && typeof body === "object" && body.ref !== `refs/heads/${branch}`)
+    if (isPlainObject(body) && body.ref !== `refs/heads/${branch}`)
       throw new Failure(
         `ref read of ${branch} answered with ref ${JSON.stringify(body.ref)}, not refs/heads/${branch}`,
       );
+    const sha = body?.object?.sha;
     if (typeof sha !== "string" || sha === "")
       throw new Failure(`ref read of ${branch} printed no object sha`);
     return { kind: "found", sha };
@@ -131,7 +97,10 @@ function main(argv) {
   try {
     const repo = parseArgs(argv);
     const names = readBranches(repo);
-    if (!ghReady(repo)) return;
+    if (!ghReady(repo)) {
+      process.stdout.write(`${authLine("branches")}\n`);
+      return;
+    }
     const { slug, defaultName } = viewRepo(repo);
     const emptyRepo = new Failure(
       `${slug} has no commit: push an initial commit to its default branch, then run this step again`,
@@ -150,10 +119,13 @@ function main(argv) {
     const missing = names.filter((name) => shas.get(name) === null);
     let base = shas.get(names[0]);
     if (missing.length > 0 && base === null) {
-      const head = readRef(repo, slug, defaultName);
-      if (head.kind === "conflict") throw emptyRepo;
-      if (head.kind === "absent") throw new Failure(head.error);
-      base = head.sha;
+      base = shas.get(defaultName) ?? null;
+      if (base === null) {
+        const head = readRef(repo, slug, defaultName);
+        if (head.kind === "conflict") throw emptyRepo;
+        if (head.kind === "absent") throw new Failure(head.error);
+        base = head.sha;
+      }
     }
 
     const created = [];
@@ -186,6 +158,6 @@ function main(argv) {
   }
 }
 
-module.exports = { main, parseArgs, readBranches };
+module.exports = { parseArgs, readBranches };
 
 if (require.main === module) main(process.argv.slice(2));

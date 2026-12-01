@@ -5,21 +5,23 @@
 // Exit codes: 0 written or already current, 1 bad input or usage, 2 write failure,
 // 3 unmatched heading, 4 a filled block differs and --replace is absent.
 
-const fs = require("node:fs");
 const path = require("node:path");
-const { readText, resolveInside, writeFileAtomic } = require("./consumer.js");
+const {
+  isFolder,
+  isPlainObject,
+  readText,
+  resolveInside,
+  writeFileAtomic,
+} = require("./consumer.js");
 
-const DOCS = [
-  "conventions",
-  "design-philosophy",
-  "design-system",
-  "environment",
-  "library-manifest",
-  "config-catalog",
-];
+const STANDING_DOCS = path.join(
+  __dirname,
+  "..",
+  "contracts",
+  "standing-docs.json",
+);
 const TEMPLATES = path.join(__dirname, "..", "skills", "apply", "templates");
 const STATES = new Set(["captured", "none", "tbd"]);
-const USAGE = `usage: node write-project-docs.js <doc> [--map <file>] [--replace] [--repo <dir>], where doc is one of ${[...DOCS, "tokens"].join(", ")}`;
 
 class Exit extends Error {
   constructor(code, lines) {
@@ -29,7 +31,29 @@ class Exit extends Error {
   }
 }
 
+// Loaded inside the run, so a missing or malformed contract copy is one stderr line and not a stack trace at require time.
+function loadDocs() {
+  let parsed;
+  try {
+    parsed = JSON.parse(readText(STANDING_DOCS));
+  } catch (err) {
+    throw new Exit(1, [
+      `cannot read ${STANDING_DOCS}: ${String(err.message).replace(/\s*[\r\n]+\s*/g, " ")}`,
+    ]);
+  }
+  if (!isPlainObject(parsed)) {
+    throw new Exit(1, [`${STANDING_DOCS} must be a JSON object`]);
+  }
+  return Object.keys(parsed).map((file) => file.replace(/\.md$/, ""));
+}
+
+const usage = (docs) =>
+  `usage: node write-project-docs.js <doc> [--map <file>] [--replace] [--repo <dir>], where doc is one of ${[...docs, "tokens"].join(", ")}`;
+
 const isBlank = (line) => line.trim() === "";
+
+// A table, a quote or a [TBD] line opens a block with no lead-in line above it.
+const startsBlock = (line) => line.includes("[TBD]") || /^[|>]/.test(line);
 
 // Returns the later comment state after one line, so a comment may open and close several times on it.
 function commentAfter(line, inComment) {
@@ -62,11 +86,19 @@ function scan(lines) {
         fence = { char: open[1][0], len: open[1].length };
         return;
       }
-      if (line.startsWith("## ")) headings.push({ idx, text: line.slice(3).trim() });
+      if (line.startsWith("## "))
+        headings.push({ idx, text: line.slice(3).trim() });
     }
     inComment = commentAfter(line, inComment);
   });
-  return { headings, unclosedFence: fence !== null, unclosedComment: inComment };
+  headings.forEach((h, i) => {
+    h.end = i + 1 < headings.length ? headings[i + 1].idx : lines.length;
+  });
+  return {
+    headings,
+    unclosedFence: fence !== null,
+    unclosedComment: inComment,
+  };
 }
 
 const splitCells = (line) =>
@@ -78,7 +110,8 @@ const splitCells = (line) =>
 
 function isDelimiterRow(line) {
   return (
-    line.includes("|") && splitCells(line).every((c) => /^\s*:?-+:?\s*$/.test(c))
+    line.includes("|") &&
+    splitCells(line).every((c) => /^\s*:?-+:?\s*$/.test(c))
   );
 }
 
@@ -109,8 +142,7 @@ function locateBlock(lines, from, to, templateLeadIn) {
   let last = to;
   while (last > first && isBlank(lines[last - 1])) last--;
   const noLeadIn =
-    lines[first].includes("[TBD]") ||
-    /^[|>]/.test(lines[first]) ||
+    startsBlock(lines[first]) ||
     (last === first + 1 && lines[first].trimEnd() !== templateLeadIn);
   let start = noLeadIn ? first : first + 1;
   while (start < to && isBlank(lines[start])) start++;
@@ -127,15 +159,14 @@ function locateBlock(lines, from, to, templateLeadIn) {
 function templateLeadIns(templateLines) {
   const { headings } = scan(templateLines);
   const leadIns = new Map();
-  headings.forEach((h, i) => {
-    const to = i + 1 < headings.length ? headings[i + 1].idx : templateLines.length;
+  for (const h of headings) {
     let first = h.idx + 1;
-    while (first < to && isBlank(templateLines[first])) first++;
-    const line = first < to ? templateLines[first] : "";
-    if (line !== "" && !line.includes("[TBD]") && !/^[|>]/.test(line)) {
+    while (first < h.end && isBlank(templateLines[first])) first++;
+    const line = first < h.end ? templateLines[first] : "";
+    if (line !== "" && !startsBlock(line)) {
       leadIns.set(h.text, line.trimEnd());
     }
-  });
+  }
   return leadIns;
 }
 
@@ -147,17 +178,9 @@ function trimBlank(lines) {
   return lines.slice(a, b);
 }
 
-function lstatOrNull(p) {
-  try {
-    return fs.lstatSync(p);
-  } catch (err) {
-    if (err.code === "ENOENT") return null;
-    throw new Exit(2, [`cannot read ${p}: ${err.message}`]);
-  }
-}
-
-function parseArgs(argv) {
-  const opts = { doc: null, map: null, repo: null, replace: false };
+function parseArgs(argv, docs) {
+  const USAGE = usage(docs);
+  const opts = { doc: null, map: null, repo: ".", replace: false };
   const seen = new Set();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -169,7 +192,8 @@ function parseArgs(argv) {
         continue;
       }
       const value = argv[++i];
-      if (value === undefined) throw new Exit(1, [`${arg} needs a value`, USAGE]);
+      if (value === undefined)
+        throw new Exit(1, [`${arg} needs a value`, USAGE]);
       opts[arg.slice(2)] = value;
     } else if (arg.startsWith("--") || opts.doc !== null) {
       throw new Exit(1, [`unexpected argument: ${arg}`, USAGE]);
@@ -178,11 +202,13 @@ function parseArgs(argv) {
     }
   }
   if (opts.doc === null) throw new Exit(1, [USAGE]);
-  if (opts.doc !== "tokens" && !DOCS.includes(opts.doc)) {
+  if (opts.doc !== "tokens" && !docs.includes(opts.doc)) {
     throw new Exit(1, [`unknown doc: ${opts.doc}`, USAGE]);
   }
   if (opts.doc === "tokens" && opts.map !== null) {
-    throw new Exit(1, ["--map does not apply to tokens, which has no headings to fill"]);
+    throw new Exit(1, [
+      "--map does not apply to tokens, which has no headings to fill",
+    ]);
   }
   return opts;
 }
@@ -195,27 +221,35 @@ function readMap(file) {
   } catch (err) {
     throw new Exit(1, [`cannot read map ${file}: ${err.message}`]);
   }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+  if (!isPlainObject(parsed)) {
     throw new Exit(1, ["map must be a JSON object keyed by heading"]);
   }
   return Object.entries(parsed).map(([name, entry]) => {
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    if (!isPlainObject(entry)) {
       throw new Exit(1, [`map entry for "${name}" must be an object`]);
     }
     if (!Object.hasOwn(entry, "state") || !STATES.has(entry.state)) {
-      throw new Exit(1, [`map entry for "${name}" needs state captured, none or tbd`]);
+      throw new Exit(1, [
+        `map entry for "${name}" needs state captured, none or tbd`,
+      ]);
     }
     if (entry.state === "tbd") return { name, state: "tbd", content: null };
     if (typeof entry.content !== "string" || isBlank(entry.content)) {
-      throw new Exit(1, [`map entry for "${name}" needs non-empty string content`]);
+      throw new Exit(1, [
+        `map entry for "${name}" needs non-empty string content`,
+      ]);
     }
     const content = trimBlank(entry.content.replace(/\r\n/g, "\n").split("\n"));
     const found = scan(content);
     if (found.headings.length > 0) {
-      throw new Exit(1, [`content for "${name}" holds a ## heading line, which would split the doc`]);
+      throw new Exit(1, [
+        `content for "${name}" holds a ## heading line, which would split the doc`,
+      ]);
     }
     if (found.unclosedFence || found.unclosedComment) {
-      throw new Exit(1, [`content for "${name}" holds an unclosed fence or comment, which would swallow the next heading`]);
+      throw new Exit(1, [
+        `content for "${name}" holds an unclosed fence or comment, which would swallow the next heading`,
+      ]);
     }
     return { name, state: entry.state, content };
   });
@@ -223,16 +257,11 @@ function readMap(file) {
 
 // Returns the file to read and write: a link inside the repo is followed so the link survives the rename, and a path leading outside the repo is refused.
 function resolveTarget(repo, rel) {
-  let found;
   try {
-    found = resolveInside(repo, rel);
+    return resolveInside(repo, rel);
   } catch (err) {
     throw new Exit(2, [err.message]);
   }
-  if (found.exists && !fs.statSync(found.file).isFile()) {
-    throw new Exit(2, [`${path.join(repo, rel)} is not a file`]);
-  }
-  return found;
 }
 
 function readTemplate(name) {
@@ -244,53 +273,47 @@ function readTemplate(name) {
 }
 
 function plan(argv, cwd) {
-  const opts = parseArgs(argv);
+  const opts = parseArgs(argv, loadDocs());
   const entries = opts.map === null ? [] : readMap(path.resolve(cwd, opts.map));
-  const repo = path.resolve(cwd, opts.repo === null ? "." : opts.repo);
-  let repoStat = null;
-  try {
-    repoStat = fs.statSync(repo);
-  } catch {
-    // Reported below as one error.
-  }
-  if (repoStat === null || !repoStat.isDirectory()) {
-    throw new Exit(1, [`--repo is not a folder: ${repo}`]);
-  }
-
-  const project = path.join(repo, ".project");
-  const projectStat = lstatOrNull(project);
-  if (projectStat !== null) {
-    let ok = false;
-    try {
-      ok = fs.statSync(project).isDirectory();
-    } catch {
-      // A dangling link is not a folder.
-    }
-    if (!ok) throw new Exit(2, [`${project} is not a folder`]);
-  }
+  const repo = path.resolve(cwd, opts.repo);
+  if (!isFolder(repo)) throw new Exit(1, [`--repo is not a folder: ${repo}`]);
 
   const fileName = opts.doc === "tokens" ? "tokens.json" : `${opts.doc}.md`;
   const target = resolveTarget(repo, path.join(".project", fileName));
   if (opts.doc === "tokens") {
-    return { project, target, text: target.exists ? null : readTemplate(fileName), left: [], status: "seeded", label: `.project/${fileName}` };
+    return {
+      target,
+      text: target.exists ? null : readTemplate(fileName),
+      left: [],
+      status: "seeded",
+      label: `.project/${fileName}`,
+    };
   }
 
-  const current = target.exists ? readText(target.file) : null;
+  let current = null;
+  if (target.exists) {
+    try {
+      current = readText(target.file);
+    } catch (err) {
+      throw new Exit(2, [`cannot read ${target.file}: ${err.message}`]);
+    }
+  }
   const templateText = readTemplate(fileName);
   const leadIns = templateLeadIns(templateText.split("\n"));
   const lines = (current === null ? templateText : current).split("\n");
   const { headings } = scan(lines);
   const sectionOf = new Map();
   const dup = new Set();
-  headings.forEach((h, i) => {
+  for (const h of headings) {
     if (sectionOf.has(h.text)) dup.add(h.text);
-    else sectionOf.set(h.text, { from: h.idx + 1, to: i + 1 < headings.length ? headings[i + 1].idx : lines.length });
-  });
-
-  const unmatched = entries.filter((e) => !sectionOf.has(e.name) || dup.has(e.name));
-  if (unmatched.length > 0) {
-    throw new Exit(3, unmatched.map((e) => `unmatched heading: ${e.name}`));
+    else sectionOf.set(h.text, { from: h.idx + 1, to: h.end });
   }
+
+  const unmatched = entries.filter(
+    (e) => !sectionOf.has(e.name) || dup.has(e.name),
+  );
+  const unmatchedLines = unmatched.map((e) => `unmatched heading: ${e.name}`);
+  if (unmatched.length > 0) throw new Exit(3, unmatchedLines);
 
   const edits = [];
   const differs = [];
@@ -298,15 +321,21 @@ function plan(argv, cwd) {
     if (entry.state === "tbd") continue;
     const { from, to } = sectionOf.get(entry.name);
     // A heading whose whole text equals the content is current, so a doc with no lead-in is never extended.
+    const want = entry.content.join("\n");
     const whole = trimBlank(lines.slice(from, to)).join("\n");
-    if (whole === entry.content.join("\n")) continue;
+    if (whole === want) continue;
     const block = locateBlock(lines, from, to, leadIns.get(entry.name));
-    const same = lines.slice(block.start, block.end).join("\n") === entry.content.join("\n");
-    if (same) continue;
+    if (lines.slice(block.start, block.end).join("\n") === want) continue;
     if (!block.unfilled && !opts.replace) differs.push(entry.name);
-    else edits.push({ start: block.start, end: block.end, content: entry.content });
+    else
+      edits.push({
+        start: block.start,
+        end: block.end,
+        content: entry.content,
+      });
   }
-  if (differs.length > 0) throw new Exit(4, differs.map((n) => `differs: ${n}`));
+  const differsLines = differs.map((n) => `differs: ${n}`);
+  if (differs.length > 0) throw new Exit(4, differsLines);
 
   // Edits are disjoint, so applying them from the bottom keeps the earlier indexes valid.
   for (const e of edits.sort((a, b) => b.start - a.start)) {
@@ -315,10 +344,11 @@ function plan(argv, cwd) {
   const text = lines.join("\n");
   const write = current === null || edits.length > 0;
   return {
-    project,
     target,
     text: write ? (text.endsWith("\n") ? text : `${text}\n`) : null,
-    left: entries.filter((e) => e.state === "tbd").map((e) => `left [TBD]: ${e.name}`),
+    left: entries
+      .filter((e) => e.state === "tbd")
+      .map((e) => `left [TBD]: ${e.name}`),
     status: current === null ? "seeded" : "updated",
     label: `.project/${fileName}`,
   };
@@ -329,14 +359,22 @@ function run(argv, cwd = process.cwd()) {
     const result = plan(argv, cwd);
     const { label } = result;
     if (result.text === null) {
-      return { code: 0, stdout: [`unchanged ${label}`, ...result.left], stderr: [] };
+      return {
+        code: 0,
+        stdout: [`unchanged ${label}`, ...result.left],
+        stderr: [],
+      };
     }
     try {
       writeFileAtomic(result.target.file, result.text);
     } catch (err) {
       throw new Exit(2, [`cannot write ${result.target.file}: ${err.message}`]);
     }
-    return { code: 0, stdout: [`${result.status} ${label}`, ...result.left], stderr: [] };
+    return {
+      code: 0,
+      stdout: [`${result.status} ${label}`, ...result.left],
+      stderr: [],
+    };
   } catch (err) {
     if (!(err instanceof Exit)) throw err;
     return { code: err.code, stdout: [], stderr: err.lines };

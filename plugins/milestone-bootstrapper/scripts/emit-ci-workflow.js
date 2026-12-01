@@ -2,12 +2,19 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { readText, resolveInside, writeFileAtomic } = require("./consumer.js");
+const {
+  Failure,
+  foldText,
+  readDriver,
+  readText,
+  resolveInside,
+  writeFileAtomic,
+} = require("./consumer.js");
 
 // Required-status-check contexts that branch protection registers: renaming either breaks every consumer.
 const UNIT_TESTS = "unit-tests";
 const PREFLIGHT = "preflight";
-// An older generator wrote this substring too, and provision-protection greps for it.
+// An older generator wrote this substring too, and provision-protection's --check run reads it.
 const MARKER_TEXT = "Emitted by milestone-bootstrapper";
 const MARKER_LINE = `# CI gate for PRs into the integration and protected branches. ${MARKER_TEXT}`;
 const USAGE =
@@ -16,11 +23,6 @@ const USAGE =
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const SENTINEL = "github-ci";
 const SETUP_STACKS = ["node", "python", "dotnet", "maui"];
-
-// A consumer read strips one leading BOM and folds CRLF.
-function normalize(text) {
-  return text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-}
 
 function yamlSquote(value) {
   return `'${value.replace(/'/g, "''")}'`;
@@ -82,7 +84,7 @@ function significant(text) {
   const entries = [];
   const comments = [];
   let blockIndent = -1;
-  for (const raw of normalize(text).split("\n")) {
+  for (const raw of foldText(text).split("\n")) {
     const indent = /^ */.exec(raw)[0].length;
     const body = raw.slice(indent).trimEnd();
     if (blockIndent >= 0) {
@@ -178,25 +180,26 @@ function topLevel(entries, name) {
 function children(entries, i) {
   let end = i + 1;
   while (end < entries.length && entries[end].indent > entries[i].indent) end++;
-  const found = entries.slice(i + 1, end);
-  return { first: i + 1, list: found, indent: found.length ? found[0].indent : -1 };
+  const list = entries.slice(i + 1, end);
+  return { list, indent: list.length ? list[0].indent : -1 };
+}
+
+// The index in entries of the key `name` directly under entries[i], or -1.
+function childKey(entries, i, name) {
+  const { list, indent } = children(entries, i);
+  const at = list.findIndex(
+    (e) => e.indent === indent && matchKey(e, name) !== null,
+  );
+  return at < 0 ? -1 : i + 1 + at;
 }
 
 function pullRequestBranches(entries) {
   const on = topLevel(entries, "on");
   if (on < 0) return [];
-  const onKids = children(entries, on);
-  const pr = onKids.list.findIndex(
-    (e) => e.indent === onKids.indent && matchKey(e, "pull_request") === ""
-  );
-  if (pr < 0) return [];
-  const prAt = onKids.first + pr;
-  const prKids = children(entries, prAt);
-  const b = prKids.list.findIndex(
-    (e) => e.indent === prKids.indent && matchKey(e, "branches") !== null
-  );
-  if (b < 0) return [];
-  const at = prKids.first + b;
+  const prAt = childKey(entries, on, "pull_request");
+  if (prAt < 0 || matchKey(entries[prAt], "pull_request") !== "") return [];
+  const at = childKey(entries, prAt, "branches");
+  if (at < 0) return [];
   const rest = matchKey(entries[at], "branches");
   if (rest.startsWith("[")) {
     let s = rest.slice(1);
@@ -224,15 +227,9 @@ function pullRequestBranches(entries) {
 function jobKeys(entries) {
   const jobs = topLevel(entries, "jobs");
   if (jobs < 0) return [];
-  const kids = children(entries, jobs);
-  const found = [];
-  for (const e of kids.list) {
-    if (e.indent !== kids.indent) continue;
-    for (const name of [UNIT_TESTS, PREFLIGHT]) {
-      if (matchKey(e, name) !== null) found.push(name);
-    }
-  }
-  return found;
+  return [UNIT_TESTS, PREFLIGHT].filter(
+    (name) => childKey(entries, jobs, name) >= 0,
+  );
 }
 
 function scanWorkflow(text) {
@@ -300,9 +297,7 @@ function setupSteps(stack, versionFile, hasLock) {
       return [
         "      - name: Set up .NET",
         "        uses: actions/setup-dotnet@v5",
-        ...(versionFile
-          ? ["        with:", file("global-json", "")]
-          : []),
+        ...(versionFile ? ["        with:", file("global-json", "")] : []),
       ];
     case "rust":
       return [
@@ -364,25 +359,6 @@ function buildWorkflow(c) {
 
 // ---- Files ----
 
-function readDriver(file) {
-  let text;
-  try {
-    text = readText(file);
-  } catch (err) {
-    return { error: `cannot read ${file}: ${err.message}` };
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (err) {
-    return { error: `${file} is not valid JSON: ${err.message}` };
-  }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { error: `${file} is not a JSON object.` };
-  }
-  return { driver: parsed };
-}
-
 // absent: nothing at the path; blocked: something there that is not a readable file, or a path leading outside the repo. file is where to read and write.
 function readExisting(repo, rel) {
   if (!fs.existsSync(repo)) return { state: "absent" };
@@ -390,9 +366,6 @@ function readExisting(repo, rel) {
   try {
     found = resolveInside(repo, rel);
     if (!found.exists) return { state: "absent", file: found.file };
-    if (!fs.statSync(found.file).isFile()) {
-      return { state: "blocked", reason: `${path.join(repo, rel)} is not a file` };
-    }
     return { state: "file", text: readText(found.file), file: found.file };
   } catch (err) {
     return { state: "blocked", reason: err.message };
@@ -417,9 +390,9 @@ function run(argv, cwd) {
   if (opts.error) return result(1, "", `${opts.error}\n`);
 
   const repo = path.resolve(cwd, opts.repo);
-  const file = path.join(repo, ".github", "workflows", "ci.yml");
-
   const ciRel = path.join(".github", "workflows", "ci.yml");
+  const file = path.join(repo, ciRel);
+
   if (opts.check) {
     const existing = readExisting(repo, ciRel);
     if (existing.state === "absent") return result(3, `${file} not found.\n`);
@@ -430,13 +403,20 @@ function run(argv, cwd) {
     if (check.generated) {
       return result(0, `${file} is generated and runs on ${opts.branch}.\n`);
     }
-    return result(3, `${file} is not generated: missing ${check.missing.join(", ")}.\n`);
+    return result(
+      3,
+      `${file} is not generated: missing ${check.missing.join(", ")}.\n`,
+    );
   }
 
-  const driverFile = path.join(repo, ".milestone-config", "driver.json");
-  const read = readDriver(driverFile);
-  if (read.error) return result(1, "", `${read.error}\n`);
-  const d = read.driver;
+  let driverFile;
+  let d;
+  try {
+    ({ file: driverFile, driver: d } = readDriver(repo));
+  } catch (err) {
+    if (!(err instanceof Failure)) throw err;
+    return result(1, "", `${err.message}\n`);
+  }
 
   const emitsVersionFile = SETUP_STACKS.includes(d.stack);
   const textKeys = [
@@ -451,7 +431,7 @@ function run(argv, cwd) {
       return result(
         1,
         "",
-        `${driverFile}: ${key} holds a line break or another control character, which a single-quoted YAML scalar folds. Nothing was written.\n`
+        `${driverFile}: ${key} holds a line break or another control character, which a single-quoted YAML scalar folds. Nothing was written.\n`,
       );
     }
   }
@@ -461,11 +441,11 @@ function run(argv, cwd) {
     const v = setString(d[key]);
     if (v === null) {
       unset.push(
-        `\u{1F534} ${key} is unset, empty or not a string in ${driverFile}. Nothing was written.`
+        `\u{1F534} ${key} is unset, empty or not a string in ${driverFile}. Nothing was written.`,
       );
     } else if (key === "preflightCmd" && v.trim() === SENTINEL) {
       unset.push(
-        `\u{1F534} preflightCmd is ${SENTINEL} in ${driverFile}, which defers the gate to the repo's own CI, so no preflight job can run it. Nothing was written.`
+        `\u{1F534} preflightCmd is ${SENTINEL} in ${driverFile}, which defers the gate to the repo's own CI, so no preflight job can run it. Nothing was written.`,
       );
     }
   }
@@ -487,12 +467,15 @@ function run(argv, cwd) {
   }
   if (existing.state === "file") {
     if (existing.text === content) {
-      return result(0, `${file} already matches the generated workflow; not rewritten.\n`);
+      return result(
+        0,
+        `${file} already matches the generated workflow; not rewritten.\n`,
+      );
     }
     return result(
       3,
       "",
-      `${file} exists and differs from the generated workflow; kept unchanged.\n`
+      `${file} exists and differs from the generated workflow; kept unchanged.\n`,
     );
   }
   try {
@@ -513,11 +496,9 @@ function main(argv = process.argv.slice(2), cwd = process.cwd()) {
 if (require.main === module) main();
 
 module.exports = {
-  parseArgs,
   scanWorkflow,
   checkWorkflow,
   buildWorkflow,
   yamlSquote,
   run,
-  main,
 };

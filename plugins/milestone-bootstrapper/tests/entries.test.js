@@ -4,17 +4,11 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readText: read } = require("../scripts/consumer.js");
 
 const PLUGIN = path.join(__dirname, "..");
 const PLAN_DIR = path.join(PLUGIN, "skills", "plan");
 const EVALS = path.join(PLUGIN, "evals");
-
-function read(file) {
-  return fs
-    .readFileSync(file, "utf8")
-    .replace(/^\uFEFF/, "")
-    .replace(/\r\n/g, "\n");
-}
 
 function readJson(name) {
   return JSON.parse(read(path.join(PLUGIN, "contracts", name)));
@@ -121,12 +115,15 @@ function checkEntries(text, contract) {
     else if (group.kind === "doc") id = `${group.title}#${name}`;
     else id = `setup:${name}`;
     if (cells.length !== header.length)
-      problems.push(`row ${id} has ${cells.length} cells, the header has ${header.length}`);
+      problems.push(
+        `row ${id} has ${cells.length} cells, the header has ${header.length}`,
+      );
     seen.set(id, (seen.get(id) || 0) + 1);
   }
   for (const [id, count] of seen) {
     const state = known.get(id);
-    if (state === undefined) problems.push(`row names ${id}, which is not a key or heading`);
+    if (state === undefined)
+      problems.push(`row names ${id}, which is not a key or heading`);
     else if (state === "retired") problems.push(`row names retired key ${id}`);
     else if (count > 1) problems.push(`${count} rows for ${id}`);
   }
@@ -170,7 +167,10 @@ test("entries.md has rows for the entries the issue names", () => {
 
 test("the labels and permission rules rows point at the plugin contract files", () => {
   assert.match(ENTRIES, /\$\{CLAUDE_PLUGIN_ROOT\}\/contracts\/labels\.json/);
-  assert.match(ENTRIES, /\$\{CLAUDE_PLUGIN_ROOT\}\/contracts\/permission-rules\.json/);
+  assert.match(
+    ENTRIES,
+    /\$\{CLAUDE_PLUGIN_ROOT\}\/contracts\/permission-rules\.json/,
+  );
 });
 
 test("a retired key has no row, and a key live in one schema is retired in another", () => {
@@ -179,7 +179,9 @@ test("a retired key has no row, and a key live in one schema is retired in anoth
   assert.ok(!/^\| `integrationProtection` \|/m.test(ENTRIES));
   const withRetired = `${ENTRIES}\n## driver.json\n\n| Entry | Ask | Evidence | Proposal |\n| --- | --- | --- | --- |\n| \`integrationProtection\` | always | x | y |\n`;
   assert.ok(
-    checkEntries(withRetired, CONTRACT).some((p) => p.includes("retired key driver.json:integrationProtection")),
+    checkEntries(withRetired, CONTRACT).some((p) =>
+      p.includes("retired key driver.json:integrationProtection"),
+    ),
   );
 });
 
@@ -189,12 +191,24 @@ test("the checker fails on a removed row, a duplicated row and an added row", ()
   assert.ok(at > 0);
 
   const removed = lines.filter((_, i) => i !== at).join("\n");
-  assert.deepEqual(checkEntries(removed, CONTRACT), ["no row for driver.json:unitTestCmd"]);
+  assert.deepEqual(checkEntries(removed, CONTRACT), [
+    "no row for driver.json:unitTestCmd",
+  ]);
 
-  const duplicated = [...lines.slice(0, at + 1), lines[at], ...lines.slice(at + 1)].join("\n");
-  assert.deepEqual(checkEntries(duplicated, CONTRACT), ["2 rows for driver.json:unitTestCmd"]);
+  const duplicated = [
+    ...lines.slice(0, at + 1),
+    lines[at],
+    ...lines.slice(at + 1),
+  ].join("\n");
+  assert.deepEqual(checkEntries(duplicated, CONTRACT), [
+    "2 rows for driver.json:unitTestCmd",
+  ]);
 
-  const added = [...lines.slice(0, at + 1), "| `notAKey` | always | x | y |", ...lines.slice(at + 1)].join("\n");
+  const added = [
+    ...lines.slice(0, at + 1),
+    "| `notAKey` | always | x | y |",
+    ...lines.slice(at + 1),
+  ].join("\n");
   assert.deepEqual(checkEntries(added, CONTRACT), [
     "row names driver.json:notAKey, which is not a key or heading",
   ]);
@@ -202,7 +216,9 @@ test("the checker fails on a removed row, a duplicated row and an added row", ()
   const headingAt = lines.findIndex((l) => l.startsWith("| `Naming` |"));
   assert.ok(headingAt > 0);
   const noHeading = lines.filter((_, i) => i !== headingAt).join("\n");
-  assert.deepEqual(checkEntries(noHeading, CONTRACT), ["no row for conventions.md#Naming"]);
+  assert.deepEqual(checkEntries(noHeading, CONTRACT), [
+    "no row for conventions.md#Naming",
+  ]);
 });
 
 test("a key shared by two schemas needs a row in each", () => {
@@ -210,12 +226,18 @@ test("a key shared by two schemas needs a row in each", () => {
   const at = lines.findIndex((l) => l.startsWith("| `versioning` |"));
   assert.ok(at > 0);
   const removed = lines.filter((_, i) => i !== at).join("\n");
-  assert.deepEqual(checkEntries(removed, CONTRACT), ["no row for feeder.json:versioning"]);
+  assert.deepEqual(checkEntries(removed, CONTRACT), [
+    "no row for feeder.json:versioning",
+  ]);
 });
 
 test("a row with a first cell that is not a code span is reported", () => {
   const bad = ENTRIES.replace("| `stack` |", "| stack |");
-  assert.ok(checkEntries(bad, CONTRACT).some((p) => p.startsWith("first cell is not a code span")));
+  assert.ok(
+    checkEntries(bad, CONTRACT).some((p) =>
+      p.startsWith("first cell is not a code span"),
+    ),
+  );
 });
 
 test("the checker reads CRLF text", () => {
@@ -251,18 +273,32 @@ test("SKILL.md frontmatter names the skill, stays model-invocable and carries th
 });
 
 test("SKILL.md names its commands with the plugin root in double quotes", () => {
-  assert.match(SKILL, /"\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/provision-protection\.js" --probe --branch/);
+  assert.match(
+    SKILL,
+    /"\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/provision-protection\.js" --probe --branch/,
+  );
   assert.ok(!/(^|[\s`])scripts\/[\w-]+\.js/.test(SKILL));
 });
 
 test("permissionRules is never asked and never offers a declined value", () => {
-  const row = ENTRIES.split("\n").find((l) => l.startsWith("| `permissionRules` |"));
+  const row = ENTRIES.split("\n").find((l) =>
+    l.startsWith("| `permissionRules` |"),
+  );
   assert.ok(row);
-  assert.ok(!/captured[^.]*"declined"/.test(row), "the row offers captured with a declined value");
+  assert.ok(
+    !/captured[^.]*"declined"/.test(row),
+    "the row offers captured with a declined value",
+  );
   const askStep = SKILL.split("\n").find((l) => l.startsWith("5. **Ask.**"));
   assert.ok(askStep);
-  assert.ok(!askStep.includes("permissionRules"), "step 5 asks about permissionRules");
-  assert.ok(!TEMPLATE.includes('"declined"'), "the template shows a declined value");
+  assert.ok(
+    !askStep.includes("permissionRules"),
+    "step 5 asks about permissionRules",
+  );
+  assert.ok(
+    !TEMPLATE.includes('"declined"'),
+    "the template shows a declined value",
+  );
 });
 
 test("SKILL.md puts no unsafe name in a command and refuses a path that leaves the repo", () => {
@@ -270,16 +306,22 @@ test("SKILL.md puts no unsafe name in a command and refuses a path that leaves t
     SKILL.includes("a letter, a digit, `.`, `_`, `/`, `-`, `+`, `#` or `@`"),
     "the safe-character stop rule is missing",
   );
-  const firstRule = SKILL.split("\n").find((l) => l.startsWith("- A plan path outside the repo"));
+  const firstRule = SKILL.split("\n").find((l) =>
+    l.startsWith("- A plan path outside the repo"),
+  );
   assert.ok(firstRule);
-  assert.ok(firstRule.includes("a `..` part"), "the first stop rule does not refuse a `..` part");
+  assert.ok(
+    firstRule.includes("a `..` part"),
+    "the first stop rule does not refuse a `..` part",
+  );
   assert.match(SKILL, /link/i);
   assert.match(SKILL, /every command runs from the root/i);
   assert.match(SKILL, /git -C "<root>"/);
 });
 
 test("the ignored-file listing prints an ignored folder as one line", () => {
-  const command = "git ls-files --others --ignored --exclude-standard --directory";
+  const command =
+    "git ls-files --others --ignored --exclude-standard --directory";
   assert.ok(SKILL.includes(command));
   assert.ok(ENTRIES.includes(command));
 });
@@ -294,14 +336,29 @@ test("SKILL.md reads the old plan layout and the moved file as prior answers", (
 test("the gh line also shows when only the label read finds gh unusable", () => {
   const derive = SKILL.split("\n").find((l) => l.startsWith("7. **Derive"));
   assert.ok(derive);
-  assert.match(derive, /protection probe skipped/);
+  assert.match(derive, /step 6 line/);
   assert.match(derive, /not shown yet/);
+  const probe = SKILL.split("\n").find((l) => l.startsWith("6. **Probe"));
+  assert.ok(
+    SKILL.slice(SKILL.indexOf(probe)).includes(
+      "🔴 protection probe skipped: gh is missing or signed out; run gh auth login, then run this step again",
+    ),
+  );
+  assert.ok(!/protection probe skipped/.test(derive));
 });
 
 test("the no-manifests rule and the when-shown rule are one rule", () => {
-  const rules = SKILL.slice(SKILL.indexOf("## Rules"));
-  assert.ok(!/A repo with no manifests[^\n]*\[TBD\] for every entry it does not show/.test(rules));
-  assert.match(rules, /`when shown`[^\n]*\[TBD\]/);
+  assert.ok(!SKILL.includes("## Rules"));
+  assert.ok(
+    !/A repo with no manifests[^\n]*\[TBD\] for every entry it does not show/.test(
+      SKILL,
+    ),
+  );
+  assert.match(ENTRIES, /`when shown`[^\n]*the key stays absent/);
+  assert.match(
+    SKILL,
+    /nobody answered is `\[TBD\]`[^\n]*written on a repo that shows nothing, as on any other/,
+  );
 });
 
 // ---- plan-template.md and the plan format ----
@@ -321,7 +378,9 @@ const STATES = ["captured", "none", "[TBD]"];
 const COLUMNS = ["Entry", "State", "Value", "Evidence"];
 const CONFIG_COLUMNS = ["File", ...COLUMNS];
 const BLOCK_IDS = new Set(
-  Object.entries(DOCS).flatMap(([doc, headings]) => headings.map((h) => `${doc}#${h}`)),
+  Object.entries(DOCS).flatMap(([doc, headings]) =>
+    headings.map((h) => `${doc}#${h}`),
+  ),
 );
 const SECTION_ENTRIES = {
   labels: ["labels"],
@@ -333,14 +392,25 @@ const SECTION_ENTRIES = {
   ".worktreeinclude": [".worktreeinclude"],
 };
 // The step is the whole value of these rows, so a captured one has an empty Value cell.
-const STEP_ROWS = new Set(["labels", "branches", "ci", "claude-md-pointer", "permissionRules"]);
-const OWN_SECTION_KEYS = new Set(["protectedBranchProtection", "integrationBranchProtection", "permissionRules"]);
+const STEP_ROWS = new Set([
+  "labels",
+  "branches",
+  "ci",
+  "claude-md-pointer",
+  "permissionRules",
+]);
+const OWN_SECTION_KEYS = new Set([
+  "protectedBranchProtection",
+  "integrationBranchProtection",
+  "permissionRules",
+]);
 
 // Returns the list of problems. `complete` demands every block and every row; a sample may hold fewer.
 function checkPlan(text, { complete }) {
   const problems = [];
   const lines = text.replace(/\r\n/g, "\n").split("\n");
-  if (lines[0] !== "# Bootstrap plan") problems.push("first line is not the title # Bootstrap plan");
+  if (lines[0] !== "# Bootstrap plan")
+    problems.push("first line is not the title # Bootstrap plan");
 
   const sections = [];
   let current = null;
@@ -356,13 +426,21 @@ function checkPlan(text, { complete }) {
     }
   }
   const titles = sections.map((s) => s.title);
-  const wanted = complete ? SECTIONS : SECTIONS.filter((s) => titles.includes(s));
-  if (titles.join("\n") !== wanted.join("\n") || (complete && titles.length !== SECTIONS.length))
-    problems.push(`sections are ${JSON.stringify(titles)}, not ${JSON.stringify(wanted)} in that order`);
+  const wanted = complete
+    ? SECTIONS
+    : SECTIONS.filter((s) => titles.includes(s));
+  if (
+    titles.join("\n") !== wanted.join("\n") ||
+    (complete && titles.length !== SECTIONS.length)
+  )
+    problems.push(
+      `sections are ${JSON.stringify(titles)}, not ${JSON.stringify(wanted)} in that order`,
+    );
 
   for (const section of sections) {
     if (section.title === "docs") checkDocs(section.lines, complete, problems);
-    else if (section.title === "configs") checkTable(section, CONFIG_COLUMNS, complete, problems);
+    else if (section.title === "configs")
+      checkTable(section, CONFIG_COLUMNS, complete, problems);
     else if (Object.hasOwn(SECTION_ENTRIES, section.title))
       checkTable(section, COLUMNS, complete, problems);
     else problems.push(`unknown section ${section.title}`);
@@ -376,7 +454,8 @@ function checkDocs(lines, complete, problems) {
     const h3 = /^### (.+)$/.exec(line);
     if (h3 && BLOCK_IDS.has(h3[1])) blocks.push({ id: h3[1], lines: [] });
     else if (blocks.length === 0) {
-      if (line !== "") problems.push(`docs text before the first block: ${line}`);
+      if (line !== "")
+        problems.push(`docs text before the first block: ${line}`);
     } else blocks[blocks.length - 1].lines.push(line);
   }
   const seen = new Set();
@@ -387,32 +466,42 @@ function checkDocs(lines, complete, problems) {
     while (body.length && body[body.length - 1] === "") body.pop();
     const state = /^State: (.+)$/.exec(body[0] || "");
     if (!state || !STATES.includes(state[1])) {
-      problems.push(`block ${block.id} has no State line with one of the three states`);
+      problems.push(
+        `block ${block.id} has no State line with one of the three states`,
+      );
       continue;
     }
-    if (!/^Evidence: \S/.test(body[1] || "")) problems.push(`block ${block.id} has no Evidence line`);
-    if (body.length > 2 && body[2] !== "") problems.push(`block ${block.id} has no blank line after Evidence`);
+    if (!/^Evidence: \S/.test(body[1] || ""))
+      problems.push(`block ${block.id} has no Evidence line`);
+    if (body.length > 2 && body[2] !== "")
+      problems.push(`block ${block.id} has no blank line after Evidence`);
     const textLines = body.slice(3);
     const hasText = textLines.some((l) => l.trim() !== "");
-    if (state[1] === "captured" && !hasText) problems.push(`block ${block.id} is captured with no text`);
-    if (state[1] === "[TBD]" && hasText) problems.push(`block ${block.id} is [TBD] and holds text`);
+    if (state[1] === "captured" && !hasText)
+      problems.push(`block ${block.id} is captured with no text`);
+    if (state[1] === "[TBD]" && hasText)
+      problems.push(`block ${block.id} is [TBD] and holds text`);
   }
   if (complete) {
-    for (const id of BLOCK_IDS) if (!seen.has(id)) problems.push(`no block for ${id}`);
+    for (const id of BLOCK_IDS)
+      if (!seen.has(id)) problems.push(`no block for ${id}`);
   }
 }
 
 function checkTable(section, columns, complete, problems) {
   const rows = section.lines.filter((l) => l !== "");
   const where = section.title;
-  for (const line of rows) if (!line.startsWith("|")) problems.push(`${where}: text outside the table: ${line}`);
+  for (const line of rows)
+    if (!line.startsWith("|"))
+      problems.push(`${where}: text outside the table: ${line}`);
   const table = rows.filter((l) => l.startsWith("|"));
   if (table.length === 0) {
     if (complete) problems.push(`${where}: no table`);
     return;
   }
   const header = splitRow(table[0]);
-  if (header.join("|") !== columns.join("|")) problems.push(`${where}: columns are ${header.join(", ")}`);
+  if (header.join("|") !== columns.join("|"))
+    problems.push(`${where}: columns are ${header.join(", ")}`);
   if (!table[1] || !splitRow(table[1]).every((c) => /^-+$/.test(c)))
     problems.push(`${where}: no separator row`);
   const seen = new Set();
@@ -420,18 +509,22 @@ function checkTable(section, columns, complete, problems) {
   for (const line of table.slice(2)) {
     const cells = splitRow(line);
     if (cells.length !== columns.length) {
-      problems.push(`${where}: row has ${cells.length} cells, expected ${columns.length}: ${line}`);
+      problems.push(
+        `${where}: row has ${cells.length} cells, expected ${columns.length}: ${line}`,
+      );
       continue;
     }
     const [file, entry, state, value] = withFile ? cells : ["", ...cells];
     const id = withFile ? `${file}:${entry}` : entry;
     if (seen.has(id)) problems.push(`${where}: ${id} appears twice`);
     seen.add(id);
-    if ([entry, file].some((c) => c.includes("`"))) problems.push(`${where}: ${id} has a code span in a name cell`);
+    if ([entry, file].some((c) => c.includes("`")))
+      problems.push(`${where}: ${id} has a code span in a name cell`);
     if (withFile) {
       if (!Object.hasOwn(SCHEMAS, file) || !SCHEMAS[file].keys.includes(entry))
         problems.push(`configs: ${id} is not a key of a schema`);
-      if (OWN_SECTION_KEYS.has(entry)) problems.push(`configs: ${id} belongs to its own section`);
+      if (OWN_SECTION_KEYS.has(entry))
+        problems.push(`configs: ${id} belongs to its own section`);
     } else if (!SECTION_ENTRIES[where].includes(entry)) {
       problems.push(`${where}: ${entry} is not an entry of this section`);
     }
@@ -439,9 +532,11 @@ function checkTable(section, columns, complete, problems) {
       problems.push(`${where}: ${id} has state ${state}`);
       continue;
     }
-    if (state !== "captured" && value !== "") problems.push(`${where}: ${id} is ${state} with a Value`);
+    if (state !== "captured" && value !== "")
+      problems.push(`${where}: ${id} is ${state} with a Value`);
     if (state === "captured" && STEP_ROWS.has(entry)) {
-      if (value !== "") problems.push(`${where}: ${id} is a step row and holds a Value`);
+      if (value !== "")
+        problems.push(`${where}: ${id} is a step row and holds a Value`);
     } else if (state === "captured" && value === "") {
       problems.push(`${where}: ${id} is captured with an empty Value`);
     } else if (state === "captured") {
@@ -452,10 +547,16 @@ function checkTable(section, columns, complete, problems) {
         problems.push(`${where}: ${id} Value is not JSON: ${value}`);
         continue;
       }
-      if (entry === ".worktreeinclude" && !(Array.isArray(parsed) && parsed.every((s) => typeof s === "string")))
-        problems.push(`${where}: .worktreeinclude Value is not an array of file names`);
+      if (
+        entry === ".worktreeinclude" &&
+        !(Array.isArray(parsed) && parsed.every((s) => typeof s === "string"))
+      )
+        problems.push(
+          `${where}: .worktreeinclude Value is not an array of file names`,
+        );
     }
-    if (cells[cells.length - 1] === "") problems.push(`${where}: ${id} has an empty Evidence cell`);
+    if (cells[cells.length - 1] === "")
+      problems.push(`${where}: ${id} has an empty Evidence cell`);
   }
   if (complete && !withFile) {
     for (const entry of SECTION_ENTRIES[where]) {
@@ -500,7 +601,13 @@ test("the sample plans under evals parse by the format", () => {
   const found = [];
   for (const dir of fs.readdirSync(EVALS, { withFileTypes: true })) {
     if (!dir.isDirectory()) continue;
-    const file = path.join(EVALS, dir.name, "project", ".milestone-config", "bootstrap-plan.md");
+    const file = path.join(
+      EVALS,
+      dir.name,
+      "project",
+      ".milestone-config",
+      "bootstrap-plan.md",
+    );
     if (fs.existsSync(file)) found.push(file);
   }
   assert.ok(found.length >= 3, `found ${found.length} sample plans`);
@@ -511,29 +618,65 @@ test("the sample plans under evals parse by the format", () => {
 
 test("the plan checker fails on a wrong title, section order, state, column and block", () => {
   const good = read(
-    path.join(EVALS, "fresh-repo-apply", "project", ".milestone-config", "bootstrap-plan.md"),
+    path.join(
+      EVALS,
+      "fresh-repo-apply",
+      "project",
+      ".milestone-config",
+      "bootstrap-plan.md",
+    ),
   );
   assert.deepEqual(checkPlan(good, { complete: true }), []);
   const some = (text, needle) =>
-    assert.ok(checkPlan(text, { complete: true }).some((p) => p.includes(needle)), needle);
+    assert.ok(
+      checkPlan(text, { complete: true }).some((p) => p.includes(needle)),
+      needle,
+    );
 
   some(good.replace("# Bootstrap plan", "# Plan"), "title");
   some(good.replace("## labels", "## branch labels"), "unknown section");
-  some(good.replace("## labels", "## XX").replace("## branches", "## labels").replace("## XX", "## branches"), "sections are");
-  some(good.replace("| driver.json | integrationBranch | captured |", "| driver.json | integrationBranch | maybe |"), "state maybe");
+  some(
+    good
+      .replace("## labels", "## XX")
+      .replace("## branches", "## labels")
+      .replace("## XX", "## branches"),
+    "sections are",
+  );
+  some(
+    good.replace(
+      "| driver.json | integrationBranch | captured |",
+      "| driver.json | integrationBranch | maybe |",
+    ),
+    "state maybe",
+  );
   some(good.replace("| File | Entry |", "| Entry | File |"), "columns are");
-  some(good.replace("### conventions.md#Naming\n", ""), "no block for conventions.md#Naming");
+  some(
+    good.replace("### conventions.md#Naming\n", ""),
+    "no block for conventions.md#Naming",
+  );
   some(good.replace("State: [TBD]\n", "State: pending\n"), "no State line");
   some(good.replace('| "develop" |', "| develop |"), "not JSON");
-  some(good.replace("| driver.json | sourceGlobs", "| driver.json | notAKey"), "not a key of a schema");
-  some(good.replace("| labels | none |  |", "| labels | none | x |"), "none with a Value");
   some(
-    good.replace("| permissionRules | none |  | not used here |", '| permissionRules | captured | "declined" | x |'),
+    good.replace("| driver.json | sourceGlobs", "| driver.json | notAKey"),
+    "not a key of a schema",
+  );
+  some(
+    good.replace("| labels | none |  |", "| labels | none | x |"),
+    "none with a Value",
+  );
+  some(
+    good.replace(
+      "| permissionRules | none |  | not used here |",
+      '| permissionRules | captured | "declined" | x |',
+    ),
     "step row and holds a Value",
   );
   assert.ok(
     checkPlan(
-      good.replace("## configs\n", "### conventions.md#Naming\nState: none\nEvidence: x\n\n## configs\n"),
+      good.replace(
+        "## configs\n",
+        "### conventions.md#Naming\nState: none\nEvidence: x\n\n## configs\n",
+      ),
       { complete: true },
     ).some((p) => p.includes("appears twice")),
   );
