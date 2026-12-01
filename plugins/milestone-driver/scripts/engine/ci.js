@@ -28,17 +28,25 @@ function sleep(ms) {
 
 const validView = (v) => isObject(v) && typeof v.headRefName === "string" && typeof v.headRefOid === "string" && v.headRefOid !== "";
 
-// Each page is an object with a check_runs array, so the pages are checked and joined here and not by ghPages. The runs counted must equal total_count: a short list is never read as the whole list, because an empty list leads to the local-gate rule.
-function validPages(v) {
-  if (!Array.isArray(v) || v.length === 0) return false;
-  const pageOk = (p) =>
-    isObject(p) &&
-    Number.isSafeInteger(p.total_count) &&
-    p.total_count >= 0 &&
-    p.total_count === v[0].total_count &&
-    Array.isArray(p.check_runs) &&
-    p.check_runs.every((r) => isObject(r) && typeof r.name === "string");
-  return v.every(pageOk) && v.reduce((n, p) => n + p.check_runs.length, 0) === v[0].total_count;
+// Each page is an object holding `key` as an array, so the pages are checked and joined here and not by ghPages. The items counted must equal total_count: a short list is never read as the whole list, because an empty list leads to the local-gate rule.
+function pagesOf(key, itemOk) {
+  return (v) => {
+    if (!Array.isArray(v) || v.length === 0) return false;
+    const pageOk = (p) => isObject(p) && Number.isSafeInteger(p.total_count) && p.total_count >= 0 && p.total_count === v[0].total_count && Array.isArray(p[key]) && p[key].every(itemOk);
+    return v.every(pageOk) && v.reduce((n, p) => n + p[key].length, 0) === v[0].total_count;
+  };
+}
+const validRuns = pagesOf("check_runs", (r) => isObject(r) && typeof r.name === "string");
+const validSuites = pagesOf("check_suites", isObject);
+
+const slugOf = (suite) => (isObject(suite.app) && typeof suite.app.slug === "string" ? suite.app.slug : null);
+
+// An unfinished suite counts when it lists a check run or belongs to Actions, whose later jobs register their run only when they start. Any other unfinished suite is an installed app that may never report, so it is not waited for. A count that is not a non-negative integer is read as "has runs", on the waiting side.
+function suiteWaits(suite) {
+  if (suite.status === "completed") return false;
+  const n = suite.latest_check_runs_count;
+  const known = Number.isSafeInteger(n) && n >= 0;
+  return !known || n > 0 || slugOf(suite) === "github-actions";
 }
 
 // Complete only with the status completed and a string conclusion; any other status waits and any other conclusion is red.
@@ -62,8 +70,12 @@ function watch({ pr, sha, gh, sleep: wait, now, gate, first = null }) {
   let start = null;
   let previous = null;
   let checks = [];
+  // The pending suites of the last suite list that was read.
+  let waiting = [];
   let head = first === null ? null : first.headRefOid;
-  const done = (result, extra = {}) => verdict({ result, pr, sha, head, checks, ...extra });
+  // Only a timeout names a pending suite, and only when no listed run is pending.
+  const shown = (result) => (result === "timeout" && !checks.some((c) => c.state === "pending") ? [...checks, ...waiting] : checks);
+  const done = (result, extra = {}) => verdict({ result, pr, sha, head, checks: shown(result), ...extra });
   for (let polls = 1; ; polls++) {
     const t = now();
     // A clock that goes backwards or is not a number ends the poll: no limit can be judged on it.
@@ -91,21 +103,33 @@ function watch({ pr, sha, gh, sleep: wait, now, gate, first = null }) {
       const line = `${RED} Pull request #${pr} head is ${printable(head)}, not ${sha}, the commit ready passed. Not merged; the next run merges it into the run branch before it pushes.`;
       return done("moved", { line });
     }
+    // The suites are read before the runs: a job that needs another has no run until it starts, and a suite that completes between the two reads would otherwise hide a run that is not in the list.
+    let suitePages;
+    try {
+      suitePages = gh(["api", `repos/{owner}/{repo}/commits/${sha}/check-suites?per_page=100`, "--paginate", "--slurp"], validSuites, `gh api commits/${sha}/check-suites`);
+    } catch (err) {
+      if (err instanceof ProbeError) return null;
+      throw err;
+    }
+    waiting = suitePages
+      .flatMap((p) => p.check_suites)
+      .filter(suiteWaits)
+      .map((s) => ({ name: printable(`${slugOf(s) ?? "unknown"} suite`), state: "pending" }));
     let pages;
     try {
-      pages = gh(["api", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`, "--paginate", "--slurp"], validPages, `gh api commits/${sha}/check-runs`);
+      pages = gh(["api", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`, "--paginate", "--slurp"], validRuns, `gh api commits/${sha}/check-runs`);
     } catch (err) {
       if (err instanceof ProbeError) return null;
       throw err;
     }
     checks = pages.flatMap((p) => p.check_runs).map((r) => ({ name: printable(r.name), state: stateOf(r) }));
-    if (checks.length === 0) {
+    if (checks.length === 0 && waiting.length === 0) {
       if (elapsed < NO_CHECK_MS) return null;
       if (gate()) return done("green", { basis: "gate" });
       const line = `${RED} Pull request #${pr} has no checks and no passing local gate. Left open. Set unitTestCmd so a local gate can run.`;
       return done("none", { line });
     }
-    if (checks.some((c) => c.state === "pending")) return null;
+    if (waiting.length > 0 || checks.some((c) => c.state === "pending")) return null;
     if (checks.some((c) => c.state === "fail")) return done("red");
     return done("green", { basis: "checks" });
   }

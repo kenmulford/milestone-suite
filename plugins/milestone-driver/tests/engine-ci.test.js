@@ -28,6 +28,10 @@ const runOf = (name, status = "completed", conclusion = "success") => ({ name, s
 const pagesOf = (...pages) => ({ stdout: JSON.stringify(pages.map((runs) => ({ total_count: pages.flat().length, check_runs: runs }))) });
 const api = (...runs) => pagesOf(runs);
 const FAIL = { status: 1, stderr: "gh: boom\nsecond line\n" };
+const suitesUrl = (sha) => `repos/{owner}/{repo}/commits/${sha}/check-suites?per_page=100`;
+const suiteOf = (slug, status = "completed", count = 1) => ({ status, latest_check_runs_count: count, app: slug === null ? null : { slug } });
+const suitesOf = (...pages) => ({ stdout: JSON.stringify(pages.map((rows) => ({ total_count: pages.flat().length, check_suites: rows }))) });
+const suites = (...rows) => suitesOf(rows);
 const GATE_PASS = (tree) => ({ tree, gates: [{ name: "unit", command: "x", status: "pass", exitCode: 0, log: null }] });
 
 // ---- a repo with one commit, and the run folder `ready` leaves
@@ -53,14 +57,14 @@ function withGh(handler, fn) {
   }
 }
 
-// view[0] answers the first gh pr view, which poll 1 reuses; view[k] answers the view of poll k + 1. The last row of a list repeats.
-function script({ view: views, api: apis }) {
-  const n = { view: 0, api: 0 };
+// view[0] answers the first gh pr view, which poll 1 reuses; view[k] answers the view of poll k + 1. The last row of a list repeats. A poll reads the view, then the suites (no suite unless a test says otherwise), then the runs.
+function script({ view: views, suites: suiteRows = [suites()], api: apis }) {
+  const n = { view: 0, suites: 0, api: 0 };
   const calls = [];
   const handler = (args, opts) => {
     calls.push({ args, cwd: opts.cwd });
-    const kind = args[0] === "pr" ? "view" : "api";
-    const list = kind === "view" ? views : apis;
+    const kind = args[0] === "pr" ? "view" : args[1].includes("/check-suites") ? "suites" : "api";
+    const list = { view: views, suites: suiteRows, api: apis }[kind];
     const row = list[Math.min(n[kind]++, list.length - 1)];
     return { status: 0, stdout: "", stderr: "", ...row };
   };
@@ -93,7 +97,7 @@ function invariants(out) {
 
 // One call of run() against the in-process gh. The clock moves only by sleep, so a simulated hour takes no real time; `advance` changes how far a sleep moves it.
 function go(s, spec = {}, { advance = (ms) => ms } = {}) {
-  const g = script({ view: spec.view ?? [view(s.sha)], api: spec.api ?? [api(runOf("unit-tests"))] });
+  const g = script({ view: spec.view ?? [view(s.sha)], suites: spec.suites, api: spec.api ?? [api(runOf("unit-tests"))] });
   const clock = { t: 0 };
   const polls = [];
   const sleeps = [];
@@ -119,23 +123,28 @@ function go(s, spec = {}, { advance = (ms) => ms } = {}) {
       const readOnly = (args[0] === "pr" && args[1] === "view") || (args[0] === "api" && !args.some((a) => ["-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"].includes(a)));
       assert.ok(readOnly, JSON.stringify(args));
     }
-    // A check run list is read only straight after a head read.
+    // Each poll reads the head, then the suites, then the runs, each by the sha alone.
     g.calls.forEach((c, i) => {
-      if (c.args[0] === "api") {
-        assert.deepEqual(c.args, ["api", url(s.sha), "--paginate", "--slurp"]);
-        assert.deepEqual(g.calls[i - 1].args, VIEW);
-      }
+      if (c.args[0] !== "api") return;
+      const ofSuites = c.args[1] === suitesUrl(s.sha);
+      assert.deepEqual(c.args, ["api", ofSuites ? suitesUrl(s.sha) : url(s.sha), "--paginate", "--slurp"]);
+      assert.deepEqual(g.calls[i - 1].args, ofSuites ? VIEW : ["api", suitesUrl(s.sha), "--paginate", "--slurp"]);
     });
   }
   return { out, calls: g.calls, polls, sleeps };
 }
 
+const kinds = (calls) => calls.map((c) => (c.args[0] === "pr" ? "view" : c.args[1].includes("/check-suites") ? "suites" : "runs"));
+
 const every30 = (n) => Array.from({ length: n }, (_, i) => i * 30000);
 
 // ---- the command line
 
+const suitesRow = (sha, ...rows) => ({ match: ["api", suitesUrl(sha), "--paginate", "--slurp"], ...suites(...rows) });
+
 function cli(s, rows, { spawn = false, rest = [String(PR)] } = {}) {
-  const stub = S.mkStub(rows);
+  // A call that reads the check runs reads the suites first, and no suite is the answer unless a row says otherwise.
+  const stub = S.mkStub(rows.some((r) => r.match[0] === "api") ? [...rows, suitesRow(s.sha)] : rows);
   const r = S.exec(s.w, ["ci", "--repo", s.root, ...rest], { stub, spawn });
   return { r, stub };
 }
@@ -238,7 +247,7 @@ test("every check run completed with success, neutral or skipped is green on che
     basis: "checks",
   });
   assert.deepEqual(Object.keys(out), ["result", "pr", "sha", "head", "checks", "basis"]);
-  assert.deepEqual(stub.argv(), [VIEW, ["api", url(s.sha), "--paginate", "--slurp"]]);
+  assert.deepEqual(stub.argv(), [VIEW, ["api", suitesUrl(s.sha), "--paginate", "--slurp"], ["api", url(s.sha), "--paginate", "--slurp"]]);
 });
 
 test("a failing check run makes the verdict red, names every check and exits 0 with no line", T, () => {
@@ -457,15 +466,15 @@ test("a head that is not the commit answers moved at once, at any poll, and the 
   const late = go(s, { view: [view(s.sha), view(s.sha), view(OTHER)], api: [api(runOf("unit-tests", "queued", null))] });
   assert.equal(late.out.result, "moved");
   assert.deepEqual(late.polls, [0, 30000, 60000]);
-  assert.deepEqual(late.calls.map((c) => c.args[0]), ["pr", "api", "pr", "api", "pr"]);
+  assert.deepEqual(kinds(late.calls), ["view", "suites", "runs", "view", "suites", "runs", "view"]);
   assert.deepEqual(late.out.checks, [{ name: "unit-tests", state: "pending" }]);
 });
 
 test("every poll reads the head before the check runs, and the list is asked for by the commit sha alone", T, () => {
   const s = scene();
   const r = go(s, { api: [api(runOf("unit-tests", "queued", null)), api(runOf("unit-tests", "queued", null)), api(runOf("unit-tests"))] });
-  assert.deepEqual(r.calls.map((c) => c.args[0]), ["pr", "api", "pr", "api", "pr", "api"]);
-  assert.equal(r.calls.filter((c) => c.args[0] === "api").every((c) => c.args[1] === url(s.sha)), true);
+  assert.deepEqual(kinds(r.calls), ["view", "suites", "runs", "view", "suites", "runs", "view", "suites", "runs"]);
+  assert.equal(r.calls.filter((c) => c.args[0] === "api").every((c) => [suitesUrl(s.sha), url(s.sha)].includes(c.args[1])), true);
 });
 
 test("a clock that stands still, goes backwards or is not a number ends the poll as a timeout", T, () => {
@@ -500,6 +509,150 @@ test("a check name and a head are data: control characters are folded and nothin
   assert.equal(red.out.line, movedLine("(red circle)x", s.sha));
   // The line starts with the red circle once.
   assert.equal(red.out.line.split(RED).length, 2);
+});
+
+// ---- check suites
+
+const PENDING_SUITES = [
+  ["an Actions suite with no run yet", suiteOf("github-actions", "queued", 0)],
+  ["an Actions suite in progress", suiteOf("github-actions", "in_progress", 3)],
+  ["another app with runs, queued", suiteOf("other-app", "queued", 2)],
+  ["another app with runs, in progress", suiteOf("other-app", "in_progress", 1)],
+  ["no app, with runs", suiteOf(null, "queued", 1)],
+  ["Actions with the count missing", { status: "queued", app: { slug: "github-actions" } }],
+  ["another app with the count missing", { status: "queued", app: { slug: "other-app" } }],
+  ["another app with the count a string", suiteOf("other-app", "queued", "0")],
+  ["another app with the count 1.5", suiteOf("other-app", "queued", 1.5)],
+  ["another app with the count -1", suiteOf("other-app", "queued", -1)],
+  ["another app with the count null", suiteOf("other-app", "queued", null)],
+  ["the status missing, with runs", { latest_check_runs_count: 2, app: { slug: "other-app" } }],
+  ["the status COMPLETED, with runs", suiteOf("other-app", "COMPLETED", 2)],
+];
+const IGNORED_SUITES = [
+  ["another app, no run, queued", suiteOf("other-app", "queued", 0)],
+  ["another app, no run, in progress", suiteOf("other-app", "in_progress", 0)],
+  ["no app, no run", suiteOf(null, "queued", 0)],
+  ["the slug in another case", suiteOf("GitHub-Actions", "queued", 0)],
+  ["an app that is a string", { status: "queued", latest_check_runs_count: 0, app: "github-actions" }],
+  ["an app without a slug", { status: "queued", latest_check_runs_count: 0, app: {} }],
+  ["completed, with runs", suiteOf("github-actions", "completed", 4)],
+  ["completed, Actions, no run", suiteOf("github-actions", "completed", 0)],
+];
+
+test("an unfinished suite that lists a check run or belongs to github-actions keeps the poll going, with check runs listed or without", T, () => {
+  const s = scene({ gates: GATE_PASS });
+  for (const [name, suite] of PENDING_SUITES) {
+    const listed = go(s, { suites: [suites(suite)], api: [api(runOf("unit-tests"))] });
+    assert.equal(listed.out.result, "timeout", name);
+    assert.equal(listed.polls.length, 121, name);
+    const empty = go(s, { suites: [suites(suite)], api: [api()] });
+    assert.equal(empty.out.result, "timeout", name);
+    assert.equal(empty.polls.length, 121, name);
+  }
+});
+
+test("any other unfinished suite is not waited for, because an app that never reports leaves its suite queued", T, () => {
+  const s = scene();
+  for (const [name, suite] of IGNORED_SUITES) {
+    const listed = go(s, { suites: [suites(suite)], api: [api(runOf("unit-tests"))] });
+    assert.equal(listed.out.result, "green", name);
+    assert.deepEqual(listed.polls, [0], name);
+    const empty = go(s, { suites: [suites(suite)], api: [api()] });
+    assert.equal(empty.out.result, "none", name);
+    assert.deepEqual(empty.polls, [0, 30000, 60000, 90000], name);
+  }
+});
+
+test("job 2 has no check run until it starts: a poll after job 1 passed waits for the suite, and the suites are read before the runs", T, () => {
+  const s = scene();
+  const running = suites(suiteOf("github-actions", "in_progress", 1));
+  const r = go(s, {
+    suites: [running, running, suites(suiteOf("github-actions", "completed", 2))],
+    api: [api(runOf("job-1")), api(runOf("job-1")), api(runOf("job-1"), runOf("job-2"))],
+  });
+  assert.equal(r.out.result, "green");
+  assert.deepEqual(r.polls, [0, 30000, 60000]);
+  assert.deepEqual(r.out.checks, [{ name: "job-1", state: "pass" }, { name: "job-2", state: "pass" }]);
+  assert.deepEqual(kinds(r.calls), ["view", "suites", "runs", "view", "suites", "runs", "view", "suites", "runs"]);
+});
+
+test("a pending suite holds the no-check rule past 90 seconds, which applies once no suite is pending", T, () => {
+  const pending = suites(suiteOf("github-actions", "queued", 0));
+  const rows = [pending, pending, pending, pending, pending, suites(suiteOf("github-actions", "completed", 0))];
+  const gated = go(scene({ gates: GATE_PASS }), { suites: rows, api: [api()] });
+  assert.equal(gated.out.basis, "gate");
+  assert.deepEqual(gated.polls, every30(6));
+  const none = go(scene(), { suites: rows, api: [api()] });
+  assert.equal(none.out.result, "none");
+  assert.deepEqual(none.polls, every30(6));
+  const forever = go(scene({ gates: GATE_PASS }), { suites: [pending], api: [api()] });
+  assert.equal(forever.out.result, "timeout");
+  assert.equal(forever.polls.length, 121);
+  assert.deepEqual(forever.out.checks, [{ name: "github-actions suite", state: "pending" }]);
+});
+
+test("a failed check is red only once no suite is pending either", T, () => {
+  const s = scene();
+  const r = go(s, { suites: [suites(suiteOf("github-actions", "in_progress", 1)), suites(suiteOf("github-actions", "completed", 1))], api: [api(runOf("a", "completed", "failure"))] });
+  assert.equal(r.out.result, "red");
+  assert.deepEqual(r.polls, [0, 30000]);
+  assert.deepEqual(r.out.checks, [{ name: "a", state: "fail" }]);
+});
+
+test("a timeout names a pending suite as a pending check only when no listed run is pending", T, () => {
+  const s = scene();
+  const wait = (slug, count = 2) => suites(suiteOf(slug, "queued", count));
+  const at = (suiteRows, runs) => go(s, { suites: suiteRows, api: [api(...runs)] }).out;
+  const pass = runOf("unit-tests");
+  assert.deepEqual(at([wait("github-actions", 0)], [pass]).checks, [{ name: "unit-tests", state: "pass" }, { name: "github-actions suite", state: "pending" }]);
+  assert.deepEqual(at([wait("github-actions", 0)], [runOf("a", "completed", "failure")]).checks, [{ name: "a", state: "fail" }, { name: "github-actions suite", state: "pending" }]);
+  assert.deepEqual(at([wait("a\nb")], [pass]).checks.at(-1), { name: "a b suite", state: "pending" });
+  assert.deepEqual(at([wait(`${RED}x`)], [pass]).checks.at(-1), { name: "(red circle)x suite", state: "pending" });
+  assert.deepEqual(at([suites(suiteOf(null, "queued", 1))], [pass]).checks.at(-1), { name: "unknown suite", state: "pending" });
+  assert.deepEqual(at([suitesOf([suiteOf("one", "queued", 1), suiteOf("two", "queued", 1)])], [pass]).checks.slice(1), [{ name: "one suite", state: "pending" }, { name: "two suite", state: "pending" }]);
+  assert.deepEqual(at([wait("github-actions")], [pass, runOf("slow", "in_progress", null)]).checks, [{ name: "unit-tests", state: "pass" }, { name: "slow", state: "pending" }]);
+});
+
+test("a check suite list that does not have the documented shape is a failed call and the run list is not read", T, () => {
+  const s = scene({ gates: GATE_PASS });
+  const one = suiteOf("github-actions", "completed", 1);
+  const bodies = [
+    ["not JSON", "nope"],
+    ["empty output", ""],
+    ["an object", "{}"],
+    ["no page", "[]"],
+    ["an empty page", "[{}]"],
+    ["null", "null"],
+    ["check_suites an object", JSON.stringify([{ total_count: 1, check_suites: {} }])],
+    ["check_runs instead", JSON.stringify([{ total_count: 1, check_runs: [one] }])],
+    ["total_count short", JSON.stringify([{ total_count: 2, check_suites: [one] }])],
+    ["total_count long", JSON.stringify([{ total_count: 0, check_suites: [one] }])],
+    ["total_count absent", JSON.stringify([{ check_suites: [one] }])],
+    ["total_count a string", JSON.stringify([{ total_count: "1", check_suites: [one] }])],
+    ["total_count negative", JSON.stringify([{ total_count: -1, check_suites: [] }])],
+    ["pages disagree", JSON.stringify([{ total_count: 1, check_suites: [one] }, { total_count: 2, check_suites: [one] }])],
+    ["a page that is an array", JSON.stringify([[one]])],
+    ["a suite that is a string", JSON.stringify([{ total_count: 1, check_suites: ["a"] }])],
+    ["a suite that is null", JSON.stringify([{ total_count: 1, check_suites: [null] }])],
+  ];
+  for (const [name, stdout] of bodies) {
+    const r = go(s, { suites: [{ stdout }], api: [api(runOf("unit-tests"))] });
+    assert.equal(r.out.result, "timeout", name);
+    assert.equal(r.polls.length, 121, name);
+    assert.deepEqual(r.out.checks, [], name);
+    assert.ok(!kinds(r.calls).includes("runs"), name);
+  }
+});
+
+test("a failed suite call is retried at the next interval and is never no suite, and the pages of the list are joined", T, () => {
+  const recovered = go(scene(), { suites: [FAIL, FAIL, suites()] });
+  assert.equal(recovered.out.result, "green");
+  assert.deepEqual(recovered.polls, [0, 30000, 60000]);
+  const atNinety = go(scene(), { suites: [suites(), suites(), suites(), FAIL, suites()], api: [api()] });
+  assert.equal(atNinety.out.result, "none");
+  assert.deepEqual(atNinety.polls, every30(5));
+  const paged = go(scene(), { suites: [suitesOf([suiteOf("other-app", "completed", 1)], [suiteOf("github-actions", "queued", 0)])] });
+  assert.equal(paged.out.result, "timeout");
 });
 
 test("the intervals and limits are 30 seconds, 90 seconds and 60 minutes, and sleep waits and returns at once with nothing to await", () => {
