@@ -63,16 +63,21 @@ const OTHER_404 = [
 ];
 
 const AUTH_OK = { match: ["auth", "status"] };
-const VIEW_OK = {
+const viewWith = (url) => ({
   match: ["repo", "view"],
-  stdout: JSON.stringify({ nameWithOwner: SLUG }),
-};
+  stdout: JSON.stringify({ nameWithOwner: SLUG, url }),
+});
+const VIEW_OK = viewWith(`https://github.com/${SLUG}`);
+const HOST = ["--hostname", "github.com"];
 const admin = (permissions) => ({
   match: ["api", `repos/${SLUG}`],
   stdout: JSON.stringify({ permissions }),
 });
 const ADMIN_OK = admin({ admin: true });
-const exists = (b) => ({ match: ["api", br(b)], stdout: "{}" });
+const exists = (b) => ({
+  match: ["api", br(b)],
+  stdout: JSON.stringify({ name: b }),
+});
 const prot = (b, body) => ({
   match: ["api", pr(b)],
   stdout: JSON.stringify(body),
@@ -208,7 +213,7 @@ const probe = (stub, repo, branch = "main") =>
 const puts = (stub) =>
   stub.calls().filter((c) => c.argv[0] === "api" && c.argv[1] === "-X");
 const protGets = (stub, b) =>
-  stub.argv().filter((a) => a.length === 2 && a[1] === pr(b));
+  stub.argv().filter((a) => a[0] === "api" && a[1] === pr(b) && a.length === 4);
 
 // The three stub rules of the issue, checked in every test.
 function assertSafe(stub) {
@@ -597,6 +602,7 @@ test(
       pr("main"),
       "--input",
       "-",
+      ...HOST,
     ]);
     assert.deepStrictEqual(JSON.parse(call.stdin), FLOOR_PUT(true));
     assert.equal(protGets(stub, "main").length, 2);
@@ -681,23 +687,435 @@ test("emit-ci-workflow --check exiting 3 adds no check", { skip }, (t) => {
   assertSafe(stub);
 });
 
-test("emit-ci-workflow --check exiting 1 adds no check", { skip }, (t) => {
-  const { stub, repo } = setup(t, mainTable({ current: null }));
-  const plugin = makeTemp("prov-protection-scripts-");
-  t.after(() => fs.rmSync(plugin, { recursive: true, force: true }));
-  const copy = copyPlugin(plugin, "provision-protection.js");
-  fs.writeFileSync(
-    path.join(plugin, "scripts", "emit-ci-workflow.js"),
-    "process.exitCode = 1;\n",
+for (const [status, source] of [
+  [1, "process.exitCode = 1;\n"],
+  [2, "process.exitCode = 2;\n"],
+  [4, "process.exitCode = 4;\n"],
+  [null, 'process.kill(process.pid, "SIGKILL");\n'],
+]) {
+  test(
+    `emit-ci-workflow --check ending with status ${status} fails with no PUT`,
+    { skip },
+    (t) => {
+      const { stub, repo } = setup(t, mainTable({ current: null }));
+      const plugin = makeTemp("prov-protection-scripts-");
+      t.after(() => fs.rmSync(plugin, { recursive: true, force: true }));
+      const copy = copyPlugin(plugin, "provision-protection.js");
+      fs.writeFileSync(
+        path.join(plugin, "scripts", "emit-ci-workflow.js"),
+        source,
+      );
+      const out = stub.run(process.execPath, [copy, "--repo", repo]);
+      assertOneFailure(out, /^🔴 .*emit-ci-workflow.*main/);
+      assert.equal(puts(stub).length, 0);
+      assertSafe(stub);
+    },
   );
-  const out = stub.run(process.execPath, [copy, "--repo", repo]);
-  assert.equal(out.status, 0, out.stderr);
-  assert.strictEqual(
-    JSON.parse(puts(stub)[0].stdin).required_status_checks,
-    null,
+}
+
+for (const [name, url, host] of [
+  ["an enterprise url", "https://ghe.example.com/o/r", "ghe.example.com"],
+  [
+    "a url with a port",
+    "https://ghe.example.com:8443/o/r",
+    "ghe.example.com:8443",
+  ],
+]) {
+  test(
+    `every gh api call of the apply run ends with --hostname <host> for ${name}`,
+    { skip },
+    (t) => {
+      const table = mainTable({ current: null }).map((r) =>
+        r === VIEW_OK ? viewWith(url) : r,
+      );
+      const { stub, repo } = setup(t, table);
+      const out = run(stub, repo);
+      assert.equal(out.status, 0, out.stderr);
+      const api = stub.argv().filter((a) => a[0] === "api");
+      assert.equal(api.length, 6);
+      for (const argv of api)
+        assert.deepEqual(argv.slice(-2), ["--hostname", host]);
+      assert.ok(api.some((a) => a.includes("--paginate")));
+    },
   );
-  assertSafe(stub);
+
+  test(
+    `--probe ends its gh api calls with --hostname <host> for ${name}`,
+    { skip },
+    (t) => {
+      const { stub, repo } = setup(
+        t,
+        [AUTH_OK, viewWith(url), ADMIN_OK, prot("main", FLOOR(true))],
+        null,
+      );
+      const out = probe(stub, repo);
+      assert.equal(out.stdout, "available\n");
+      const api = stub.argv().filter((a) => a[0] === "api");
+      assert.equal(api.length, 2);
+      for (const argv of api)
+        assert.deepEqual(argv.slice(-2), ["--hostname", host]);
+    },
+  );
+}
+
+for (const [name, stdout] of [
+  ["no url", JSON.stringify({ nameWithOwner: SLUG })],
+  [
+    "a url that is not one",
+    JSON.stringify({ nameWithOwner: SLUG, url: "nope" }),
+  ],
+  ["a url of a number", JSON.stringify({ nameWithOwner: SLUG, url: 5 })],
+]) {
+  test(
+    `gh repo view printing ${name} exits 1 naming the call with 0 api calls`,
+    { skip },
+    (t) => {
+      const table = mainTable({ current: null }).map((r) =>
+        r === VIEW_OK ? { match: ["repo", "view"], stdout } : r,
+      );
+      const { stub, repo } = setup(t, table);
+      assertOneFailure(
+        run(stub, repo),
+        /^🔴 gh repo view did not print a usable url$/,
+      );
+      assert.ok(stub.argv().every((a) => a[0] !== "api"));
+    },
+  );
+}
+
+test(
+  "the repo view of the apply run asks for nameWithOwner and url",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(t, mainTable({ current: null }));
+    assert.equal(run(stub, repo).status, 0);
+    assert.deepEqual(stub.argv()[1], [
+      "repo",
+      "view",
+      "--json",
+      "nameWithOwner,url",
+    ]);
+  },
+);
+
+test("mapProtection accepts enforcement_level inside required_status_checks and drops it", () => {
+  assert.deepStrictEqual(
+    mapProtection({
+      required_status_checks: {
+        strict: true,
+        contexts: ["a"],
+        enforcement_level: "non_admins",
+      },
+    }).required_status_checks,
+    { strict: true, checks: [{ context: "a", app_id: -1 }] },
+  );
 });
+
+test(
+  "a GET holding enforcement_level inside required_status_checks is written",
+  { skip },
+  (t) => {
+    const current = FLOOR(false, {
+      required_status_checks: {
+        strict: false,
+        contexts: ["ext"],
+        checks: [{ context: "ext", app_id: 5 }],
+        enforcement_level: "everyone",
+      },
+    });
+    const readBack = FLOOR(true, {
+      required_status_checks: {
+        strict: false,
+        checks: [{ context: "ext", app_id: 5 }],
+      },
+    });
+    const { stub, repo } = setup(t, mainTable({ current, readBack }));
+    const out = run(stub, repo);
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(puts(stub).length, 1);
+    assert.ok(
+      !(
+        "enforcement_level" in
+        JSON.parse(puts(stub)[0].stdin).required_status_checks
+      ),
+    );
+  },
+);
+
+// ---- --only ----
+
+const bothTable = () => [
+  AUTH_OK,
+  VIEW_OK,
+  ADMIN_OK,
+  exists("main"),
+  exists("develop"),
+  once(protFail("main", 1, NOT_PROTECTED)),
+  once(protFail("develop", 1, NOT_PROTECTED)),
+  prot("main", FLOOR(true)),
+  prot("develop", FLOOR(false)),
+  rulesRow("main"),
+  rulesRow("develop"),
+  putOk("main"),
+  putOk("develop"),
+];
+
+for (const [only, kept, other] of [
+  ["protected", "main", "develop"],
+  ["integration", "develop", "main"],
+]) {
+  test(
+    `--only ${only} writes ${kept} and makes no call and prints no line for ${other}`,
+    { skip },
+    (t) => {
+      const { stub, repo } = setup(t, bothTable(), DRIVER_BOTH);
+      const out = run(stub, repo, ["--only", only]);
+      assert.equal(out.status, 0, out.stderr);
+      assert.deepStrictEqual(
+        puts(stub).map((c) => c.argv[3]),
+        [pr(kept)],
+      );
+      assert.ok(stub.argv().every((a) => !a.join(" ").includes(other)));
+      assert.equal(lines(out.stdout).length, 1);
+      assert.ok(!out.stdout.includes(other));
+    },
+  );
+
+  test(
+    `--only ${only} ignores an answer in driver.json that is invalid for ${other}`,
+    { skip },
+    (t) => {
+      const driver =
+        only === "protected"
+          ? { ...DRIVER_BOTH, integrationBranchProtection: "maybe" }
+          : { ...DRIVER_BOTH, protectedBranchProtection: "maybe" };
+      const { stub, repo } = setup(t, bothTable(), driver);
+      const out = run(stub, repo, ["--only", only]);
+      assert.equal(out.status, 0, out.stderr);
+      assert.equal(puts(stub).length, 1);
+    },
+  );
+}
+
+test(
+  "--only integration with equal names is the normal pass",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(
+      t,
+      mainTable({ current: null, readBack: FLOOR(false) }),
+      {
+        protectedBranch: "main",
+        integrationBranch: "main",
+        integrationBranchProtection: "floor",
+      },
+    );
+    const out = run(stub, repo, ["--only", "integration"]);
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(puts(stub).length, 1);
+    assert.deepStrictEqual(JSON.parse(puts(stub)[0].stdin), FLOOR_PUT(false));
+  },
+);
+
+test(
+  "--only protected with equal names prints one line and calls no gh",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(t, mainTable({ current: null }), {
+      protectedBranch: "main",
+      integrationBranch: "main",
+      protectedBranchProtection: "floor",
+      integrationBranchProtection: "floor",
+    });
+    const out = run(stub, repo, ["--only", "protected"]);
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(
+      out.stdout,
+      "protection main: the integration answer governs the shared branch, nothing written\n",
+    );
+    assert.equal(stub.calls().length, 0);
+  },
+);
+
+for (const [label, args] of [
+  [
+    "--only with --probe",
+    ["--probe", "--branch", "main", "--only", "protected"],
+  ],
+  ["--only with another value", ["--only", "both"]],
+  ["--only with an empty value", ["--only", ""]],
+  ["--only given twice", ["--only", "protected", "--only", "integration"]],
+  ["--only with no value", ["--only"]],
+  ["--only with a --led value", ["--only", "--repo"]],
+]) {
+  test(`${label} is a usage error with 0 gh calls`, { skip }, (t) => {
+    const { stub, repo } = setup(t, [], null);
+    const out = stub.run(process.execPath, [SCRIPT, "--repo", repo, ...args]);
+    assertOneFailure(out, /usage/);
+    assert.equal(stub.calls().length, 0);
+  });
+}
+
+test("parseArgs takes --only protected and --only integration", () => {
+  assert.equal(parseArgs(["--only", "protected"]).only, "protected");
+  assert.equal(
+    parseArgs(["--only", "integration", "--repo", "r"]).only,
+    "integration",
+  );
+  assert.equal(parseArgs([]).only, undefined);
+});
+
+// ---- A6: equal names ----
+
+test(
+  "equal names validate the protected answer too, before any gh call",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(t, mainTable({ current: null }), {
+      protectedBranch: "main",
+      integrationBranch: "main",
+      protectedBranchProtection: "maybe",
+      integrationBranchProtection: "floor",
+    });
+    assertOneFailure(run(stub, repo), /protectedBranchProtection/);
+    assert.equal(stub.calls().length, 0);
+  },
+);
+
+test(
+  "equal names with a protected answer that is set print the unused line once, not as a 🔴 line",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(
+      t,
+      mainTable({ current: null, readBack: FLOOR(false) }),
+      {
+        protectedBranch: "main",
+        integrationBranch: "main",
+        protectedBranchProtection: "floor",
+        integrationBranchProtection: "floor",
+      },
+    );
+    const out = run(stub, repo);
+    assert.equal(out.status, 0, out.stderr);
+    const got = lines(out.stdout);
+    assert.equal(got.length, 2);
+    assert.equal(
+      got.filter(
+        (l) =>
+          l ===
+          "protection main: the protected answer is unused, because both names are main",
+      ).length,
+      1,
+    );
+    assert.ok(got.every((l) => !l.startsWith("🔴")));
+  },
+);
+
+test(
+  "equal names with no protected answer print no unused line",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(
+      t,
+      mainTable({ current: null, readBack: FLOOR(false) }),
+      {
+        protectedBranch: "main",
+        integrationBranch: "main",
+        integrationBranchProtection: "floor",
+      },
+    );
+    const out = run(stub, repo);
+    assert.equal(lines(out.stdout).length, 1);
+    assert.doesNotMatch(out.stdout, /unused/);
+  },
+);
+
+for (const [label, body] of [
+  ["another name", { name: "other" }],
+  ["no name", {}],
+  ["a name that is a number", { name: 3 }],
+]) {
+  test(
+    `a branch read answering with ${label} exits 1 naming both branches with 0 PUT`,
+    { skip },
+    (t) => {
+      const table = mainTable({ current: null }).map((r) =>
+        r.match[1] === br("main") ? { ...r, stdout: JSON.stringify(body) } : r,
+      );
+      const { stub, repo } = setup(t, table);
+      const out = run(stub, repo);
+      assertOneFailure(out, /main.*not.*main|not.*main/);
+      assert.match(out.stderr, label === "another name" ? /other/ : /main/);
+      assert.equal(puts(stub).length, 0);
+    },
+  );
+}
+
+for (const [label, stdout] of [
+  ["text", "nope"],
+  ["an array", "[]"],
+]) {
+  test(`a branch read printing ${label} exits 1 with 0 PUT`, { skip }, (t) => {
+    const table = mainTable({ current: null }).map((r) =>
+      r.match[1] === br("main") ? { ...r, stdout } : r,
+    );
+    const { stub, repo } = setup(t, table);
+    assertOneFailure(run(stub, repo), /main/);
+    assert.equal(puts(stub).length, 0);
+  });
+}
+
+for (const answer of ["none", "external", undefined]) {
+  test(
+    `the printed branch name of a ${answer === undefined ? "missing" : answer} answer is one line`,
+    { skip },
+    (t) => {
+      const { stub, repo } = setup(t, [], {
+        protectedBranch: "ma\nin\tx",
+        integrationBranch: "develop",
+        protectedBranchProtection: answer,
+      });
+      const out = run(stub, repo);
+      assert.equal(out.status, 0, out.stderr);
+      const got = lines(out.stdout);
+      assert.equal(got.length, 2);
+      assert.match(got[0], /^protection ma in x: /);
+    },
+  );
+}
+
+test("a gh stderr of several lines is printed as one line", { skip }, (t) => {
+  const table = mainTable({ current: null }).map((r) =>
+    r.match[1] === pr("main")
+      ? protFail("main", 1, "first\nsecond\n\nthird (HTTP 500)\n")
+      : r,
+  );
+  const { stub, repo } = setup(t, table);
+  assertOneFailure(run(stub, repo), /first second third \(HTTP 500\)$/);
+});
+
+test(
+  "a gh auth status that fails but a gh repo view that works writes the floor",
+  { skip },
+  (t) => {
+    const table = mainTable({ current: null });
+    table[0] = { match: ["auth", "status"], status: 1, stderr: "no host\n" };
+    const { stub, repo } = setup(t, table);
+    const out = run(stub, repo);
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(puts(stub).length, 1);
+  },
+);
+
+for (const [label, args] of [
+  ["--repo with a --led value", ["--repo", "--bogus"]],
+  ["--branch with a --led value", ["--probe", "--branch", "--bogus"]],
+]) {
+  test(`parseArgs refuses ${label}`, () => {
+    assert.throws(() => parseArgs(args), failure(/usage/));
+  });
+}
 
 // Each row is classified in process; one row per classification (found, none, missing, plan) also runs the script, so the mapping to the printed answer and the exit code is proven through main.
 for (const [label, status, stderr, expected, kind, spawned] of [
@@ -989,7 +1407,7 @@ test(
     assert.equal(out.status, 0, out.stderr);
     assert.equal(puts(stub).length, 1);
     assert.deepStrictEqual(JSON.parse(puts(stub)[0].stdin), FLOOR_PUT(false));
-    assert.equal(lines(out.stdout).length, 1);
+    assert.equal(lines(out.stdout).length, 2);
     assertSafe(stub);
   },
 );
@@ -1608,7 +2026,7 @@ for (const mode of ["apply", "probe"]) {
         assert.ok(line.startsWith("🔴 "), line);
         assert.match(line, /gh auth login/);
       }
-      assert.equal(stub.calls().length, 1);
+      assert.equal(stub.calls().length, 2);
       assertSafe(stub);
     },
   );

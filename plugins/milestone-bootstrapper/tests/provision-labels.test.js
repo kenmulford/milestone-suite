@@ -20,6 +20,7 @@ const LABELS = JSON.parse(
 );
 
 const AUTH_OK = { match: ["auth", "status"] };
+const VIEW_JSON = ["repo", "view", "--json", "nameWithOwner"];
 const CREATE_OK = { match: ["label", "create"] };
 const listRow = (names) => ({
   match: ["label", "list"],
@@ -252,6 +253,10 @@ for (const args of [
   ["--repo"],
   ["extra"],
   ["--repo", "a", "--bogus"],
+  ["--repo", "a", "--repo", "b"],
+  ["--repo", ""],
+  ["--repo", "--bogus"],
+  ["--repo", "--repo", "a"],
 ]) {
   test(
     `arguments ${JSON.stringify(args)} exit 1 with 0 gh calls`,
@@ -291,7 +296,70 @@ test(
     assert.equal(lines.length, 1);
     assert.ok(lines[0].startsWith("🔴 ") && lines[0].includes("gh auth login"));
     assert.equal(out.stderr, "");
-    assert.deepEqual(stub.argv(), [["auth", "status"]]);
+    assert.deepEqual(stub.argv(), [["auth", "status"], VIEW_JSON]);
+  },
+);
+
+test(
+  "a gh auth status that fails but a gh repo view that works runs the step",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(t, [
+      { match: ["auth", "status"], status: 1, stderr: "no host\n" },
+      { match: ["repo", "view"], stdout: "{}" },
+      listRow([]),
+      CREATE_OK,
+    ]);
+    const out = run(stub, ["--repo", repo]);
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(creates(stub).length, 9);
+  },
+);
+
+test("a gh stderr of several lines is printed as one line", { skip }, (t) => {
+  const { stub, repo } = setup(t, [
+    AUTH_OK,
+    {
+      match: ["label", "list"],
+      status: 1,
+      stderr: "first\nsecond\n\nthird (HTTP 502)\n",
+    },
+  ]);
+  const out = run(stub, ["--repo", repo]);
+  assertOneFailure(out, /first second third \(HTTP 502\)$/);
+});
+
+test(
+  "a labels.json that is not UTF-8 exits 1 naming it with 0 gh calls",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(t, [AUTH_OK, listRow([]), CREATE_OK]);
+    const plugin = makeTemp("prov-labels-plugin-");
+    t.after(() => fs.rmSync(plugin, { recursive: true, force: true }));
+    const copy = copyPlugin(plugin, "provision-labels.js", {
+      "labels.json": Buffer.from([0x5b, 0xff, 0x5d]),
+    });
+    const out = stub.run(process.execPath, [copy, "--repo", repo]);
+    assertOneFailure(
+      out,
+      /^🔴 cannot read .*labels\.json: .*labels\.json is not UTF-8$/,
+    );
+    assert.deepEqual(stub.argv(), []);
+  },
+);
+
+test(
+  "a labels.json that cannot be read uses the one 'cannot read <file>: <reason>' wording",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(t, [AUTH_OK, listRow([]), CREATE_OK]);
+    const plugin = makeTemp("prov-labels-plugin-");
+    t.after(() => fs.rmSync(plugin, { recursive: true, force: true }));
+    const copy = copyPlugin(plugin, "provision-labels.js", {
+      "labels.json": null,
+    });
+    const out = stub.run(process.execPath, [copy, "--repo", repo]);
+    assertOneFailure(out, /^🔴 cannot read .*labels\.json: ENOENT/);
   },
 );
 

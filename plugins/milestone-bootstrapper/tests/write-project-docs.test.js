@@ -841,3 +841,290 @@ for (const bits of [0o600, 0o664]) {
     },
   );
 }
+
+const TAIL = "\n## B\nlead\n> [TBD]\n";
+
+for (const [label, first] of [
+  ["opens a fence", "```\ncode\n```\n"],
+  ["leaves a comment open", "<!-- note\nmid\n-->\n"],
+  ["is a list item", "- item\n- more\n"],
+]) {
+  test(`a first line that ${label} is the first line of the block, not a lead-in`, () => {
+    const text = `## A\n${first}${TAIL}`;
+    const f = fx();
+    f.write("conventions", text);
+    const r = f.run("conventions", { A: cap("x") });
+    assert.equal(r.code, 4, r.err);
+    assert.equal(r.err, "differs: A\n");
+    assert.equal(f.read("conventions"), text);
+    const r2 = f.run("conventions", { A: cap("x") }, ["--replace"]);
+    assert.equal(r2.code, 0, r2.err);
+    assert.equal(f.read("conventions"), `## A\nx\n${TAIL}`);
+  });
+}
+
+test("a first line that opens and closes a comment stays a possible lead-in", () => {
+  const f = fx();
+  f.write("conventions", `## A\n<!-- note -->\nanswer\n${TAIL}`);
+  assert.equal(f.run("conventions", { A: cap("x") }).code, 4);
+  assert.equal(f.run("conventions", { A: cap("x") }, ["--replace"]).code, 0);
+  assert.equal(f.read("conventions"), `## A\n<!-- note -->\nx\n${TAIL}`);
+});
+
+test("a result whose headings differ from the doc's exits 1 naming the first changed heading and writes nothing", () => {
+  // The heading line opens a comment, so the line after it is inside the comment and the cut leaves it open.
+  const text = `## A <!--\nlead\n-->\nold\n${TAIL}`;
+  const f = fx();
+  f.write("conventions", text);
+  const map = { "A <!--": cap("x") };
+  assert.equal(f.run("conventions", map).code, 4);
+  const r = f.run("conventions", map, ["--replace"]);
+  assert.equal(r.code, 1, r.err);
+  assert.equal(r.err.trimEnd().split("\n").length, 1);
+  assert.match(r.err, /"B"/);
+  assert.equal(f.read("conventions"), text);
+  assert.deepEqual(fs.readdirSync(f.project), ["conventions.md"]);
+});
+
+for (const [label, tail] of [
+  ["fence", "```\nopen\n"],
+  ["comment", "<!-- open\n"],
+]) {
+  test(`a doc that already ends in an unclosed ${label} is not refused`, () => {
+    const f = fx();
+    f.write("conventions", `## A\nlead\n> [TBD]\n${TAIL}${tail}`);
+    const r = f.run("conventions", { A: cap("x") });
+    assert.equal(r.code, 0, r.err);
+    assert.equal(f.read("conventions"), `## A\nlead\nx\n${TAIL}${tail}`);
+    const r2 = f.run("conventions", { B: cap("y") }, ["--replace"]);
+    assert.equal(r2.code, 0, r2.err);
+  });
+}
+
+// A placeholder line is a template line, a line starting [TBD after its list or quote mark, or a table row of [TBD cells.
+const FILLED = [
+  "| dates | dayjs | [TBD] |",
+  "- **Empty:** show X, rest [TBD]",
+  "> a quote with text",
+  "- **Empty:** [TBD]",
+  "| [TBD] | real |",
+];
+const UNFILLED = [
+  '> [TBD], e.g. "x"',
+  "| [TBD] (e.g. a) | [TBD] (e.g. b) | [TBD] |",
+  "| [TBD] | [TBD path] | [TBD] |",
+  "- [TBD] pick one",
+  "1. [TBD]",
+  "> - [TBD]",
+  "| [TBD] |  | [TBD] |",
+];
+
+test("a block holding a line with real text beside a [TBD] is filled and needs --replace", () => {
+  for (const line of FILLED) {
+    for (const eol of ["\n", "\r\n"]) {
+      const text = `## A${eol}lead${eol}${line}${eol}`;
+      const f = fx();
+      f.write("conventions", text);
+      const r = f.run("conventions", { A: cap("x") });
+      assert.equal(r.code, 4, `${line}: ${r.err}`);
+      assert.equal(fs.readFileSync(f.doc("conventions"), "utf8"), text);
+      const r2 = f.run("conventions", { A: cap("x") }, ["--replace"]);
+      assert.equal(r2.code, 0, `${line}: ${r2.err}`);
+      assert.equal(f.read("conventions"), "## A\nlead\nx\n");
+    }
+  }
+});
+
+test("a block of placeholder lines is unfilled and is replaced without --replace", () => {
+  for (const line of UNFILLED) {
+    for (const eol of ["\n", "\r\n"]) {
+      const f = fx();
+      f.write("conventions", `## A${eol}lead${eol}${line}${eol}`);
+      const r = f.run("conventions", { A: cap("x") });
+      assert.equal(r.code, 0, `${line}: ${r.err}`);
+      assert.equal(f.read("conventions"), "## A\nlead\nx\n");
+    }
+  }
+});
+
+test("a table row with no leading pipe is judged by its cells, and a [TBD] holding a pipe inside its brackets is one placeholder", () => {
+  for (const [line, code] of [
+    ["[TBD] | dayjs", 4],
+    ["dayjs | [TBD]", 4],
+    ["[TBD] | [TBD]", 0],
+    ["[TBD: yarn | npm]", 0],
+    ["[TBD: yarn | npm] | [TBD]", 0],
+    ["[TBD: yarn | npm] | real", 4],
+  ]) {
+    const f = fx();
+    f.write("conventions", `## A\nlead\n${line}\n`);
+    const r = f.run("conventions", { A: cap("x") });
+    assert.equal(r.code, code, `${line}: ${r.err}`);
+    if (code === 4) {
+      assert.equal(f.read("conventions"), `## A\nlead\n${line}\n`);
+    } else {
+      assert.equal(f.read("conventions"), "## A\nlead\nx\n");
+    }
+  }
+});
+
+test("a doc whose lead-in was deleted judges the block from its first line", () => {
+  for (const [line, code] of [
+    ['> [TBD], e.g. "x"', 0],
+    ["| [TBD] | [TBD path] | [TBD] |", 0],
+    ["| dates | dayjs | [TBD] |", 4],
+    ["- **Empty:** show X, rest [TBD]", 4],
+  ]) {
+    const f = fx();
+    f.write("conventions", `## A\r\n${line}\r\n`);
+    const r = f.run("conventions", { A: cap("x") });
+    assert.equal(r.code, code, `${line}: ${r.err}`);
+    if (code === 0) assert.equal(f.read("conventions"), "## A\nx\n");
+  }
+});
+
+test("a template line equals a placeholder with trailing whitespace removed, in its own heading only", () => {
+  const f = fx();
+  const text = tpl("design-system").replace(
+    "- **Empty:** [TBD]",
+    "- **Empty:** [TBD]  \t",
+  );
+  f.write("design-system", text);
+  const r = f.run("design-system", { "Required states": cap("x") });
+  assert.equal(r.code, 0, r.err);
+  assert.match(f.read("design-system"), /\nx\n/);
+
+  const g = fx();
+  g.write("conventions", "## A\nlead\n- **Empty:** [TBD]\n");
+  assert.equal(g.run("conventions", { A: cap("x") }).code, 4);
+});
+
+test("every template's seeded blocks are unfilled, so a map over all its headings needs no --replace", () => {
+  for (const doc of DOCS) {
+    const f = fx();
+    assert.equal(f.run(doc).code, 0);
+    const headings = scan(tpl(doc).split("\n")).headings.map((h) => h.text);
+    const map = Object.fromEntries(
+      headings.map((h, i) => [h, cap(`mine ${i}`)]),
+    );
+    const r = f.run(doc, map);
+    assert.equal(r.code, 0, `${doc}: ${r.err}`);
+    const text = f.read(doc);
+    headings.forEach((h, i) => {
+      const section = sections(text).find((s) => s.startsWith(`## ${h}\n`));
+      assert.match(section, new RegExp(`\\nmine ${i}\\n`), `${doc}: ${h}`);
+      assert.ok(!section.includes("[TBD]"), `${doc}: ${h}`);
+    });
+    const bytes = fs.readFileSync(f.doc(doc));
+    assert.equal(f.run(doc, map).code, 0);
+    assert.ok(fs.readFileSync(f.doc(doc)).equals(bytes), doc);
+  }
+});
+
+test("a comment marker inside an inline code span is text", () => {
+  const texts = (s) => scan(s.split("\n")).headings.map((h) => h.text);
+  assert.deepEqual(texts("Use `<!--` to open\n## A"), ["A"]);
+  assert.deepEqual(texts("Use ``<!-- `x` ``\n## A"), ["A"]);
+  assert.deepEqual(texts("``a`<!--` b``\n## A"), ["A"]);
+  assert.deepEqual(texts("`a` <!-- x\n## A\n-->\n## B"), ["B"]);
+  // An unmatched run is text, so the marker after it still opens a comment.
+  assert.deepEqual(texts("a ` b <!--\n## A\n-->\n## B"), ["B"]);
+  assert.equal(scan(["a ` b <!-- c"]).unclosedComment, true);
+  // A span does not open while a comment is open, so the span below cannot swallow the closer.
+  assert.deepEqual(texts("<!-- `a --> b`\n## A"), ["A"]);
+  assert.equal(scan(["`<!--`"]).unclosedComment, false);
+  // A fence line is judged before code spans.
+  assert.deepEqual(texts("```<!--\n## A\n```\n## B"), ["B"]);
+});
+
+test("a doc line holding a code-span marker hides no heading, with --replace", () => {
+  const f = fx();
+  f.write("conventions", `## A\nlead\nUse \`<!--\` to open\n${TAIL}`);
+  const r = f.run("conventions", { A: cap("x"), B: cap("y") }, ["--replace"]);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(f.read("conventions"), "## A\nlead\nx\n\n## B\nlead\ny\n");
+});
+
+test("content holding a code-span marker is accepted", () => {
+  const f = fx();
+  const content = "use `<!--` to open a comment";
+  const r = f.run("conventions", { Naming: cap(content) });
+  assert.equal(r.code, 0, r.err);
+  assert.match(f.read("conventions"), /\nuse `<!--` to open/);
+  assert.equal(f.run("conventions", { Naming: cap(content) }).code, 0);
+});
+
+test("a doc that is not UTF-8 exits 2 naming the file and is left unchanged", () => {
+  const f = fx();
+  fs.mkdirSync(f.project);
+  const bytes = Buffer.from([
+    0x23, 0x23, 0x20, 0x41, 0x0a, 0xc3, 0x28, 0xff, 0x0a,
+  ]);
+  fs.writeFileSync(f.doc("conventions"), bytes);
+  const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
+  assertOneLineExit2(r);
+  assert.match(r.err, /conventions\.md.*not UTF-8/);
+  assert.ok(fs.readFileSync(f.doc("conventions")).equals(bytes));
+  assert.deepEqual(fs.readdirSync(f.project), ["conventions.md"]);
+});
+
+test("a map that is not UTF-8 exits 1 naming the file and writes nothing", () => {
+  const f = fx();
+  const file = path.join(temp("pd-map-"), "bad-map.json");
+  fs.writeFileSync(file, Buffer.from([0x7b, 0x22, 0xc3, 0x28, 0x22, 0x7d]));
+  const r = run(["conventions", "--repo", f.repo, "--map", file]);
+  assert.equal(r.code, 1, r.err);
+  assert.equal(r.err.trimEnd().split("\n").length, 1);
+  assert.match(r.err, /bad-map\.json.*not UTF-8/);
+  assert.deepEqual(fs.readdirSync(f.repo), []);
+});
+
+test(
+  "a map error prints on one line even when the map path holds a newline",
+  NO_LINKS,
+  () => {
+    const f = fx();
+    const missing = path.join(temp("pd-map-"), "no\nsuch.json");
+    const r = run(["conventions", "--repo", f.repo, "--map", missing]);
+    assert.equal(r.code, 1, r.err);
+    assert.equal(r.err.trimEnd().split("\n").length, 1, r.err);
+    assert.deepEqual(fs.readdirSync(f.repo), []);
+  },
+);
+
+test(
+  "a standing-docs.json error prints on one line even when the plugin path holds a newline",
+  NO_LINKS,
+  () => {
+    const plugin = path.join(temp("pd-plugin-"), "has\nnewline");
+    const copy = copyPlugin(plugin, "write-project-docs.js", {
+      "standing-docs.json": null,
+    });
+    const repo = temp("pd-repo-");
+    const r = spawnSync(process.execPath, [copy, "conventions"], {
+      cwd: repo,
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(r.stderr.trimEnd().split("\n").length, 1, r.stderr);
+  },
+);
+
+test("a lone CR in content folds to LF, and a lone CR in the doc keeps its bytes", () => {
+  const f = fx();
+  assert.equal(f.run("conventions", { Naming: cap("a\rb\r\nc") }).code, 0);
+  assert.match(f.read("conventions"), /\na\nb\nc\n/);
+  assert.ok(!f.read("conventions").includes("\r"));
+
+  const g = fx();
+  g.write("conventions", `## A\nlead\n> [TBD]\n\n## B\nlead\nkeep\rthis\n`);
+  assert.equal(g.run("conventions", { A: cap("x") }).code, 0);
+  assert.equal(
+    g.read("conventions"),
+    "## A\nlead\nx\n\n## B\nlead\nkeep\rthis\n",
+  );
+
+  const h = fx();
+  assert.equal(h.run("conventions", { Naming: cap("a\r## B\rc") }).code, 1);
+  assert.deepEqual(fs.readdirSync(h.repo), []);
+});

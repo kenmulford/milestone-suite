@@ -5,7 +5,16 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { tempPool } = require("../../../tests/helpers/temp.js");
+const { createGhStub, skip } = require("../../../tests/helpers/gh.js");
+const { git } = require("../../../tests/helpers/repo.js");
 const {
+  Failure,
+  checkBranchName,
+  childEnv,
+  ghReady,
+  hostFromUrl,
+  parseExactJson,
+  readDriver,
   readText,
   resolveInside,
   writeFileAtomic,
@@ -278,4 +287,415 @@ test("start sets NoDefaultCurrentDirectoryInExePath and returns utf8 output", ()
     if (saved === undefined) delete process.env[VAR];
     else process.env[VAR] = saved;
   }
+});
+
+const BOM = String.fromCharCode(0xfeff);
+const PRINT_ENV = ["-p", "JSON.stringify(process.env)"];
+const REDIRECTS = [
+  "GH_REPO",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_COMMON_DIR",
+  "GIT_INDEX_FILE",
+  "GIT_NAMESPACE",
+  "GIT_OBJECT_DIRECTORY",
+  "CLICOLOR_FORCE",
+  "GH_FORCE_TTY",
+];
+
+function withEnv(values, fn) {
+  const saved = {};
+  for (const key of Object.keys(values)) saved[key] = process.env[key];
+  Object.assign(process.env, values);
+  try {
+    return fn();
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+for (const name of REDIRECTS) {
+  test(`start runs the child without ${name}, from the process env and from a given env`, () => {
+    withEnv({ [name]: "elsewhere" }, () => {
+      const own = JSON.parse(start(process.execPath, PRINT_ENV).stdout);
+      assert.ok(!(name in own), name);
+      const given = JSON.parse(
+        start(process.execPath, PRINT_ENV, {
+          env: { ...process.env, [name]: "elsewhere" },
+        }).stdout,
+      );
+      assert.ok(!(name in given), name);
+    });
+  });
+}
+
+test("start sets NO_COLOR=1 and keeps GH_HOST and the tokens", () => {
+  withEnv(
+    {
+      GH_HOST: "ghe.example.com",
+      GH_TOKEN: "t1",
+      GITHUB_TOKEN: "t2",
+      NO_COLOR: "",
+    },
+    () => {
+      const env = JSON.parse(start(process.execPath, PRINT_ENV).stdout);
+      assert.equal(env.NO_COLOR, "1");
+      assert.equal(env.GH_HOST, "ghe.example.com");
+      assert.equal(env.GH_TOKEN, "t1");
+      assert.equal(env.GITHUB_TOKEN, "t2");
+    },
+  );
+});
+
+test("childEnv drops a redirect in any letter case on Windows and only the exact name elsewhere", () => {
+  const env = { gh_repo: "x", Git_Dir: "y", PATH: "p", GH_HOST: "h" };
+  assert.deepEqual(childEnv(env, "win32"), {
+    PATH: "p",
+    GH_HOST: "h",
+    NO_COLOR: "1",
+    [VAR]: "1",
+  });
+  assert.deepEqual(Object.keys(childEnv(env, "linux")).sort(), [
+    "GH_HOST",
+    "Git_Dir",
+    "NO_COLOR",
+    "NoDefaultCurrentDirectoryInExePath",
+    "PATH",
+    "gh_repo",
+  ]);
+});
+
+test("readText throws '<file> is not UTF-8' for bytes that do not decode", () => {
+  const dir = temp();
+  const file = path.join(dir, "bad.txt");
+  for (const bytes of [
+    [0x61, 0xff, 0x62],
+    [0xef, 0xbb, 0xbf, 0xc3],
+    [0xed, 0xa0, 0x80],
+  ]) {
+    fs.writeFileSync(file, Buffer.from(bytes));
+    assert.throws(
+      () => readText(file),
+      (err) => err.message === `${file} is not UTF-8`,
+    );
+  }
+  fs.writeFileSync(file, Buffer.from(`${BOM}café\r\n`, "utf8"));
+  assert.equal(readText(file), "café\n");
+});
+
+function driverRepo(text) {
+  const repo = temp("consumer-driver-");
+  fs.mkdirSync(path.join(repo, ".milestone-config"));
+  if (text !== null)
+    fs.writeFileSync(path.join(repo, ".milestone-config", "driver.json"), text);
+  return repo;
+}
+const driverFile = (repo) =>
+  path.join(repo, ".milestone-config", "driver.json");
+
+test("readDriver reads the object and names the file it read", () => {
+  const repo = driverRepo(`${BOM}{"a":1}\r\n`);
+  assert.deepEqual(readDriver(repo), {
+    file: driverFile(repo),
+    driver: { a: 1 },
+  });
+});
+
+test("readDriver names the file when it is missing", () => {
+  const repo = driverRepo(null);
+  assert.throws(
+    () => readDriver(repo),
+    (err) => err instanceof Failure && err.message.includes(driverFile(repo)),
+  );
+});
+
+test("readDriver answers invalid JSON with '<file> is not valid JSON' and quotes none of the file", () => {
+  const repo = driverRepo('hunter2 {"token": "s3cret"');
+  assert.throws(
+    () => readDriver(repo),
+    (err) =>
+      err instanceof Failure &&
+      err.message === `${driverFile(repo)} is not valid JSON`,
+  );
+});
+
+test("readDriver refuses a driver.json that is not UTF-8", () => {
+  const repo = driverRepo(Buffer.from([0x7b, 0xff, 0x7d]));
+  assert.throws(
+    () => readDriver(repo),
+    (err) =>
+      err instanceof Failure &&
+      err.message.endsWith("driver.json is not UTF-8"),
+  );
+});
+
+test("readDriver refuses a driver.json that is not an object", () => {
+  const repo = driverRepo("[]");
+  assert.throws(() => readDriver(repo), /must hold a JSON object/);
+});
+
+test(
+  "readDriver refuses a driver.json that is a link leading outside the repo",
+  NO_LINKS,
+  () => {
+    const repo = driverRepo(null);
+    const outside = temp();
+    fs.writeFileSync(path.join(outside, "d.json"), '{"a":1}');
+    fs.symlinkSync(path.join(outside, "d.json"), driverFile(repo));
+    assert.throws(
+      () => readDriver(repo),
+      (err) =>
+        err instanceof Failure &&
+        err.message.includes(driverFile(repo)) &&
+        err.message.includes("leads outside"),
+    );
+  },
+);
+
+test("checkBranchName refuses a name with a lone surrogate as not well-formed Unicode", () => {
+  assert.throws(
+    () => checkBranchName("a\uD800b", "key"),
+    (err) =>
+      err instanceof Failure &&
+      err.message.includes("is not well-formed Unicode"),
+  );
+  checkBranchName("café", "key");
+});
+
+test("hostFromUrl returns the hostname, and host:port when the url has a port", () => {
+  assert.equal(
+    hostFromUrl("https://ghe.example.com/o/r", "gh repo view"),
+    "ghe.example.com",
+  );
+  assert.equal(
+    hostFromUrl("https://ghe.example.com:8443/o/r", "gh repo view"),
+    "ghe.example.com:8443",
+  );
+  assert.equal(
+    hostFromUrl("https://github.com:443/o/r", "gh repo view"),
+    "github.com",
+  );
+});
+
+for (const url of [undefined, null, "", "nope", 42, "https://"]) {
+  test(`hostFromUrl refuses ${JSON.stringify(url)} naming the call`, () => {
+    assert.throws(
+      () => hostFromUrl(url, "gh repo view"),
+      (err) =>
+        err instanceof Failure &&
+        err.message === "gh repo view did not print a usable url",
+    );
+  });
+}
+
+function originRepo(url) {
+  const repo = temp("consumer-origin-");
+  git(repo, ["init", "--initial-branch=main"]);
+  if (url !== null) git(repo, ["remote", "add", "origin", url]);
+  return repo;
+}
+
+function ready(stub, repo) {
+  const saved = process.env.PATH;
+  process.env.PATH = stub.env().PATH;
+  try {
+    return ghReady(repo);
+  } finally {
+    process.env.PATH = saved;
+  }
+}
+
+function stubbed(t, table) {
+  const stub = createGhStub(table);
+  t.after(() => stub.dispose());
+  return stub;
+}
+
+const AUTH_OK = { match: ["auth", "status"] };
+const VIEW_JSON = ["repo", "view", "--json", "nameWithOwner"];
+
+for (const [url, host] of [
+  ["https://ghe.example.com/o/r", "ghe.example.com"],
+  ["https://user@ghe.example.com:8443/o/r.git", "ghe.example.com"],
+  ["ssh://git@ghe.example.com:2222/o/r.git", "ghe.example.com"],
+  ["ssh://ghe.example.com/o/r.git", "ghe.example.com"],
+  ["git@ghe.example.com:o/r.git", "ghe.example.com"],
+  ["ghe.example.com:o/r.git", "ghe.example.com"],
+  ["https://$(touch pwned).example.com/o/r", null],
+  ["https://exa mple.com/o/r", null],
+  ["git@bad host:o/r.git", null],
+  ["https://[::1]/o/r", null],
+  ["/tmp/some/origin.git", null],
+]) {
+  test(
+    `ghReady with origin ${url} runs ${host === null ? "the plain gh auth status" : `gh auth status --hostname ${host}`}`,
+    { skip },
+    (t) => {
+      const stub = stubbed(t, [AUTH_OK]);
+      assert.equal(ready(stub, originRepo(url)), true);
+      assert.deepEqual(stub.argv(), [
+        host === null
+          ? ["auth", "status"]
+          : ["auth", "status", "--hostname", host],
+      ]);
+    },
+  );
+}
+
+test(
+  "ghReady with a signed-out second host is not ready after the repo view fails too",
+  { skip },
+  (t) => {
+    const stub = stubbed(t, [
+      { match: ["auth", "status", "--hostname", "ghe.example.com"], status: 1 },
+      { match: ["repo", "view"], status: 1 },
+      AUTH_OK,
+    ]);
+    assert.equal(ready(stub, originRepo("https://ghe.example.com/o/r")), false);
+    assert.deepEqual(stub.argv(), [
+      ["auth", "status", "--hostname", "ghe.example.com"],
+      VIEW_JSON,
+    ]);
+  },
+);
+
+test(
+  "ghReady with an SSH host alias that auth status does not know is ready when the repo view works",
+  { skip },
+  (t) => {
+    const stub = stubbed(t, [
+      { match: ["auth", "status"], status: 1 },
+      { match: ["repo", "view"], stdout: "{}" },
+    ]);
+    assert.equal(ready(stub, originRepo("git@work-alias:o/r.git")), true);
+    assert.deepEqual(stub.argv(), [
+      ["auth", "status", "--hostname", "work-alias"],
+      VIEW_JSON,
+    ]);
+  },
+);
+
+test(
+  "ghReady with no origin runs the plain probe, and a signed-in answer needs no repo view",
+  { skip },
+  (t) => {
+    const stub = stubbed(t, [AUTH_OK, { match: ["repo", "view"], status: 1 }]);
+    assert.equal(ready(stub, originRepo(null)), true);
+    assert.deepEqual(stub.argv(), [["auth", "status"]]);
+  },
+);
+
+test(
+  "ghReady in a folder that is not a repo runs the plain probe",
+  { skip },
+  (t) => {
+    const stub = stubbed(t, [AUTH_OK]);
+    assert.equal(ready(stub, temp("consumer-norepo-")), true);
+    assert.deepEqual(stub.argv(), [["auth", "status"]]);
+  },
+);
+
+test("ghReady with no gh on PATH is not ready", { skip }, () => {
+  const empty = temp("consumer-nopath-");
+  const repo = originRepo("https://ghe.example.com/o/r");
+  const saved = process.env.PATH;
+  process.env.PATH = empty;
+  try {
+    assert.equal(ghReady(repo), false);
+  } finally {
+    process.env.PATH = saved;
+  }
+});
+
+test("parseExactJson returns the parsed value and refuses an integer literal outside the safe range", () => {
+  assert.deepEqual(parseExactJson('{"a":[1,{"b":2}],"c":"x"}', "f.json"), {
+    a: [1, { b: 2 }],
+    c: "x",
+  });
+  for (const text of [
+    "9007199254740993",
+    "-9007199254740993",
+    '{"a":9007199254740993}',
+    '{"a":{"b":[0,9007199254740993]}}',
+    "9007199254740992",
+    "123456789012345678901234567890",
+  ]) {
+    assert.throws(
+      () => parseExactJson(text, "f.json"),
+      (err) =>
+        err instanceof Failure &&
+        /^f\.json holds a number JavaScript cannot hold exactly: -?\d+$/.test(
+          err.message,
+        ),
+      text,
+    );
+  }
+});
+
+test("parseExactJson passes 1e3, 1.0, -0, the safe limits and a number inside a string", () => {
+  for (const text of [
+    "1e3",
+    "1.0",
+    "-0",
+    "9007199254740991",
+    "-9007199254740991",
+    '{"a":[1e3,1.0,-0]}',
+    '"9007199254740993"',
+    '{"a":"9007199254740993"}',
+  ]) {
+    assert.doesNotThrow(() => parseExactJson(text, "f.json"), text);
+  }
+  assert.ok(Object.is(parseExactJson("-0", "f"), -0));
+});
+
+const SCRIPTS_DIR = path.join(__dirname, "..", "scripts");
+const scriptFiles = fs
+  .readdirSync(SCRIPTS_DIR)
+  .filter((n) => n.endsWith(".js") && n !== "consumer.js");
+
+test("no script prints an error message to stderr without oneLine", () => {
+  for (const name of scriptFiles) {
+    const lines = fs
+      .readFileSync(path.join(SCRIPTS_DIR, name), "utf8")
+      .split("\n");
+    lines.forEach((line, i) => {
+      assert.ok(
+        !/stderr\.write\(.*\$\{err\.message\}/.test(line),
+        `${name}:${i + 1} prints err.message as it stands`,
+      );
+    });
+  }
+});
+
+test("every script that reads a contract word its failure `cannot read <file>: <reason>` through oneLine", () => {
+  const readers = scriptFiles.filter((n) =>
+    /contracts["']?,|RULES_FILE|LABELS_FILE|STANDING_DOCS|loadSchema/.test(
+      fs.readFileSync(path.join(SCRIPTS_DIR, n), "utf8"),
+    ),
+  );
+  assert.deepEqual(readers.sort(), [
+    "add-permission-rules.js",
+    "provision-labels.js",
+    "write-config.js",
+    "write-project-docs.js",
+  ]);
+  for (const name of readers) {
+    const source = fs.readFileSync(path.join(SCRIPTS_DIR, name), "utf8");
+    assert.match(
+      source,
+      /cannot read \$\{(?:RULES_FILE|STANDING_DOCS|file)\}: \$\{(?:oneLine\()?err\.message\)?\}/,
+      name,
+    );
+  }
+});
+
+test("parseExactJson names the first unsafe number, and a syntax error is the parser's own", () => {
+  assert.throws(
+    () => parseExactJson('{"a":9007199254740993,"b":9007199254740995}', "who"),
+    /who holds a number JavaScript cannot hold exactly: 9007199254740993$/,
+  );
+  assert.throws(() => parseExactJson("{nope", "who"), SyntaxError);
 });

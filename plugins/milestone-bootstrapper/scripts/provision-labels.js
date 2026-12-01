@@ -16,11 +16,14 @@ const LABELS_FILE = path.join(__dirname, "..", "contracts", "labels.json");
 
 function parseArgs(argv) {
   let repo = ".";
+  let seen = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] !== "--repo")
       throw new Failure(`unknown argument ${argv[i]}; ${USAGE}`);
+    if (seen) throw new Failure(`--repo given twice; ${USAGE}`);
+    seen = true;
     const value = argv[++i];
-    if (typeof value !== "string" || value === "")
+    if (typeof value !== "string" || value === "" || value.startsWith("--"))
       throw new Failure(`--repo needs a folder; ${USAGE}`);
     repo = value;
   }
@@ -32,7 +35,7 @@ function readLabels(file) {
   try {
     labels = JSON.parse(readText(file));
   } catch (err) {
-    throw new Failure(`${file} could not be read: ${oneLine(err.message)}`);
+    throw new Failure(`cannot read ${file}: ${oneLine(err.message)}`);
   }
   const valid =
     Array.isArray(labels) &&
@@ -114,7 +117,7 @@ function main(argv) {
     );
   } catch (err) {
     if (!(err instanceof Failure)) throw err;
-    process.stderr.write(`🔴 ${err.message}\n`);
+    process.stderr.write(`🔴 ${oneLine(err.message)}\n`);
     process.exitCode = 1;
   }
 }

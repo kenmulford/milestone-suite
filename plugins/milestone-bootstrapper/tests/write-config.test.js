@@ -725,6 +725,149 @@ for (const bits of [0o600, 0o664]) {
   );
 }
 
+const BIG = "9007199254740993";
+
+test("a file holding an integer outside the safe range exits 1 naming the file and the number, and stays unchanged", () => {
+  for (const [label, text] of [
+    ["top level", `{"a": ${BIG}}`],
+    ["nested", `{"a": {"b": {"c": ${BIG}}}}`],
+    ["array element", `{"a": [1, ${BIG}]}`],
+    ["negative", '{"a": -9007199254740993}'],
+    ["a safe key beside it", `{"parallel": true, "z": ${BIG}}`],
+  ]) {
+    withRoot((root) => {
+      const target = seed(root, text);
+      const before = fs.readFileSync(target);
+      const r = run(root, "driver", "--set", 'unitTestCmd="x"');
+      assert.equal(r.status, 1, label);
+      assert.equal(r.stderr.trimEnd().split("\n").length, 1, label);
+      assert.ok(r.stderr.includes(target), `${label}: ${r.stderr}`);
+      assert.match(
+        r.stderr,
+        /holds a number JavaScript cannot hold exactly: -?9007199254740993/,
+        label,
+      );
+      assertSameBytes(target, before);
+      assert.deepEqual(names(path.dirname(target)), ["driver.json"]);
+    });
+  }
+});
+
+test("1e3, 1.0, -0 and the safe limits are no unsafe integer literal and pass", () => {
+  withRoot((root) => {
+    const target = seed(
+      root,
+      '{"a": 1e3, "b": 1.0, "c": -0, "d": 9007199254740991, "e": -9007199254740991, "f": [1.5e300]}',
+    );
+    const r = run(root, "driver", "--set", 'unitTestCmd="x"');
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readJson(target).d, 9007199254740991);
+    assert.equal(readJson(target).a, 1000);
+  });
+});
+
+test("a --set value holding an integer outside the safe range exits 1 naming the key and writes nothing", () => {
+  for (const value of [BIG, `[1, ${BIG}]`, `{"x": ${BIG}}`]) {
+    withRoot((root) => {
+      const r = run(root, "driver", "--set", `maxParallelWorkers=${value}`);
+      assert.equal(r.status, 1, value);
+      assert.match(r.stderr, /maxParallelWorkers/);
+      assert.match(r.stderr, /cannot hold exactly: 9007199254740993/);
+      assert.deepEqual(names(root), []);
+    });
+  }
+});
+
+test("a file that is not UTF-8 exits 1 naming the file and stays unchanged", () => {
+  withRoot((root) => {
+    const bytes = Buffer.from([
+      0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xc3, 0x28, 0x22, 0x7d,
+    ]);
+    const target = seed(root, bytes);
+    const r = run(root, "driver", "--set", 'unitTestCmd="x"');
+    assert.equal(r.status, 1);
+    assert.ok(r.stderr.includes(target) && r.stderr.includes("not UTF-8"));
+    assertSameBytes(target, bytes);
+  });
+});
+
+test("an integer key outside the min and max of its schema entry exits 1 naming the key and the range", () => {
+  for (const bad of ["0", "9", "-1", "100"]) {
+    withRoot((root) => {
+      const target = seed(root, canon({ parallel: true }));
+      const before = fs.readFileSync(target);
+      const r = run(root, "driver", "--set", `maxParallelWorkers=${bad}`);
+      assert.equal(r.status, 1, bad);
+      assert.match(
+        r.stderr,
+        /value for key "maxParallelWorkers" is not between 1 and 8/,
+      );
+      assertSameBytes(target, before);
+    });
+  }
+  for (const good of ["1", "4", "8"]) {
+    withRoot((root) => {
+      const r = run(root, "driver", "--set", `maxParallelWorkers=${good}`);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(readJson(file(root)).maxParallelWorkers, Number(good));
+    });
+  }
+});
+
+test("a schema copy that is unreadable or not UTF-8 reads as `cannot read <file>: <reason>` on one line", () => {
+  for (const bytes of [null, Buffer.from([0x7b, 0xff, 0x7d])]) {
+    withRoot((root) => {
+      const copy = copyPlugin(path.join(root, "plugin"), "write-config.js", {});
+      if (bytes !== null) {
+        fs.mkdirSync(path.join(root, "plugin", "contracts"), {
+          recursive: true,
+        });
+        fs.writeFileSync(
+          path.join(root, "plugin", "contracts", "driver.schema.json"),
+          bytes,
+        );
+      }
+      const repo = path.join(root, "repo");
+      fs.mkdirSync(repo);
+      const r = spawnSync(
+        process.execPath,
+        [copy, "driver", "--set", "parallel=true"],
+        {
+          cwd: repo,
+          encoding: "utf8",
+        },
+      );
+      assert.equal(r.status, 1);
+      assert.match(
+        r.stderr,
+        /^write-config: cannot read (?:\/|[A-Za-z]:)[^\n]*driver\.schema\.json: [^\n]+\n$/,
+      );
+      assert.deepEqual(names(repo), []);
+    });
+  }
+});
+
+test(
+  "an error line prints on one line even when the repo path holds a newline",
+  { skip: process.platform === "win32" },
+  () => {
+    withRoot((root) => {
+      const repo = path.join(root, "re\npo");
+      fs.mkdirSync(path.join(repo, ".milestone-config"), { recursive: true });
+      fs.writeFileSync(
+        path.join(repo, ".milestone-config", "driver.json"),
+        "{nope",
+      );
+      const r = runInProcess(
+        ["driver", "--set", 'unitTestCmd="x"', "--repo", repo],
+        root,
+      );
+      assert.equal(r.code, 1);
+      assert.equal(r.err.trimEnd().split("\n").length, 1);
+    });
+  },
+);
+
 test("the temp file is removed when the rename fails", (t) => {
   withRoot((root) => {
     const target = seed(root, canon({ parallel: true }));

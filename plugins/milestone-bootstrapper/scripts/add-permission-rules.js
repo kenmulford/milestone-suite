@@ -5,9 +5,12 @@ const path = require("node:path");
 const { isDeepStrictEqual } = require("node:util");
 const {
   Failure,
+  foldText,
   isFolder,
   isPlainObject,
   lstatOrNull,
+  oneLine,
+  parseExactJson,
   readText,
   resolveInside,
   start,
@@ -23,13 +26,6 @@ const RULES_FILE = path.join(
 );
 const SETTINGS_PATH = ".claude/settings.local.json";
 const USAGE = "usage: node add-permission-rules.js [--repo <dir>]";
-// Each of these would point every git call at another repo than --repo.
-const GIT_REDIRECTS = [
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_COMMON_DIR",
-  "GIT_INDEX_FILE",
-];
 
 function fail(message) {
   throw new Failure(message);
@@ -39,16 +35,30 @@ function firstLine(text) {
   return text.trim().split(/\r?\n/)[0];
 }
 
+// The settings file is rewritten from the parsed value, so a number the parse would change is refused here.
 function readJson(file, label = file) {
+  let text;
   try {
-    return JSON.parse(readText(file));
-  } catch {
+    text = readText(file);
+  } catch (err) {
+    if (err.code === "ENOTUTF8") return fail(`${label} is not UTF-8`);
+    return fail(oneLine(`cannot read ${label}: ${err.message}`));
+  }
+  try {
+    return parseExactJson(text, label);
+  } catch (err) {
+    if (err instanceof Failure) throw err;
     return fail(`${label}: not valid JSON`);
   }
 }
 
 function loadRules() {
-  const rules = readJson(RULES_FILE);
+  let rules;
+  try {
+    rules = JSON.parse(readText(RULES_FILE));
+  } catch (err) {
+    return fail(oneLine(`cannot read ${RULES_FILE}: ${err.message}`));
+  }
   if (!isPlainObject(rules)) fail(`${RULES_FILE}: expected an object`);
   for (const key of ["allow", "deny"]) {
     if (
@@ -62,9 +72,7 @@ function loadRules() {
 }
 
 function git(cwd, args) {
-  const env = { ...process.env };
-  for (const key of GIT_REDIRECTS) delete env[key];
-  const out = start("git", args, { cwd, env });
+  const out = start("git", args, { cwd });
   if (out.error) fail(`git could not run: ${out.error.message}`);
   return out;
 }
@@ -136,7 +144,21 @@ function mergeRules(original, rules) {
   return { merged, added };
 }
 
-// Returns the exclude file to append to, or null when git already ignores the settings file.
+// The compare ignores CRLF and trailing spaces, as git does, and never changes a byte of the file.
+function hasExcludeLine(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return false;
+    throw err;
+  }
+  return foldText(text)
+    .split("\n")
+    .some((line) => line.trimEnd() === SETTINGS_PATH);
+}
+
+// Returns the exclude file to append to and whether it already holds the line, or null when git already ignores the settings file.
 function excludeTarget(repo) {
   // --no-index: a tracked file otherwise reads as not ignored, and the line would be added on every run.
   const check = git(repo, ["check-ignore", "-q", "--no-index", SETTINGS_PATH]);
@@ -148,7 +170,8 @@ function excludeTarget(repo) {
   if (where.status !== 0) {
     fail(`git rev-parse --git-path failed: ${firstLine(where.stderr)}`);
   }
-  return path.resolve(repo, where.stdout.replace(/\r?\n$/, ""));
+  const file = path.resolve(repo, where.stdout.replace(/\r?\n$/, ""));
+  return { file, present: hasExcludeLine(file) };
 }
 
 function appendExcludeLine(file) {
@@ -171,19 +194,29 @@ function addPermissionRules(repoArg) {
   const { target, original } = readSettings(repo);
   const { merged, added } = mergeRules(original, rules);
   const exclude = excludeTarget(repo);
-  if (exclude !== null) appendExcludeLine(exclude);
+  if (exclude !== null && !exclude.present) appendExcludeLine(exclude.file);
   if (!isDeepStrictEqual(merged, original)) {
     writeFileAtomic(target, `${JSON.stringify(merged, null, 2)}\n`);
   }
-  return added;
+  // The line is already there and git still does not ignore the file, so another copy would change nothing.
+  return { added, reincluded: exclude !== null && exclude.present };
 }
 
 function parseArgs(argv) {
   let repo = process.cwd();
+  let seen = false;
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === "--repo" && i + 1 < argv.length) {
+    const value = argv[i + 1];
+    if (
+      argv[i] === "--repo" &&
+      !seen &&
+      value !== undefined &&
+      value !== "" &&
+      !value.startsWith("--")
+    ) {
       i += 1;
-      repo = argv[i];
+      repo = value;
+      seen = true;
     } else {
       return null;
     }
@@ -199,12 +232,15 @@ function main(argv) {
     return;
   }
   try {
-    const added = addPermissionRules(args.repo);
+    const { added, reincluded } = addPermissionRules(args.repo);
     process.stdout.write(`permission rules added: ${added}\n`);
+    if (reincluded) {
+      process.stdout.write(
+        `not ignored: a later ignore rule re-includes ${SETTINGS_PATH}\n`,
+      );
+    }
   } catch (err) {
-    process.stderr.write(
-      `${String(err.message).replace(/\s*[\r\n]+\s*/g, " ")}\n`,
-    );
+    process.stderr.write(`${oneLine(err.message)}\n`);
     process.exitCode = 1;
   }
 }

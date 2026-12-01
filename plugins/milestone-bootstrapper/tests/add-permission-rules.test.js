@@ -600,3 +600,130 @@ test("the committed .claude/settings.json stays absent when absent", () => {
   assertAdded(run(["--repo", repo]), TOTAL);
   assert.ok(!fs.existsSync(path.join(repo, ".claude", "settings.json")));
 });
+
+const NOT_IGNORED_LINE =
+  "not ignored: a later ignore rule re-includes .claude/settings.local.json\n";
+
+test("a line already in info/exclude that git still does not honor leaves it byte-identical and prints the not ignored line", () => {
+  for (const eol of ["\n", "\r\n"]) {
+    for (const pad of ["", "  "]) {
+      const repo = newRepo();
+      fs.writeFileSync(
+        path.join(repo, ".gitignore"),
+        `.claude/*${eol}!${LINE}${eol}`,
+      );
+      assertAdded(run(["--repo", repo]), TOTAL);
+      const once = fs.readFileSync(excludeOf(repo));
+      assert.ok(once.toString("utf8").includes(LINE));
+      fs.writeFileSync(
+        excludeOf(repo),
+        `${once.toString("utf8").replace(/\r?\n$/, "")}${pad}${eol}`,
+      );
+      const stamped = fs.readFileSync(excludeOf(repo));
+      const res = run(["--repo", repo]);
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(res.stderr, "");
+      assert.equal(
+        res.stdout,
+        `permission rules added: 0\n${NOT_IGNORED_LINE}`,
+      );
+      assert.deepEqual(fs.readFileSync(excludeOf(repo)), stamped);
+    }
+  }
+});
+
+test("the exclude line is found in a CRLF info/exclude with the line first", () => {
+  const repo = newRepo();
+  fs.writeFileSync(path.join(repo, ".gitignore"), `.claude/*\n!${LINE}\n`);
+  fs.writeFileSync(excludeOf(repo), `${LINE}\r\n# x\r\n`);
+  const before = fs.readFileSync(excludeOf(repo));
+  const res = run(["--repo", repo]);
+  assert.equal(
+    res.stdout,
+    `permission rules added: ${TOTAL}\n${NOT_IGNORED_LINE}`,
+  );
+  assert.deepEqual(fs.readFileSync(excludeOf(repo)), before);
+});
+
+test("the first run still appends the line and prints no not ignored line", () => {
+  const repo = newRepo();
+  fs.writeFileSync(path.join(repo, ".gitignore"), `.claude/*\n!${LINE}\n`);
+  assertAdded(run(["--repo", repo]), TOTAL);
+});
+
+for (const [label, make] of [
+  ["top level", (n) => `{"a": ${n}}`],
+  ["nested", (n) => `{"a": {"b": ${n}}}`],
+  ["array element", (n) => `{"a": [1, ${n}]}`],
+]) {
+  test(`a settings file holding an unsafe integer (${label}) fails with one line naming the number and changes nothing`, () => {
+    const repo = newRepo();
+    writeSettings(repo, make("9007199254740993"));
+    const before = snapshot(repo);
+    const exclude = fs.readFileSync(excludeOf(repo));
+    const res = run(["--repo", repo]);
+    assertFailed(res, "settings.local.json");
+    assert.match(
+      res.stderr,
+      /holds a number JavaScript cannot hold exactly: 9007199254740993/,
+    );
+    assert.deepEqual(snapshot(repo), before);
+    assert.deepEqual(fs.readFileSync(excludeOf(repo)), exclude);
+  });
+}
+
+test("1e3, 1.0 and -0 in a settings file pass", () => {
+  const repo = newRepo();
+  writeSettings(repo, '{"a": 1e3, "b": 1.0, "c": -0, "d": 9007199254740991}');
+  assertAdded(run(["--repo", repo]), TOTAL);
+});
+
+test("a settings file that is not UTF-8 fails with one line naming the file and changes nothing", () => {
+  const repo = newRepo();
+  writeSettings(repo, Buffer.from([0x7b, 0x22, 0xc3, 0x28, 0x22, 0x7d]));
+  const before = snapshot(repo);
+  const res = run(["--repo", repo]);
+  assertFailed(res, "settings.local.json");
+  assert.match(res.stderr, /not UTF-8/);
+  assert.deepEqual(snapshot(repo), before);
+});
+
+test("a permission-rules.json copy that cannot be read says `cannot read <file>: <reason>`", () => {
+  for (const rulesText of [null, "{", Buffer.from([0x7b, 0xff, 0x7d])]) {
+    const script = pluginWith(rulesText);
+    const repo = newRepo();
+    const res = run(["--repo", repo], { script });
+    assertFailed(res, "permission-rules.json");
+    assert.match(
+      res.stderr,
+      /^cannot read [^\r\n]*permission-rules\.json: [^\r\n]+\n$/,
+    );
+  }
+});
+
+test("a flag given twice, an empty value and a value led by -- are usage errors", () => {
+  const repo = newRepo();
+  for (const args of [
+    ["--repo", repo, "--repo", repo],
+    ["--repo", ""],
+    ["--repo", "--nope"],
+  ]) {
+    const res = run(args);
+    assert.equal(res.status, 2, args.join(" "));
+    assert.equal(res.stdout, "");
+    assert.match(res.stderr, /^usage: [^\r\n]+\n$/);
+  }
+  assert.ok(!fs.existsSync(path.join(repo, ".claude")));
+});
+
+test(
+  "an error prints on one line even when the repo path holds a newline",
+  NO_LINKS,
+  () => {
+    const dir = path.join(temp("apr-nl-"), "re\npo");
+    fs.mkdirSync(dir);
+    const res = run(["--repo", dir]);
+    assert.notEqual(res.status, 0);
+    assert.equal(res.stderr.trimEnd().split("\n").length, 1);
+  },
+);

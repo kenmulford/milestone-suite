@@ -5,9 +5,11 @@ const path = require("node:path");
 const {
   Failure,
   foldText,
+  oneLine,
   readDriver,
   readText,
   resolveInside,
+  start,
   writeFileAtomic,
 } = require("./consumer.js");
 
@@ -28,14 +30,29 @@ function yamlSquote(value) {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
+// GitHub reads each branches entry as a glob, so a name holding one of these is written with a backslash before it, and read back without it.
+const GLOB_CHARS = /[*+?![\]]/g;
+const GLOB_ESCAPED = /\\([*+?![\]])/g;
+const UNESCAPED_PLUS = /(?:^|[^\\])\+/;
+const escapeGlob = (name) => name.replace(GLOB_CHARS, "\\$&");
+const unescapeGlob = (name) => name.replace(GLOB_ESCAPED, "$1");
+
+// Filters under pull_request that can keep the check from running on a PR into the branch.
+const PR_FILTERS = ["paths", "paths-ignore", "branches-ignore", "types"];
+
 function parseArgs(argv) {
   const opts = { repo: ".", check: false, branch: undefined };
+  const seen = new Set();
   const value = (i) => {
     const v = argv[i];
     return v === undefined || v === "" || v.startsWith("--") ? null : v;
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
+    if (["--check", "--repo", "--branch"].includes(arg)) {
+      if (seen.has(arg)) return { error: USAGE };
+      seen.add(arg);
+    }
     if (arg === "--check") {
       opts.check = true;
     } else if (arg === "--repo" || arg === "--branch") {
@@ -232,12 +249,45 @@ function jobKeys(entries) {
   );
 }
 
+// The filter keys directly under a block-form pull_request.
+function pullRequestFilters(entries) {
+  const on = topLevel(entries, "on");
+  if (on < 0) return [];
+  const prAt = childKey(entries, on, "pull_request");
+  if (prAt < 0 || matchKey(entries[prAt], "pull_request") !== "") return [];
+  return PR_FILTERS.filter((key) => childKey(entries, prAt, key) >= 0);
+}
+
+// A job's own `name:` is the check name GitHub reports, so one that differs from the key is not the context protection requires. A step's name sits deeper and is never read.
+function renamedJobs(entries) {
+  const jobs = topLevel(entries, "jobs");
+  if (jobs < 0) return [];
+  const renamed = [];
+  for (const job of [UNIT_TESTS, PREFLIGHT]) {
+    const at = childKey(entries, jobs, job);
+    if (at < 0) continue;
+    const nameAt = childKey(entries, at, "name");
+    if (nameAt < 0) continue;
+    const name = parseScalar(matchKey(entries[nameAt], "name"));
+    if (name !== job) renamed.push({ job, name });
+  }
+  return renamed;
+}
+
 function scanWorkflow(text) {
   const { entries, comments } = significant(text);
+  const raw = pullRequestBranches(entries);
   return {
     marker: comments.some((c) => c.includes(MARKER_TEXT)),
     jobs: jobKeys(entries),
-    branches: pullRequestBranches(entries),
+    // GitHub reads an unescaped + as a repeat of the preceding character, so such an item never matches the branch it spells.
+    branches: raw
+      .filter((item) => !UNESCAPED_PLUS.test(item))
+      .map(unescapeGlob),
+    // The ! is read on the raw item, before the backslash is undone, because an escaped ! is a literal one.
+    negated: raw.some((item) => item.startsWith("!")),
+    filters: pullRequestFilters(entries),
+    renamed: renamedJobs(entries),
   };
 }
 
@@ -251,7 +301,18 @@ function checkWorkflow(text, branch) {
   if (!scan.branches.includes(branch)) {
     missing.push(`${branch} in the pull_request branches`);
   }
-  return { generated: missing.length === 0, missing };
+  const refused = [
+    ...scan.renamed.map(
+      (r) => `the job ${r.job} has the name "${r.name}", not ${r.job}`,
+    ),
+    ...scan.filters.map((key) => `pull_request has a ${key} filter`),
+    ...(scan.negated ? ["the pull_request branches hold a ! pattern"] : []),
+  ];
+  return {
+    generated: missing.length === 0 && refused.length === 0,
+    missing,
+    refused,
+  };
 }
 
 // ---- Writing a workflow ----
@@ -329,8 +390,8 @@ function buildWorkflow(c) {
     "name: CI",
     "",
     MARKER_LINE,
-    "# from .milestone-config/driver.json. Do not hand-edit the command steps or job names here;",
-    "# change them in driver.json and re-run apply/update.",
+    "# from .milestone-config/driver.json. Apply and update never rewrite this file:",
+    "# to change it, edit it, or delete it and run apply or update again.",
     "#",
     `# The two job names below ("${UNIT_TESTS}" and "${PREFLIGHT}") are the required-status-check`,
     "# contexts wired into branch protection. Branch protection requires these exact strings.",
@@ -341,7 +402,7 @@ function buildWorkflow(c) {
     "",
     "on:",
     "  pull_request:",
-    `    branches: [${branches.map(yamlSquote).join(", ")}]`,
+    `    branches: [${branches.map((b) => yamlSquote(escapeGlob(b))).join(", ")}]`,
     "",
     "permissions:",
     "  contents: read",
@@ -368,7 +429,7 @@ function readExisting(repo, rel) {
     if (!found.exists) return { state: "absent", file: found.file };
     return { state: "file", text: readText(found.file), file: found.file };
   } catch (err) {
-    return { state: "blocked", reason: err.message };
+    return { state: "blocked", reason: oneLine(err.message) };
   }
 }
 
@@ -378,6 +439,15 @@ function isFileSync(p) {
   } catch {
     return false;
   }
+}
+
+// A lockfile git ignores is not committed, so CI would not have it. Exit 0 of check-ignore means ignored; a tracked file exits 1 because the check does not pass --no-index. Any other status, or no git, leaves the file on disk to decide.
+function hasLock(repo) {
+  if (!isFileSync(path.join(repo, "package-lock.json"))) return false;
+  const r = start("git", ["check-ignore", "-q", "--", "package-lock.json"], {
+    cwd: repo,
+  });
+  return r.error !== undefined || r.status !== 0;
 }
 
 function setString(v) {
@@ -395,17 +465,26 @@ function run(argv, cwd) {
 
   if (opts.check) {
     const existing = readExisting(repo, ciRel);
-    if (existing.state === "absent") return result(3, `${file} not found.\n`);
+    if (existing.state === "absent") {
+      return result(3, `${oneLine(`${file} not found.`)}\n`);
+    }
     if (existing.state === "blocked") {
-      return result(3, `${file} is not a readable file: ${existing.reason}\n`);
+      return result(
+        3,
+        `${oneLine(`${file} is not a readable file: ${existing.reason}`)}\n`,
+      );
     }
     const check = checkWorkflow(existing.text, opts.branch);
     if (check.generated) {
       return result(0, `${file} is generated and runs on ${opts.branch}.\n`);
     }
+    const reasons = [
+      ...(check.missing.length ? [`missing ${check.missing.join(", ")}`] : []),
+      ...check.refused,
+    ];
     return result(
       3,
-      `${file} is not generated: missing ${check.missing.join(", ")}.\n`,
+      `${oneLine(`${file} is not generated: ${reasons.join("; ")}.`)}\n`,
     );
   }
 
@@ -458,12 +537,13 @@ function run(argv, cwd) {
     preflightCmd: d.preflightCmd,
     stack: d.stack,
     stackVersionFile: setString(d.stackVersionFile),
-    hasLock: isFileSync(path.join(repo, "package-lock.json")),
+    hasLock: hasLock(repo),
   });
 
   const existing = readExisting(repo, ciRel);
   if (existing.state === "blocked") {
-    return result(2, "", `cannot write ${file}: ${existing.reason}\n`);
+    const line = oneLine(`cannot write ${file}: ${existing.reason}`);
+    return result(2, "", `${line}\n`);
   }
   if (existing.state === "file") {
     if (existing.text === content) {
@@ -481,7 +561,8 @@ function run(argv, cwd) {
   try {
     writeFileAtomic(existing.file, content);
   } catch (err) {
-    return result(2, "", `cannot write ${file}: ${err.message}\n`);
+    const line = oneLine(`cannot write ${file}: ${err.message}`);
+    return result(2, "", `${line}\n`);
   }
   return result(0, `Wrote ${file}\n`);
 }

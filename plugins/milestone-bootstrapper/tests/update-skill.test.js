@@ -26,6 +26,52 @@ const LOOP = [
   "Report",
 ];
 
+// The plugin root sentence of the three skills, one needle per clause.
+const ROOT_NEEDLES = [
+  "The plugin root is `${CLAUDE_PLUGIN_ROOT}`",
+  "as the variable CLAUDE_PLUGIN_ROOT, which the shell does not hold",
+  "only a SKILL.md is substituted",
+  "in every command and every read",
+];
+
+// Needles of the loop items that name a rule, by the item's title. Each is unique in SKILL.md.
+const LOOP_RULES = [
+  [
+    "Resolve the root and the plan path",
+    [
+      "Exit 128 with `not a git repository` on stderr means the working directory is the root",
+      "any other exit ends the run with its stderr line",
+    ],
+  ],
+  [
+    "Probe `gh`",
+    [
+      "A gated step whose gate applies and that has rows to preview, in a repo with no git remote, prints `🔴 <step> skipped: the repo has no git remote; add one, then run update again` and makes no `gh` call",
+      "`labels: live-only not read, the repo has no git remote`",
+    ],
+  ],
+  [
+    "Diff pass",
+    [
+      "A `driver.json` value that a `captured` plan row sets is the value that the branches, protection and CI previews use, because the configs step has not set it yet",
+      "A `ci.yml` that the CI preview creates counts as generated for the protection preview, and the CLAUDE.md block counts the docs that the docs step seeds, because none of them exists on disk yet",
+      "except in docs, which always runs as steps.md says",
+      "a `none` block that holds text is a fill",
+      "an absent doc is a seed whatever the states",
+    ],
+  ],
+  ["Write", ["in the map format and file naming of steps.md"]],
+  [
+    "Report",
+    [
+      "a missing git remote",
+      "a CI exit 4",
+      "a protection `skipped, <reason>` line",
+      "and so is the CLAUDE.md pointer answered no",
+    ],
+  ],
+];
+
 const hasNode = (line) => /(^|[\s`])node\s/.test(line);
 const headings = (text) => scan(text.split("\n")).headings.map((h) => h.text);
 
@@ -145,8 +191,12 @@ function checkSkill(text, steps) {
       "the pointer at apply's loop steps",
     ],
     [
-      `Read apply's SKILL.md and [steps.md](${ROOT}/skills/apply/steps.md) first`,
-      "the read of apply's SKILL.md and steps.md first",
+      `Read [plan-template.md](${ROOT}/skills/plan/plan-template.md) first, because the allowed character set of the path check lives there`,
+      "the read of plan-template.md first",
+    ],
+    [
+      `then apply's SKILL.md and [steps.md](${ROOT}/skills/apply/steps.md)`,
+      "the read of apply's SKILL.md and steps.md",
     ],
     [`${ROOT}/skills/apply/SKILL.md)`, "the link to apply/SKILL.md"],
     ["No state file is read or written", "the no state file rule"],
@@ -292,6 +342,17 @@ function checkSkill(text, steps) {
     "`kept`",
   ])
     if (!report.includes(status)) add(`the report lacks the status ${status}`);
+
+  if (text.includes("a letter, a digit"))
+    add("SKILL.md restates the allowed characters of plan-template.md");
+  for (const needle of ROOT_NEEDLES)
+    if (!text.includes(needle)) add(`the plugin root sentence lacks ${needle}`);
+  if (text.indexOf(ROOT_NEEDLES[0]) > text.indexOf("## Loop"))
+    add("the plugin root sentence does not come before the loop");
+  for (const [title, needles] of LOOP_RULES)
+    for (const needle of needles)
+      if (!(items[itemAt(items, title)] || "").includes(needle))
+        add(`loop step "${title}" lacks ${needle}`);
   return problems;
 }
 
@@ -316,6 +377,8 @@ function checkApplyTexts(apply) {
     if (!planItem.includes(word)) add(`the no-plan item lacks "${word}"`);
   if (!planItem.includes("a `Value` that does not parse as JSON"))
     add("the plan read lacks the malformed Value rule");
+  if (!planItem.includes("A first line other than `# Bootstrap plan`"))
+    add("the plan read lacks the malformed first line rule");
   if (!planItem.includes("`plan is malformed: <section or row>`"))
     add("the malformed plan line is missing");
   const probe = items[itemAt(items, "Probe `gh`")] || "";
@@ -461,10 +524,11 @@ const MUTATIONS = [
   ],
   [
     "drops the plan-template link",
-    replaceText(
-      `](${ROOT}/skills/plan/plan-template.md)`,
-      "](plan-template.md)",
-    ),
+    (t) =>
+      t.replaceAll(
+        `](${ROOT}/skills/plan/plan-template.md)`,
+        "](plan-template.md)",
+      ),
     "does not link plan-template.md",
   ],
   [
@@ -560,9 +624,22 @@ const MUTATIONS = [
     "pointer at apply's loop steps",
   ],
   [
-    "drops the read of apply's SKILL.md and steps.md first",
-    replaceText("Read apply's SKILL.md and", "Skip apply's SKILL.md and"),
-    "read of apply's SKILL.md and steps.md first",
+    "drops the read of apply's SKILL.md and steps.md",
+    replaceText("then apply's SKILL.md and", "skip apply's SKILL.md and"),
+    "read of apply's SKILL.md and steps.md",
+  ],
+  [
+    "drops the read of plan-template.md first",
+    replaceText(
+      "because the allowed character set of the path check lives there",
+      "because it is short",
+    ),
+    "read of plan-template.md first",
+  ],
+  [
+    "restates the allowed characters",
+    (t) => `${t}\nA name holds a letter, a digit or a dot.\n`,
+    "restates the allowed characters",
   ],
   [
     "restates the plan read instead of pointing at apply",
@@ -701,7 +778,7 @@ const MUTATIONS = [
   ],
   [
     "gives the labels live-only line a 🔴",
-    replaceText("with no 🔴", "with a 🔴"),
+    (t) => t.replaceAll("with no 🔴", "with a 🔴"),
     "with no 🔴",
   ],
   [
@@ -867,6 +944,11 @@ const APPLY_MUTATIONS = [
     "malformed Value rule",
   ],
   [
+    "drops the malformed first line rule",
+    replaceText("A first line other than `# Bootstrap plan`", "A first line"),
+    "malformed first line rule",
+  ],
+  [
     "drops the hostname probe",
     replaceText('`gh auth status --hostname "<host>"`', "`gh auth hostname`"),
     "--hostname",
@@ -886,6 +968,47 @@ for (const [name, mutate, expected] of APPLY_MUTATIONS) {
       `expected a problem naming "${expected}", got ${JSON.stringify(problems)}`,
     );
   });
+}
+
+// Each mutation removes one needle, and the check must name it.
+const dropNeedle = (needle) => (text) => {
+  assert.equal(text.split(needle).length, 2, `${needle} is not unique`);
+  return text.replace(needle, "x");
+};
+
+for (const needle of ROOT_NEEDLES) {
+  test(`the SKILL.md check fails when the plugin root sentence loses ${needle}`, () => {
+    const problems = checkSkill(dropNeedle(needle)(SKILL), STEPS);
+    assert.ok(
+      problems.some((p) => p.includes("the plugin root sentence lacks")),
+      JSON.stringify(problems),
+    );
+  });
+}
+
+test("the SKILL.md check fails when the plugin root sentence stands after the loop", () => {
+  const sentence = SKILL.split("\n").find((l) => l.startsWith(ROOT_NEEDLES[0]));
+  assert.ok(sentence);
+  const moved = `${SKILL.replace(`${sentence}\n\n`, "")}\n${sentence}\n`;
+  const problems = checkSkill(moved, STEPS);
+  assert.ok(
+    problems.some((p) => p.includes("does not come before the loop")),
+    JSON.stringify(problems),
+  );
+});
+
+for (const [title, needles] of LOOP_RULES) {
+  for (const needle of needles) {
+    test(`the SKILL.md check fails when loop step "${title}" loses ${needle}`, () => {
+      const problems = checkSkill(dropNeedle(needle)(SKILL), STEPS);
+      assert.ok(
+        problems.some((p) =>
+          p.includes(`loop step "${title}" lacks ${needle}`),
+        ),
+        JSON.stringify(problems),
+      );
+    });
+  }
 }
 
 test("SKILL.md is UTF-8 with no BOM and LF line ends", () => {

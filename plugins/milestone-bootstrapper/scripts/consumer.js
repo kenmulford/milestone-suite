@@ -8,6 +8,18 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const NO_CWD_EXE = "NoDefaultCurrentDirectoryInExePath";
+// Each of these points a gh or git child at another repo than the one asked for, or colors its output.
+const DROPPED_ENV = [
+  "GH_REPO",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_COMMON_DIR",
+  "GIT_INDEX_FILE",
+  "GIT_NAMESPACE",
+  "GIT_OBJECT_DIRECTORY",
+  "CLICOLOR_FORCE",
+  "GH_FORCE_TTY",
+];
 
 // A Failure message is the run's one stderr line; each script's main adds its own prefix.
 class Failure extends Error {}
@@ -40,8 +52,41 @@ function foldText(text) {
   return text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
 }
 
+// A file decoded with U+FFFD would be written back changed, so bytes that are not UTF-8 are refused.
 function readText(file) {
-  return foldText(fs.readFileSync(file, "utf8"));
+  const bytes = fs.readFileSync(file);
+  try {
+    return foldText(
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+    );
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err;
+    throw Object.assign(new Error(`${file} is not UTF-8`), {
+      code: "ENOTUTF8",
+    });
+  }
+}
+
+// A script that rewrites a JSON file prints every number again, and an integer literal outside the safe range prints as another number, so it is refused. A syntax error is the parser's own; `who` names the file or the flag value in the refusal.
+function parseExactJson(text, who) {
+  let unsafe = null;
+  const value = JSON.parse(text, (key, val, context) => {
+    if (
+      unsafe === null &&
+      typeof val === "number" &&
+      /^-?\d+$/.test(context.source) &&
+      !Number.isSafeInteger(val)
+    ) {
+      unsafe = context.source;
+    }
+    return val;
+  });
+  if (unsafe !== null) {
+    throw new Failure(
+      `${who} holds a number JavaScript cannot hold exactly: ${unsafe}`,
+    );
+  }
+  return value;
 }
 
 // path.relative, not startsWith: a name such as ..foo inside the repo is inside, and a path on another drive is outside.
@@ -126,6 +171,7 @@ function writeFileAtomic(file, text) {
 
 // The rules of git check-ref-format for a branch, so a name such as a..b never reaches a gh endpoint path.
 function refFormatProblem(name) {
+  if (!name.isWellFormed()) return "is not well-formed Unicode";
   if (name === "@") return "is @";
   if (name.startsWith("-")) return "starts with -";
   if (name.startsWith("/") || name.endsWith("/"))
@@ -153,28 +199,50 @@ function checkBranchName(name, where) {
   }
 }
 
-// Returns the path of .milestone-config/driver.json and its parsed object.
+// Returns the path of .milestone-config/driver.json and its parsed object. The parse error is never quoted, because it holds a slice of the file.
 function readDriver(repo) {
   const file = path.join(repo, ".milestone-config", "driver.json");
+  let text;
+  try {
+    text = readText(
+      resolveInside(repo, path.join(".milestone-config", "driver.json")).file,
+    );
+  } catch (err) {
+    throw new Failure(
+      err.code === "ENOTUTF8"
+        ? err.message
+        : `${file} could not be read: ${oneLine(err.message)}`,
+    );
+  }
   let driver;
   try {
-    driver = JSON.parse(readText(file));
-  } catch (err) {
-    throw new Failure(`${file} could not be read: ${oneLine(err.message)}`);
+    driver = JSON.parse(text);
+  } catch {
+    throw new Failure(`${file} is not valid JSON`);
   }
   if (!isPlainObject(driver))
     throw new Failure(`${file} must hold a JSON object`);
   return { file, driver };
 }
 
-// Windows otherwise starts a gh or git found in the current folder, which may be the consumer repo.
+// The child env of start: the redirect variables are gone (any letter case on Windows, where names are case-insensitive), output is uncolored and Windows never starts a gh or git found in the current folder.
+function childEnv(env, platform = process.platform) {
+  const fold = (key) => (platform === "win32" ? key.toUpperCase() : key);
+  const dropped = new Set(DROPPED_ENV.map(fold));
+  const out = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (!dropped.has(fold(key))) out[key] = value;
+  }
+  return { ...out, NO_COLOR: "1", [NO_CWD_EXE]: "1" };
+}
+
 function start(command, args, options = {}) {
   process.env[NO_CWD_EXE] = "1";
-  const spawnOptions = { encoding: "utf8", ...options };
-  if (spawnOptions.env) {
-    spawnOptions.env = { ...spawnOptions.env, [NO_CWD_EXE]: "1" };
-  }
-  return spawnSync(command, args, spawnOptions);
+  return spawnSync(command, args, {
+    encoding: "utf8",
+    ...options,
+    env: childEnv(options.env ?? process.env),
+  });
 }
 
 // ENOENT from the spawn is a missing gh, answered as a failed call; any other spawn error throws.
@@ -191,7 +259,46 @@ function gh(args, cwd, input) {
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
-const ghReady = (cwd) => gh(["auth", "status"], cwd).status === 0;
+// The host of a `gh api` call, from the url `gh repo view` prints: host:port when the url has a port.
+function hostFromUrl(url, call) {
+  let parsed = null;
+  try {
+    parsed = new URL(url);
+  } catch {
+    // an absent or unparsable url is refused below
+  }
+  if (parsed === null || parsed.hostname === "")
+    throw new Failure(`${call} did not print a usable url`);
+  return parsed.port === "" ? parsed.hostname : parsed.host;
+}
+
+// `gh api` otherwise goes to the default host, whatever host the repo is on.
+const ghApi = (args, host, cwd, input) =>
+  gh(["api", ...args, "--hostname", host], cwd, input);
+
+// The host of origin from https://[user@]host[:port]/..., ssh://[user@]host[:port]/... or [user@]host:path, or null when there is none or it holds more than letters, digits, . and -.
+function originHost(cwd) {
+  const r = start("git", ["remote", "get-url", "origin"], { cwd });
+  if (r.error || r.status !== 0) return null;
+  const url = r.stdout.trim().split("\n")[0];
+  const match =
+    /^(?:https?|ssh):\/\/(?:[^@/]*@)?([^:/]+)(?::\d*)?(?:\/|$)/i.exec(url) ||
+    (!url.includes("://") &&
+      !/^[A-Za-z]:[\\/]/.test(url) &&
+      /^(?:[^@/:]*@)?([^:/]+):/.exec(url));
+  return match && /^[A-Za-z0-9.-]+$/.test(match[1]) ? match[1] : null;
+}
+
+// Signed in on the host of origin, or any gh repo view that works, which covers an SSH host alias.
+function ghReady(cwd) {
+  const host = originHost(cwd);
+  const auth = gh(
+    host === null ? ["auth", "status"] : ["auth", "status", "--hostname", host],
+    cwd,
+  );
+  if (auth.status === 0) return true;
+  return gh(["repo", "view", "--json", "nameWithOwner"], cwd).status === 0;
+}
 
 const authLine = (what) =>
   `🔴 ${what} skipped: gh is missing or signed out; run gh auth login, then run this step again`;
@@ -204,12 +311,16 @@ module.exports = {
   lstatOrNull,
   foldText,
   readText,
+  parseExactJson,
   resolveInside,
   writeFileAtomic,
   checkBranchName,
   readDriver,
+  childEnv,
   start,
   gh,
+  ghApi,
+  hostFromUrl,
   ghReady,
   authLine,
 };

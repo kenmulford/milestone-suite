@@ -5,7 +5,9 @@ const {
   authLine,
   checkBranchName,
   gh,
+  ghApi,
   ghReady,
+  hostFromUrl,
   isPlainObject,
   oneLine,
   readDriver,
@@ -17,11 +19,14 @@ const BRANCH_KEYS = ["protectedBranch", "integrationBranch"];
 
 function parseArgs(argv) {
   let repo = ".";
+  let seen = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] !== "--repo")
       throw new Failure(`unknown argument ${argv[i]}; ${USAGE}`);
+    if (seen) throw new Failure(`--repo given twice; ${USAGE}`);
+    seen = true;
     const value = argv[++i];
-    if (typeof value !== "string" || value === "")
+    if (typeof value !== "string" || value === "" || value.startsWith("--"))
       throw new Failure(`--repo needs a folder; ${USAGE}`);
     repo = value;
   }
@@ -38,12 +43,16 @@ function readBranches(repo) {
     throw new Failure(
       `${file} needs a non-empty string for ${bad.join(" and ")}`,
     );
-  for (const key of BRANCH_KEYS) checkBranchName(driver[key], `${file}: ${key}`);
+  for (const key of BRANCH_KEYS)
+    checkBranchName(driver[key], `${file}: ${key}`);
   return [...new Set(BRANCH_KEYS.map((key) => driver[key]))];
 }
 
 function viewRepo(cwd) {
-  const r = gh(["repo", "view", "--json", "nameWithOwner,defaultBranchRef"], cwd);
+  const r = gh(
+    ["repo", "view", "--json", "nameWithOwner,url,defaultBranchRef"],
+    cwd,
+  );
   if (r.status !== 0)
     throw new Failure(`gh repo view failed: ${oneLine(r.stderr)}`);
   let view;
@@ -59,17 +68,20 @@ function viewRepo(cwd) {
     view.nameWithOwner === ""
   )
     throw new Failure("gh repo view did not print nameWithOwner");
+  const host = hostFromUrl(view.url, "gh repo view");
   const name = view.defaultBranchRef && view.defaultBranchRef.name;
   return {
     slug: view.nameWithOwner,
+    host,
     defaultName: typeof name === "string" && name !== "" ? name : null,
   };
 }
 
 // 404 means the branch is absent and 409 means a repo with no commit; any other failure throws.
-function readRef(cwd, slug, branch) {
+function readRef(cwd, { slug, host }, branch) {
+  // Each part is encoded alone, so a # or % in a name never changes the endpoint while the / stays.
   const segments = branch.split("/").map(encodeURIComponent).join("/");
-  const r = gh(["api", `repos/${slug}/git/ref/heads/${segments}`], cwd);
+  const r = ghApi([`repos/${slug}/git/ref/heads/${segments}`], host, cwd);
   const error = `ref read of ${branch} failed: ${oneLine(r.stderr)}`;
   if (r.status === 0) {
     let body;
@@ -101,7 +113,8 @@ function main(argv) {
       process.stdout.write(`${authLine("branches")}\n`);
       return;
     }
-    const { slug, defaultName } = viewRepo(repo);
+    const target = viewRepo(repo);
+    const { slug, host, defaultName } = target;
     const emptyRepo = new Failure(
       `${slug} has no commit: push an initial commit to its default branch, then run this step again`,
     );
@@ -110,7 +123,7 @@ function main(argv) {
     // Every read comes before the first write, so a failed read writes nothing.
     const shas = new Map();
     for (const name of names) {
-      const ref = readRef(repo, slug, name);
+      const ref = readRef(repo, target, name);
       if (ref.kind === "conflict") {
         throw name === defaultName ? emptyRepo : new Failure(ref.error);
       }
@@ -121,7 +134,7 @@ function main(argv) {
     if (missing.length > 0 && base === null) {
       base = shas.get(defaultName) ?? null;
       if (base === null) {
-        const head = readRef(repo, slug, defaultName);
+        const head = readRef(repo, target, defaultName);
         if (head.kind === "conflict") throw emptyRepo;
         if (head.kind === "absent") throw new Failure(head.error);
         base = head.sha;
@@ -130,15 +143,15 @@ function main(argv) {
 
     const created = [];
     for (const name of missing) {
-      const r = gh(
+      const r = ghApi(
         [
-          "api",
           `repos/${slug}/git/refs`,
           "-f",
           `ref=refs/heads/${name}`,
           "-f",
           `sha=${base}`,
         ],
+        host,
         repo,
       );
       if (r.status !== 0)
@@ -153,7 +166,7 @@ function main(argv) {
     );
   } catch (err) {
     if (!(err instanceof Failure)) throw err;
-    process.stderr.write(`🔴 ${err.message}\n`);
+    process.stderr.write(`🔴 ${oneLine(err.message)}\n`);
     process.exitCode = 1;
   }
 }

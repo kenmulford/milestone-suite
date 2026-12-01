@@ -107,8 +107,8 @@ function jobBlock(text, name) {
 const GOLDEN = `name: CI
 
 # CI gate for PRs into the integration and protected branches. Emitted by milestone-bootstrapper
-# from .milestone-config/driver.json. Do not hand-edit the command steps or job names here;
-# change them in driver.json and re-run apply/update.
+# from .milestone-config/driver.json. Apply and update never rewrite this file:
+# to change it, edit it, or delete it and run apply or update again.
 #
 # The two job names below ("unit-tests" and "preflight") are the required-status-check
 # contexts wired into branch protection. Branch protection requires these exact strings.
@@ -376,11 +376,8 @@ test("branch names with a quote, a slash and a leading hash read back with the d
       integrationBranch: a,
       protectedBranch: b,
     });
-    assert.ok(
-      text.includes(
-        `    branches: ['${a.replace(/'/g, "''")}', '${b.replace(/'/g, "''")}']\n`,
-      ),
-    );
+    const esc = (s) => s.replace(/'/g, "''").replace(/[*+?![\]]/g, "\\$&");
+    assert.ok(text.includes(`    branches: ['${esc(a)}', '${esc(b)}']\n`));
     for (const name of [a, b]) {
       const res = run(["--repo", dir, "--check", "--branch", name], CWD);
       assert.equal(res.code, 0, `${name}: ${res.stdout}${res.stderr}`);
@@ -484,7 +481,7 @@ test("--check exits 3 for each of: no marker, no unit-tests, no preflight, a bra
 
 function frame({
   on,
-  jobs = "jobs:\n  unit-tests:\n    name: a\n  preflight:\n    name: b\n",
+  jobs = "jobs:\n  unit-tests:\n    name: unit-tests\n  preflight:\n    name: preflight\n",
   marker = "# CI gate. Emitted by milestone-bootstrapper\n",
 }) {
   return `name: CI\n${marker}${on}${jobs}`;
@@ -1050,3 +1047,299 @@ test("the script and this test use Node built-ins only and make no gh call or ol
   assert.ok(!source.includes(["refs", "old"].join("/")));
   assert.ok(!/\bgh\b/.test(source.replace(/\bgithub\b/g, "")), "no gh call");
 });
+
+const checkLine = (dir, branch) =>
+  run(["--repo", dir, "--check", "--branch", branch], CWD);
+
+test("each of * + ? ! [ ] in a branch name is emitted with a backslash and read back without it", () => {
+  for (const c of ["*", "+", "?", "!", "[", "]"]) {
+    const name = `a${c}b`;
+    const { dir, text } = emitted({
+      ...BASE,
+      integrationBranch: name,
+      protectedBranch: `x${c}`,
+    });
+    assert.ok(
+      text.includes(`    branches: ['a\\${c}b', 'x\\${c}']\n`),
+      `${c}: ${text}`,
+    );
+    for (const b of [name, `x${c}`]) {
+      const res = checkLine(dir, b);
+      assert.equal(res.code, 0, `${b}: ${res.stdout}${res.stderr}`);
+    }
+    assert.equal(checkLine(dir, `a\\${c}b`).code, 3);
+  }
+  for (const name of ["release+1", "feature!x"]) {
+    const { dir } = emitted({ ...BASE, integrationBranch: name });
+    assert.equal(checkLine(dir, name).code, 0, name);
+  }
+});
+
+// GitHub reads an unescaped + as "one or more of the preceding character", so the item never matches the branch release+1 and the check never reports there.
+test("an unescaped + in a branches item names no branch, and an escaped one does", () => {
+  const onFlow = (items) => `on:\n  pull_request:\n    branches: [${items}]\n`;
+  const forms = {
+    single: onFlow("'release+1'"),
+    double: onFlow('"release+1"'),
+    plain: onFlow("release+1"),
+    "block list": "on:\n  pull_request:\n    branches:\n      - release+1\n",
+  };
+  for (const [name, on] of Object.entries(forms)) {
+    const dir = scratch(null, { ".github/workflows/ci.yml": frame({ on }) });
+    const res = checkLine(dir, "release+1");
+    assert.equal(res.code, 3, name);
+    assert.ok(res.stdout.includes("release+1"), name);
+  }
+  for (const [name, items] of Object.entries({
+    single: "'release\\+1'",
+    plain: "release\\+1",
+    double: '"release\\+1"',
+  })) {
+    const dir = scratch(null, {
+      ".github/workflows/ci.yml": frame({ on: onFlow(items) }),
+    });
+    assert.equal(checkLine(dir, "release+1").code, 0, name);
+  }
+  const mixed = scratch(null, {
+    ".github/workflows/ci.yml": frame({ on: onFlow("release+1, main") }),
+  });
+  assert.equal(checkLine(mixed, "main").code, 0);
+  assert.equal(checkLine(mixed, "release+1").code, 3);
+});
+
+test("a stackVersionFile is not escaped", () => {
+  const { text } = emitted({
+    ...BASE,
+    stack: "node",
+    stackVersionFile: ".nvmrc+[x]*",
+  });
+  assert.ok(text.includes("          node-version-file: '.nvmrc+[x]*'\n"));
+});
+
+test("a hand-written or older item holds no backslash and reads as it stands", () => {
+  const read = (items) =>
+    scanWorkflow(
+      frame({ on: `on:\n  pull_request:\n    branches: [${items}]\n` }),
+    ).branches;
+  assert.deepEqual(read("'feature?x', 'a!b', 'x]', 'it''s'"), [
+    "feature?x",
+    "a!b",
+    "x]",
+    "it's",
+  ]);
+  assert.deepEqual(read("'a\\+b', 'c\\d', 'e\\\\*'"), ["a+b", "c\\d", "e\\*"]);
+  assert.deepEqual(read('"a\\+b"'), ["a+b"]);
+});
+
+function jobsWith(unit, preflight = "preflight") {
+  return `jobs:\n  unit-tests:\n    name: ${unit}\n    steps:\n      - name: Check out\n  preflight:\n    name: ${preflight}\n`;
+}
+
+const checked = (text, branch = "develop") => checkWorkflow(text, branch);
+
+test("a job name that differs from its key reads as not generated, and a step's name does not count", () => {
+  const on = ON_OK;
+  for (const [unit, generated] of [
+    ["unit-tests", true],
+    ['"unit-tests"', true],
+    ["'unit-tests'", true],
+    ["unit-tests # the gate", true],
+    ["Unit tests", false],
+    ["unit-tests-2", false],
+    ["${{ matrix.os }}", false],
+    ["", false],
+  ]) {
+    const got = checked(frame({ on, jobs: jobsWith(unit) }));
+    assert.equal(got.generated, generated, unit);
+    if (!generated) {
+      assert.ok(
+        got.refused.some((r) => r.includes("unit-tests") && r.includes("name")),
+        unit,
+      );
+    }
+  }
+  const stepOnly = frame({
+    on,
+    jobs: "jobs:\n  unit-tests:\n    steps:\n      - name: other\n  preflight:\n    steps:\n      - name: other\n",
+  });
+  assert.equal(checked(stepOnly).generated, true);
+});
+
+test("a paths, paths-ignore, branches-ignore or types key under pull_request reads as not generated and the exit 3 line names it", () => {
+  for (const key of ["paths", "paths-ignore", "branches-ignore", "types"]) {
+    const text = frame({
+      on: `on:\n  pull_request:\n    branches: [develop]\n    ${key}: [x]\n`,
+    });
+    const got = checked(text);
+    assert.equal(got.generated, false, key);
+    const dir = scratch(null, { ".github/workflows/ci.yml": text });
+    const res = checkLine(dir, "develop");
+    assert.equal(res.code, 3, key);
+    assert.ok(res.stdout.includes(key), `${key}: ${res.stdout}`);
+  }
+  const push = frame({
+    on: "on:\n  push:\n    paths: [x]\n  pull_request:\n    branches: [develop]\n",
+  });
+  assert.equal(checked(push).generated, true);
+});
+
+test("a ! pattern in the pull_request branches reads as not generated, from every entry form, and an escaped ! does not", () => {
+  const forms = {
+    single: "[develop, '!x']",
+    double: '[develop, "!x"]',
+    plain: "[develop, !x]",
+    "block list": "\n      - develop\n      - '!x'\n",
+  };
+  for (const [name, items] of Object.entries(forms)) {
+    const on = items.startsWith("\n")
+      ? `on:\n  pull_request:\n    branches:${items}`
+      : `on:\n  pull_request:\n    branches: ${items}\n`;
+    const text = frame({ on });
+    const got = checked(text);
+    assert.equal(got.generated, false, name);
+    const dir = scratch(null, { ".github/workflows/ci.yml": text });
+    const res = checkLine(dir, "develop");
+    assert.equal(res.code, 3, name);
+    assert.match(res.stdout, /!/, name);
+  }
+  const escaped = frame({
+    on: "on:\n  pull_request:\n    branches: [develop, 'feature\\!x', \"a\\!b\", 'release!1']\n",
+  });
+  assert.equal(checked(escaped).generated, true);
+});
+
+test("the exit 3 line names every reason, missing parts and refusals together", () => {
+  const text = frame({
+    on: "on:\n  pull_request:\n    branches: ['!x']\n    paths: [a]\n",
+    jobs: jobsWith("other"),
+    marker: "",
+  });
+  const dir = scratch(null, { ".github/workflows/ci.yml": text });
+  const res = checkLine(dir, "develop");
+  assert.equal(res.code, 3);
+  for (const part of ["marker", "develop", "paths", "!", "other"]) {
+    assert.ok(res.stdout.includes(part), `${part}: ${res.stdout}`);
+  }
+  assert.equal(res.stdout.trimEnd().split("\n").length, 1);
+});
+
+for (const stack of [
+  "node",
+  "python",
+  "dotnet",
+  "maui",
+  "rust",
+  "plugin",
+  "none",
+  undefined,
+]) {
+  for (const protectedBranch of ["main", undefined]) {
+    test(`an emitted file for stack ${String(stack)} ${protectedBranch ? "with" : "without"} a protected branch reads as generated`, () => {
+      const driver = { ...BASE, stackVersionFile: ".version" };
+      if (stack !== undefined) driver.stack = stack;
+      if (protectedBranch === undefined) delete driver.protectedBranch;
+      const { dir } = emitted(driver);
+      const branches = ["develop", ...(protectedBranch ? ["main"] : [])];
+      for (const b of branches) {
+        const res = checkLine(dir, b);
+        assert.equal(res.code, 0, `${b}: ${res.stdout}${res.stderr}`);
+      }
+    });
+  }
+}
+
+test("an older generator's file with quoted job names stays generated", () => {
+  const dir = scratch(null, {
+    ".github/workflows/ci.yml": OLD_GENERATED.replace(
+      "    name: unit-tests",
+      '    name: "unit-tests"',
+    ),
+  });
+  assert.equal(checkLine(dir, "develop").code, 0);
+});
+
+test("the emitted header says to edit the file or delete it and run apply or update again", () => {
+  const { text } = emitted(BASE);
+  assert.ok(
+    text.includes(
+      "to change it, edit it, or delete it and run apply or update again.",
+    ),
+  );
+  assert.ok(!text.includes("re-run apply/update"));
+});
+
+test("a flag given twice is a usage error with one line", () => {
+  for (const args of [
+    ["--repo", "a", "--repo", "b"],
+    ["--check", "--check", "--branch", "x"],
+    ["--check", "--branch", "a", "--branch", "b"],
+  ]) {
+    const dir = scratch(BASE);
+    const res = run(args, dir);
+    assert.equal(res.code, 1, args.join(" "));
+    const out = (res.stdout + res.stderr).replace(/\n$/, "");
+    assert.ok(out.startsWith("usage:") && !out.includes("\n"), out);
+    assert.ok(!fs.existsSync(path.join(dir, ".github")));
+  }
+});
+
+// A package-lock.json that git ignores is not committed, so `npm ci` would fail on CI.
+function gitRepoWith(driver, ignore, track) {
+  const dir = scratch(driver, { "package-lock.json": "{}\n" });
+  const { git } = require("../../../tests/helpers/repo.js");
+  git(dir, ["init", "-q", "--initial-branch=main"]);
+  if (ignore)
+    fs.writeFileSync(path.join(dir, ".gitignore"), "package-lock.json\n");
+  if (track) git(dir, ["add", "-f", "package-lock.json"]);
+  return dir;
+}
+
+test("a package-lock.json that git ignores counts as absent, and a tracked one counts as present", () => {
+  const driver = { ...BASE, stack: "node" };
+  const ignored = gitRepoWith(driver, true, false);
+  assert.equal(emit(ignored).code, 0);
+  assert.ok(readCi(ignored).includes("\n          npm install\n"));
+  assert.ok(!readCi(ignored).includes("npm ci"));
+
+  const tracked = gitRepoWith(driver, true, true);
+  assert.equal(emit(tracked).code, 0);
+  assert.ok(readCi(tracked).includes("run: npm ci"));
+
+  const plain = gitRepoWith(driver, false, false);
+  assert.equal(emit(plain).code, 0);
+  assert.ok(readCi(plain).includes("run: npm ci"));
+});
+
+test(
+  "with no git on the path the file on disk decides, and a folder that is no git repo uses the file",
+  { skip: process.platform === "win32" },
+  () => {
+    const driver = { ...BASE, stack: "node" };
+    const ignored = gitRepoWith(driver, true, false);
+    const saved = process.env.PATH;
+    process.env.PATH = "";
+    try {
+      assert.equal(emit(ignored).code, 0);
+    } finally {
+      process.env.PATH = saved;
+    }
+    assert.ok(readCi(ignored).includes("run: npm ci"));
+  },
+);
+
+test(
+  "a write failure prints on one line even when the repo path holds a newline",
+  { skip: process.platform === "win32" },
+  () => {
+    const dir = path.join(temp("emit-nl-"), "re\npo");
+    fs.mkdirSync(path.join(dir, ".milestone-config"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, ".milestone-config", "driver.json"),
+      JSON.stringify(BASE),
+    );
+    fs.writeFileSync(path.join(dir, ".github"), "a file\n");
+    const res = emit(dir);
+    assert.equal(res.code, 2);
+    assert.equal((res.stdout + res.stderr).trimEnd().split("\n").length, 1);
+  },
+);

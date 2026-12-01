@@ -14,8 +14,9 @@ One block per heading of the 36 in `${CLAUDE_PLUGIN_ROOT}/contracts/standing-doc
 
 - The header is `### <doc>.md#<heading>`.
 - The next line is `State: <state>`, then `Evidence: <text>`, then a blank line, then the block text.
-- A `captured` block holds the text to write. A `none` block with no text means the heading is already filled and nothing is written, because the writer never changes a filled block without a yes; its evidence is the path that holds it. A heading that does not apply is `none` with the text `None` and its reason, which the writer fills in. A `[TBD]` block has no text, and its evidence is the question `apply` reports, with the proposal when there is one.
+- A `captured` block holds the text to write. A `none` block with text is written into its heading, and a `none` block with no text is not written: it means the heading is already filled, because the writer never changes a filled block without a yes, and its evidence is the path that holds it. A heading that does not apply is `none` with the text `None` and its reason. A `[TBD]` block has no text, and its evidence is the question `apply` reports, with the proposal when there is one.
 - A `###` line that is not one of the 36 is part of the block text.
+- Block text holds no line that starts with `## ` outside a fence, and closes every fence and comment it opens, because the block would end early or swallow the next one. A heading quoted in block text is written `###`.
 
 ## Tables
 
@@ -28,7 +29,11 @@ Every other section is a table with the columns `Entry`, `State`, `Value` and `E
 - `protection` holds `protectedBranchProtection` and `integrationBranchProtection`, which the configs step sets in `driver.json` with the configs rows. `permission rules` holds the one row `permissionRules`, which no configs step sets. `labels`, `branches`, `CI` and `CLAUDE.md pointer` hold one row each: `labels`, `branches`, `ci` and `claude-md-pointer`.
 - The `.worktreeinclude` row's `Value` is a JSON array of file names, never file contents.
 - A `|` inside a cell is written `\|` and read back as `|`.
-- `Evidence` is a path or command that shows the value, `answered` when the user's answer is the source, or the open question.
+- `Evidence` is a path or command that shows the value, `answered` when the user's answer is the source, `declined` when the owner declined the entry, or the open question.
+
+## Allowed characters
+
+A branch name, an old-plan name and a plan path hold only a letter, a digit, `.`, `_`, `/`, `-`, `+`, `#` or `@`, because a git ref may hold `$(...)` or a backtick and double quotes do not stop them. A name with another character goes into no command.
 
 ## Sample
 
@@ -72,13 +77,13 @@ Evidence: What test runner and file naming does this repo use? Proposed: node --
 
 | Entry | State | Value | Evidence |
 | --- | --- | --- | --- |
-| labels | captured |  | 2 of the 9 labels exist |
+| labels | captured |  | the step creates the missing labels |
 
 ## branches
 
 | Entry | State | Value | Evidence |
 | --- | --- | --- | --- |
-| branches | none |  | develop and main both exist |
+| branches | captured |  | the step creates the missing branches |
 
 ## CI
 

@@ -1,10 +1,12 @@
 "use strict";
 
-const fs = require("node:fs");
 const path = require("node:path");
 const { isDeepStrictEqual } = require("node:util");
 const {
+  Failure,
   isPlainObject,
+  oneLine,
+  parseExactJson,
   readText,
   resolveInside,
   writeFileAtomic,
@@ -50,9 +52,9 @@ function loadSchema(kind) {
     throw new Error(`unknown kind ${JSON.stringify(kind)}`);
   const file = path.join(__dirname, "..", "contracts", `${kind}.schema.json`);
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    return JSON.parse(readText(file));
   } catch (err) {
-    throw new Error(`cannot read schema copy ${file}: ${err.message}`);
+    throw new Error(oneLine(`cannot read ${file}: ${err.message}`));
   }
 }
 
@@ -82,8 +84,12 @@ function parseEdits(opts, schema) {
       );
     let value;
     try {
-      value = JSON.parse(text.slice(eq + 1));
-    } catch {
+      value = parseExactJson(
+        text.slice(eq + 1),
+        `value for key ${JSON.stringify(key)}`,
+      );
+    } catch (err) {
+      if (err instanceof Failure) throw err;
       throw new Error(`value for key ${JSON.stringify(key)} is not JSON`);
     }
     const spec = schema.keys[key];
@@ -96,6 +102,15 @@ function parseEdits(opts, schema) {
       throw new Error(
         `value for key ${JSON.stringify(key)} is not of type ${spec.type}`,
       );
+    if (
+      typeof value === "number" &&
+      ((spec.min !== undefined && value < spec.min) ||
+        (spec.max !== undefined && value > spec.max))
+    ) {
+      throw new Error(
+        `value for key ${JSON.stringify(key)} is not between ${spec.min} and ${spec.max}`,
+      );
+    }
     if (Array.isArray(spec.enum) && !spec.enum.includes(value)) {
       throw new Error(
         `value for key ${JSON.stringify(key)} is not one of ${spec.enum.join(", ")}`,
@@ -148,11 +163,18 @@ function unsetPath(doc, key) {
 function readDoc(repo, rel, target) {
   const { file: real, exists } = resolveInside(repo, rel);
   if (!exists) return { real, original: {}, working: {} };
-  const text = readText(real);
+  let text;
+  try {
+    text = readText(real);
+  } catch (err) {
+    if (err.code !== "ENOTUTF8") throw err;
+    throw new Error(`${target} is not UTF-8`);
+  }
   let original;
   try {
-    original = JSON.parse(text);
-  } catch {
+    original = parseExactJson(text, target);
+  } catch (err) {
+    if (err instanceof Failure) throw err;
     throw new Error(`${target} is not valid JSON`);
   }
   if (!isPlainObject(original))
@@ -180,7 +202,7 @@ function run(argv, cwd = process.cwd()) {
     writeFileAtomic(real, `${JSON.stringify(working, null, 2)}\n`);
     return { code: 0, out: `wrote ${target}\n`, err: "" };
   } catch (err) {
-    return { code: 1, out: "", err: `write-config: ${err.message}\n` };
+    return { code: 1, out: "", err: `write-config: ${oneLine(err.message)}\n` };
   }
 }
 

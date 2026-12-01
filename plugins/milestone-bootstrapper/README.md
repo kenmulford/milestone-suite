@@ -20,7 +20,7 @@ Each skill takes one optional plan path. The default is `.milestone-config/boots
 
 Each entry of the plan is `captured`, `none` or `[TBD]`. `captured` is written, `none` is a decision to write nothing except its own reason text in a doc block, and a `[TBD]` entry is left unwritten and reported with its question. `plan` never guesses a value.
 
-`integrationBranch`, `protectedBranch`, `sourceGlobs`, `unitTestCmd` and both protection answers are captured only after you answer, because they decide where the driver pushes and what it edits. Read the plan before you run `apply`: starting it confirms the plan, and it asks only the two questions of steps 7 and 8.
+`integrationBranch`, `protectedBranch`, `sourceGlobs`, `unitTestCmd` and both protection answers are captured only after you answer, because they decide where the driver pushes and what it edits. `plan` also asks whether the tests share one database or device, which a yes records as `parallel: false`, and, only when it finds gitignored env files, whether to write a `.worktreeinclude` naming them. Read the plan before you run `apply`: starting it confirms the plan, and it asks only the two questions of steps 7 and 8.
 
 With no plan, `apply` prints one line, `No plan at <path>. Run /milestone-bootstrapper:plan to write one.`, and writes nothing. `update` does the same.
 

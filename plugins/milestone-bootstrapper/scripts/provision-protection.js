@@ -9,7 +9,9 @@ const {
   authLine,
   checkBranchName,
   gh,
+  ghApi,
   ghReady,
+  hostFromUrl,
   isFolder,
   isPlainObject,
   oneLine,
@@ -18,7 +20,7 @@ const {
 } = require("./consumer.js");
 
 const USAGE =
-  "usage: node provision-protection.js [--repo <dir>] | node provision-protection.js --probe --branch <name> [--repo <dir>]";
+  "usage: node provision-protection.js [--only <protected|integration>] [--repo <dir>] | node provision-protection.js --probe --branch <name> [--repo <dir>]";
 const ANSWERS = ["floor", "none", "external"];
 // Protected first: the integration branch is cut from its head.
 const SLOTS = [
@@ -98,7 +100,8 @@ function mapAllow(value, where) {
 function mapChecks(value) {
   const where = "required_status_checks";
   if (!isPlainObject(value)) throw bad(where);
-  allow(value, ["strict", "contexts", "checks"], where);
+  // enforcement_level is read from the answer and never sent, so it is accepted here and left out of the result.
+  allow(value, ["strict", "contexts", "checks", "enforcement_level"], where);
   const strict = value.strict === undefined ? false : value.strict;
   if (typeof strict !== "boolean") throw bad(`${where}.strict`);
   const checks = listOf(value.checks, `${where}.checks`).map((entry) => {
@@ -288,11 +291,11 @@ function parsePages(text) {
 // ---- arguments and driver.json ----
 
 function parseArgs(argv) {
-  const opts = { repo: ".", probe: false, branch: undefined };
+  const opts = { repo: ".", probe: false, branch: undefined, only: undefined };
   const seen = new Set();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (!["--repo", "--probe", "--branch"].includes(arg))
+    if (!["--repo", "--probe", "--branch", "--only"].includes(arg))
       throw new Failure(`unknown argument ${arg}; ${USAGE}`);
     if (seen.has(arg)) throw new Failure(`${arg} given twice; ${USAGE}`);
     seen.add(arg);
@@ -301,37 +304,48 @@ function parseArgs(argv) {
       continue;
     }
     const value = argv[++i];
-    if (typeof value !== "string" || value === "")
+    if (typeof value !== "string" || value === "" || value.startsWith("--"))
       throw new Failure(`${arg} needs a value; ${USAGE}`);
     opts[arg.slice(2)] = value;
   }
+  if (
+    opts.only !== undefined &&
+    !["protected", "integration"].includes(opts.only)
+  )
+    throw new Failure(`--only must be protected or integration; ${USAGE}`);
+  if (opts.probe && opts.only !== undefined)
+    throw new Failure(`--only does not go with --probe; ${USAGE}`);
   if (opts.probe !== (opts.branch !== undefined)) throw new Failure(USAGE);
   return opts;
 }
 
-// Every answer and every branch name is checked before the first gh call, so a bad key writes nothing.
-function readPlan(repo) {
+// Every answer and every branch name is checked before the first gh call, so a bad key writes nothing. With equal names both answers are checked, and the integration answer governs. Returns the entries to apply and the lines to print before them; `only` leaves the other slot out.
+function readPlan(repo, only) {
   const { file, driver } = readDriver(repo);
   const same =
     typeof driver.protectedBranch === "string" &&
     driver.protectedBranch !== "" &&
     driver.protectedBranch === driver.integrationBranch;
-  const slots = same ? [SLOTS[1]] : SLOTS;
-  for (const slot of slots) {
+  const slots = SLOTS.filter(
+    (slot) => only === undefined || slot.kind === only,
+  );
+  for (const slot of same ? SLOTS : slots) {
     const answer = driver[slot.key];
     if (answer !== undefined && !ANSWERS.includes(answer))
       throw new Failure(
         `${file}: ${slot.key} must be floor, none or external, got ${JSON.stringify(answer)}`,
       );
   }
-  return slots.map((slot) => {
+  const entryOf = (slot) => {
     const answer = driver[slot.key];
     const name = driver[slot.branchKey];
     if (answer !== "floor") {
       return {
         ...slot,
         answer,
-        name: typeof name === "string" && name !== "" ? name : slot.key,
+        name: oneLine(
+          typeof name === "string" && name !== "" ? name : slot.key,
+        ),
       };
     }
     if (typeof name !== "string" || name.trim() === "")
@@ -340,7 +354,25 @@ function readPlan(repo) {
       );
     checkBranchName(name, `${file}: ${slot.branchKey}`);
     return { ...slot, answer, name };
-  });
+  };
+  if (!same) return { entries: slots.map(entryOf), notes: [] };
+  const entry = entryOf(SLOTS[1]);
+  if (only === "protected")
+    return {
+      entries: [],
+      notes: [
+        `protection ${entry.name}: the integration answer governs the shared branch, nothing written`,
+      ],
+    };
+  const unused = driver.protectedBranchProtection !== undefined;
+  return {
+    entries: [entry],
+    notes: unused
+      ? [
+          `protection ${entry.name}: the protected answer is unused, because both names are ${entry.name}`,
+        ]
+      : [],
+  };
 }
 
 // ---- gh ----
@@ -372,22 +404,26 @@ function parseObject(text, what) {
 }
 
 function openSession(repo) {
-  const view = gh(["repo", "view", "--json", "nameWithOwner"], repo);
+  const view = gh(["repo", "view", "--json", "nameWithOwner,url"], repo);
   if (view.status !== 0)
     throw new Failure(`gh repo view failed: ${oneLine(view.stderr)}`);
-  const slug = parseObject(view.stdout, "gh repo view").nameWithOwner;
+  const printed = parseObject(view.stdout, "gh repo view");
+  const slug = printed.nameWithOwner;
   if (typeof slug !== "string" || slug === "")
     throw new Failure("gh repo view did not print nameWithOwner");
-  const info = gh(["api", `repos/${slug}`], repo);
+  const host = hostFromUrl(printed.url, "gh repo view");
+  const info = ghApi([`repos/${slug}`], host, repo);
   if (info.status !== 0)
     throw new Failure(`read of ${slug} failed: ${oneLine(info.stderr)}`);
   const permissions = parseObject(info.stdout, `read of ${slug}`).permissions;
   return {
     slug,
+    host,
     admin: isPlainObject(permissions) && permissions.admin === true,
   };
 }
 
+// Exit 0 means the branch's ci.yml is the generated one, so the checks are added; 3 means it is not, so none is. Any other status is a check run that answered nothing.
 function emitCheckStatus(repo, branch) {
   const emit = path.join(__dirname, "emit-ci-workflow.js");
   const args = [
@@ -398,16 +434,21 @@ function emitCheckStatus(repo, branch) {
     "--repo",
     path.resolve(repo),
   ];
-  return start(process.execPath, args, { cwd: repo }).status;
+  const { status } = start(process.execPath, args, { cwd: repo });
+  if (status !== 0 && status !== 3)
+    throw new Failure(
+      `emit-ci-workflow.js --check for ${branch} ${status === null ? "did not finish" : `exited ${status}`}, so nothing was written`,
+    );
+  return status;
 }
 
-function readRules(repo, slug, branch) {
-  const r = gh(
+function readRules(repo, { slug, host }, branch) {
+  const r = ghApi(
     [
-      "api",
       `repos/${slug}/rules/branches/${encodeURIComponent(branch)}`,
       "--paginate",
     ],
+    host,
     repo,
   );
   if (r.status !== 0)
@@ -427,7 +468,7 @@ function readRules(repo, slug, branch) {
 }
 
 function applyBranch(repo, session, entry) {
-  const { slug } = session;
+  const { slug, host } = session;
   const branch = entry.name;
   const encoded = encodeURIComponent(branch);
   if (!session.admin) {
@@ -436,14 +477,20 @@ function applyBranch(repo, session, entry) {
     );
     return;
   }
-  const exists = gh(["api", `repos/${slug}/branches/${encoded}`], repo);
+  const exists = ghApi([`repos/${slug}/branches/${encoded}`], host, repo);
   if (exists.status !== 0)
     throw new Failure(
       `branch ${branch} could not be read: ${oneLine(exists.stderr)}`,
     );
+  // GitHub redirects a renamed branch, so the answer names the branch it is about.
+  const shown = parseObject(exists.stdout, `branch read of ${branch}`);
+  if (shown.name !== branch)
+    throw new Failure(
+      `branch read of ${branch} answered with name ${JSON.stringify(shown.name)}, not ${JSON.stringify(branch)}`,
+    );
 
   const protectionPath = `repos/${slug}/branches/${encoded}/protection`;
-  const got = gh(["api", protectionPath], repo);
+  const got = ghApi([protectionPath], host, repo);
   let current = null;
   const kind = classifyProtectionRead(got);
   if (kind === "found") {
@@ -459,7 +506,7 @@ function applyBranch(repo, session, entry) {
     );
   }
 
-  const blocking = readRules(repo, slug, branch).find((rule) =>
+  const blocking = readRules(repo, session, branch).find((rule) =>
     BLOCKING_RULES.has(rule.type),
   );
   if (blocking) {
@@ -488,8 +535,9 @@ function applyBranch(repo, session, entry) {
     return;
   }
 
-  const put = gh(
-    ["api", "-X", "PUT", protectionPath, "--input", "-"],
+  const put = ghApi(
+    ["-X", "PUT", protectionPath, "--input", "-"],
+    host,
     repo,
     JSON.stringify(target),
   );
@@ -497,7 +545,7 @@ function applyBranch(repo, session, entry) {
     throw new Failure(
       `protection write of ${branch} failed: ${oneLine(put.stderr)}`,
     );
-  const back = gh(["api", protectionPath], repo);
+  const back = ghApi([protectionPath], host, repo);
   if (back.status !== 0)
     throw new Failure(`read-back of ${branch} failed: ${oneLine(back.stderr)}`);
   let mapped;
@@ -521,8 +569,9 @@ function applyBranch(repo, session, entry) {
   );
 }
 
-function apply(repo) {
-  const entries = readPlan(repo);
+function apply(repo, only) {
+  const { entries, notes } = readPlan(repo, only);
+  for (const note of notes) out(note);
   const floors = entries.filter((e) => e.answer === "floor");
   const ready = floors.length === 0 || ghReady(repo);
   let session = null;
@@ -556,11 +605,9 @@ function probe(repo, branch) {
     out("unavailable: not admin");
     return;
   }
-  const r = gh(
-    [
-      "api",
-      `repos/${session.slug}/branches/${encodeURIComponent(branch)}/protection`,
-    ],
+  const r = ghApi(
+    [`repos/${session.slug}/branches/${encodeURIComponent(branch)}/protection`],
+    session.host,
     repo,
   );
   const kind = classifyProtectionRead(r);
@@ -577,10 +624,10 @@ function main(argv) {
   try {
     const opts = parseArgs(argv);
     if (opts.probe) probe(opts.repo, opts.branch);
-    else apply(opts.repo);
+    else apply(opts.repo, opts.only);
   } catch (err) {
     if (!(err instanceof Failure)) throw err;
-    process.stderr.write(`🔴 ${err.message}\n`);
+    process.stderr.write(`🔴 ${oneLine(err.message)}\n`);
     process.exitCode = 1;
   }
 }

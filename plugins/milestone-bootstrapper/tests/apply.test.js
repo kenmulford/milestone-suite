@@ -125,6 +125,68 @@ function loopItems(text) {
   return items;
 }
 
+// The plugin root sentence of the three skills, one needle per clause.
+const ROOT_NEEDLES = [
+  "The plugin root is `${CLAUDE_PLUGIN_ROOT}`",
+  "as the variable CLAUDE_PLUGIN_ROOT, which the shell does not hold",
+  "only a SKILL.md is substituted",
+  "in every command and every read",
+];
+
+// Needles of the loop items that name a rule, by the item's title. Each is unique in SKILL.md.
+const LOOP_RULES = [
+  [
+    "Resolve the root and the plan path",
+    [
+      "Exit 128 with `not a git repository` on stderr means the working directory is the root",
+      "any other exit ends the run with its stderr line",
+      'every command runs from the root (`git -C "<root>"`',
+      "every path is relative to it",
+      "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) first, a read that runs no command",
+    ],
+  ],
+  [
+    "Read the plan",
+    [
+      "A first line other than `# Bootstrap plan`",
+      "naming `first line` for the first",
+    ],
+  ],
+  [
+    "Probe `gh`",
+    [
+      'Run `git -C "<root>" remote`',
+      "Nothing printed means the repo has no git remote",
+      "so no `gh` call is made",
+      "no `origin` (a remote under another name)",
+      "On a non-zero exit run `gh repo view --json nameWithOwner` from the root",
+      "its exit 0 also means usable",
+      "step 4 skips each gated step whose gate applies and that has a `captured` row",
+    ],
+  ],
+  [
+    "Run the steps",
+    [
+      "all `none` or all `[TBD]` writes nothing, except docs",
+      "whatever the states",
+      "🔴 <step> skipped: the repo has no git remote; add one, then run this step again",
+      "whose gate applies and that has a `captured` row, in a repo with no git remote",
+    ],
+  ],
+  [
+    "Report",
+    [
+      "(a `none` docs block with text is written)",
+      "`kept` means the owner answered no to the CLAUDE.md question",
+      "for `gh` or a missing git remote",
+      "a protection `skipped, <reason>` line",
+    ],
+  ],
+];
+
+const itemTitled = (items, title) =>
+  items.find((l) => l.includes(`**${title}.**`)) || "";
+
 // Returns the list of problems; an empty list means SKILL.md meets the issue.
 function checkSkill(text) {
   const problems = [];
@@ -162,9 +224,11 @@ function checkSkill(text) {
     add("the no-plan line is missing");
   const items = loopItems(text);
   const first = items[0] || "";
-  const readAt = first.indexOf("Read [steps.md](steps.md) first");
+  const readAt = first.indexOf(
+    "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) first",
+  );
   if (readAt === -1 || readAt > first.indexOf("git rev-parse"))
-    add("loop step 1 does not read steps.md before the name check");
+    add("loop step 1 does not read plan-template.md before the name check");
   const planAt = items.findIndex((l) =>
     l.includes("/milestone-bootstrapper:plan"),
   );
@@ -193,7 +257,7 @@ function checkSkill(text) {
   const quoting = lines.find((l) => l.includes("single quotes"));
   if (!quoting || !quoting.includes("\\u0027"))
     add("the single-quote rule with \\u0027 is missing");
-  if (!quoting || !quoting.includes("`mktemp`"))
+  if (!quoting || !quoting.includes("`mktemp -d`"))
     add("the mktemp map rule is missing");
 
   if (!text.includes("](steps.md)")) add("SKILL.md does not link steps.md");
@@ -212,6 +276,10 @@ function checkSkill(text) {
   );
   const needs = [
     ["refused: <path> is outside the repo", "the refusal line"],
+    [
+      "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) lists under Allowed characters",
+      "the pointer at the allowed characters of plan-template.md",
+    ],
     ["a `..` part", "the `..` part"],
     ["The report names the step", "the failed step naming the step"],
     ["written before it", "the list of what was written before the stop"],
@@ -240,16 +308,113 @@ function checkSkill(text) {
     "re-run on a matching repo writes nothing",
   ])
     if (!text.includes(word)) add(`SKILL.md lacks ${word}`);
-  for (const status of ["`written`", "`unchanged`", "`skipped`", "`unwritten`"])
+  for (const status of [
+    "`written`",
+    "`unchanged`",
+    "`skipped`",
+    "`unwritten`",
+    "`kept`",
+  ])
     if (!text.includes(status)) add(`the report lacks the status ${status}`);
   if (!text.includes("plan is malformed: <section or row>"))
     add("the malformed plan line is missing");
   if (!(items[1] || "").includes("a `Value` that does not parse as JSON"))
     add("the plan read lacks the malformed Value rule");
+
+  if (text.includes("a letter, a digit"))
+    add("SKILL.md restates the allowed characters of plan-template.md");
+  for (const needle of ROOT_NEEDLES)
+    if (!text.includes(needle)) add(`the plugin root sentence lacks ${needle}`);
+  if (text.indexOf(ROOT_NEEDLES[0]) > text.indexOf("## Loop"))
+    add("the plugin root sentence does not come before the loop");
+  for (const [title, needles] of LOOP_RULES)
+    for (const needle of needles)
+      if (!itemTitled(items, title).includes(needle))
+        add(`loop step "${title}" lacks ${needle}`);
   return problems;
 }
 
 // ---- steps.md ----
+
+// Needles of the steps.md rules the review added, by the section that holds them. Each is unique in steps.md.
+const STEP_RULES = [
+  [
+    "intro",
+    [
+      "The statuses are `written`, `unchanged`, `skipped`, `failed`, `kept` and `unwritten`, and the Report step of apply's SKILL.md says what each means",
+      "other than an exit or a 404 that the Preview maps",
+      "`<step>: not read, <first stderr line>`",
+      "the other steps still preview",
+      "`/` is `%2F`, `+` is `%2B`, `#` is `%23` and `@` is `%40`",
+      "except in `git/ref/heads/<branch>`, where `/` stays",
+      'Every `gh api` call ends with `--hostname "<host>"`',
+      "with its port when the URL has one",
+    ],
+  ],
+  [
+    "docs",
+    [
+      "Docs runs on every plan, whatever the states of its entries",
+      "`<doc>.json`",
+      "A rerun after exit 3 or 4 and the `--replace` run of `update` write their map to a new name in the same folder, `<doc>-2.json`, `<doc>-3.json`",
+      "because the Write tool refuses to overwrite a file nobody read",
+      "a `none` block that holds text is written the same way with state `none`",
+      "A `none` block with no text is not written",
+      "`not in the doc` and no change",
+    ],
+  ],
+  ["configs", ["is proposed unset and is not listed live-only"]],
+  [
+    "branches",
+    [
+      'git/ref/heads/<branch> --hostname "<host>"`',
+      "`gh repo view --json nameWithOwner,url,defaultBranchRef`",
+      "`refs/heads/<branch>`",
+    ],
+  ],
+  [
+    "CI",
+    [
+      "`skipped` when `integrationBranch`, `unitTestCmd` or `preflightCmd` is unset or `preflightCmd` is `github-ci`",
+    ],
+  ],
+  [
+    "protection",
+    [
+      "`--only protected` or `--only integration` when exactly one of the two rows is `captured`",
+      "no `--only` when both are",
+      "With no `captured` row the command does not run.",
+      "`the integration answer governs the shared branch, nothing written`",
+      "`the protected answer is unused, because both names are <branch>`",
+      '--probe --branch "<branch>" --repo "<root>"',
+      "equal branch names give one line, from the integration answer",
+      "one `captured` row gives only that row's branch",
+      "exits 0 for that branch",
+      "A 404 whose text holds `Branch not protected` lists every field",
+      "`create with the branches step` when the branches preview creates it, else `not read`",
+      "`gh repo view --json nameWithOwner,url`",
+    ],
+  ],
+  [
+    "CLAUDE.md pointer",
+    [
+      "in the file's own line ending (CRLF when its first line ends in CRLF, else LF)",
+      "with any BOM it has kept",
+      "A no leaves the file as it is and the step is `kept`",
+      "A question nobody answered also leaves the file as it is and the step is `skipped`",
+    ],
+  ],
+  [
+    "permission rules",
+    [
+      "`not ignored: a later ignore rule re-includes .claude/settings.local.json`",
+      "which the report prints as one line and which changes no status",
+      "the exclude line is add only when a rule is missing",
+      "`git rev-parse --git-path info/exclude`",
+      "does not already hold it",
+    ],
+  ],
+];
 
 function exitProblems(name, body, codes, add) {
   for (const code of codes) {
@@ -323,7 +488,7 @@ function checkSteps(text, ctx) {
 
   const docs = (body.get("docs") || []).join("\n");
   for (const needle of [
-    "`mktemp`",
+    "`mktemp -d`",
     "`unmatched heading: <heading>`",
     "`differs: <heading>`",
     "`left [TBD]: <heading>`",
@@ -440,11 +605,15 @@ function checkSteps(text, ctx) {
   if (
     !branchRule ||
     !branchRule.includes(
-      "a character other than a letter, a digit, `.`, `_`, `/`, `-`, `+`, `#` or `@`",
+      "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) lists under Allowed characters",
     ) ||
     !branchRule.includes("not read")
   )
     add("the intro lacks the branch name rule with its not read preview line");
+  if (text.includes("a letter, a digit"))
+    add("steps.md restates the allowed characters of plan-template.md");
+  if (text.includes("In a repo that has a remote"))
+    add("the not read rule is limited to a repo that has a remote");
   if (
     !sentence ||
     !sentence.includes(
@@ -491,6 +660,20 @@ function checkSteps(text, ctx) {
 
   if (!permission.includes("Exit 1 of this command is a failed step"))
     add("permission rules lacks Exit 1 of this command is a failed step");
+
+  const parts = {
+    intro,
+    docs,
+    configs,
+    branches: (body.get("branches") || []).join("\n"),
+    CI: ci,
+    protection,
+    "CLAUDE.md pointer": pointer,
+    "permission rules": permission,
+  };
+  for (const [name, needles] of STEP_RULES)
+    for (const needle of needles)
+      if (!(parts[name] || "").includes(needle)) add(`${name} lacks ${needle}`);
   return problems;
 }
 
@@ -518,7 +701,7 @@ test("the nine step headings of steps.md are the plan sections in order, with CI
 test("the single-quote rule is written as the \\u0027 escape, and a map goes through a file", () => {
   const line = SKILL.split("\n").find((l) => l.includes("single quotes"));
   assert.ok(line.includes("every `'` in it written `\\u0027`"));
-  assert.ok(line.includes("`mktemp`"));
+  assert.ok(line.includes("`mktemp -d`"));
 });
 
 test("every script steps.md names exists, and every node line runs it from the quoted plugin root", () => {
@@ -673,9 +856,17 @@ const SKILL_MUTATIONS = [
     "does not come before the gh probe",
   ],
   [
-    "drops the read of steps.md from loop step 1",
-    replaceText("Read [steps.md](steps.md) first", "Skip steps.md"),
-    "does not read steps.md before the name check",
+    "drops the read of plan-template.md from loop step 1",
+    replaceText(
+      "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) first",
+      "Skip plan-template.md",
+    ),
+    "does not read plan-template.md before the name check",
+  ],
+  [
+    "restates the allowed characters",
+    (t) => `${t}\nA name holds a letter, a digit or a dot.\n`,
+    "restates the allowed characters",
   ],
   [
     "drops the hostname probe",
@@ -699,7 +890,7 @@ const SKILL_MUTATIONS = [
   ],
   [
     "drops the mktemp rule",
-    replaceText("made with `mktemp` and ", ""),
+    replaceText(" into a folder made once with `mktemp -d`", ""),
     "mktemp",
   ],
   [
@@ -775,6 +966,19 @@ const STEPS_MUTATIONS = [
     "drops the branch name rule",
     removeLine("goes into no command"),
     "branch name rule",
+  ],
+  [
+    "restates the allowed characters",
+    (t) => `${t}\nA name holds a letter, a digit or a dot.\n`,
+    "restates the allowed characters",
+  ],
+  [
+    "limits the not read rule to a repo that has a remote",
+    replaceText(
+      "other than an exit or a 404 that the Preview maps",
+      "in a repo that has a remote, other than a 404 that the Preview maps. In a repo that has a remote",
+    ),
+    "limited to a repo that has a remote",
   ],
   [
     "lets a key into a command",
@@ -980,6 +1184,59 @@ for (const [name, mutate, expected] of STEPS_MUTATIONS) {
   });
 }
 
+// Each mutation removes one needle, and the check must name it.
+const dropNeedle = (needle) => (text) => {
+  assert.equal(text.split(needle).length, 2, `${needle} is not unique`);
+  return text.replace(needle, "x");
+};
+
+for (const needle of ROOT_NEEDLES) {
+  test(`the SKILL.md check fails when the plugin root sentence loses ${needle}`, () => {
+    const problems = checkSkill(dropNeedle(needle)(SKILL));
+    assert.ok(
+      problems.some((p) => p.includes(`the plugin root sentence lacks`)),
+      JSON.stringify(problems),
+    );
+  });
+}
+
+test("the SKILL.md check fails when the plugin root sentence stands after the loop", () => {
+  const sentence = SKILL.split("\n").find((l) => l.startsWith(ROOT_NEEDLES[0]));
+  assert.ok(sentence);
+  const moved = `${SKILL.replace(`${sentence}\n\n`, "")}\n${sentence}\n`;
+  const problems = checkSkill(moved);
+  assert.ok(
+    problems.some((p) => p.includes("does not come before the loop")),
+    JSON.stringify(problems),
+  );
+});
+
+for (const [title, needles] of LOOP_RULES) {
+  for (const needle of needles) {
+    test(`the SKILL.md check fails when loop step "${title}" loses ${needle}`, () => {
+      const problems = checkSkill(dropNeedle(needle)(SKILL));
+      assert.ok(
+        problems.some((p) =>
+          p.includes(`loop step "${title}" lacks ${needle}`),
+        ),
+        JSON.stringify(problems),
+      );
+    });
+  }
+}
+
+for (const [section, needles] of STEP_RULES) {
+  for (const needle of needles) {
+    test(`the steps.md check fails when ${section} loses ${needle}`, () => {
+      const problems = checkSteps(dropNeedle(needle)(STEPS), CONTEXT);
+      assert.ok(
+        problems.some((p) => p.includes(`${section} lacks ${needle}`)),
+        JSON.stringify(problems),
+      );
+    });
+  }
+}
+
 test("both files are UTF-8 with no BOM and LF line ends", () => {
   for (const file of ["SKILL.md", "steps.md"]) {
     const raw = fs.readFileSync(path.join(APPLY, file), "utf8");
@@ -987,4 +1244,205 @@ test("both files are UTF-8 with no BOM and LF line ends", () => {
     assert.ok(!raw.includes("\r"), `${file} holds a CR`);
     assert.ok(raw.endsWith("\n"), `${file} lacks a final newline`);
   }
+});
+
+// ---- the lines steps.md reads are the lines the scripts print ----
+
+const PLAN_SKILL = read(path.join(PLUGIN, "skills", "plan", "SKILL.md"));
+const AUTH_TAIL =
+  "skipped: gh is missing or signed out; run gh auth login, then run this step again";
+
+// Each pin holds the literal parts of a line in the script's source and the text that names it in the skill file. A script that builds a line from a template literal is matched on its literal parts.
+const LINE_PINS = [
+  {
+    script: "write-project-docs",
+    source: [
+      '"seeded"',
+      '"updated"',
+      "`unchanged ${label}`",
+      "`${result.status} ${label}`",
+      "`.project/${fileName}`",
+      "`left [TBD]: ${e.name}`",
+      "`unmatched heading: ${e.name}`",
+      "`differs: ${n}`",
+    ],
+    named: [
+      "`seeded .project/<doc>`, `updated .project/<doc>` or `unchanged .project/<doc>`",
+      "`left [TBD]: <heading>`",
+      "`unmatched heading: <heading>`",
+      "`differs: <heading>`",
+    ],
+  },
+  {
+    script: "write-config",
+    source: ["`wrote ${target}", "`unchanged ${target}"],
+    named: ["`wrote <path>` or `unchanged <path>`"],
+  },
+  {
+    script: "provision-labels",
+    source: [
+      "`created label ${label.name}",
+      "`labels: ${created.length} created, ${existing} present",
+      'authLine("labels")',
+    ],
+    named: [
+      "`created label <name>`",
+      "`labels: <n> created, <m> present`",
+      "`🔴 labels skipped`",
+    ],
+  },
+  {
+    script: "provision-branches",
+    source: [
+      "`created branch ${name}",
+      "`branches: ${created.length} created, ${names.length - created.length} present",
+      'authLine("branches")',
+    ],
+    named: [
+      "`created branch <name>`",
+      "`branches: <n> created, <m> present`",
+      "`🔴 branches skipped`",
+    ],
+  },
+  {
+    script: "consumer",
+    source: [AUTH_TAIL],
+    named: [],
+  },
+  {
+    script: "emit-ci-workflow",
+    source: [
+      "`Wrote ${file}",
+      "already matches the generated workflow; not rewritten.",
+      "\\u{1F534} ${key} is unset, empty or not a string in ${driverFile}",
+      "\\u{1F534} preflightCmd is ${SENTINEL} in ${driverFile}",
+    ],
+    named: [
+      "`Wrote <file>` or `<file> already matches the generated workflow; not rewritten.`",
+      "the stderr lines, which start with 🔴",
+    ],
+  },
+  {
+    script: "provision-protection",
+    source: [
+      "`protection ${branch}: wrote the ${entry.kind} floor, required checks: ${checks}`",
+      "`protection ${branch}: already meets the floor, nothing written`",
+      "`protection ${entry.name}: answer is ${entry.answer}, nothing written`",
+      "`protection ${entry.name}: no answer in driver.json, nothing written`",
+      "`protection ${entry.name}: the integration answer governs the shared branch, nothing written`",
+      "`protection ${entry.name}: the protected answer is unused, because both names are ${entry.name}`",
+      "`protection ${branch}: skipped, the token has no admin permission on ${slug}`",
+      "`protection ${branch}: skipped, the plan does not offer branch protection (HTTP 403)`",
+      "`protection ${branch}: skipped, a ruleset holds a ${blocking.type} rule`",
+      "authLine(`protection on ${entry.name}`)",
+      'authLine("protection probe")',
+      'out("available")',
+      'out("unavailable: not admin")',
+      'out("unavailable: plan")',
+    ],
+    named: [
+      "`protection <branch>: wrote the <kind> floor, required checks: <list>`",
+      "`already meets the floor, nothing written`",
+      "`answer is <answer>, nothing written`",
+      "`no answer in driver.json, nothing written`",
+      "`the integration answer governs the shared branch, nothing written`",
+      "`skipped, <reason>`",
+      "`🔴 protection on <branch> skipped`",
+      "`the protected answer is unused, because both names are <branch>`",
+    ],
+  },
+  {
+    script: "add-permission-rules",
+    source: [
+      "`permission rules added: ${added}",
+      "`not ignored: a later ignore rule re-includes ${SETTINGS_PATH}",
+    ],
+    named: [
+      "`permission rules added: <n>`",
+      "`not ignored: a later ignore rule re-includes .claude/settings.local.json`",
+    ],
+  },
+];
+
+// The probe lines plan reads and the gh line of the apply skill.
+const PROBE_NAMED = [
+  [PLAN_SKILL, "`available` means"],
+  [PLAN_SKILL, "`unavailable: plan` means"],
+  [PLAN_SKILL, "`unavailable: not admin` means"],
+  [PLAN_SKILL, `\`🔴 protection probe ${AUTH_TAIL}\``],
+  [SKILL, `\`🔴 <step> ${AUTH_TAIL}\``],
+];
+
+function linePinProblems(sources, steps, plan, apply) {
+  const problems = [];
+  for (const pin of LINE_PINS) {
+    for (const fragment of pin.source)
+      if (!sources[pin.script].includes(fragment))
+        problems.push(`${pin.script}.js lacks the line ${fragment}`);
+    for (const text of pin.named)
+      if (!steps.includes(text)) problems.push(`steps.md lacks ${text}`);
+  }
+  for (const [file, text] of PROBE_NAMED) {
+    const haystack = file === PLAN_SKILL ? plan : apply;
+    if (!haystack.includes(text)) problems.push(`the skill lacks ${text}`);
+  }
+  return problems;
+}
+
+const SOURCES = Object.fromEntries(
+  LINE_PINS.map((pin) => [
+    pin.script,
+    read(path.join(SCRIPTS, `${pin.script}.js`)),
+  ]),
+);
+
+test("every stdout line steps.md reads and every probe line is in its script", () => {
+  assert.deepEqual(linePinProblems(SOURCES, STEPS, PLAN_SKILL, SKILL), []);
+});
+
+for (const pin of LINE_PINS) {
+  for (const fragment of pin.source) {
+    test(`the line check fails when ${pin.script}.js loses ${fragment}`, () => {
+      const changed = {
+        ...SOURCES,
+        [pin.script]: SOURCES[pin.script].replaceAll(fragment, "x"),
+      };
+      assert.ok(
+        linePinProblems(changed, STEPS, PLAN_SKILL, SKILL).includes(
+          `${pin.script}.js lacks the line ${fragment}`,
+        ),
+      );
+    });
+  }
+  for (const text of pin.named) {
+    test(`the line check fails when steps.md loses ${text}`, () => {
+      const problems = linePinProblems(
+        SOURCES,
+        dropNeedle(text)(STEPS),
+        PLAN_SKILL,
+        SKILL,
+      );
+      assert.ok(problems.includes(`steps.md lacks ${text}`));
+    });
+  }
+}
+
+for (const [file, text] of PROBE_NAMED) {
+  test(`the line check fails when the skill loses ${text}`, () => {
+    const plan =
+      file === PLAN_SKILL ? dropNeedle(text)(PLAN_SKILL) : PLAN_SKILL;
+    const apply = file === PLAN_SKILL ? SKILL : dropNeedle(text)(SKILL);
+    assert.ok(
+      linePinProblems(SOURCES, STEPS, plan, apply).includes(
+        `the skill lacks ${text}`,
+      ),
+    );
+  });
+}
+
+test("the protection probe prints the gh line plan shows", () => {
+  assert.ok(
+    SOURCES.consumer.includes(AUTH_TAIL) &&
+      PLAN_SKILL.includes(`🔴 protection probe ${AUTH_TAIL}`),
+  );
 });

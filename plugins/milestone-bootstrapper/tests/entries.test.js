@@ -303,7 +303,7 @@ test("permissionRules is never asked and never offers a declined value", () => {
 
 test("SKILL.md puts no unsafe name in a command and refuses a path that leaves the repo", () => {
   assert.ok(
-    SKILL.includes("a letter, a digit, `.`, `_`, `/`, `-`, `+`, `#` or `@`"),
+    SKILL.includes("lists under Allowed characters"),
     "the safe-character stop rule is missing",
   );
   const firstRule = SKILL.split("\n").find((l) =>
@@ -333,18 +333,19 @@ test("SKILL.md reads the old plan layout and the moved file as prior answers", (
   assert.match(SKILL, /dropped and asked again/);
 });
 
-test("the gh line also shows when only the label read finds gh unusable", () => {
+test("step 6 prints the gh line and step 7 reads no labels", () => {
   const derive = SKILL.split("\n").find((l) => l.startsWith("7. **Derive"));
   assert.ok(derive);
-  assert.match(derive, /step 6 line/);
-  assert.match(derive, /not shown yet/);
-  const probe = SKILL.split("\n").find((l) => l.startsWith("6. **Probe"));
+  assert.ok(!/protection probe skipped/.test(derive));
+  const probe = SKILL.slice(
+    SKILL.indexOf("6. **Probe"),
+    SKILL.indexOf("7. **Derive"),
+  );
   assert.ok(
-    SKILL.slice(SKILL.indexOf(probe)).includes(
+    probe.includes(
       "🔴 protection probe skipped: gh is missing or signed out; run gh auth login, then run this step again",
     ),
   );
-  assert.ok(!/protection probe skipped/.test(derive));
 });
 
 test("the no-manifests rule and the when-shown rule are one rule", () => {
@@ -414,8 +415,11 @@ function checkPlan(text, { complete }) {
 
   const sections = [];
   let current = null;
+  let fence = null;
   for (const line of lines.slice(1)) {
-    const h2 = /^## (.+)$/.exec(line);
+    if (/^### /.test(line)) fence = null;
+    const h2 = fence === null ? /^## (.+)$/.exec(line) : null;
+    fence = fenceStep(fence, line);
     if (h2) {
       current = { title: h2[1], lines: [] };
       sections.push(current);
@@ -446,6 +450,35 @@ function checkPlan(text, { complete }) {
     else problems.push(`unknown section ${section.title}`);
   }
   return problems;
+}
+
+// The fence state after a line: the opening marker while inside a fence, else null.
+function fenceStep(fence, line) {
+  const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+  if (fence === null) return open ? open[1] : null;
+  const close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
+  return close && close[1][0] === fence[0] && close[1].length >= fence.length
+    ? null
+    : fence;
+}
+
+// Names the construct a block's text leaves open, `fence` or `comment`, else null.
+function openConstruct(lines) {
+  let fence = null;
+  let comment = false;
+  for (const line of lines) {
+    const before = fence;
+    fence = fenceStep(fence, line);
+    if (before !== null || fence !== null) continue;
+    for (let at = 0; at < line.length; ) {
+      const i = line.indexOf(comment ? "-->" : "<!--", at);
+      if (i === -1) break;
+      comment = !comment;
+      at = i + (comment ? 4 : 3);
+    }
+  }
+  if (fence !== null) return "fence";
+  return comment ? "comment" : null;
 }
 
 function checkDocs(lines, complete, problems) {
@@ -481,6 +514,8 @@ function checkDocs(lines, complete, problems) {
       problems.push(`block ${block.id} is captured with no text`);
     if (state[1] === "[TBD]" && hasText)
       problems.push(`block ${block.id} is [TBD] and holds text`);
+    const open = openConstruct(textLines);
+    if (open) problems.push(`block ${block.id} leaves a ${open} open`);
   }
   if (complete) {
     for (const id of BLOCK_IDS)
@@ -704,4 +739,224 @@ test("a ### line that is not one of the 36 is part of the block text", () => {
 test("an escaped pipe in a cell reads back as a pipe", () => {
   assert.deepEqual(splitRow("| a \\| b | c |"), ["a | b", "c"]);
   assert.deepEqual(splitRow("| a |  | c |"), ["a", "", "c"]);
+});
+
+// ---- the rules the review added to SKILL.md and plan-template.md ----
+
+// The plugin root sentence stands before the stop rules, so before the first command.
+const PLAN_SKILL_RULES = [
+  "The plugin root is `${CLAUDE_PLUGIN_ROOT}`",
+  "as the variable CLAUDE_PLUGIN_ROOT, which the shell does not hold",
+  "only a SKILL.md is substituted",
+  "in every command and every read",
+  "Exit 128 with `fatal: not a git repository` on stderr means the working directory is the root",
+  "Any other exit ends the run with its stderr line",
+  "Read [plan-template.md](plan-template.md) before step 1, because the allowed character set and every line of the plan are defined there",
+  "and [entries.md](entries.md) before step 2, because it lists every entry with the evidence to look for",
+  "a character outside the set that [plan-template.md](plan-template.md) lists under Allowed characters",
+  "A plan path under `.git/` ends the run with `refused: <path> is under .git/`",
+  "Before anything is created or any question is asked, read the file at the plan path when it exists",
+  "its first line (a BOM stripped) is not `# Bootstrap plan` and it holds no `## A. Project docs` heading",
+  "`refused: <path> is not a bootstrap plan`",
+  "(`test -L` exits 0 and `test -e` exits 1)",
+  'when that real path is not inside `realpath "<root>"`',
+  '`realpath ".milestone-config"` must print a path inside `realpath "<root>"`',
+  "`refused: .milestone-config resolves outside the repo`",
+  "counts as an answer only for an entry that a human answers",
+  "its Ask in entries.md is not `never` and it is no setup row",
+  "The setup rows, `permissionRules` and the headings a doc already fills are derived again on every run",
+  "any other exit means it is untracked",
+  "`git symbolic-ref -q --short refs/remotes/origin/HEAD`",
+  "exit 1 means no default is set",
+  "`driver.json#integrationProtection` is matched to `integrationBranchProtection`",
+  "a no records nothing and leaves an existing value",
+  '--probe --branch "<branch>" --repo "<root>"',
+  "When no probe runs, run `gh auth status`, and on a non-zero exit `gh repo view --json nameWithOwner`",
+  "only when both fail or `gh` is missing",
+  "A setup row that is `none` with the evidence `declined` counts as an answer too",
+  "except the `gh` line of step 6 and the probe's `🔴 <reason>` line",
+];
+const PLAN_SKILL_FORBIDDEN = [
+  "gh label list",
+  "not shown yet",
+  "steps 6 and 7",
+  "a letter, a digit",
+  "the remote has no default set",
+];
+const ENTRIES_RULES = [
+  "- Ask `always`: the human answers it; the stop rules",
+  "| `labels` | never | The nine labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` |",
+  "| `branches` | never | The two answered branches |",
+  "`captured` with an empty Value, or `none` with the evidence `declined` when the owner declines, because the step creates the missing ones and reads the live labels itself",
+  "`captured` with an empty Value, or `none` with the evidence `declined` when the owner declines, because the step creates the missing ones; `[TBD]`",
+  "`none` with the evidence `declined` when the owner declines.",
+  "`[TBD]` naming the key when a branch answer is open",
+  "`git symbolic-ref -q --short refs/remotes/origin/HEAD`",
+  "A no records nothing and leaves an existing value as it is.",
+];
+const ENTRIES_FORBIDDEN = [
+  "on every run",
+  "gh label list",
+  "| `labels` | if not shown |",
+  "| `branches` | if not shown |",
+  "a letter, a digit",
+];
+const TEMPLATE_RULES = [
+  "A `none` block with text is written into its heading",
+  "a `none` block with no text is not written",
+  "\n## Allowed characters\n",
+  "A branch name, an old-plan name and a plan path hold only a letter, a digit, `.`, `_`, `/`, `-`, `+`, `#` or `@`",
+  "Block text holds no line that starts with `## ` outside a fence",
+  "closes every fence and comment it opens",
+  "A heading quoted in block text is written `###`",
+  "`declined` when the owner declined the entry",
+  "| labels | captured |  | the step creates the missing labels |",
+  "| branches | captured |  | the step creates the missing branches |",
+];
+const TEMPLATE_FORBIDDEN = [
+  "2 of the 9 labels exist",
+  "develop and main both exist",
+];
+
+function ruleProblems(text, must, forbid = []) {
+  return [
+    ...must.filter((n) => !text.includes(n)).map((n) => `lacks ${n}`),
+    ...forbid.filter((n) => text.includes(n)).map((n) => `holds ${n}`),
+  ];
+}
+
+const dropRule = (text, needle) => {
+  assert.equal(text.split(needle).length, 2, `${needle} is not unique`);
+  return text.replace(needle, "x");
+};
+
+const RULE_SETS = [
+  ["SKILL.md", SKILL, PLAN_SKILL_RULES, PLAN_SKILL_FORBIDDEN],
+  ["entries.md", ENTRIES, ENTRIES_RULES, ENTRIES_FORBIDDEN],
+  ["plan-template.md", TEMPLATE, TEMPLATE_RULES, TEMPLATE_FORBIDDEN],
+];
+
+test("SKILL.md names the plugin root before the stop rules, so before the first command", () => {
+  assert.ok(
+    SKILL.indexOf(PLAN_SKILL_RULES[0]) < SKILL.indexOf("## Stop rules"),
+    "the plugin root sentence stands after the stop rules",
+  );
+});
+
+test("the allowed character set stands once, in plan-template.md", () => {
+  const set = "a letter, a digit, `.`, `_`, `/`, `-`, `+`, `#` or `@`";
+  assert.ok(TEMPLATE.includes(set));
+  for (const file of [
+    path.join(PLAN_DIR, "SKILL.md"),
+    path.join(PLAN_DIR, "entries.md"),
+    path.join(PLUGIN, "skills", "apply", "SKILL.md"),
+    path.join(PLUGIN, "skills", "apply", "steps.md"),
+    path.join(PLUGIN, "skills", "update", "SKILL.md"),
+  ])
+    assert.ok(!read(file).includes(set), `${file} restates the set`);
+});
+
+for (const [name, text, must, forbid] of RULE_SETS) {
+  test(`${name} meets its rules`, () => {
+    assert.deepEqual(ruleProblems(text, must, forbid), []);
+  });
+  for (const needle of must) {
+    test(`the ${name} rule check fails when it loses ${needle}`, () => {
+      assert.ok(
+        ruleProblems(dropRule(text, needle), must, forbid).includes(
+          `lacks ${needle}`,
+        ),
+      );
+    });
+  }
+  for (const needle of forbid) {
+    test(`the ${name} rule check fails when it holds ${needle}`, () => {
+      assert.ok(
+        ruleProblems(`${text}\n${needle}\n`, must, forbid).includes(
+          `holds ${needle}`,
+        ),
+      );
+    });
+  }
+}
+
+test("a docs block holds no ## line outside a fence and closes every fence and comment", () => {
+  const plan = (text) =>
+    [
+      "# Bootstrap plan",
+      "",
+      "## docs",
+      "",
+      "### conventions.md#Naming",
+      "State: captured",
+      "Evidence: src/index.js",
+      "",
+      ...text,
+      "",
+    ].join("\n");
+  const problems = (text) => checkPlan(plan(text), { complete: false });
+  assert.deepEqual(problems(["Every identifier is camelCase."]), []);
+  assert.deepEqual(problems(["```", "## Quoted", "```"]), []);
+  assert.deepEqual(problems(["### Quoted"]), []);
+  assert.deepEqual(problems(["<!-- note -->", "text"]), []);
+  assert.ok(
+    problems(["## Quoted"]).some((p) => p.includes("unknown section Quoted")),
+  );
+  assert.ok(
+    problems(["```", "code"]).some((p) => p.includes("leaves a fence open")),
+  );
+  assert.ok(
+    problems(["<!-- note", "text"]).some((p) =>
+      p.includes("leaves a comment open"),
+    ),
+  );
+});
+
+test("plan-template.md and apply's steps.md agree on a none docs block", () => {
+  const steps = read(path.join(PLUGIN, "skills", "apply", "steps.md"));
+  assert.ok(steps.includes("A `none` block with no text is not written"));
+  assert.ok(steps.includes("a `none` block that holds text is written"));
+});
+
+// ---- README, CHANGELOG and the manifest ----
+
+const README = read(path.join(PLUGIN, "README.md"));
+const CHANGELOG = read(path.join(PLUGIN, "CHANGELOG.md"));
+const README_RULES = [
+  "whether the tests share one database or device",
+  "`parallel: false`",
+  "whether to write a `.worktreeinclude`",
+];
+const CHANGELOG_RULES = [
+  "the shared-database question and the `.worktreeinclude` offer",
+];
+
+for (const [name, text, must] of [
+  ["README.md", README, README_RULES],
+  ["CHANGELOG.md", CHANGELOG, CHANGELOG_RULES],
+]) {
+  test(`${name} meets its rules`, () => {
+    assert.deepEqual(ruleProblems(text, must), []);
+  });
+  for (const needle of must) {
+    test(`the ${name} rule check fails when it loses ${needle}`, () => {
+      assert.ok(
+        ruleProblems(dropRule(text, needle), must).includes(`lacks ${needle}`),
+      );
+    });
+  }
+}
+
+test("README.md keeps one table of skills and one section on questions", () => {
+  assert.equal(README.split("| Skill | Started by |").length, 2);
+  assert.equal(README.split("\n## The plan\n").length, 2);
+});
+
+test("plugin.json names the directory icon and keeps version 0.0.0", () => {
+  const manifest = JSON.parse(
+    read(path.join(PLUGIN, ".claude-plugin", "plugin.json")),
+  );
+  assert.equal(manifest.icon, "./.claude-plugin/icon.png");
+  assert.ok(fs.existsSync(path.join(PLUGIN, ".claude-plugin", "icon.png")));
+  assert.equal(manifest.version, "0.0.0");
 });

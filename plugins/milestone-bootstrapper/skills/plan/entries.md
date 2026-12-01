@@ -2,7 +2,7 @@
 
 One row per entry `plan` records. The first cell is a code span holding the schema key or the heading text, and the `##` title above a table names the file the rows belong to, so a key two schemas share has a row in each.
 
-- Ask `always`: the human answers it on every run; the stop rules of SKILL.md say when it is `captured` and what it is without an answer.
+- Ask `always`: the human answers it; the stop rules of SKILL.md say when it is `captured` and what it is without an answer.
 - Ask `if not shown`: `plan` proposes the value the repo shows and asks only when the repo shows none. Without an answer it is `[TBD]`.
 - Ask `when shown`: the row enters the plan only when the repo, an answer in the user's message or a prior plan gives a value. Otherwise the key stays absent, because an absent key turns its feature off or takes its default.
 - Ask `never`: `plan` derives the row and does not ask about it.
@@ -12,7 +12,7 @@ One row per entry `plan` records. The first cell is a code span holding the sche
 | Entry | Ask | Evidence | Proposal |
 | --- | --- | --- | --- |
 | `integrationBranch` | always | `git branch --list --all`: a branch named develop, dev, integration or staging; an existing driver.json | That branch, else `develop`. |
-| `protectedBranch` | always | `git symbolic-ref --short refs/remotes/origin/HEAD`; a branch named main or master | The remote default branch, else `main`. |
+| `protectedBranch` | always | `git symbolic-ref -q --short refs/remotes/origin/HEAD`; a branch named main or master | The remote default branch, else `main`. |
 | `protectedBranches` | when shown | An existing driver.json value; release or hotfix branch names in the branch list | The existing value only. |
 | `sourceGlobs` | always | Source folders at the repo root and under each app root, such as `src`, `Sources`, `app`, `lib` | One glob per source folder, prefixed by its app root. A manifest inside a subfolder makes that folder a second app root. |
 | `uiSurfaceGlobs` | when shown | An existing driver.json value; view, component, page or screen folders and files (`*.tsx`, `*.vue`, `*.swift` views, `*.xaml`) | The globs of those folders; absent when the repo has no UI. |
@@ -20,7 +20,7 @@ One row per entry `plan` records. The first cell is a code span holding the sche
 | `e2eTestCmd` | when shown | An existing driver.json value; an `e2e` script; Playwright, Cypress or UI-test config | The command the repo shows. |
 | `e2eEnv` | when shown | An existing driver.json value only | The existing value only. |
 | `preflightCmd` | when shown | A `preflight`, `lint` or `check` script or Makefile target; a workflow that already runs the checks on pull requests with no local command | That command, else `github-ci` when only the repo's own workflow runs the checks. |
-| `parallel` | always, as the shared-database question | An existing driver.json value; otherwise the question: do the tests share one database or device? | A yes records `false`. A no records nothing, so the row is left out. |
+| `parallel` | always, as the shared-database question | An existing driver.json value; otherwise the question: do the tests share one database or device? | A yes records `false`. A no records nothing and leaves an existing value as it is. |
 | `maxParallelWorkers` | when shown | An existing driver.json value only | The existing value only. |
 | `domainSkills` | when shown | The session's skill list: exact `plugin:skill` names whose description names the repo's stack; an existing driver.json value | Those names; absent when no skill fits. |
 | `nonNegotiables` | when shown | An existing driver.json value; framework versions and platform targets pinned in manifests, such as `engines`, `<TargetFramework>`, deployment target | One line per pin the repo states. |
@@ -51,11 +51,11 @@ One row per entry `plan` records. The first cell is a code span holding the sche
 
 | Entry | Ask | Evidence | Proposal |
 | --- | --- | --- | --- |
-| `labels` | if not shown | `gh label list --limit 200 --json name --jq '.[].name'` lists the nine labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` | `none` when all nine exist; else `captured` with an empty Value, because the step creates the missing ones. The list is not restated here. |
-| `branches` | if not shown | `git branch --list --all --format='%(refname:short)'` lists both answered branches | `none` when both exist; `captured` with an empty Value when one is missing; `[TBD]` naming the key when a branch answer is open. |
+| `labels` | never | The nine labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` | `captured` with an empty Value, or `none` with the evidence `declined` when the owner declines, because the step creates the missing ones and reads the live labels itself. The list is not restated here. |
+| `branches` | never | The two answered branches | `captured` with an empty Value, or `none` with the evidence `declined` when the owner declines, because the step creates the missing ones; `[TBD]` naming the key when a branch answer is open. |
 | `ci` | if not shown | A build that needs a macOS runner (Xcode, Swift, fastlane); more than one app root; `integrationBranch`, `unitTestCmd` and `preflightCmd` answers | `none` when the build needs a macOS runner or the repo has more than one app root, or when `preflightCmd` is `github-ci`, because the repo's own CI is the gate. Otherwise `captured` only when `integrationBranch`, `unitTestCmd` and `preflightCmd` are all captured, and `[TBD]` naming the missing key when one is not. |
 | `claude-md-pointer` | if not shown | `CLAUDE.md` already names `.project/` | `none` when it does; else `captured` with an empty Value. |
-| `.worktreeinclude` | if not shown | `git ls-files --others --ignored --exclude-standard --directory` lists gitignored env files such as `.env` or `.env.local` (an ignored folder is one line, so `node_modules` is not expanded); an existing `.worktreeinclude` | A JSON array of the file names, offered to the owner. `none` when no such file exists, the owner declines, or the file already names them. |
+| `.worktreeinclude` | if not shown | `git ls-files --others --ignored --exclude-standard --directory` lists gitignored env files such as `.env` or `.env.local` (an ignored folder is one line, so `node_modules` is not expanded); an existing `.worktreeinclude` | A JSON array of the file names, offered to the owner. `none` when no such file exists or the file already names them, and `none` with the evidence `declined` when the owner declines. |
 
 ## config-catalog.md
 

@@ -22,10 +22,12 @@ const DRIVER = { integrationBranch: "develop", protectedBranch: "main" };
 const REFS = `repos/${SLUG}/git/refs`;
 
 const AUTH_OK = { match: ["auth", "status"] };
-const view = (defaultBranchRef) => ({
+const URL_OK = `https://github.com/${SLUG}`;
+const view = (defaultBranchRef, url = URL_OK) => ({
   match: ["repo", "view"],
-  stdout: JSON.stringify({ nameWithOwner: SLUG, defaultBranchRef }),
+  stdout: JSON.stringify({ nameWithOwner: SLUG, url, defaultBranchRef }),
 });
+const HOST = "--hostname";
 const VIEW_OK = view({ name: DEFAULT });
 const refPath = (branch) => `repos/${SLUG}/git/ref/heads/${branch}`;
 const present = (branch, sha) => ({
@@ -73,6 +75,8 @@ const createArgv = (branch, sha) => [
   `ref=refs/heads/${branch}`,
   "-f",
   `sha=${sha}`,
+  HOST,
+  "github.com",
 ];
 
 function assertCreateOnly(stub) {
@@ -295,7 +299,7 @@ for (const [name, ref] of [
       assert.equal(out.stdout, "");
       assert.deepEqual(stub.argv(), [
         ["auth", "status"],
-        ["repo", "view", "--json", "nameWithOwner,defaultBranchRef"],
+        ["repo", "view", "--json", "nameWithOwner,url,defaultBranchRef"],
       ]);
     },
   );
@@ -463,6 +467,10 @@ for (const args of [
   ["--repo"],
   ["extra"],
   ["--repo", "a", "--bogus"],
+  ["--repo", "a", "--repo", "b"],
+  ["--repo", ""],
+  ["--repo", "--bogus"],
+  ["--repo", "--repo", "a"],
 ]) {
   test(
     `arguments ${JSON.stringify(args)} exit 1 with 0 gh calls`,
@@ -478,6 +486,7 @@ for (const args of [
 
 const INVALID_NAMES = [
   "a b",
+  "a\ud800b",
   " a",
   "a..b",
   "a@{b",
@@ -585,6 +594,7 @@ test(
         status: 1,
         stderr: "You are not logged in\n",
       },
+      { match: ["repo", "view", "--json", "nameWithOwner"], status: 1 },
       VIEW_OK,
       CREATE_OK,
     ]);
@@ -594,7 +604,164 @@ test(
     assert.equal(lines.length, 1);
     assert.ok(lines[0].startsWith("🔴 ") && lines[0].includes("gh auth login"));
     assert.equal(out.stderr, "");
-    assert.deepEqual(stub.argv(), [["auth", "status"]]);
+    assert.deepEqual(stub.argv(), [
+      ["auth", "status"],
+      ["repo", "view", "--json", "nameWithOwner"],
+    ]);
+  },
+);
+
+test(
+  "a gh auth status that fails but a gh repo view that works runs the step",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(t, [
+      { match: ["auth", "status"], status: 1, stderr: "no host\n" },
+      { match: ["repo", "view", "--json", "nameWithOwner"], stdout: "{}" },
+      VIEW_OK,
+      present("main", "m1"),
+      present("develop", "d1"),
+    ]);
+    const out = run(stub, ["--repo", repo]);
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(out.stdout, "branches: 0 created, 2 present\n");
+  },
+);
+
+for (const [name, url, host] of [
+  ["an enterprise url", "https://ghe.example.com/o/r", "ghe.example.com"],
+  [
+    "a url with a port",
+    "https://ghe.example.com:8443/o/r",
+    "ghe.example.com:8443",
+  ],
+]) {
+  test(
+    `every gh api call ends with --hostname <host> for ${name}`,
+    { skip },
+    (t) => {
+      const { stub, repo } = setup(t, [
+        AUTH_OK,
+        view({ name: DEFAULT }, url),
+        absent("main"),
+        absent("develop"),
+        present(DEFAULT, "t1"),
+        CREATE_OK,
+      ]);
+      const out = run(stub, ["--repo", repo]);
+      assert.equal(out.status, 0, out.stderr);
+      const api = stub.argv().filter((a) => a[0] === "api");
+      assert.equal(api.length, 5);
+      for (const argv of api) assert.deepEqual(argv.slice(-2), [HOST, host]);
+      assert.equal(writes(stub).length, 2);
+    },
+  );
+}
+
+for (const [name, stdout] of [
+  [
+    "no url",
+    JSON.stringify({
+      nameWithOwner: SLUG,
+      defaultBranchRef: { name: DEFAULT },
+    }),
+  ],
+  [
+    "a url that is not one",
+    JSON.stringify({
+      nameWithOwner: SLUG,
+      url: "nope",
+      defaultBranchRef: { name: DEFAULT },
+    }),
+  ],
+  [
+    "a url of a number",
+    JSON.stringify({
+      nameWithOwner: SLUG,
+      url: 7,
+      defaultBranchRef: { name: DEFAULT },
+    }),
+  ],
+]) {
+  test(
+    `gh repo view printing ${name} exits 1 naming the call with 0 api calls`,
+    { skip },
+    (t) => {
+      const { stub, repo } = setup(t, [
+        AUTH_OK,
+        { match: ["repo", "view"], stdout },
+        present("main", "m1"),
+        CREATE_OK,
+      ]);
+      const out = run(stub, ["--repo", repo]);
+      assertOneFailure(out, /^🔴 gh repo view did not print a usable url$/);
+      assert.ok(stub.argv().every((a) => a[0] !== "api"));
+    },
+  );
+}
+
+test("a gh stderr of several lines is printed as one line", { skip }, (t) => {
+  const { stub, repo } = setup(t, [
+    AUTH_OK,
+    VIEW_OK,
+    failing("main", 1, "first\nsecond\n\nthird (HTTP 500)\n"),
+    absent("develop"),
+  ]);
+  const out = run(stub, ["--repo", repo]);
+  assertOneFailure(out, /first second third \(HTTP 500\)$/);
+});
+
+test(
+  "a branch name holding # and % is percent-encoded in the ref read and stays raw in the create",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(
+      t,
+      [
+        AUTH_OK,
+        VIEW_OK,
+        {
+          match: ["api", refPath("feat/a%23b%25c")],
+          status: 1,
+          stderr: "gh: Not Found (HTTP 404)\n",
+        },
+        present("develop", "d1"),
+        present(DEFAULT, "t1"),
+        CREATE_OK,
+      ],
+      { integrationBranch: "develop", protectedBranch: "feat/a#b%c" },
+    );
+    const out = run(stub, ["--repo", repo]);
+    assert.equal(out.status, 0, out.stderr);
+    assert.ok(
+      stub
+        .argv()
+        .some((a) => a[1] === `repos/${SLUG}/git/ref/heads/feat/a%23b%25c`),
+    );
+    assert.deepEqual(writes(stub), [createArgv("feat/a#b%c", "t1")]);
+  },
+);
+
+test(
+  "a driver.json that is not UTF-8 exits 1 naming it with 0 gh calls",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(t, [AUTH_OK, VIEW_OK], null);
+    writeDriver(repo, Buffer.from([0x7b, 0xff, 0x7d]));
+    const out = run(stub, ["--repo", repo]);
+    assertOneFailure(out, /^🔴 .*driver\.json is not UTF-8$/);
+    assert.deepEqual(stub.argv(), []);
+  },
+);
+
+test(
+  "a driver.json with invalid JSON quotes none of its content",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(t, [AUTH_OK, VIEW_OK], 'hunter2 {"x":');
+    const out = run(stub, ["--repo", repo]);
+    assertOneFailure(out, /driver\.json is not valid JSON$/);
+    assert.doesNotMatch(out.stderr, /hunter2/);
   },
 );
 

@@ -9,6 +9,7 @@ const path = require("node:path");
 const {
   isFolder,
   isPlainObject,
+  oneLine,
   readText,
   resolveInside,
   writeFileAtomic,
@@ -38,7 +39,7 @@ function loadDocs() {
     parsed = JSON.parse(readText(STANDING_DOCS));
   } catch (err) {
     throw new Exit(1, [
-      `cannot read ${STANDING_DOCS}: ${String(err.message).replace(/\s*[\r\n]+\s*/g, " ")}`,
+      oneLine(`cannot read ${STANDING_DOCS}: ${err.message}`),
     ]);
   }
   if (!isPlainObject(parsed)) {
@@ -52,18 +53,64 @@ const usage = (docs) =>
 
 const isBlank = (line) => line.trim() === "";
 
-// A table, a quote or a [TBD] line opens a block with no lead-in line above it.
-const startsBlock = (line) => line.includes("[TBD]") || /^[|>]/.test(line);
+// The fence a line opens, or null. A backtick fence's info string holds no backtick.
+function fenceOpener(line) {
+  const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!open || (open[1][0] === "`" && open[2].includes("`"))) return null;
+  return { char: open[1][0], len: open[1].length };
+}
 
-// Returns the later comment state after one line, so a comment may open and close several times on it.
+const isListItem = (line) => /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:\s|$)/.test(line);
+
+// A line that is the answer itself opens a block with no lead-in line above it: a table, a quote, a [TBD] line, a list item, or a line that opens a fence or leaves a comment open, because the lead-in would otherwise split that construct.
+function startsBlock(line) {
+  return (
+    line.includes("[TBD]") ||
+    /^[|>]/.test(line) ||
+    isListItem(line) ||
+    fenceOpener(line) !== null ||
+    commentAfter(line, false)
+  );
+}
+
+// The end of the run of n backticks that closes a span opened at `from`, or -1. A run of another length is skipped.
+function spanEnd(line, from, n) {
+  let i = from;
+  while (i < line.length) {
+    const tick = line.indexOf("`", i);
+    if (tick < 0) return -1;
+    let end = tick;
+    while (line[end] === "`") end++;
+    if (end - tick === n) return end;
+    i = end;
+  }
+  return -1;
+}
+
+// Returns the later comment state after one line, so a comment may open and close several times on it. A comment marker between a run of n backticks and the next run of exactly n is text, an unmatched run is text, and a span does not open while a comment is open.
 function commentAfter(line, inComment) {
   let pos = 0;
   let open = inComment;
   for (;;) {
-    const at = line.indexOf(open ? "-->" : "<!--", pos);
-    if (at < 0) return open;
-    pos = at + (open ? 3 : 4);
-    open = !open;
+    if (open) {
+      const at = line.indexOf("-->", pos);
+      if (at < 0) return true;
+      pos = at + 3;
+      open = false;
+      continue;
+    }
+    const comment = line.indexOf("<!--", pos);
+    const tick = line.indexOf("`", pos);
+    if (tick < 0 || (comment >= 0 && comment < tick)) {
+      if (comment < 0) return false;
+      pos = comment + 4;
+      open = true;
+      continue;
+    }
+    let runEnd = tick;
+    while (line[runEnd] === "`") runEnd++;
+    const close = spanEnd(line, runEnd, runEnd - tick);
+    pos = close < 0 ? runEnd : close;
   }
 }
 
@@ -81,9 +128,9 @@ function scan(lines) {
       return;
     }
     if (!inComment) {
-      const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-      if (open && !(open[1][0] === "`" && open[2].includes("`"))) {
-        fence = { char: open[1][0], len: open[1].length };
+      const opener = fenceOpener(line);
+      if (opener) {
+        fence = opener;
         return;
       }
       if (line.startsWith("## "))
@@ -115,8 +162,22 @@ function isDelimiterRow(line) {
   );
 }
 
+// A placeholder starts with [TBD after its list or quote mark, is a table row whose every non-empty cell starts with [TBD, or equals a line of the template's block for that heading.
+const PLACEHOLDER = /^\s*(?:>\s*|(?:[-*+]|\d{1,9}[.)])\s+)*\[TBD/;
+
+function isPlaceholder(line, templateBlock) {
+  if (templateBlock.has(line.trimEnd())) return true;
+  // A pipe inside the brackets of one [TBD ...] does not split a cell; any other pipe makes the line a row, judged by its cells.
+  const flat = line.replace(/\[TBD[^\]]*\]/g, (m) => m.replace(/\|/g, " "));
+  if (!flat.includes("|")) return PLACEHOLDER.test(flat);
+  const cells = splitCells(flat)
+    .map((c) => c.trim())
+    .filter((c) => c !== "");
+  return cells.length > 0 && cells.every((c) => c.startsWith("[TBD"));
+}
+
 // A table's header row is the line directly above a delimiter row with the same number of cells.
-function isUnfilled(block) {
+function isUnfilled(block, templateBlock) {
   const table = new Set();
   block.forEach((line, i) => {
     if (
@@ -129,13 +190,14 @@ function isUnfilled(block) {
     }
   });
   return block.every(
-    (line, i) => isBlank(line) || table.has(i) || line.includes("[TBD]"),
+    (line, i) =>
+      isBlank(line) || table.has(i) || isPlaceholder(line, templateBlock),
   );
 }
 
 // Returns the [start, end) lines of a block and whether it is unfilled. An empty block is a zero-width range after the lead-in.
 // A heading's only line is its lead-in only when it equals the template's; any other single line is a filled block, so a one-line answer is never extended.
-function locateBlock(lines, from, to, templateLeadIn) {
+function locateBlock(lines, from, to, templateLeadIn, templateBlock) {
   let first = from;
   while (first < to && isBlank(lines[first])) first++;
   if (first === to) return { start: from, end: from, unfilled: true };
@@ -152,22 +214,39 @@ function locateBlock(lines, from, to, templateLeadIn) {
     const at = noLeadIn ? first : first + 1;
     return { start: at, end: at, unfilled: true };
   }
-  return { start, end, unfilled: isUnfilled(lines.slice(start, end)) };
+  return {
+    start,
+    end,
+    unfilled: isUnfilled(lines.slice(start, end), templateBlock),
+  };
 }
 
-// Maps each heading of the template to its lead-in line, trailing whitespace removed.
-function templateLeadIns(templateLines) {
-  const { headings } = scan(templateLines);
-  const leadIns = new Map();
-  for (const h of headings) {
-    let first = h.idx + 1;
-    while (first < h.end && isBlank(templateLines[first])) first++;
-    const line = first < h.end ? templateLines[first] : "";
-    if (line !== "" && !startsBlock(line)) {
-      leadIns.set(h.text, line.trimEnd());
-    }
+// Maps each heading of the template to its lead-in line (undefined when the template has none) and the set of lines of its block, trailing whitespace removed.
+function templateParts(templateLines) {
+  const parts = new Map();
+  for (const h of scan(templateLines).headings) {
+    const section = templateLines.slice(h.idx + 1, h.end);
+    let first = 0;
+    while (first < section.length && isBlank(section[first])) first++;
+    const hasLeadIn = first < section.length && !startsBlock(section[first]);
+    const body = hasLeadIn ? section.slice(first + 1) : section;
+    parts.set(h.text, {
+      leadIn: hasLeadIn ? section[first].trimEnd() : undefined,
+      block: new Set(
+        body.filter((line) => !isBlank(line)).map((line) => line.trimEnd()),
+      ),
+    });
   }
-  return leadIns;
+  return parts;
+}
+
+// The text of the first heading that differs between two heading lists, or null.
+function changedHeading(before, after) {
+  const n = Math.max(before.length, after.length);
+  for (let i = 0; i < n; i++) {
+    if (before[i] !== after[i]) return before[i] ?? after[i];
+  }
+  return null;
 }
 
 function trimBlank(lines) {
@@ -219,7 +298,7 @@ function readMap(file) {
   try {
     parsed = JSON.parse(readText(file));
   } catch (err) {
-    throw new Exit(1, [`cannot read map ${file}: ${err.message}`]);
+    throw new Exit(1, [oneLine(`cannot read map ${file}: ${err.message}`)]);
   }
   if (!isPlainObject(parsed)) {
     throw new Exit(1, ["map must be a JSON object keyed by heading"]);
@@ -239,7 +318,9 @@ function readMap(file) {
         `map entry for "${name}" needs non-empty string content`,
       ]);
     }
-    const content = trimBlank(entry.content.replace(/\r\n/g, "\n").split("\n"));
+    const content = trimBlank(
+      entry.content.replace(/\r\n?/g, "\n").split("\n"),
+    );
     const found = scan(content);
     if (found.headings.length > 0) {
       throw new Exit(1, [
@@ -260,7 +341,7 @@ function resolveTarget(repo, rel) {
   try {
     return resolveInside(repo, rel);
   } catch (err) {
-    throw new Exit(2, [err.message]);
+    throw new Exit(2, [oneLine(err.message)]);
   }
 }
 
@@ -268,7 +349,9 @@ function readTemplate(name) {
   try {
     return readText(path.join(TEMPLATES, name));
   } catch (err) {
-    throw new Exit(2, [`cannot read template ${name}: ${err.message}`]);
+    throw new Exit(2, [
+      oneLine(`cannot read template ${name}: ${err.message}`),
+    ]);
   }
 }
 
@@ -295,11 +378,13 @@ function plan(argv, cwd) {
     try {
       current = readText(target.file);
     } catch (err) {
-      throw new Exit(2, [`cannot read ${target.file}: ${err.message}`]);
+      throw new Exit(2, [
+        oneLine(`cannot read ${target.file}: ${err.message}`),
+      ]);
     }
   }
   const templateText = readTemplate(fileName);
-  const leadIns = templateLeadIns(templateText.split("\n"));
+  const parts = templateParts(templateText.split("\n"));
   const lines = (current === null ? templateText : current).split("\n");
   const { headings } = scan(lines);
   const sectionOf = new Map();
@@ -324,7 +409,14 @@ function plan(argv, cwd) {
     const want = entry.content.join("\n");
     const whole = trimBlank(lines.slice(from, to)).join("\n");
     if (whole === want) continue;
-    const block = locateBlock(lines, from, to, leadIns.get(entry.name));
+    const part = parts.get(entry.name);
+    const block = locateBlock(
+      lines,
+      from,
+      to,
+      part?.leadIn,
+      part?.block ?? new Set(),
+    );
     if (lines.slice(block.start, block.end).join("\n") === want) continue;
     if (!block.unfilled && !opts.replace) differs.push(entry.name);
     else
@@ -340,6 +432,18 @@ function plan(argv, cwd) {
   // Edits are disjoint, so applying them from the bottom keeps the earlier indexes valid.
   for (const e of edits.sort((a, b) => b.start - a.start)) {
     lines.splice(e.start, e.end - e.start, ...e.content);
+  }
+  // A block that was cut in the wrong place would leave a fence or comment open and swallow or reveal a heading, so the result keeps exactly the headings it had.
+  if (edits.length > 0) {
+    const changed = changedHeading(
+      headings.map((h) => h.text),
+      scan(lines).headings.map((h) => h.text),
+    );
+    if (changed !== null) {
+      throw new Exit(1, [
+        `the edit would change the headings of the doc, first at "${changed}", so nothing was written`,
+      ]);
+    }
   }
   const text = lines.join("\n");
   const write = current === null || edits.length > 0;
@@ -368,7 +472,10 @@ function run(argv, cwd = process.cwd()) {
     try {
       writeFileAtomic(result.target.file, result.text);
     } catch (err) {
-      throw new Exit(2, [`cannot write ${result.target.file}: ${err.message}`]);
+      const line = oneLine(
+        `cannot write ${result.target.file}: ${err.message}`,
+      );
+      throw new Exit(2, [line]);
     }
     return {
       code: 0,
