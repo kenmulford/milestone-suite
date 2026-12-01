@@ -689,10 +689,7 @@ test("a line ending in a tab in info/exclude is not the line, so the line is app
   const lines = fs.readFileSync(excludeOf(repo), "utf8").split("\n");
   assert.equal(lines.filter((l) => l === LINE).length, 1);
   assert.equal(lines.filter((l) => l === `${LINE}\t`).length, 1);
-  assert.equal(
-    gitOut(repo, ["check-ignore", "--no-index", SETTINGS]).trim(),
-    SETTINGS,
-  );
+  assert.equal(gitOut(repo, ["check-ignore", "--no-index", LINE]).trim(), LINE);
 });
 
 test(
