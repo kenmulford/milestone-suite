@@ -26,6 +26,18 @@ function lstatOrNull(p) {
   }
 }
 
+// A folder's own mtime ignores rewritten files below it, so age is the newest mtime in the tree; a link counts as itself.
+function newestMtime(p) {
+  const st = fs.lstatSync(p);
+  let newest = st.mtimeMs;
+  if (st.isDirectory()) {
+    for (const child of fs.readdirSync(p)) {
+      newest = Math.max(newest, newestMtime(path.join(p, child)));
+    }
+  }
+  return newest;
+}
+
 // A link on the path would let a write or removal land outside the repo, so each part is checked before and after it is created.
 function ensureDir(p) {
   let st = lstatOrNull(p);
@@ -67,7 +79,7 @@ function runtimeDir(name, root = process.cwd(), now = Date.now()) {
       const full = path.join(dir, entry);
       try {
         // rmSync removes a link itself and never the folder it points to.
-        if (now - fs.lstatSync(full).mtimeMs > MAX_AGE_MS) {
+        if (now - newestMtime(full) > MAX_AGE_MS) {
           fs.rmSync(full, { recursive: true, force: true });
         }
       } catch (err) {

@@ -34,6 +34,9 @@ function cleanEnv() {
     GIT_AUTHOR_EMAIL: "author@example.test",
     GIT_COMMITTER_NAME: "Test Committer",
     GIT_COMMITTER_EMAIL: "committer@example.test",
+    // git documents /dev/null as "no file" on every system, so os.devNull is not used.
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
   });
   return env;
 }

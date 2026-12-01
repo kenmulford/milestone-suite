@@ -282,6 +282,15 @@ test(
           { name: "git", source: { source: "github", repo: "a/b" } },
           { name: "nourl", source: { source: "url" } },
           { name: "path", source: "./elsewhere/x" },
+          {
+            name: "ssh",
+            source: { source: "url", url: "git@github.com:a/b.git" },
+          },
+          {
+            name: "http",
+            source: { source: "url", url: "http://example.test/u.git" },
+          },
+          { name: "empty", source: { source: "url", url: "" } },
         ]),
       },
     );
@@ -289,9 +298,9 @@ test(
     assert.equal(r.status, 1);
     assert.deepEqual(
       r.fails.map((l) => l.split(":")[1].trim()),
-      ["source", "source", "source"],
+      ["source", "source", "source", "source", "source", "source"],
     );
-    for (const name of ["git", "nourl", "path"])
+    for (const name of ["git", "nourl", "path", "ssh", "http", "empty"])
       assert.ok(
         r.fails.some((l) => l.includes(name)),
         r.stdout,
@@ -429,6 +438,7 @@ test(
         "Run `node ${CLAUDE_PLUGIN_ROOT}/scripts/x.js`.\n\n```sh\nnode ${CLAUDE_PLUGIN_ROOT}/scripts/x.js\n```\n",
       ),
       "scripts/x.js": "",
+      "scripts/y.js": "",
       "references/z.js": "",
     });
     const r = run(root);
@@ -445,6 +455,39 @@ test(
     assert.ok(
       r.fails.every((l) => /skills[\\/]a[\\/]SKILL\.md/.test(l)),
       r.stdout,
+    );
+  },
+);
+
+test(
+  "a consumer folder named like a plugin folder passes unless the file exists in the plugin",
+  opts,
+  () => {
+    const root = plugin({
+      "skills/a/SKILL.md": skill(
+        "name: a",
+        "Read `docs/designs` and `docs/../../x`.\n\n```sh\ncat docs/designs\n```\n",
+      ),
+      "docs/keep.md": "",
+    });
+    const ok = run(root);
+    assert.equal(ok.status, 0, ok.stdout);
+
+    const bad = run(
+      plugin({
+        "skills/a/SKILL.md": skill("name: a", "Read `docs/guide.md`.\n"),
+        "skills/b/SKILL.md": skill(
+          "name: b",
+          "```sh\ncat docs/guide.md\n```\n",
+        ),
+        "docs/guide.md": "",
+      }),
+    );
+    assert.equal(bad.status, 1);
+    assert.equal(bad.fails.length, 2, bad.stdout);
+    assert.ok(
+      bad.fails.every((l) => l.includes("docs/guide.md")),
+      bad.stdout,
     );
   },
 );

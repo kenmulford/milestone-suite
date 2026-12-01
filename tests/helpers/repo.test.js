@@ -38,9 +38,13 @@ test("the returned env drops GIT_CONFIG_* and hooks/shim PATH entries", () => {
   try {
     repo = createRepo();
     assert.deepEqual(
-      Object.keys(repo.env).filter((k) => k.startsWith("GIT_CONFIG_")),
-      [],
+      Object.keys(repo.env)
+        .filter((k) => k.startsWith("GIT_CONFIG_"))
+        .sort(),
+      ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"],
     );
+    assert.equal(repo.env.GIT_CONFIG_GLOBAL, "/dev/null");
+    assert.equal(repo.env.GIT_CONFIG_NOSYSTEM, "1");
     const entries = repo.env.PATH.split(path.delimiter);
     assert.ok(
       !entries.some(
@@ -106,4 +110,36 @@ test("a failing git call throws with git stderr and dispose removes the folder",
   );
   repo.dispose();
   assert.equal(fs.existsSync(base), false);
+});
+
+test("a global git config with a failing pre-commit hook does not reach the test repo", () => {
+  const dir = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "repo-helper-global-")),
+  );
+  const hooks = path.join(dir, "hooks");
+  fs.mkdirSync(hooks);
+  fs.writeFileSync(path.join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", {
+    mode: 0o755,
+  });
+  const config = path.join(dir, "gitconfig");
+  fs.writeFileSync(config, `[core]\n\thooksPath = ${hooks}\n`);
+  fs.copyFileSync(config, path.join(dir, ".gitconfig"));
+  const saved = {
+    global: process.env.GIT_CONFIG_GLOBAL,
+    home: process.env.HOME,
+  };
+  process.env.GIT_CONFIG_GLOBAL = config;
+  process.env.HOME = dir;
+  let repo;
+  try {
+    repo = createRepo();
+    assert.equal(repo.git(["rev-list", "--count", "main"]).trim(), "1");
+  } finally {
+    if (repo) repo.dispose();
+    if (saved.global === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = saved.global;
+    if (saved.home === undefined) delete process.env.HOME;
+    else process.env.HOME = saved.home;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

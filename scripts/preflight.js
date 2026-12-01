@@ -100,7 +100,8 @@ function checkCatalog() {
       src &&
       typeof src === "object" &&
       src.source === "url" &&
-      typeof src.url === "string";
+      typeof src.url === "string" &&
+      src.url.startsWith("https://");
     const ok =
       (typeof src === "string" && /^\.\/plugins\/[^/]+$/.test(src)) || isUrl;
     if (!ok) {
@@ -188,14 +189,26 @@ function pathWords(body) {
   return words;
 }
 
-function checkMarkdown(name, pluginDir, rel, topFolders) {
+// A word fails only when it names a file or folder that exists inside this plugin, so a consumer path that shares a first folder name passes.
+function insidePlugin(pluginDir, word) {
+  const target = path.resolve(pluginDir, word);
+  const within = path.relative(pluginDir, target);
+  return (
+    within !== "" &&
+    !within.startsWith("..") &&
+    !path.isAbsolute(within) &&
+    fs.existsSync(target)
+  );
+}
+
+function checkMarkdown(name, pluginDir, rel) {
   const fm = parseFrontmatter(
     fs.readFileSync(path.join(pluginDir, rel), "utf8"),
   );
   if (fm.error) return fail(name, "frontmatter", `${rel}: ${fm.error}`);
   for (const e of fm.errors) fail(name, "frontmatter", `${rel}: ${e}`);
   for (const word of pathWords(fm.body)) {
-    if (topFolders.has(word.split("/")[0])) {
+    if (insidePlugin(pluginDir, word)) {
       fail(
         name,
         "path",
@@ -244,17 +257,16 @@ function checkPlugin(name) {
       );
     }
   }
-  const topFolders = new Set(listDir(pluginDir, (e) => e.isDirectory()));
   const isFile = (e) => e.isFile();
   for (const skill of listDir(path.join(pluginDir, "skills"), (e) =>
     e.isDirectory(),
   )) {
     const rel = `skills/${skill}/SKILL.md`;
     if (fs.existsSync(path.join(pluginDir, rel)))
-      checkMarkdown(name, pluginDir, rel, topFolders);
+      checkMarkdown(name, pluginDir, rel);
   }
   for (const f of listMarkdown(path.join(pluginDir, "agents"))) {
-    checkMarkdown(name, pluginDir, `agents/${f}`, topFolders);
+    checkMarkdown(name, pluginDir, `agents/${f}`);
   }
   for (const f of listDir(
     path.join(pluginDir, "workflows"),

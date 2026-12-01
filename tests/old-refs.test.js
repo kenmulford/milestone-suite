@@ -196,3 +196,38 @@ test("an existing ref at a different commit is skipped and left as it is", () =>
   assert.equal(git(cwd, ["rev-parse", "refs/old/milestone-driver"]), other);
   assert.equal(result.fetched.length, 6);
 });
+
+test("a suite entry is fetched with full history and a plugin entry stays shallow", () => {
+  const suiteDir = path.join(tmp, "history.git");
+  const work = `${suiteDir}.work`;
+  fs.mkdirSync(work, { recursive: true });
+  git(work, ["init", "-q"]);
+  const ident = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+  for (const n of ["one", "two"]) {
+    fs.writeFileSync(path.join(work, `${n}.txt`), `${n}\n`);
+    git(work, ["add", "."]);
+    git(work, [...ident, "commit", "-q", "-m", n]);
+  }
+  git(work, ["init", "-q", "--bare", suiteDir]);
+  git(work, ["push", "-q", suiteDir, "HEAD:refs/pull/9/head"]);
+  fs.rmSync(work, { recursive: true, force: true });
+
+  const suite = makeClone();
+  fetchOldRefs({
+    cwd: suite,
+    base,
+    suiteRemote: pathToFileURL(suiteDir).href,
+    entries: [{ name: "suite-pr-9", source: "refs/pull/9/head" }],
+  });
+  assert.equal(git(suite, ["rev-parse", "--is-shallow-repository"]), "false");
+  assert.equal(git(suite, ["show", "refs/old/suite-pr-9~1:one.txt"]), "one");
+
+  const shallow = makeClone();
+  fetchOldRefs({
+    cwd: shallow,
+    base,
+    suiteRemote,
+    entries: entries.slice(0, 1),
+  });
+  assert.equal(git(shallow, ["rev-parse", "--is-shallow-repository"]), "true");
+});

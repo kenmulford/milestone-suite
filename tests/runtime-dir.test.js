@@ -73,6 +73,7 @@ test("removes an entry older than 30 days and keeps one 29 days old", () => {
     fs.writeFileSync(path.join(dir, "old-dir", "inner.txt"), "x");
     fs.writeFileSync(path.join(dir, "old.txt"), "x");
     fs.writeFileSync(path.join(dir, "fresh.txt"), "x");
+    age(path.join(dir, "old-dir", "inner.txt"), 31);
     age(path.join(dir, "old-dir"), 31);
     age(path.join(dir, "old.txt"), 31);
     age(path.join(dir, "fresh.txt"), 29);
@@ -105,6 +106,32 @@ test(
     });
   },
 );
+
+test("a folder with an old mtime and a new file two levels down stays", () => {
+  withRoot((root) => {
+    const dir = path.join(runtime(root), "driver");
+    const deep = path.join(dir, "keep", "a", "b");
+    fs.mkdirSync(deep, { recursive: true });
+    fs.writeFileSync(path.join(deep, "new.txt"), "x");
+    for (const p of [deep, path.join(dir, "keep", "a"), path.join(dir, "keep")])
+      age(p, 40);
+    run(root, "driver");
+    assert.deepEqual(fs.readdirSync(dir), ["keep"]);
+  });
+});
+
+test("a folder whose whole tree is old is removed", () => {
+  withRoot((root) => {
+    const dir = path.join(runtime(root), "driver");
+    const deep = path.join(dir, "gone", "a");
+    fs.mkdirSync(deep, { recursive: true });
+    fs.writeFileSync(path.join(deep, "old.txt"), "x");
+    for (const p of [path.join(deep, "old.txt"), deep, path.join(dir, "gone")])
+      age(p, 40);
+    run(root, "driver");
+    assert.deepEqual(fs.readdirSync(dir), []);
+  });
+});
 
 test("designer is created and never pruned", () => {
   withRoot((root) => {
@@ -158,6 +185,7 @@ test(
       fs.writeFileSync(path.join(locked, "inner.txt"), "x");
       fs.writeFileSync(path.join(dir, "old.txt"), "x");
       age(path.join(dir, "old.txt"), 40);
+      age(path.join(locked, "inner.txt"), 40);
       age(locked, 40);
       fs.chmodSync(locked, 0o500);
       try {
