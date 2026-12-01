@@ -334,7 +334,7 @@ function runtimeTracked(repo) {
 }
 
 // A file counts only where no part of the path below repo is a link, it is a regular file and git tracks nothing in the run folder: a committed gates.json would pass for the run's own evidence. Anything else is absent.
-function readRunFiles(repo, folder) {
+function readRunFile(repo, folder, name, valid = () => true) {
   const rel = path.relative(repo, folder);
   let at = repo;
   for (const part of rel.split(path.sep)) {
@@ -351,20 +351,21 @@ function readRunFiles(repo, folder) {
     if (path.basename(real) !== part) return null;
   }
   if (runtimeTracked(repo)) return null;
-  const read = (name, valid) => {
-    const file = path.join(folder, name);
-    const st = lstatOrNull(file);
-    if (st === null || !st.isFile()) return null;
-    try {
-      const text = fs.readFileSync(file, "utf8");
-      const value = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
-      return valid(value) ? value : null;
-    } catch {
-      return null;
-    }
-  };
-  const gates = read("gates.json", validGates);
-  const finish = read("finish.json", validFinish);
+  const file = path.join(folder, name);
+  const st = lstatOrNull(file);
+  if (st === null || !st.isFile()) return null;
+  try {
+    const text = fs.readFileSync(file, "utf8");
+    const value = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    return valid(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function readRunFiles(repo, folder) {
+  const gates = readRunFile(repo, folder, "gates.json", validGates);
+  const finish = readRunFile(repo, folder, "finish.json", validFinish);
   return gates === null || finish === null ? null : { gates, finish };
 }
 
@@ -777,4 +778,7 @@ module.exports = {
   slugOf,
   baseName,
   runFolderOf,
+  RUN_BRANCH,
+  commitMessages,
+  readRunFile,
 };
