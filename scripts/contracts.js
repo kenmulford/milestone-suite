@@ -105,6 +105,7 @@ function findDrift(root) {
     const dir = path.join(pluginsDir, plugin.name, "contracts");
     if (!fs.existsSync(dir)) continue;
     for (const entry of fs.readdirSync(dir).sort()) {
+      if (entry.startsWith(".")) continue;
       const rel = `plugins/${plugin.name}/contracts/${entry}`;
       if (!expected.has(rel)) drift.push({ path: rel, problem: "unexpected" });
     }
@@ -119,6 +120,6 @@ if (require.main === module) {
     copyContracts(path.resolve(__dirname, ".."));
   } catch (err) {
     process.stderr.write(`${err.message}\n`);
-    process.exit(1);
+    process.exitCode = 1;
   }
 }

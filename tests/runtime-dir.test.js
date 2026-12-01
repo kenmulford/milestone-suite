@@ -286,6 +286,99 @@ test(
   },
 );
 
+// Stands in for another process that creates the entry between the check and the mkdir.
+function raceOnce(create, errorOverride) {
+  const real = fs.mkdirSync;
+  let armed = true;
+  fs.mkdirSync = (p, ...rest) => {
+    if (armed && path.basename(p) === "driver") {
+      armed = false;
+      if (errorOverride) throw errorOverride;
+      create(p);
+      throw Object.assign(new Error("EEXIST: file already exists"), {
+        code: "EEXIST",
+      });
+    }
+    return real(p, ...rest);
+  };
+  return () => {
+    fs.mkdirSync = real;
+  };
+}
+
+test("a folder that appears between the check and the mkdir is accepted", () => {
+  const { runtimeDir } = require(script);
+  withRoot((root) => {
+    const restore = raceOnce((p) => fs.mkdirSync(p));
+    try {
+      assert.equal(
+        runtimeDir("driver", root),
+        path.join(root, ".milestone-config", ".runtime", "driver"),
+      );
+    } finally {
+      restore();
+    }
+  });
+});
+
+test("a file that appears between the check and the mkdir still throws the existing error", () => {
+  const { runtimeDir } = require(script);
+  withRoot((root) => {
+    const restore = raceOnce((p) => fs.writeFileSync(p, "x"));
+    try {
+      assert.throws(
+        () => runtimeDir("driver", root),
+        /must be a real folder, not a link or a file/,
+      );
+    } finally {
+      restore();
+    }
+  });
+});
+
+test(
+  "a link that appears between the check and the mkdir still throws the existing error",
+  linkSkip,
+  () => {
+    const { runtimeDir } = require(script);
+    withRoot((root) => {
+      const target = outsideTarget(root);
+      const restore = raceOnce((p) => fs.symlinkSync(target, p));
+      try {
+        assert.throws(
+          () => runtimeDir("driver", root),
+          /must be a real folder, not a link or a file/,
+        );
+      } finally {
+        restore();
+      }
+      assert.deepEqual(fs.readdirSync(target), ["keep.txt"]);
+    });
+  },
+);
+
+test("an mkdir error other than EEXIST is thrown unchanged", () => {
+  const { runtimeDir } = require(script);
+  withRoot((root) => {
+    const boom = Object.assign(new Error("EACCES: permission denied"), {
+      code: "EACCES",
+    });
+    const restore = raceOnce(null, boom);
+    try {
+      assert.throws(
+        () => runtimeDir("driver", root),
+        (err) => err === boom,
+      );
+    } finally {
+      restore();
+    }
+  });
+});
+
+test("the script never calls process.exit", () => {
+  assert.doesNotMatch(fs.readFileSync(script, "utf8"), /process\.exit\(/);
+});
+
 test(
   "an old entry that links to an outside folder is removed as a link on the first and second run",
   linkSkip,

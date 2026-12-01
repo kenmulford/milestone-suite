@@ -42,7 +42,12 @@ function newestMtime(p) {
 function ensureDir(p) {
   let st = lstatOrNull(p);
   if (st === null) {
-    fs.mkdirSync(p);
+    try {
+      fs.mkdirSync(p);
+    } catch (err) {
+      // Another run may create the part first; the check below still rejects a link or a file.
+      if (err.code !== "EEXIST") throw err;
+    }
     st = lstatOrNull(p);
   }
   if (st === null || st.isSymbolicLink() || !st.isDirectory()) {
@@ -96,12 +101,13 @@ if (require.main === module) {
   const name = process.argv[2];
   if (!validName(name)) {
     process.stderr.write(`${USAGE}\n`);
-    process.exit(2);
-  }
-  try {
-    process.stdout.write(`${runtimeDir(name)}\n`);
-  } catch (err) {
-    process.stderr.write(`${err.message}\n`);
-    process.exitCode = 1;
+    process.exitCode = 2;
+  } else {
+    try {
+      process.stdout.write(`${runtimeDir(name)}\n`);
+    } catch (err) {
+      process.stderr.write(`${err.message}\n`);
+      process.exitCode = 1;
+    }
   }
 }

@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 
 const repoRoot = path.resolve(__dirname, "..");
 const { table, copyContracts, findDrift } = require(
@@ -261,6 +262,47 @@ test("a file in a plugin contracts folder that the table does not expect is repo
         problem: "unexpected",
       },
     ]);
+  });
+});
+
+test("a dotfile in a plugin contracts folder is ignored and another unexpected file is reported", () => {
+  withRoot(allPlugins, (root) => {
+    copyContracts(root);
+    const dir = path.join(root, "plugins", "milestone-driver", "contracts");
+    fs.writeFileSync(path.join(dir, ".DS_Store"), "x");
+    fs.writeFileSync(path.join(dir, "stray.txt"), "x\n");
+    assert.deepEqual(findDrift(root), [
+      {
+        path: "plugins/milestone-driver/contracts/stray.txt",
+        problem: "unexpected",
+      },
+    ]);
+  });
+});
+
+test("the script never calls process.exit", () => {
+  assert.doesNotMatch(
+    fs.readFileSync(path.join(repoRoot, "scripts", "contracts.js"), "utf8"),
+    /process\.exit\(/,
+  );
+});
+
+test("a failed copy exits 1 with one stderr line and an empty stdout", () => {
+  withRoot(allPlugins, (root) => {
+    fs.mkdirSync(path.join(root, "scripts"));
+    fs.copyFileSync(
+      path.join(repoRoot, "scripts", "contracts.js"),
+      path.join(root, "scripts", "contracts.js"),
+    );
+    fs.rmSync(path.join(root, "contracts", files[0]));
+    const r = spawnSync(
+      process.execPath,
+      [path.join(root, "scripts", "contracts.js")],
+      { encoding: "utf8" },
+    );
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, "");
+    assert.equal(r.stderr, `missing source contracts/${files[0]}\n`);
   });
 });
 
