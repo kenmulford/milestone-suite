@@ -1,54 +1,109 @@
-'use strict';
+"use strict";
 
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const { createRepo } = require('./repo.js');
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { createRepo } = require("./repo.js");
 
-test('createRepo returns a repo with an origin and a worktree that can push', () => {
+test("createRepo returns a repo with an origin and a worktree that can push", () => {
   const repo = createRepo();
   try {
-    assert.equal(repo.git(['rev-list', '--count', 'main']).trim(), '1');
-    assert.equal(repo.git(['rev-parse', 'main', 'origin/main']).trim().split('\n').length, 2);
+    assert.equal(repo.git(["rev-list", "--count", "main"]).trim(), "1");
+    assert.equal(
+      repo.git(["rev-parse", "main", "origin/main"]).trim().split("\n").length,
+      2,
+    );
     assert.ok(fs.existsSync(repo.remote));
-    assert.ok(fs.existsSync(path.join(repo.worktree, '.git')));
-    repo.git(['commit', '--allow-empty', '-m', 'work'], repo.worktree);
-    repo.git(['push', 'origin', 'HEAD'], repo.worktree);
+    assert.ok(fs.existsSync(path.join(repo.worktree, ".git")));
+    repo.git(["commit", "--allow-empty", "-m", "work"], repo.worktree);
+    repo.git(["push", "origin", "HEAD"], repo.worktree);
   } finally {
     repo.dispose();
   }
 });
 
-test('the returned env drops GIT_CONFIG_* and hooks/shim PATH entries', () => {
-  const saved = { PATH: process.env.PATH, COUNT: process.env.GIT_CONFIG_COUNT, KEY: process.env.GIT_CONFIG_KEY_0 };
-  const shim = path.join('some', 'plugin', 'hooks', 'shim');
-  process.env.GIT_CONFIG_COUNT = '1';
-  process.env.GIT_CONFIG_KEY_0 = 'core.hooksPath';
+test("the returned env drops GIT_CONFIG_* and hooks/shim PATH entries", () => {
+  const saved = {
+    PATH: process.env.PATH,
+    COUNT: process.env.GIT_CONFIG_COUNT,
+    KEY: process.env.GIT_CONFIG_KEY_0,
+  };
+  const shim = path.join("some", "plugin", "hooks", "shim");
+  process.env.GIT_CONFIG_COUNT = "1";
+  process.env.GIT_CONFIG_KEY_0 = "core.hooksPath";
   process.env.PATH = [shim, process.env.PATH].join(path.delimiter);
   let repo;
   try {
     repo = createRepo();
-    assert.deepEqual(Object.keys(repo.env).filter((k) => k.startsWith('GIT_CONFIG_')), []);
+    assert.deepEqual(
+      Object.keys(repo.env).filter((k) => k.startsWith("GIT_CONFIG_")),
+      [],
+    );
     const entries = repo.env.PATH.split(path.delimiter);
-    assert.ok(!entries.some((e) => e.split(/[\\/]/).slice(-2).join('/') === 'hooks/shim'));
+    assert.ok(
+      !entries.some(
+        (e) => e.split(/[\\/]/).slice(-2).join("/") === "hooks/shim",
+      ),
+    );
   } finally {
     if (repo) repo.dispose();
-    for (const [name, value] of [['PATH', saved.PATH], ['GIT_CONFIG_COUNT', saved.COUNT], ['GIT_CONFIG_KEY_0', saved.KEY]]) {
+    for (const [name, value] of [
+      ["PATH", saved.PATH],
+      ["GIT_CONFIG_COUNT", saved.COUNT],
+      ["GIT_CONFIG_KEY_0", saved.KEY],
+    ]) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
   }
 });
 
-test('a failing git call throws with git stderr and dispose removes the folder', () => {
+test("with GIT_DIR and friends set in the parent env, createRepo touches only its own folder", () => {
+  const other = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "repo-helper-other-")),
+  );
+  const names = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  ];
+  const saved = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+  process.env.GIT_DIR = path.join(other, "git-dir");
+  process.env.GIT_WORK_TREE = other;
+  process.env.GIT_INDEX_FILE = path.join(other, "index");
+  process.env.GIT_OBJECT_DIRECTORY = path.join(other, "objects");
+  process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES = other;
+  let repo;
+  try {
+    repo = createRepo();
+    for (const n of names) assert.equal(repo.env[n], undefined, n);
+    assert.equal(repo.git(["rev-parse", "--show-toplevel"]).trim(), repo.root);
+    assert.deepEqual(fs.readdirSync(other), []);
+  } finally {
+    if (repo) repo.dispose();
+    for (const n of names) {
+      if (saved[n] === undefined) delete process.env[n];
+      else process.env[n] = saved[n];
+    }
+    fs.rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test("a failing git call throws with git stderr and dispose removes the folder", () => {
   const repo = createRepo();
   const base = path.dirname(repo.root);
-  assert.throws(() => repo.git(['checkout', 'no-such-ref']), (err) => {
-    assert.match(err.message, /no-such-ref/);
-    assert.match(err.stderr, /no-such-ref/);
-    return true;
-  });
+  assert.throws(
+    () => repo.git(["checkout", "no-such-ref"]),
+    (err) => {
+      assert.match(err.message, /no-such-ref/);
+      assert.match(err.stderr, /no-such-ref/);
+      return true;
+    },
+  );
   repo.dispose();
   assert.equal(fs.existsSync(base), false);
 });

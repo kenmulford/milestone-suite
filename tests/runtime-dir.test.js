@@ -1,17 +1,19 @@
-'use strict';
+"use strict";
 
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 
-const script = path.resolve(__dirname, '..', 'contracts', 'runtime-dir.js');
+const script = path.resolve(__dirname, "..", "contracts", "runtime-dir.js");
 const DAY = 24 * 60 * 60 * 1000;
 
 function withRoot(fn) {
-  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-dir-test-')));
+  const root = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), "runtime-dir-test-")),
+  );
   try {
     fn(root);
   } finally {
@@ -20,7 +22,10 @@ function withRoot(fn) {
 }
 
 function run(root, ...args) {
-  return spawnSync(process.execPath, [script, ...args], { cwd: root, encoding: 'utf8' });
+  return spawnSync(process.execPath, [script, ...args], {
+    cwd: root,
+    encoding: "utf8",
+  });
 }
 
 function age(file, days) {
@@ -29,123 +34,247 @@ function age(file, days) {
 }
 
 function runtime(root) {
-  return path.join(root, '.milestone-config', '.runtime');
+  return path.join(root, ".milestone-config", ".runtime");
 }
 
-test('creates the folder and the ignore file, prints the absolute path, and a rerun changes nothing', () => {
+test("creates the folder and the ignore file, prints the absolute path, and a rerun changes nothing", () => {
   withRoot((root) => {
-    const first = run(root, 'driver');
-    const dir = path.join(runtime(root), 'driver');
+    const first = run(root, "driver");
+    const dir = path.join(runtime(root), "driver");
     assert.equal(first.status, 0);
     assert.equal(first.stdout, `${fs.realpathSync(dir)}\n`);
     assert.ok(fs.statSync(dir).isDirectory());
-    const ignore = path.join(runtime(root), '.gitignore');
-    assert.equal(fs.readFileSync(ignore, 'utf8'), '*\n');
+    const ignore = path.join(runtime(root), ".gitignore");
+    assert.equal(fs.readFileSync(ignore, "utf8"), "*\n");
     const before = fs.statSync(ignore).mtimeMs;
-    const second = run(root, 'driver');
+    const second = run(root, "driver");
     assert.equal(second.status, 0);
     assert.equal(second.stdout, first.stdout);
     assert.equal(fs.statSync(ignore).mtimeMs, before);
   });
 });
 
-test('rewrites an ignore file that holds anything else', () => {
+test("rewrites an ignore file that holds anything else", () => {
   withRoot((root) => {
     fs.mkdirSync(runtime(root), { recursive: true });
-    fs.writeFileSync(path.join(runtime(root), '.gitignore'), 'other\n');
-    run(root, 'driver');
-    assert.equal(fs.readFileSync(path.join(runtime(root), '.gitignore'), 'utf8'), '*\n');
+    fs.writeFileSync(path.join(runtime(root), ".gitignore"), "other\n");
+    run(root, "driver");
+    assert.equal(
+      fs.readFileSync(path.join(runtime(root), ".gitignore"), "utf8"),
+      "*\n",
+    );
   });
 });
 
-test('removes an entry older than 30 days and keeps one 29 days old', () => {
+test("removes an entry older than 30 days and keeps one 29 days old", () => {
   withRoot((root) => {
-    const dir = path.join(runtime(root), 'driver');
-    fs.mkdirSync(path.join(dir, 'old-dir'), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'old-dir', 'inner.txt'), 'x');
-    fs.writeFileSync(path.join(dir, 'old.txt'), 'x');
-    fs.writeFileSync(path.join(dir, 'fresh.txt'), 'x');
-    age(path.join(dir, 'old-dir'), 31);
-    age(path.join(dir, 'old.txt'), 31);
-    age(path.join(dir, 'fresh.txt'), 29);
-    const r = run(root, 'driver');
+    const dir = path.join(runtime(root), "driver");
+    fs.mkdirSync(path.join(dir, "old-dir"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "old-dir", "inner.txt"), "x");
+    fs.writeFileSync(path.join(dir, "old.txt"), "x");
+    fs.writeFileSync(path.join(dir, "fresh.txt"), "x");
+    age(path.join(dir, "old-dir"), 31);
+    age(path.join(dir, "old.txt"), 31);
+    age(path.join(dir, "fresh.txt"), 29);
+    const r = run(root, "driver");
     assert.equal(r.status, 0);
-    assert.deepEqual(fs.readdirSync(dir).sort(), ['fresh.txt']);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["fresh.txt"]);
   });
 });
 
-test('removes a link and leaves its target', { skip: process.platform === 'win32' && 'creating a symlink needs elevated rights on Windows' }, () => {
-  withRoot((root) => {
-    const dir = path.join(runtime(root), 'driver');
-    const target = path.join(root, 'target.txt');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(target, 'x');
-    const link = path.join(dir, 'link');
-    fs.symlinkSync(target, link);
-    const t = new Date(Date.now() - 40 * DAY);
-    fs.lutimesSync(link, t, t);
-    run(root, 'driver');
-    assert.deepEqual(fs.readdirSync(dir), []);
-    assert.ok(fs.existsSync(target));
-  });
-});
+test(
+  "removes a link and leaves its target",
+  {
+    skip:
+      process.platform === "win32" &&
+      "creating a symlink needs elevated rights on Windows",
+  },
+  () => {
+    withRoot((root) => {
+      const dir = path.join(runtime(root), "driver");
+      const target = path.join(root, "target.txt");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(target, "x");
+      const link = path.join(dir, "link");
+      fs.symlinkSync(target, link);
+      const t = new Date(Date.now() - 40 * DAY);
+      fs.lutimesSync(link, t, t);
+      run(root, "driver");
+      assert.deepEqual(fs.readdirSync(dir), []);
+      assert.ok(fs.existsSync(target));
+    });
+  },
+);
 
-test('designer is created and never pruned', () => {
+test("designer is created and never pruned", () => {
   withRoot((root) => {
-    const dir = path.join(runtime(root), 'designer');
+    const dir = path.join(runtime(root), "designer");
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'set.html'), 'x');
-    age(path.join(dir, 'set.html'), 60);
-    const r = run(root, 'designer');
+    fs.writeFileSync(path.join(dir, "set.html"), "x");
+    age(path.join(dir, "set.html"), 60);
+    const r = run(root, "designer");
     assert.equal(r.status, 0);
     assert.equal(r.stdout, `${fs.realpathSync(dir)}\n`);
-    assert.deepEqual(fs.readdirSync(dir), ['set.html']);
+    assert.deepEqual(fs.readdirSync(dir), ["set.html"]);
   });
 });
 
-test('pruning one name leaves every other name as it was', () => {
+test("pruning one name leaves every other name as it was", () => {
   withRoot((root) => {
-    const other = path.join(runtime(root), 'feeder');
+    const other = path.join(runtime(root), "feeder");
     fs.mkdirSync(other, { recursive: true });
-    fs.writeFileSync(path.join(other, 'old.txt'), 'x');
-    age(path.join(other, 'old.txt'), 90);
-    run(root, 'driver');
-    assert.deepEqual(fs.readdirSync(other), ['old.txt']);
+    fs.writeFileSync(path.join(other, "old.txt"), "x");
+    age(path.join(other, "old.txt"), 90);
+    run(root, "driver");
+    assert.deepEqual(fs.readdirSync(other), ["old.txt"]);
   });
 });
 
-test('a bad name exits 2 with one stderr line, no stdout and nothing created', () => {
+test("a bad name exits 2 with one stderr line, no stdout and nothing created", () => {
   withRoot((root) => {
-    for (const args of [[], [''], ['.'], ['..'], ['a/b'], ['a\\b']]) {
+    for (const args of [[], [""], ["."], [".."], ["a/b"], ["a\\b"]]) {
       const r = run(root, ...args);
       assert.equal(r.status, 2, JSON.stringify(args));
-      assert.equal(r.stdout, '');
-      assert.equal(r.stderr.trimEnd().split('\n').length, 1);
+      assert.equal(r.stdout, "");
+      assert.equal(r.stderr.trimEnd().split("\n").length, 1);
       assert.ok(r.stderr.trim().length > 0);
     }
     assert.deepEqual(fs.readdirSync(root), []);
   });
 });
 
-test('a removal that fails names the entry on stderr, the run continues and exits 0', { skip: process.platform === 'win32' && 'the failure is forced with POSIX permission bits, which Windows ignores' }, () => {
+test(
+  "a removal that fails names the entry on stderr, the run continues and exits 0",
+  {
+    skip:
+      process.platform === "win32" &&
+      "the failure is forced with POSIX permission bits, which Windows ignores",
+  },
+  () => {
+    withRoot((root) => {
+      const dir = path.join(runtime(root), "driver");
+      const locked = path.join(dir, "locked");
+      fs.mkdirSync(locked, { recursive: true });
+      fs.writeFileSync(path.join(locked, "inner.txt"), "x");
+      fs.writeFileSync(path.join(dir, "old.txt"), "x");
+      age(path.join(dir, "old.txt"), 40);
+      age(locked, 40);
+      fs.chmodSync(locked, 0o500);
+      try {
+        const r = run(root, "driver");
+        assert.equal(r.status, 0);
+        assert.equal(r.stdout, `${fs.realpathSync(dir)}\n`);
+        assert.match(r.stderr, /locked/);
+        assert.equal(r.stderr.trimEnd().split("\n").length, 1);
+        assert.ok(!fs.existsSync(path.join(dir, "old.txt")));
+      } finally {
+        fs.chmodSync(locked, 0o700);
+      }
+    });
+  },
+);
+
+const linkSkip = {
+  skip:
+    process.platform === "win32" &&
+    "creating a symlink needs elevated rights on Windows",
+};
+
+function outsideTarget(root) {
+  const target = path.join(root, "outside");
+  fs.mkdirSync(target);
+  fs.writeFileSync(path.join(target, "keep.txt"), "x");
+  return target;
+}
+
+test("runtimeDir throws on a bad name and creates nothing", () => {
+  const { runtimeDir } = require(script);
   withRoot((root) => {
-    const dir = path.join(runtime(root), 'driver');
-    const locked = path.join(dir, 'locked');
-    fs.mkdirSync(locked, { recursive: true });
-    fs.writeFileSync(path.join(locked, 'inner.txt'), 'x');
-    fs.writeFileSync(path.join(dir, 'old.txt'), 'x');
-    age(path.join(dir, 'old.txt'), 40);
-    age(locked, 40);
-    fs.chmodSync(locked, 0o500);
-    try {
-      const r = run(root, 'driver');
-      assert.equal(r.status, 0);
-      assert.equal(r.stdout, `${fs.realpathSync(dir)}\n`);
-      assert.match(r.stderr, /locked/);
-      assert.equal(r.stderr.trimEnd().split('\n').length, 1);
-      assert.ok(!fs.existsSync(path.join(dir, 'old.txt')));
-    } finally {
-      fs.chmodSync(locked, 0o700);
+    for (const name of ["", ".", "..", "a/b", "a\\b"]) {
+      assert.throws(
+        () => runtimeDir(name, root),
+        undefined,
+        JSON.stringify(name),
+      );
     }
+    assert.deepEqual(fs.readdirSync(root), []);
   });
 });
+
+test(
+  "a linked .milestone-config throws and leaves the target unchanged",
+  linkSkip,
+  () => {
+    withRoot((root) => {
+      const target = outsideTarget(root);
+      fs.symlinkSync(target, path.join(root, ".milestone-config"));
+      assert.notEqual(run(root, "driver").status, 0);
+      assert.deepEqual(fs.readdirSync(target), ["keep.txt"]);
+    });
+  },
+);
+
+test(
+  "a linked .runtime throws and leaves the target unchanged",
+  linkSkip,
+  () => {
+    withRoot((root) => {
+      const target = outsideTarget(root);
+      fs.mkdirSync(path.join(root, ".milestone-config"));
+      fs.symlinkSync(target, runtime(root));
+      assert.notEqual(run(root, "driver").status, 0);
+      assert.deepEqual(fs.readdirSync(target), ["keep.txt"]);
+    });
+  },
+);
+
+test(
+  "a linked name folder throws and its target keeps its old entries",
+  linkSkip,
+  () => {
+    withRoot((root) => {
+      const target = outsideTarget(root);
+      age(path.join(target, "keep.txt"), 90);
+      fs.mkdirSync(runtime(root), { recursive: true });
+      fs.symlinkSync(target, path.join(runtime(root), "driver"));
+      assert.notEqual(run(root, "driver").status, 0);
+      assert.deepEqual(fs.readdirSync(target), ["keep.txt"]);
+    });
+  },
+);
+
+test(
+  "a linked .gitignore throws and its target is not rewritten",
+  linkSkip,
+  () => {
+    withRoot((root) => {
+      const target = path.join(root, "victim.txt");
+      fs.writeFileSync(target, "precious\n");
+      fs.mkdirSync(runtime(root), { recursive: true });
+      fs.symlinkSync(target, path.join(runtime(root), ".gitignore"));
+      assert.notEqual(run(root, "driver").status, 0);
+      assert.equal(fs.readFileSync(target, "utf8"), "precious\n");
+    });
+  },
+);
+
+test(
+  "an old entry that links to an outside folder is removed as a link on the first and second run",
+  linkSkip,
+  () => {
+    withRoot((root) => {
+      const target = outsideTarget(root);
+      const dir = path.join(runtime(root), "driver");
+      fs.mkdirSync(dir, { recursive: true });
+      const link = path.join(dir, "dirlink");
+      fs.symlinkSync(target, link);
+      const t = new Date(Date.now() - 40 * DAY);
+      fs.lutimesSync(link, t, t);
+      assert.equal(run(root, "driver").status, 0);
+      assert.deepEqual(fs.readdirSync(dir), []);
+      assert.deepEqual(fs.readdirSync(target), ["keep.txt"]);
+      assert.equal(run(root, "driver").status, 0);
+      assert.deepEqual(fs.readdirSync(target), ["keep.txt"]);
+    });
+  },
+);

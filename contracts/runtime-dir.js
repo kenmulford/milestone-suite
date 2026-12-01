@@ -1,29 +1,72 @@
-'use strict';
+"use strict";
 
-const fs = require('node:fs');
-const path = require('node:path');
+const fs = require("node:fs");
+const path = require("node:path");
 
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const USAGE =
+  'usage: node runtime-dir.js <name>, where name has no "/" or "\\" and is not "." or ".."';
+
+function validName(name) {
+  return (
+    typeof name === "string" &&
+    name !== "" &&
+    name !== "." &&
+    name !== ".." &&
+    !/[/\\]/.test(name)
+  );
+}
+
+function lstatOrNull(p) {
+  try {
+    return fs.lstatSync(p);
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+// A link on the path would let a write or removal land outside the repo, so each part is checked before and after it is created.
+function ensureDir(p) {
+  let st = lstatOrNull(p);
+  if (st === null) {
+    fs.mkdirSync(p);
+    st = lstatOrNull(p);
+  }
+  if (st === null || st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error(`${p} must be a real folder, not a link or a file`);
+  }
+}
 
 function runtimeDir(name, root = process.cwd(), now = Date.now()) {
-  const base = path.join(root, '.milestone-config', '.runtime');
-  const dir = path.join(base, name);
-  fs.mkdirSync(dir, { recursive: true });
-
-  const ignore = path.join(base, '.gitignore');
-  let current = null;
-  try {
-    current = fs.readFileSync(ignore, 'utf8');
-  } catch {
-    // absent, written below
+  if (!validName(name)) throw new Error(USAGE);
+  const realRoot = fs.realpathSync(root);
+  const parts = [".milestone-config", ".runtime", name];
+  let dir = realRoot;
+  for (const part of parts) {
+    dir = path.join(dir, part);
+    ensureDir(dir);
   }
-  if (current !== '*\n') fs.writeFileSync(ignore, '*\n');
+  if (fs.realpathSync(dir) !== dir)
+    throw new Error(`${dir} resolves elsewhere`);
+
+  const ignore = path.join(path.dirname(dir), ".gitignore");
+  const ignoreStat = lstatOrNull(ignore);
+  if (
+    ignoreStat !== null &&
+    (ignoreStat.isSymbolicLink() || !ignoreStat.isFile())
+  ) {
+    throw new Error(`${ignore} must be a regular file, not a link`);
+  }
+  if (ignoreStat === null || fs.readFileSync(ignore, "utf8") !== "*\n")
+    fs.writeFileSync(ignore, "*\n");
 
   // A design set under designer/ waits for review, so it is never pruned.
-  if (name !== 'designer') {
+  if (name !== "designer") {
     for (const entry of fs.readdirSync(dir)) {
       const full = path.join(dir, entry);
       try {
+        // rmSync removes a link itself and never the folder it points to.
         if (now - fs.lstatSync(full).mtimeMs > MAX_AGE_MS) {
           fs.rmSync(full, { recursive: true, force: true });
         }
@@ -39,9 +82,14 @@ module.exports = { runtimeDir };
 
 if (require.main === module) {
   const name = process.argv[2];
-  if (!name || name === '.' || name === '..' || /[/\\]/.test(name)) {
-    process.stderr.write('usage: node runtime-dir.js <name>, where name has no "/" or "\\" and is not "." or ".."\n');
+  if (!validName(name)) {
+    process.stderr.write(`${USAGE}\n`);
     process.exit(2);
   }
-  process.stdout.write(`${runtimeDir(name)}\n`);
+  try {
+    process.stdout.write(`${runtimeDir(name)}\n`);
+  } catch (err) {
+    process.stderr.write(`${err.message}\n`);
+    process.exitCode = 1;
+  }
 }

@@ -1,29 +1,39 @@
-'use strict';
+"use strict";
 
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 
-const repoRoot = path.resolve(__dirname, '..');
-const { table, copyContracts, findDrift } = require(path.join(repoRoot, 'scripts', 'contracts.js'));
+const repoRoot = path.resolve(__dirname, "..");
+const { table, copyContracts, findDrift } = require(
+  path.join(repoRoot, "scripts", "contracts.js"),
+);
 
 const files = Object.keys(table);
 
 function readContract(name) {
-  return fs.readFileSync(path.join(repoRoot, 'contracts', name), 'utf8');
+  return fs.readFileSync(path.join(repoRoot, "contracts", name), "utf8");
 }
 
 function scratchRoot(plugins) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'contracts-test-'));
-  fs.mkdirSync(path.join(root, 'contracts'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "contracts-test-"));
+  fs.mkdirSync(path.join(root, "contracts"));
   for (const name of files) {
-    fs.copyFileSync(path.join(repoRoot, 'contracts', name), path.join(root, 'contracts', name));
+    fs.copyFileSync(
+      path.join(repoRoot, "contracts", name),
+      path.join(root, "contracts", name),
+    );
   }
   for (const name of plugins) {
-    fs.mkdirSync(path.join(root, 'plugins', name, '.claude-plugin'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'plugins', name, '.claude-plugin', 'plugin.json'), '{}\n');
+    fs.mkdirSync(path.join(root, "plugins", name, ".claude-plugin"), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(root, "plugins", name, ".claude-plugin", "plugin.json"),
+      "{}\n",
+    );
   }
   return root;
 }
@@ -39,35 +49,39 @@ function withRoot(plugins, fn) {
 
 const allPlugins = [...new Set(Object.values(table).flat())];
 
-test('every contract file has LF line ends and a final newline, and each .json is two-space JSON', () => {
+test("every contract file has LF line ends and a final newline, and each .json is two-space JSON", () => {
   for (const name of files) {
     const text = readContract(name);
-    assert.ok(!text.includes('\r'), name);
-    assert.ok(text.endsWith('\n'), name);
-    if (name.endsWith('.json')) {
-      assert.equal(text, JSON.stringify(JSON.parse(text), null, 2) + '\n', name);
+    assert.ok(!text.includes("\r"), name);
+    assert.ok(text.endsWith("\n"), name);
+    if (name.endsWith(".json")) {
+      assert.equal(
+        text,
+        JSON.stringify(JSON.parse(text), null, 2) + "\n",
+        name,
+      );
     }
   }
 });
 
-test('labels.json holds the nine labels in order', () => {
-  const labels = JSON.parse(readContract('labels.json'));
+test("labels.json holds the nine labels in order", () => {
+  const labels = JSON.parse(readContract("labels.json"));
   assert.deepEqual(
     labels.map((l) => [l.name, l.color]),
     [
-      ['blocked', 'B60205'],
-      ['needs design', '5319E7'],
-      ['needs decision', 'D93F0B'],
-      ['needs review', '0E8A16'],
-      ['judgment call', 'FBCA04'],
-      ['ui', '5319E7'],
-      ['risk:light', 'C2E0C6'],
-      ['risk:heavy', 'B60205'],
-      ['md-epic', 'FBCA04'],
+      ["blocked", "B60205"],
+      ["needs design", "5319E7"],
+      ["needs decision", "D93F0B"],
+      ["needs review", "0E8A16"],
+      ["judgment call", "FBCA04"],
+      ["ui", "5319E7"],
+      ["risk:light", "C2E0C6"],
+      ["risk:heavy", "B60205"],
+      ["md-epic", "FBCA04"],
     ],
   );
   for (const l of labels) {
-    assert.deepEqual(Object.keys(l), ['name', 'color', 'description']);
+    assert.deepEqual(Object.keys(l), ["name", "color", "description"]);
     assert.ok(l.description.length > 0, l.name);
   }
   assert.equal(
@@ -76,62 +90,69 @@ test('labels.json holds the nine labels in order', () => {
   );
 });
 
-test('comments.json holds the five openers and three table headers', () => {
-  assert.deepEqual(JSON.parse(readContract('comments.json')), {
+test("comments.json holds the five openers and three table headers", () => {
+  assert.deepEqual(JSON.parse(readContract("comments.json")), {
     openers: {
-      parked: '\u{1F534} Parked - ',
-      blocked: '\u{1F534} Blocked - ',
-      triage: '\u{1F534} Triage',
-      resolved: '\u{1F7E2} Resolved',
-      decisionLog: '\u{1F4CB} Decision Log',
+      parked: "\u{1F534} Parked - ",
+      blocked: "\u{1F534} Blocked - ",
+      triage: "\u{1F534} Triage",
+      resolved: "\u{1F7E2} Resolved",
+      decisionLog: "\u{1F4CB} Decision Log",
     },
     tableHeaders: {
-      triage: ['Lens / type', 'Blocker', 'Evidence', 'What clears it'],
-      resolved: ['Original gap', 'Resolution', 'Evidence', 'The edit a builder applies'],
-      parked: ['Reason', 'Evidence', 'What unblocks it'],
+      triage: ["Lens / type", "Blocker", "Evidence", "What clears it"],
+      resolved: [
+        "Original gap",
+        "Resolution",
+        "Evidence",
+        "The edit a builder applies",
+      ],
+      parked: ["Reason", "Evidence", "What unblocks it"],
     },
   });
 });
 
-test('trello.json holds the back-link, checklist name and checklist item', () => {
-  assert.deepEqual(JSON.parse(readContract('trello.json')), {
-    backLink: '<!-- trello: <card-url> -->',
-    checklistName: 'Issues',
-    checklistItem: '#<n> - <issue title>',
+test("trello.json holds the back-link, checklist name and checklist item", () => {
+  assert.deepEqual(JSON.parse(readContract("trello.json")), {
+    backLink: "<!-- trello: <card-url> -->",
+    checklistName: "Issues",
+    checklistItem: "#<n> - <issue title>",
   });
 });
 
-test('issue-body.json holds the headings, Design keys, Platform source and Controls', () => {
-  assert.deepEqual(JSON.parse(readContract('issue-body.json')), {
+test("issue-body.json holds the headings, Design keys, Platform source and Controls", () => {
+  assert.deepEqual(JSON.parse(readContract("issue-body.json")), {
     headings: [
-      '## Summary',
-      '## Acceptance criteria',
-      '## Design (recorded, consistent)',
-      '## Dependencies',
+      "## Summary",
+      "## Acceptance criteria",
+      "## Design (recorded, consistent)",
+      "## Dependencies",
     ],
     designKeys: [
-      'Convention followed:',
-      'Layer:',
-      'Edits:',
-      'Edit points:',
-      'Calls:',
-      'Tests:',
-      'Config pointers:',
-      'Sites searched:',
+      "Convention followed:",
+      "Layer:",
+      "Edits:",
+      "Edit points:",
+      "Calls:",
+      "Tests:",
+      "Config pointers:",
+      "Sites searched:",
     ],
-    platformSource: 'Platform source:',
-    controls: 'Controls:',
+    platformSource: "Platform source:",
+    controls: "Controls:",
   });
 });
 
-test('a copier run writes each file into the plugins in its row and the test sees no drift', () => {
+test("a copier run writes each file into the plugins in its row and the test sees no drift", () => {
   withRoot(allPlugins, (root) => {
     copyContracts(root);
     for (const [name, plugins] of Object.entries(table)) {
       for (const plugin of plugins) {
         assert.deepEqual(
-          fs.readFileSync(path.join(root, 'plugins', plugin, 'contracts', name)),
-          fs.readFileSync(path.join(root, 'contracts', name)),
+          fs.readFileSync(
+            path.join(root, "plugins", plugin, "contracts", name),
+          ),
+          fs.readFileSync(path.join(root, "contracts", name)),
         );
       }
     }
@@ -139,7 +160,7 @@ test('a copier run writes each file into the plugins in its row and the test see
   });
 });
 
-test('a deleted copy and a changed byte are each reported with the copy path', () => {
+test("a deleted copy and a changed byte are each reported with the copy path", () => {
   withRoot(allPlugins, (root) => {
     copyContracts(root);
     const pairs = Object.entries(table).flatMap(([name, plugins]) =>
@@ -147,61 +168,79 @@ test('a deleted copy and a changed byte are each reported with the copy path', (
     );
     const goneRel = pairs[0];
     const changedRel = pairs[pairs.length - 1];
-    fs.rmSync(path.join(root, ...goneRel.split('/')));
-    fs.appendFileSync(path.join(root, ...changedRel.split('/')), ' ');
+    fs.rmSync(path.join(root, ...goneRel.split("/")));
+    fs.appendFileSync(path.join(root, ...changedRel.split("/")), " ");
     assert.deepEqual(
       findDrift(root).sort((a, b) => a.path.localeCompare(b.path)),
       [
-        { path: goneRel, problem: 'missing' },
-        { path: changedRel, problem: 'differs' },
+        { path: goneRel, problem: "missing" },
+        { path: changedRel, problem: "differs" },
       ].sort((a, b) => a.path.localeCompare(b.path)),
     );
   });
 });
 
-test('with no plugin that has a plugin.json the copier writes nothing and no drift is expected', () => {
+test("with no plugin that has a plugin.json the copier writes nothing and no drift is expected", () => {
   withRoot([], (root) => {
-    fs.mkdirSync(path.join(root, 'plugins'));
+    fs.mkdirSync(path.join(root, "plugins"));
     copyContracts(root);
-    assert.deepEqual(fs.readdirSync(path.join(root, 'plugins')), []);
+    assert.deepEqual(fs.readdirSync(path.join(root, "plugins")), []);
     assert.deepEqual(findDrift(root), []);
   });
 });
 
-test('a missing source throws naming contracts/<file> and writes no copy', () => {
+test("a missing source throws naming contracts/<file> and writes no copy", () => {
   withRoot(allPlugins, (root) => {
     const missing = files[files.length - 1];
-    fs.rmSync(path.join(root, 'contracts', missing));
-    assert.throws(() => copyContracts(root), new RegExp(`contracts/${missing.replace(/\./g, '\\.')}`));
+    fs.rmSync(path.join(root, "contracts", missing));
+    assert.throws(
+      () => copyContracts(root),
+      new RegExp(`contracts/${missing.replace(/\./g, "\\.")}`),
+    );
     for (const plugin of allPlugins) {
-      assert.ok(!fs.existsSync(path.join(root, 'plugins', plugin, 'contracts')), plugin);
+      assert.ok(
+        !fs.existsSync(path.join(root, "plugins", plugin, "contracts")),
+        plugin,
+      );
     }
   });
 });
 
-test('a folder without plugin.json and a plugin outside a row receive no copy', () => {
-  withRoot(['milestone-bootstrapper'], (root) => {
-    fs.mkdirSync(path.join(root, 'plugins', 'not-a-plugin'));
+test("a folder without plugin.json and a plugin outside a row receive no copy", () => {
+  withRoot(["milestone-bootstrapper"], (root) => {
+    fs.mkdirSync(path.join(root, "plugins", "not-a-plugin"));
     copyContracts(root);
-    assert.deepEqual(fs.readdirSync(path.join(root, 'plugins', 'not-a-plugin')), []);
+    assert.deepEqual(
+      fs.readdirSync(path.join(root, "plugins", "not-a-plugin")),
+      [],
+    );
     const expected = Object.entries(table)
-      .filter(([, plugins]) => plugins.includes('milestone-bootstrapper'))
+      .filter(([, plugins]) => plugins.includes("milestone-bootstrapper"))
       .map(([name]) => name)
       .sort();
     assert.deepEqual(
-      fs.readdirSync(path.join(root, 'plugins', 'milestone-bootstrapper', 'contracts')).sort(),
+      fs
+        .readdirSync(
+          path.join(root, "plugins", "milestone-bootstrapper", "contracts"),
+        )
+        .sort(),
       expected,
     );
     assert.deepEqual(findDrift(root), []);
   });
 });
 
-test('a second copier run leaves every copy byte-identical', () => {
+test("a second copier run leaves every copy byte-identical", () => {
   withRoot(allPlugins, (root) => {
     copyContracts(root);
     const read = () =>
       Object.entries(table).flatMap(([name, plugins]) =>
-        plugins.map((p) => fs.readFileSync(path.join(root, 'plugins', p, 'contracts', name), 'hex')),
+        plugins.map((p) =>
+          fs.readFileSync(
+            path.join(root, "plugins", p, "contracts", name),
+            "hex",
+          ),
+        ),
       );
     const first = read();
     copyContracts(root);
@@ -209,7 +248,27 @@ test('a second copier run leaves every copy byte-identical', () => {
   });
 });
 
-test('the repo has no drift', () => {
+test("a file in a plugin contracts folder that the table does not expect is reported as unexpected", () => {
+  withRoot(allPlugins, (root) => {
+    copyContracts(root);
+    fs.writeFileSync(
+      path.join(root, "plugins", "milestone-driver", "contracts", "stray.txt"),
+      "x\n",
+    );
+    assert.deepEqual(findDrift(root), [
+      {
+        path: "plugins/milestone-driver/contracts/stray.txt",
+        problem: "unexpected",
+      },
+    ]);
+  });
+});
+
+test("the repo has no drift", () => {
   const drift = findDrift(repoRoot);
-  assert.deepEqual(drift, [], drift.map((d) => `${d.path}: ${d.problem}`).join('\n'));
+  assert.deepEqual(
+    drift,
+    [],
+    drift.map((d) => `${d.path}: ${d.problem}`).join("\n"),
+  );
 });
