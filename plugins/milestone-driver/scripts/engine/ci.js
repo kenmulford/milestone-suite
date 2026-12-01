@@ -1,0 +1,165 @@
+"use strict";
+
+const path = require("node:path");
+
+const { ProbeError, ghJson, git, readRunFile, runFolderOf, verifyRef, RUN_BRANCH } = require("./state.js");
+
+const INTERVAL_MS = 30000;
+const NO_CHECK_MS = 90000;
+const TIMEOUT_MS = 3600000;
+// The polls at 0, 30, ... 3,600 s. A clock that stands still never reaches TIMEOUT_MS, so the count ends the poll as well.
+const MAX_POLLS = TIMEOUT_MS / INTERVAL_MS + 1;
+const PASSING = new Set(["success", "neutral", "skipped"]);
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const RED = "\u{1F534}";
+
+const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+
+// Check names and the head are text from GitHub: a line break would end the JSON line's field, and a leading red circle would make a name look like a line that needs a human.
+function oneLine(text) {
+  return String(text).replace(/[\p{Cc}\u{2028}\u{2029}]+/gu, " ").trim().slice(0, 300);
+}
+const printable = (text) => oneLine(text).replace(/^\u{1F534}+/u, "(red circle)");
+
+// The wait is synchronous because engine.js does not await a command.
+function sleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+const validView = (v) => isObject(v) && typeof v.headRefName === "string" && typeof v.headRefOid === "string" && v.headRefOid !== "";
+
+// Each page is an object with a check_runs array, so the pages are checked and joined here and not by ghPages. The runs counted must equal total_count: a short list is never read as the whole list, because an empty list leads to the local-gate rule.
+function validPages(v) {
+  if (!Array.isArray(v) || v.length === 0) return false;
+  const pageOk = (p) =>
+    isObject(p) &&
+    Number.isSafeInteger(p.total_count) &&
+    p.total_count >= 0 &&
+    p.total_count === v[0].total_count &&
+    Array.isArray(p.check_runs) &&
+    p.check_runs.every((r) => isObject(r) && typeof r.name === "string");
+  return v.every(pageOk) && v.reduce((n, p) => n + p.check_runs.length, 0) === v[0].total_count;
+}
+
+// Complete only with the status completed and a string conclusion; any other status waits and any other conclusion is red.
+function stateOf(run) {
+  if (run.status !== "completed") return "pending";
+  return typeof run.conclusion === "string" && PASSING.has(run.conclusion) ? "pass" : "fail";
+}
+
+function verdict(o) {
+  const { result, pr, sha, head, checks, basis, line } = o;
+  const out = { result, pr, sha, head: head === null ? null : printable(head), checks };
+  if (basis !== undefined) out.basis = basis;
+  if (line !== undefined) out.line = line;
+  return out;
+}
+
+// The one loop. `gh` is (args, check, probe) and throws a ProbeError for a failed call; `gate` says whether gates.json passed on the tree of `sha`.
+//
+// A poll reads the head first, so a list of check runs is only ever read after the head was seen to equal `sha`. The list is of `sha` itself, whatever the head is by then: a push between the two reads moves the head after the read, never the list, and the verdict names `sha`.
+function watch({ pr, sha, gh, sleep: wait, now, gate, first = null }) {
+  let start = null;
+  let previous = null;
+  let checks = [];
+  let head = first === null ? null : first.headRefOid;
+  const done = (result, extra = {}) => verdict({ result, pr, sha, head, checks, ...extra });
+  for (let polls = 1; ; polls++) {
+    const t = now();
+    // A clock that goes backwards or is not a number ends the poll: no limit can be judged on it.
+    if (!Number.isFinite(t) || (previous !== null && t < previous)) return done("timeout");
+    previous = t;
+    start ??= t;
+    const elapsed = t - start;
+
+    const found = poll(polls, elapsed);
+    if (found !== null) return found;
+    if (elapsed >= TIMEOUT_MS || polls >= MAX_POLLS) return done("timeout");
+    wait(INTERVAL_MS);
+  }
+
+  // null: no verdict yet, either a failed call, a check still pending or no check run before the no-check limit.
+  function poll(polls, elapsed) {
+    try {
+      if (polls === 1 && first !== null) head = first.headRefOid;
+      else head = gh(["pr", "view", String(pr), "--json", "headRefName,headRefOid"], validView, `gh pr view ${pr}`).headRefOid;
+    } catch (err) {
+      if (err instanceof ProbeError) return null;
+      throw err;
+    }
+    if (head !== sha) {
+      const line = `${RED} Pull request #${pr} head is ${printable(head)}, not ${sha}, the commit ready passed. Not merged; the next run merges it into the run branch before it pushes.`;
+      return done("moved", { line });
+    }
+    let pages;
+    try {
+      pages = gh(["api", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`, "--paginate", "--slurp"], validPages, `gh api commits/${sha}/check-runs`);
+    } catch (err) {
+      if (err instanceof ProbeError) return null;
+      throw err;
+    }
+    checks = pages.flatMap((p) => p.check_runs).map((r) => ({ name: printable(r.name), state: stateOf(r) }));
+    if (checks.length === 0) {
+      if (elapsed < NO_CHECK_MS) return null;
+      if (gate()) return done("green", { basis: "gate" });
+      const line = `${RED} Pull request #${pr} has no checks and no passing local gate. Left open. Set unitTestCmd so a local gate can run.`;
+      return done("none", { line });
+    }
+    if (checks.some((c) => c.state === "pending")) return null;
+    if (checks.some((c) => c.state === "fail")) return done("red");
+    return done("green", { basis: "checks" });
+  }
+}
+
+function usageProblem(args) {
+  for (const key of Object.keys(args)) if (!["_", "repo"].includes(key)) return `unknown flag --${key}`;
+  if (typeof args.repo !== "string" || args.repo === "") return "--repo <dir> is required";
+  const given = Array.isArray(args._) ? args._ : [];
+  if (given.length === 0) return "<pr> is required";
+  if (given.length > 1) return `unexpected argument ${oneLine(given[1])}`;
+  const text = String(given[0]);
+  if (!/^[1-9]\d*$/.test(text) || !Number.isSafeInteger(Number(text))) return `${oneLine(text)} is not a pull request number: a positive integer without a leading zero`;
+  return null;
+}
+
+function run(args, deps = {}) {
+  const problem = usageProblem(args);
+  if (problem !== null) return { error: problem };
+  const repo = args.repo;
+  const pr = Number(args._[0]);
+  const gh = deps.gh ?? ((a, check, probe) => ghJson(repo, a, check, probe));
+  try {
+    let first;
+    try {
+      first = gh(["pr", "view", String(pr), "--json", "headRefName,headRefOid"], validView, `gh pr view ${pr} failed`);
+    } catch (err) {
+      if (err instanceof ProbeError) return { stop: err.message };
+      throw err;
+    }
+    // The head name is text from GitHub and names a folder, so only a run branch name reaches runFolderOf.
+    if (!RUN_BRANCH.test(first.headRefName)) return { stop: `the head branch of pull request #${pr} is not a run branch name` };
+    const folder = runFolderOf(repo, first.headRefName);
+    const where = path.relative(repo, folder).split(path.sep).join("/");
+    const finish = readRunFile(repo, folder, "finish.json", isObject);
+    if (finish === null) return { stop: `${where}/finish.json is missing, a link or not a JSON object` };
+    const sha = finish.commit;
+    if (typeof sha !== "string" || !SHA.test(sha)) return { stop: `${where}/finish.json has no commit that is 40 or 64 lowercase hex` };
+    if (verifyRef(repo, sha) !== sha) return { stop: `commit ${sha} of finish.json is not a commit in the repo` };
+
+    const gate = () => {
+      const gates = readRunFile(repo, folder, "gates.json", (v) => isObject(v) && typeof v.tree === "string" && Array.isArray(v.gates) && v.gates.every((g) => isObject(g) && typeof g.status === "string"));
+      if (gates === null) return false;
+      return (
+        gates.tree === git(repo, ["rev-parse", "--verify", `${sha}^{tree}`]).trim() &&
+        gates.gates.some((g) => g.status === "pass") &&
+        !gates.gates.some((g) => g.status === "fail")
+      );
+    };
+    return watch({ pr, sha, gh, sleep: deps.sleep ?? sleep, now: deps.now ?? (() => performance.now()), gate, first });
+  } catch (err) {
+    if (err instanceof ProbeError) return { stop: err.message };
+    throw err;
+  }
+}
+
+module.exports = { run, watch, sleep, INTERVAL_MS, NO_CHECK_MS, TIMEOUT_MS, MAX_POLLS };
