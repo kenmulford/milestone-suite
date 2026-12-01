@@ -571,7 +571,7 @@ test("the --out body is one purpose line, then one list item per kept row, every
   const dir = project({ "CLAUDE.md": FILE.replaceAll("\n", "\r\n") });
   const quotes = ["# Heading line", "Issue: #12", "Closes #12 and ping @octocat", "\u{1f534} red", "use `code` and ``` fence ``` here", "\ttab indented line", "plain line"];
   const changes = ["# not a heading", "Closes #12", "ping @octocat", "\u{1f534} red", "``` ends a fence", "`", "- item"];
-  const rows = quotes.map((quote, i) => row({ quote, change: changes[i], replacement: i % 2 ? "DELETE" : "See `x` row ``y``" }));
+  const rows = quotes.map((quote, i) => row({ quote, change: changes[i], replacement: i % 2 ? "DELETE" : 'See milestone-driver process-contract row "Planning".' }));
   const out = path.join(temp("out-"), "process-issue.md");
   const r = verify(dir, [...rows, row({ quote: "missing" })], ["--out", out]);
   assert.deepEqual(r, { status: 0, stdout: '{"kept":7,"dropped":1}\n', stderr: "" });
@@ -649,6 +649,219 @@ test("a scanned file that changes while verify runs leaves no marker", () => {
   assert.equal(again.status, 0);
 });
 
+// ---- the pin and the further drop rules
+
+const HEX64 = /^[0-9a-f]{64}\n$/;
+const pinPath = () => path.join(temp("pin-"), "process-pin.txt");
+const statusPin = (dir, pin) => run(["--status", "--repo", dir, "--pin", pin]);
+const verifyPin = (dir, pin, rows = [], extra = []) => verify(dir, rows, ["--pin", pin, ...extra]);
+
+function assertStopped(r, pattern, what = "") {
+  assert.equal(r.status, 1, `${what} ${r.stderr}`);
+  assert.equal(r.stdout, "", what);
+  assert.match(r.stderr, ONE_LINE, what);
+  assert.match(r.stderr, pattern, what);
+}
+
+test("pin: --pin needs a value and is given once, in either mode", () => {
+  const dir = project({ "CLAUDE.md": "c\n" });
+  for (const args of [["--status", "--repo", dir, "--pin"], ["--status", "--repo", dir, "--pin", ""], ["--status", "--repo", dir, "--pin="], ["--status", "--repo", dir, "--pin", "a", "--pin", "b"]]) {
+    const r = run(args);
+    assert.equal(r.status, 2, args.join(" "));
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, ONE_LINE);
+  }
+  const pin = pinPath();
+  assert.equal(run(["--status", "--repo", dir, `--pin=${pin}`]).status, 0);
+  assert.ok(fs.existsSync(pin));
+});
+
+test("pin: --status writes the manifest hash and LF when it prints due, and nothing when it prints current", () => {
+  const dir = project({ "CLAUDE.md": "c\n" });
+  const pin = pinPath();
+  assert.deepEqual(statusPin(dir, pin), { status: 0, stdout: "due\n", stderr: "" });
+  assert.equal(fs.readFileSync(pin, "utf8"), `${golden([`${sha("c\n")} "CLAUDE.md"`])}\n`);
+  assert.match(fs.readFileSync(pin, "utf8"), HEX64);
+  assert.deepEqual(fs.readdirSync(path.dirname(pin)), ["process-pin.txt"]);
+  assert.ok(!fs.existsSync(markerFile(dir)));
+  assert.deepEqual(verifyPin(dir, pin), { status: 0, stdout: '{"kept":0,"dropped":0}\n', stderr: "" });
+  assert.equal(fs.readFileSync(pin, "utf8").trim(), markerHash(dir));
+  const old = pinPath();
+  fs.writeFileSync(old, "old\n");
+  assert.deepEqual(statusPin(dir, old), { status: 0, stdout: "current\n", stderr: "" });
+  assert.equal(fs.readFileSync(old, "utf8"), "old\n");
+  const none = pinPath();
+  assert.equal(statusPin(dir, none).stdout, "current\n");
+  assert.ok(!fs.existsSync(none));
+});
+
+test("pin: --status exits 1 with one line and no stdout when the pin cannot be written", () => {
+  const dir = project({ "CLAUDE.md": "c\n" });
+  const cases = { folder: temp("pin-"), "missing folder": path.join(temp("pin-"), "no", "pin.txt") };
+  if (process.platform !== "win32") {
+    const target = path.join(temp("pin-"), "target.txt");
+    fs.writeFileSync(target, "keep\n");
+    const link = path.join(temp("pin-"), "link.txt");
+    fs.symlinkSync(target, link);
+    cases.link = link;
+    assert.equal(fs.readFileSync(target, "utf8"), "keep\n");
+  }
+  for (const [name, pin] of Object.entries(cases)) assertStopped(statusPin(dir, pin), /--pin/, name);
+  if (cases.link) assert.equal(fs.readFileSync(fs.realpathSync(cases.link), "utf8"), "keep\n");
+  assert.ok(!fs.existsSync(markerFile(dir)));
+});
+
+test("pin: --verify takes the pin as no, LF or CRLF line end and passes when the state is the same", () => {
+  for (const end of ["", "\n", "\r\n"]) {
+    const dir = project({ "CLAUDE.md": "c\nplain line\n" });
+    const pin = pinPath();
+    statusPin(dir, pin);
+    fs.writeFileSync(pin, `${fs.readFileSync(pin, "utf8").trim()}${end}`);
+    assert.deepEqual(verifyPin(dir, pin, [row()]), { status: 0, stdout: '{"kept":1,"dropped":0}\n', stderr: "" }, JSON.stringify(end));
+  }
+});
+
+test("pin: --verify exits 1 with one line, no body and no marker when the state is not the pinned one", () => {
+  const changes = {
+    "a file edited": (d) => put(d, "CLAUDE.md", "edited\n"),
+    "a file added": (d) => put(d, ".project/new.md", "n\n"),
+    "a file renamed": (d) => fs.renameSync(path.join(d, "CLAUDE.md"), path.join(d, "notes.txt")),
+    "a key changed": (d) => put(d, ".milestone-config/driver.json", '{"unitTestCmd":"b"}'),
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    const dir = project({ "CLAUDE.md": "c\nplain line\n", ".milestone-config/driver.json": '{"unitTestCmd":"a"}' });
+    const pin = pinPath();
+    assert.equal(statusPin(dir, pin).stdout, "due\n", name);
+    change(dir);
+    const out = path.join(temp("out-"), "issue.md");
+    assertStopped(verifyPin(dir, pin, [row()], ["--out", out]), /--pin/, name);
+    assert.ok(!fs.existsSync(out), name);
+    assert.ok(!fs.existsSync(markerFile(dir)), name);
+    assert.equal(status(dir).stdout, "due\n", name);
+  }
+});
+
+test("pin: --verify exits 1 with one line, no body and no marker for a pin that is missing, a folder, a link, garbage or upper case", () => {
+  const dir = project({ "CLAUDE.md": "c\nplain line\n" });
+  const good = pinPath();
+  statusPin(dir, good);
+  const hash = fs.readFileSync(good, "utf8").trim();
+  const make = (content) => {
+    const p = pinPath();
+    fs.writeFileSync(p, content);
+    return p;
+  };
+  const bad = {
+    missing: path.join(temp("pin-"), "none.txt"),
+    folder: temp("pin-"),
+    empty: make(""),
+    word: make("hello\n"),
+    short: make(`${hash.slice(1)}\n`),
+    long: make(`${hash}0\n`),
+    "upper case": make(`${hash.toUpperCase()}\n`),
+    "trailing space": make(`${hash} \n`),
+    "two lines": make(`${hash}\n${hash}\n`),
+    "text after the line end": make(`${hash}\nx`),
+    "not hex": make(`${"g".repeat(64)}\n`),
+    "too large": make(`${hash}\n${" ".repeat(5000)}`),
+    BOM: make(`${BOM}${hash}\n`),
+    "another hash": make(`${"0".repeat(64)}\n`),
+  };
+  if (process.platform !== "win32") {
+    const link = path.join(temp("pin-"), "link.txt");
+    fs.symlinkSync(good, link);
+    bad.link = link;
+  }
+  for (const [name, pin] of Object.entries(bad)) {
+    const out = path.join(temp("out-"), "issue.md");
+    assertStopped(verifyPin(dir, pin, [row()], ["--out", out]), /--pin/, name);
+    assert.ok(!fs.existsSync(out), name);
+    assert.ok(!fs.existsSync(markerFile(dir)), name);
+  }
+  assert.deepEqual(verifyPin(dir, good, [row()]), { status: 0, stdout: '{"kept":1,"dropped":0}\n', stderr: "" });
+});
+
+test("pin: --verify reads the pin before the rows file", () => {
+  const dir = project({ "CLAUDE.md": "c\n" });
+  const r = run(["--verify", "--repo", dir, "--rows", path.join(temp("rows-"), "none.json"), "--pin", path.join(temp("pin-"), "none.txt")]);
+  assertStopped(r, /--pin/);
+});
+
+test("drop rules: a scanned file whose name holds a newline or a line separator is never kept", { skip: process.platform === "win32" && "Windows has no such file name" }, () => {
+  const dir = project({ "CLAUDE.md": FILE });
+  put(dir, ".project/a\nb.md", "only line here\n");
+  put(dir, `.project/c${LS}d.md`, "other line here\n");
+  const rows = [row({ file: ".project/a\nb.md", quote: "only line here" }), row({ file: `.project/c${LS}d.md`, quote: "other line here" }), row()];
+  assert.deepEqual(counts(dir, rows), { kept: 1, dropped: 2 });
+});
+
+test("drop rules: replacement is exactly DELETE or the contract text with the row's own name", () => {
+  const dir = project({ "CLAUDE.md": FILE });
+  const own = (name) => `See milestone-driver process-contract row "${name}".`;
+  const good = [row({ replacement: "DELETE" }), ...NAMES.map((n) => row({ row: n, replacement: own(n) }))];
+  assert.deepEqual(counts(dir, good), { kept: good.length, dropped: 0 });
+  const bad = [
+    row({ row: "Planning", replacement: own("Test gates") }),
+    row({ row: "Test gates", replacement: own("Planning") }),
+    row({ replacement: "delete" }),
+    row({ replacement: "Delete" }),
+    row({ replacement: "DELETE " }),
+    row({ replacement: " DELETE" }),
+    row({ replacement: own("Planning").replace("See milestone-driver", "See  milestone-driver") }),
+    row({ replacement: `${own("Planning")} ` }),
+    row({ replacement: own("Planning").slice(0, -1) }),
+    row({ replacement: own("Planning").replace('"Planning"', "Planning") }),
+    row({ replacement: "Rewrite this line" }),
+    row({ replacement: "x".repeat(1000) }),
+    row({ replacement: `DELETE ${"x".repeat(5000)}` }),
+  ];
+  assert.deepEqual(counts(dir, bad), { kept: 0, dropped: bad.length });
+});
+
+test("drop rules: change is at most 300 characters and the quote at most 1000 code points", () => {
+  const astral = String.fromCodePoint(0x1d4b3);
+  const q = { a1000: `A${"x".repeat(999)}`, a1001: `B${"x".repeat(1000)}`, e1000: `C${astral.repeat(999)}`, e1001: `D${astral.repeat(1000)}`, short: "plain line" };
+  const dir = project({ "CLAUDE.md": `${Object.values(q).join("\n")}\n` });
+  const kept = [row({ quote: q.short, change: "c".repeat(300) }), row({ quote: q.a1000 }), row({ quote: q.e1000 }), row({ quote: q.short, change: astral.repeat(300) })];
+  assert.deepEqual(counts(dir, kept), { kept: 4, dropped: 0 });
+  const bad = [row({ quote: q.short, change: "c".repeat(301) }), row({ quote: q.a1001 }), row({ quote: q.e1001 }), row({ quote: q.short, change: astral.repeat(301) })];
+  assert.deepEqual(counts(dir, bad), { kept: 0, dropped: 4 });
+});
+
+test("drop rules: rows are kept in order until the body would pass 60,000 characters, and the rest count as dropped", () => {
+  const lines = Array.from({ length: 70 }, (_, i) => `${String(i).padStart(4, "0")}${"y".repeat(996)}`);
+  const dir = project({ "CLAUDE.md": `${lines.join("\n")}\n` });
+  const made = (i, pad = 0) => row({ quote: lines[i], change: "c".repeat(100 + pad) });
+  const measure = (list) => {
+    const out = path.join(temp("out-"), "issue.md");
+    const r = verify(dir, list, ["--out", out]);
+    assert.equal(r.status, 0, r.stderr);
+    return { ...JSON.parse(r.stdout), length: fs.existsSync(out) ? fs.readFileSync(out, "utf8").length : 0 };
+  };
+  const one = measure([made(0)]).length;
+  const step = measure([made(0), made(1)]).length - one;
+  // Rows whose body is exactly `target` characters: the base size, plus padding in `change` of at most 200 a row.
+  const fill = (target) => {
+    const m = 1 + Math.floor((target - one) / step);
+    let need = target - (one + (m - 1) * step);
+    return Array.from({ length: m }, (_, i) => {
+      const pad = Math.min(200, need);
+      need -= pad;
+      return made(i, pad);
+    });
+  };
+  const exact = fill(60000);
+  assert.deepEqual(measure(exact), { kept: exact.length, dropped: 0, length: 60000 });
+  assert.deepEqual(measure([...exact, made(exact.length)]), { kept: exact.length, dropped: 1, length: 60000 });
+  const over = fill(60001);
+  const m = measure(over);
+  assert.equal(m.kept, over.length - 1);
+  assert.equal(m.dropped, 1);
+  assert.ok(m.length <= 60000 && m.length > 60000 - 2 * step, String(m.length));
+  const base = fill(60000 - step);
+  assert.deepEqual(measure([...base, made(base.length, 200), made(base.length + 1)]), { kept: base.length, dropped: 2, length: 60000 - step });
+});
+
 // ---- the contract
 
 test("the contract table has the seven rows, three columns, and keys the profile knows", () => {
@@ -724,8 +937,8 @@ const { spansOf, runLine } = require("../../../tests/helpers/skill-lines.js");
 
 const SKILL = fs.readFileSync(path.join(PLUGIN, "skills", "solve-milestone", "SKILL.md"), "utf8").replaceAll("\r\n", "\n");
 const RED = String.fromCodePoint(0x1f534);
-const STATUS_LINE = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/process-check.js" --status --repo "<root>"';
-const VERIFY_LINE = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/process-check.js" --verify --repo "<root>" --rows "<run folder>/process-rows.json" --out "<run folder>/process-issue.md"';
+const STATUS_LINE = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/process-check.js" --status --repo "<root>" --pin "<run folder>/process-pin.txt"';
+const VERIFY_LINE = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/process-check.js" --verify --repo "<root>" --rows "<run folder>/process-rows.json" --out "<run folder>/process-issue.md" --pin "<run folder>/process-pin.txt"';
 const STEP3 = SKILL.split("### Step 3\n")[1].split("\n### Step 4")[0];
 const AUDIT = STEP3.slice(STEP3.indexOf("The process audit runs beside"));
 const BOARD = SKILL.split("## Final board\n")[1];
@@ -787,9 +1000,19 @@ test("the two script lines run as written: due, then the verify line, then curre
   const values = { root: dir, "run folder": runFolder };
   const options = { cwd: dir, env: cleanEnv(), pluginRoot: PLUGIN };
   assert.equal(runLine(STATUS_LINE, values, options).stdout, "due\n");
+  assert.match(fs.readFileSync(path.join(runFolder, "process-pin.txt"), "utf8"), HEX64);
   assert.equal(runLine(VERIFY_LINE, values, options).stdout, '{"kept":0,"dropped":0}\n');
   assert.equal(runLine(STATUS_LINE, values, options).stdout, "current\n");
   assert.ok(!fs.existsSync(path.join(runFolder, "process-issue.md")));
+});
+
+test("both script lines pass the pin with the reason, and the failure sentence still covers a failed verify line", () => {
+  const pin = ' --pin "<run folder>/process-pin.txt"';
+  assert.ok(STATUS_LINE.endsWith(pin) && VERIFY_LINE.endsWith(pin));
+  const lines = spansOf(SKILL).filter((l) => l.includes("process-check.js"));
+  assert.deepEqual(lines, [STATUS_LINE, VERIFY_LINE]);
+  assert.ok(AUDIT.includes("Both lines pass `--pin`, because the main checkout can change branch while the auditor reads, and a verify line that finds another state exits 1."));
+  assert.ok(AUDIT.includes("a failed verify line") && AUDIT.includes("with no red marker"));
 });
 
 test("the final board prints the kept rows and the one command only when this run's verify kept a row, with no red marker, and never runs the command", () => {

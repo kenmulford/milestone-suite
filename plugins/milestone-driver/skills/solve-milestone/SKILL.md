@@ -103,13 +103,13 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/triage/SKILL.md` with the Read tool and follo
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" brief --run "<run branch>" --repo "<root>"`
 
-The process audit runs beside the triage and never in front of it, and an entry at 8, 10 or 15 does not run it, because those entries skip steps 3 to 7. Run the status line before the first `triage-issues` launch. On `due`, launch `milestone-driver:process-auditor` in the background with the Agent tool, in the same turn as that launch, with a brief of two lines and nothing else, because the auditor is read-only and a wider brief widens what it reads: `Repo root:` with `<root>`, and `Contract:` with the absolute path of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/process-contract.md`. On `current` launch nothing.
+The process audit runs beside the triage and never in front of it, and an entry at 8, 10 or 15 does not run it, because those entries skip steps 3 to 7. Run the status line before the first `triage-issues` launch. On `due`, launch `milestone-driver:process-auditor` in the background with the Agent tool, in the same turn as that launch, with a brief of two lines and nothing else, because the auditor is read-only and a wider brief widens what it reads: `Repo root:` with `<root>`, and `Contract:` with the absolute path of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/process-contract.md`. On `current` launch nothing. Both lines pass `--pin`, because the main checkout can change branch while the auditor reads, and a verify line that finds another state exits 1.
 
-`node "${CLAUDE_PLUGIN_ROOT}/scripts/process-check.js" --status --repo "<root>"`
+`node "${CLAUDE_PLUGIN_ROOT}/scripts/process-check.js" --status --repo "<root>" --pin "<run folder>/process-pin.txt"`
 
 The audit does not delay `build`. Its reply is taken when the triage steps have ended, after the closing brief of step 4 and before the `build` launch of step 5, and a reply that is not there by then is not waited for: `build` launches, and the reply is taken when it arrives and before step 17. A null reply is no result. Any other reply is written unchanged to `<run folder>/process-rows.json` with the Write tool, because it is data, and then the verify line runs. It prints `{"kept":<n>,"dropped":<m>}` and exits 1 for a reply that is not one JSON array, the `CONTRACT NOT FOUND:` reply among them. Keep `kept` for the board.
 
-`node "${CLAUDE_PLUGIN_ROOT}/scripts/process-check.js" --verify --repo "<root>" --rows "<run folder>/process-rows.json" --out "<run folder>/process-issue.md"`
+`node "${CLAUDE_PLUGIN_ROOT}/scripts/process-check.js" --verify --repo "<root>" --rows "<run folder>/process-rows.json" --out "<run folder>/process-issue.md" --pin "<run folder>/process-pin.txt"`
 
 A failed status line, a null or non-array reply, a failed verify line, or a reply that has not arrived when step 17 starts prints `Process check skipped: <reason>` as one line with no red marker, where `<reason>` is the stderr line or `no reply`, and the run goes on with no marker written. The check asks nothing, waits for nothing and gates nothing, because a run that stops on a stale instruction file helps nobody.
 

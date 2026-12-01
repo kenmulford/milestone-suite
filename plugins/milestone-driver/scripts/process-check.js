@@ -1,8 +1,8 @@
 "use strict";
 
-// process-check.js --status --repo <dir>
-// process-check.js --verify --repo <dir> --rows <file> [--out <file>]
-// --status prints `due` or `current`. --verify keeps the auditor's rows that hold, prints {"kept","dropped"}, writes the issue body to --out when a row is kept, then writes the marker.
+// process-check.js --status --repo <dir> [--pin <file>]
+// process-check.js --verify --repo <dir> --rows <file> [--out <file>] [--pin <file>]
+// --status prints `due` or `current` and, when due, writes the manifest hash to --pin. --verify exits 1 when its own manifest is another one than the pin. --verify keeps the auditor's rows that hold, prints {"kept","dropped"}, writes the issue body to --out when a row is kept, then writes the marker.
 // Exit 0 is a result in every state of the repo's data, 1 a contract, rows file, runtime folder or write that cannot be used, and 2 a usage error. An error prints one line on stderr and nothing on stdout.
 
 const crypto = require("node:crypto");
@@ -21,10 +21,16 @@ const CONTRACT = path.join(__dirname, "..", "skills", "solve-milestone", "proces
 const MARKER = "process-check.json";
 const ROW_FIELDS = ["file", "quote", "row", "change", "replacement"];
 const MODES = ["status", "verify"];
-const VALUES = ["repo", "rows", "out"];
+const VALUES = ["repo", "rows", "out", "pin"];
 // An auditor reply is a few rows; a larger file is not one, and every row costs a search of its file.
 const MAX_ROWS_BYTES = 1024 * 1024;
 const MAX_MARKER_BYTES = 4096;
+const MAX_PIN_BYTES = 4096;
+// GitHub refuses an issue body over 65,536 characters; the rows that would pass this are dropped.
+const MAX_BODY = 60000;
+const MAX_CHANGE = 300;
+const MAX_QUOTE = 1000;
+const PURPOSE = "These lines of the project's instruction files restate or replace a step milestone-driver runs; each item names the file, the contract row, the change and the replacement text.";
 // Windows has no O_NOFOLLOW; there the lstat before each open is the only check.
 const NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
 // Tab is allowed; every other control character, and the Unicode line separators, could end the one line a row prints on.
@@ -187,21 +193,36 @@ function writeAtomic(file, data, what) {
 
 // ---- status
 
-function status(repo) {
-  const { digest } = manifestOf(repo, readContract());
+function isCurrent(repo, digest) {
   const main = mainCheckout(repo);
   // No marker means due, and the runtime folder is not created to find that out.
-  if (lstatOrNull(path.join(main, ".milestone-config", ".runtime", MARKER)) === null) return "due";
+  if (lstatOrNull(path.join(main, ".milestone-config", ".runtime", MARKER)) === null) return false;
   let folder;
   try {
     folder = markerFolder(main);
   } catch {
-    return "due";
+    return false;
   }
-  return markerHash(path.join(folder, MARKER)) === digest ? "current" : "due";
+  return markerHash(path.join(folder, MARKER)) === digest;
+}
+
+// The pin is the state this run's audit starts from: the main checkout can change branch while the auditor reads, and --verify refuses any other state.
+function status(repo, pin) {
+  const { digest } = manifestOf(repo, readContract());
+  if (isCurrent(repo, digest)) return "current";
+  if (pin !== undefined) writeAtomic(path.resolve(pin), `${digest}\n`, "--pin");
+  return "due";
 }
 
 // ---- verify
+
+function readPin(file) {
+  const bytes = readPlain(file, MAX_PIN_BYTES);
+  if (bytes === null) throw new StopError("--pin cannot be read");
+  const hash = /^([0-9a-f]{64})(?:\r?\n)?$/.exec(bytes.toString("utf8"));
+  if (hash === null) throw new StopError("--pin does not hold one lower case sha256 hash");
+  return hash[1];
+}
 
 function readRows(file) {
   const st = lstatOrNull(file);
@@ -227,6 +248,8 @@ function occurrences(text, quote) {
 }
 
 const blank = (s) => s.trim() === "";
+const codePoints = (s) => [...s].length;
+const replacementOf = (row) => `See milestone-driver process-contract row "${row}".`;
 const printable = (s) => !UNPRINTABLE.test(s.replaceAll("\t", ""));
 
 function keepRows(rows, names, files) {
@@ -240,12 +263,23 @@ function keepRows(rows, names, files) {
     const scanned = byRel.get(file);
     if (scanned === undefined || !names.includes(row)) continue;
     if (blank(quote) || blank(change) || blank(replacement)) continue;
-    if (![quote, change, replacement].every(printable)) continue;
+    if (![file, quote, change, replacement].every(printable)) continue;
+    if (replacement !== "DELETE" && replacement !== replacementOf(row)) continue;
+    if (codePoints(change) > MAX_CHANGE || codePoints(quote) > MAX_QUOTE) continue;
     if (!texts.has(file)) texts.set(file, scanned.bytes.toString("utf8").replaceAll("\r", ""));
     if (occurrences(texts.get(file), quote) !== 1) continue;
     kept.push({ file, row, change, quote, replacement });
   }
-  return kept;
+  // The first row that would not fit ends the list, so the order the auditor gave is the order kept.
+  let size = PURPOSE.length + 3;
+  const fit = [];
+  for (const k of kept) {
+    const add = itemOf(k).length + (fit.length > 0 ? 1 : 0);
+    if (size + add > MAX_BODY) break;
+    size += add;
+    fit.push(k);
+  }
+  return fit;
 }
 
 // A code span with one backtick more than the longest run inside it and a space on each side, so no text in it closes the span early or starts a block.
@@ -256,17 +290,19 @@ function span(text) {
   return `${mark} ${text} ${mark}`;
 }
 
+const itemOf = (k) => `- file ${span(k.file)}, row ${span(k.row)}, change ${span(k.change)}, quote ${span(k.quote)}, replacement ${span(k.replacement)}`;
+
 function renderBody(kept) {
-  const purpose = "These lines of the project's instruction files restate or replace a step milestone-driver runs; each item names the file, the contract row, the change and the replacement text.";
-  const items = kept.map((k) => `- file ${span(k.file)}, row ${span(k.row)}, change ${span(k.change)}, quote ${span(k.quote)}, replacement ${span(k.replacement)}`);
-  return `${purpose}\n\n${items.join("\n")}\n`;
+  return `${PURPOSE}\n\n${kept.map(itemOf).join("\n")}\n`;
 }
 
 function verify(repo, flags, hooks) {
   const contract = readContract();
   const names = contractRows(contract);
+  const pinned = flags.pin === undefined ? null : readPin(path.resolve(flags.pin));
   const rows = readRows(path.resolve(flags.rows));
   const first = manifestOf(repo, contract);
+  if (pinned !== null && pinned !== first.digest) throw new StopError("--pin holds another state than the files --verify read, so no row was checked");
   const kept = keepRows(rows, names, first.files);
   const folder = markerFolder(mainCheckout(repo));
   if (flags.out !== undefined && kept.length > 0) writeAtomic(path.resolve(flags.out), renderBody(kept), "--out");
@@ -299,6 +335,7 @@ function parseFlags(argv) {
   if (flags.status && (flags.rows !== undefined || flags.out !== undefined)) throw new UsageError("--rows and --out go with --verify");
   if (flags.verify && (flags.rows === undefined || flags.rows === "")) throw new UsageError("--verify needs --rows <file>");
   if (flags.out === "") throw new UsageError("--out needs a value");
+  if (flags.pin === "") throw new UsageError("--pin needs a value");
   return flags;
 }
 
@@ -307,7 +344,7 @@ function execute(argv, hooks = {}) {
     const flags = parseFlags(argv);
     const repo = path.resolve(flags.repo);
     if (!fs.statSync(repo, { throwIfNoEntry: false })?.isDirectory()) throw new UsageError(`--repo ${oneLine(flags.repo)} is not a folder`);
-    const stdout = flags.status ? `${status(repo)}\n` : `${JSON.stringify(verify(repo, flags, hooks))}\n`;
+    const stdout = flags.status ? `${status(repo, flags.pin)}\n` : `${JSON.stringify(verify(repo, flags, hooks))}\n`;
     return { status: 0, stdout, stderr: "" };
   } catch (err) {
     const code = err instanceof UsageError ? EXIT_USAGE : EXIT_FAIL;
