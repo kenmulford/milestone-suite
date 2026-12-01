@@ -1,0 +1,7 @@
+{
+  "name": "milestone-bootstrapper",
+  "version": "0.0.0",
+  "description": "writes standing docs, config, labels, branches, CI and protection",
+  "author": { "name": "Ken Mulford" },
+  "license": "MIT"
+}
