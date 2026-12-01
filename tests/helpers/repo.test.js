@@ -83,7 +83,10 @@ test("with GIT_DIR and friends set in the parent env, createRepo touches only it
   try {
     repo = createRepo();
     for (const n of names) assert.equal(repo.env[n], undefined, n);
-    assert.equal(repo.git(["rev-parse", "--show-toplevel"]).trim(), repo.root);
+    assert.equal(
+      path.normalize(repo.git(["rev-parse", "--show-toplevel"]).trim()),
+      repo.root,
+    );
     assert.deepEqual(fs.readdirSync(other), []);
   } finally {
     if (repo) repo.dispose();
