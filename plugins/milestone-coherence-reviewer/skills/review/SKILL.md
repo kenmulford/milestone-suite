@@ -53,7 +53,7 @@ argument-hint: "[branch | #pr | range | app [pattern]]"
 
   `^[A-Za-z0-9._][A-Za-z0-9._/-]*$`
 
-- Agent text that enters an issue or pull request body is made inert, because GitHub would notify a person or link and close an issue: the text after `- `, `- [ ] `, `- Convention followed: `, `  - Sites: ` or `  - Citation: ` of a line is in a code span whose backtick run is one longer than the longest run in the text, with one space inside each end and the text itself unchanged, because GitHub reads nothing inside a code span and a shorter run would end it inside the text.
+- Agent text that enters an issue or pull request body is made inert, because GitHub would notify a person or link and close an issue: the text after `- `, `- [ ] `, `- Convention followed: `, `  - Sites: ` or `  - Citation: ` of a line is in a code span whose backtick run is one longer than the longest run in the text, with one space inside each end and the text itself unchanged, because GitHub reads nothing inside a code span and a shorter run would end it inside the text. A finding or an entry with a text that holds 80 or more backticks in a row is put in no body and takes its `- Not filed:` or `- Not opened:` line with the reason `a text holds 80 backticks in a row`, because GitHub reads no longer run as the start of a code span.
 
 ## Loop
 

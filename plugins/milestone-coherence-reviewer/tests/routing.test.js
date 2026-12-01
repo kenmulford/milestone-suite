@@ -321,6 +321,7 @@ test("the step states its ends, its failures and its checks in their own words",
     "A nonzero exit lists every finding as not filed and creates nothing",
     "A finding is already filed when one line of a body, trimmed and with its `- `, the backtick run after it and one space removed, starts with `<symbol> at ` and holds the same sites as `<where>` up to its first `: `, in any order",
     "`<where>` is split on `, ` for the comparison only",
+    "The other findings, except one that the body text stop rule leaves out, form groups",
     "`- Filed: <symbol>: <that html_url>`",
     "Only that line is compared and nothing in a body is followed",
     "the shared issue first and the others in return order",
@@ -402,12 +403,15 @@ function parseBodyLine(body, symbol) {
   };
 }
 
-test("a Summary line built by the body text stop rule parses back to its symbol and sites, whatever the text holds", () => {
+test("a Summary line built by the body text stop rule parses back to its symbol and sites, for any text of up to 79 backticks in a row", () => {
   const sites = ["src/z.js", "src/a&amp;b.js", "src/#12.js", "@scope/pkg"];
   for (const symbol of [
     "formatCents",
     "a`b",
     "a``b",
+    `a${"`".repeat(3)}b`,
+    `a${"`".repeat(4)}b`,
+    `a${"`".repeat(79)}b`,
     "``",
     "&amp;",
     "@octocat",
