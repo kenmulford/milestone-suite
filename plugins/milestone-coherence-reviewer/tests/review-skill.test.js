@@ -975,7 +975,7 @@ test("the milestone number is the captured digits without leading zeros, in the 
 test("the body text rule is one stop rule that the Route and Propose steps use", () => {
   const text = skillText();
   const rule =
-    "- Agent text that enters an issue or pull request body is made inert, because GitHub would notify a person or link and close an issue: in the Summary and Acceptance lines of an issue and in the heading, rule and sites lines of a proposal body, an `@` before a letter or digit, a `#` before a digit and the `:` of a `://` carry `<!-- -->` behind them outside a code span, because GitHub shows the marks as text inside one, and a citation that holds an `@`, a `#` before a digit or a `://` is in backticks.";
+    "- Agent text that enters an issue or pull request body is made inert, because GitHub would notify a person or link and close an issue: in the Summary and Acceptance lines of an issue and in the heading, rule and sites lines of a proposal body, an `@` before a letter or digit, a `#` before a digit, the `-` of a `GH-` before a digit and the `:` of a `://` carry `<!-- -->` behind them outside a code span, because GitHub shows the marks as text inside one, and a citation that holds one of these four is in a code span whose backtick run is one longer than the longest run in the citation, with one space inside each end, because a shorter run would end the span inside the citation.";
   assert.equal(text.split(rule).length - 1, 1);
   assert.ok(text.indexOf(rule) < text.indexOf("## Loop"));
   for (const step of ["Route", "Propose"])

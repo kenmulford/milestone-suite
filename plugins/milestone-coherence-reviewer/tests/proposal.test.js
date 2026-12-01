@@ -9,6 +9,7 @@ const test = require("node:test");
 const {
   cleanEnv,
   commitFile,
+  git,
   repoPool,
 } = require("../../../tests/helpers/repo.js");
 const { stubPool, skip: ghSkip } = require("../../../tests/helpers/gh.js");
@@ -57,7 +58,9 @@ const L = {
     line((s) => s === 'git -C "<root>" status --porcelain', "status"),
   tracked: () =>
     line(
-      (s) => s === 'git -C "<root>" status --porcelain --untracked-files=no',
+      (s) =>
+        s ===
+        'git -C "<root>" status --porcelain --untracked-files=no --ignore-submodules=all',
       "tracked status",
     ),
   fetch: () => line((s) => s.includes("fetch origin"), "fetch"),
@@ -65,10 +68,24 @@ const L = {
   showRef: () => line((s) => s.includes("show-ref"), "show-ref"),
   lsRemote: () => line((s) => s.includes("ls-remote"), "ls-remote"),
   prList: () => line((s) => s.startsWith("gh pr list"), "pr list"),
-  cut: () =>
+  makeBranch: () =>
     line(
-      (s) => s.includes("switch --no-overwrite-ignore --no-track -c"),
-      "cut",
+      (s) =>
+        s ===
+        'git -C "<root>" branch --no-track "chore/propose-<unit>" "<proposal base>"',
+      "cut branch line",
+    ),
+  switchTo: () =>
+    line(
+      (s) =>
+        s ===
+        'git -C "<root>" switch --no-overwrite-ignore "chore/propose-<unit>"',
+      "cut switch line",
+    ),
+  lsFiles: () =>
+    line(
+      (s) => s === 'git -C "<root>" -c core.quotePath=false ls-files',
+      "tracked files",
     ),
   add: () => line((s) => s.includes(" add "), "add"),
   commit: () => line((s) => s.includes(" commit "), "commit"),
@@ -189,6 +206,9 @@ function append(c, entry) {
   );
 }
 
+const cutBranch = (c, base = "main") =>
+  run(c, L.makeBranch(), { "proposal base": base });
+
 // Plays the lines of the step from the start to the cut and the append, the way the skill orders them.
 function playToAppend(c, { detached = false } = {}) {
   if (detached) c.repo.git(["checkout", "--detach"]);
@@ -209,7 +229,8 @@ function playToAppend(c, { detached = false } = {}) {
     assert.equal(run(c, L.lsRemote()).status, 2);
     assert.equal(ok(run(c, L.prList()), "pr list"), "");
   }
-  ok(run(c, L.cut(), { "proposal base": base }), "cut");
+  ok(cutBranch(c, base), "cut branch line");
+  ok(run(c, L.switchTo()), "cut switch line");
   append(c, ENTRY);
   return { start, startSha, base };
 }
@@ -297,8 +318,10 @@ test("the step states its ends, its failures and its checks in their own words",
     "Every entry skipped cuts nothing and goes to the Last bullet",
     "An entry whose exemplar does not resolve as a `path (anchor)` citation of the Check the return step is skipped as `- Not opened: <heading>: the exemplar is not a file reference`",
     "A failure after the cut, up to the commit, undoes only this run's own edit",
-    "A cut that exits nonzero runs the branch line of the Unit and lookup step: when it prints `chore/propose-<unit>`, the Failure bullet applies with the reason `the cut exited nonzero after it switched`, and any other output opens nothing and undoes nothing, because a hook can fail after git switched.",
-    "After the cut, an entry whose exemplar does not resolve in the checkout, read as the Conventions bullet reads it, is skipped as `- Not opened: <heading>: the exemplar is not on <proposal base>`, because a merged rule must name a file that is there. With none left, the Failure bullet's lines run.",
+    "A first line that exits nonzero opens nothing and undoes nothing, because it touches no file.",
+    "A second line that exits nonzero runs the branch line of the Unit and lookup step: when it prints `chore/propose-<unit>`, the Failure bullet applies with the reason `the cut exited nonzero after it switched`, because a hook can fail after git switched, and any other output runs the delete line of the Failure bullet only, because git refused the switch before it changed a file.",
+    "After the cut, an entry whose exemplar does not resolve in the checkout, or whose path is not a line of the output below, read as the Conventions bullet reads it, is skipped as `- Not opened: <heading>: the exemplar is not on <proposal base>`, because a merged rule must name a file that is there and an ignored file stays on disk after the switch. With none left, the Failure bullet's lines run and nothing is appended.",
+    "A bullet that opens nothing, and the Failure bullet once its lines ran, go to the Last bullet.",
     "unless the `gh pr list` failed, because a failed list does not show that no pull request is open",
     "A printed URL that does not match the pattern is a failed create with the reason `the printed URL is not a pull request URL`",
     "or a failed read, counts as a denied merge, because `gh` sends a merge with no block of its own while GitHub has not computed the state",
@@ -310,7 +333,7 @@ test("the step states its ends, its failures and its checks in their own words",
     "A list that prints anything else keeps the commit, pushes nothing and lists each entry as not opened with that reason",
     "A restore that exits nonzero counts as failed only when the branch line still prints `chore/propose-<unit>`, for the reason in the Cut bullet. A failed restore runs no delete, push, create, checks or merge after it",
     "A first line that exits nonzero counts as failed only when the status line of the Commit bullet still prints something, because a hook can fail after git restored the file. A failed one adds the line of the Restore failure bullet and runs no other line of this bullet.",
-    "The first line below must print exactly ` M .project/conventions.md`, without the untracked files, because a file the feature branch ignores is untracked on the base.",
+    "The first line below must print exactly ` M .project/conventions.md`, without the untracked files, because a file the feature branch ignores is untracked on the base, and without a submodule, because a switch does not update one.",
     "a pull request already created is also left open with the open line",
     "A merge that exits nonzero is not yet a denied merge",
     "`MERGED` counts as merged",
@@ -361,7 +384,7 @@ test("the open line, the stuck line and the no-pull-request line are the only ne
 
 test("only the root, the unit, the branches, the folder, the shas and the number enter a command of the step", () => {
   const spans = spansOf(stepText("Propose")).filter((s) => !s.startsWith("🔴"));
-  assert.equal(spans.length, 23);
+  assert.equal(spans.length, 25);
   for (const span of spans) {
     for (const [, name] of span.matchAll(/<([^<>]+)>/g)) {
       assert.ok(
@@ -796,16 +819,24 @@ test("the cut line refuses to overwrite an ignored local file that the base trac
     gh: makeStub(GH_TABLE),
   };
   const before = head(c);
-  const out = run(c, L.cut(), { "proposal base": "main" });
+  ok(cutBranch(c), "cut branch line");
+  const out = run(c, L.switchTo());
   assert.notEqual(out.status, 0);
   assert.ok(out.stderr.split("\n")[0].length > 0);
   assert.equal(
     fs.readFileSync(path.join(repo.root, "app.env"), "utf8"),
     "local secret\n",
   );
-  assert.equal(run(c, L.showRef()).status, 1);
   assert.equal(current(c), "feature/x");
+  assert.equal(
+    ok(run(c, L.branch()), "branch").trim(),
+    "feature/x",
+    "the branch line does not print the proposal branch, so only the delete line runs",
+  );
+  ok(run(c, L.deleteBranch()), "delete branch");
+  assert.equal(run(c, L.showRef()).status, 1);
   assert.equal(head(c), before);
+  assert.equal(c.repo.git(["status", "--porcelain"]), "");
 });
 
 test("the cut line keeps a paused merge, where the old checkout dropped it", () => {
@@ -821,12 +852,89 @@ test("the cut line keeps a paused merge, where the old checkout dropped it", () 
     "",
     "a clean tree passes the status check",
   );
-  const out = run(c, L.cut(), { "proposal base": "main" });
+  ok(cutBranch(c), "cut branch line");
+  const out = run(c, L.switchTo());
   assert.notEqual(out.status, 0);
   assert.ok(fs.existsSync(mergeHead));
-  assert.equal(run(c, L.showRef()).status, 1);
   assert.equal(current(c), "feature/x");
+  assert.equal(ok(run(c, L.branch()), "branch").trim(), "feature/x");
+  ok(run(c, L.deleteBranch()), "delete branch");
+  assert.equal(run(c, L.showRef()).status, 1);
+  assert.ok(fs.existsSync(mergeHead));
 });
+
+test("a local branch named chore refuses the first cut line before it touches a file, so nothing is staged and the start stays checked out", () => {
+  const c = scenario();
+  const before = head(c);
+  c.repo.git(["branch", "chore"]);
+  assert.equal(ok(run(c, L.status()), "status"), "");
+  const out = cutBranch(c);
+  assert.notEqual(out.status, 0);
+  assert.ok(out.stderr.split("\n")[0].length > 0);
+  assert.equal(c.repo.git(["status", "--porcelain"]), "");
+  assert.equal(current(c), "feature/x");
+  assert.equal(head(c), before);
+  assert.equal(run(c, L.showRef()).status, 1);
+});
+
+test(
+  "a tracked file the feature branch ignores is not a line of the tracked-files output after the switch, though it stays on disk",
+  skipGh,
+  () => {
+    const c = scenario();
+    commitFile(c.repo, ".gitignore", "gen.js\n");
+    fs.writeFileSync(path.join(c.root, "gen.js"), "generated\n");
+    playToAppend(c);
+    assert.ok(fs.existsSync(path.join(c.root, "gen.js")));
+    const listed = ok(run(c, L.lsFiles()), "ls-files").split("\n");
+    assert.ok(listed.includes(".project/conventions.md"));
+    assert.ok(!listed.includes("gen.js"));
+    assert.ok(!listed.includes("change.js"));
+  },
+);
+
+test(
+  "a submodule that the switch leaves at the feature branch's commit is not in the tracked status line",
+  skipGh,
+  () => {
+    const c = scenario();
+    const subSource = path.join(tmp("proposal-sub-"), "sub");
+    fs.mkdirSync(subSource);
+    git(subSource, ["init", "--initial-branch=main"]);
+    commitFile(
+      { root: subSource, git: (a) => git(subSource, a) },
+      "a.txt",
+      "a\n",
+    );
+    c.repo.git(["checkout", "main"]);
+    c.repo.git([
+      "-c",
+      "protocol.file.allow=always",
+      "submodule",
+      "add",
+      subSource,
+      "sub",
+    ]);
+    c.repo.git(["commit", "-m", "add sub"]);
+    c.repo.git(["push", "origin", "main"]);
+    c.repo.git(["checkout", "-B", "feature/x", "main"]);
+    git(path.join(c.root, "sub"), ["commit", "--allow-empty", "-m", "bump"]);
+    c.repo.git(["add", "sub"]);
+    c.repo.git(["commit", "-m", "bump sub"]);
+    commitFile(c.repo, "change.js", "x\n");
+
+    playToAppend(c);
+    assert.match(
+      c.repo.git(["status", "--porcelain", "--untracked-files=no"]),
+      /^ M sub$/m,
+      "a plain tracked status shows the submodule the switch did not update",
+    );
+    assert.equal(
+      ok(run(c, L.tracked()), "tracked status"),
+      " M .project/conventions.md\n",
+    );
+  },
+);
 
 test("the no-pull-request line prints unless the list failed, so it prints with no remote, where no list runs", () => {
   const step = stepText("Propose");
@@ -920,27 +1028,35 @@ test(
   "a cut that exits nonzero after it switched is read through the branch line, and the Failure lines end on the starting branch with no proposal branch",
   skipHook,
   () => {
-    const c = scenario();
-    const startSha = head(c);
-    const start = ok(run(c, L.branch()), "branch").trim();
-    assert.equal(start, "feature/x");
-    const hook = path.join(c.root, ".git", "hooks", "post-checkout");
-    fs.mkdirSync(path.dirname(hook), { recursive: true });
-    fs.writeFileSync(hook, "#!/bin/sh\nexit 2\n", { mode: 0o755 });
+    for (const detached of [false, true]) {
+      const c = scenario();
+      if (detached) c.repo.git(["checkout", "--detach"]);
+      const startSha = head(c);
+      const start = ok(run(c, L.branch()), "branch").trim();
+      assert.equal(start, detached ? "" : "feature/x");
+      const hook = path.join(c.root, ".git", "hooks", "post-checkout");
+      fs.mkdirSync(path.dirname(hook), { recursive: true });
+      fs.writeFileSync(hook, "#!/bin/sh\nexit 2\n", { mode: 0o755 });
 
-    assert.equal(run(c, L.cut(), { "proposal base": "main" }).status, 1);
-    assert.equal(
-      ok(run(c, L.branch()), "branch").trim(),
-      "chore/propose-feature-x",
-    );
-    assert.notEqual(run(c, L.restoreFile()).status, 0);
-    assert.equal(ok(run(c, L.tracked()), "tracked status"), "");
-    assert.notEqual(run(c, L.restoreStart(), { start }).status, 0);
-    assert.equal(ok(run(c, L.branch()), "branch").trim(), "feature/x");
-    ok(run(c, L.deleteBranch()), "delete branch");
-    assert.equal(run(c, L.showRef()).status, 1);
-    assert.equal(head(c), startSha);
-    assert.equal(c.repo.git(["status", "--porcelain"]), "");
+      ok(cutBranch(c), "cut branch line");
+      assert.equal(run(c, L.switchTo()).status, 1);
+      assert.equal(
+        ok(run(c, L.branch()), "branch").trim(),
+        "chore/propose-feature-x",
+      );
+      assert.notEqual(run(c, L.restoreFile()).status, 0);
+      assert.equal(ok(run(c, L.tracked()), "tracked status"), "");
+      const back = run(c, detached ? L.restoreDetached() : L.restoreStart(), {
+        start,
+        "start sha": startSha,
+      });
+      assert.notEqual(back.status, 0);
+      assert.equal(ok(run(c, L.branch()), "branch").trim(), start);
+      ok(run(c, L.deleteBranch()), "delete branch");
+      assert.equal(run(c, L.showRef()).status, 1);
+      assert.equal(head(c), startSha);
+      assert.equal(c.repo.git(["status", "--porcelain"]), "");
+    }
   },
 );
 

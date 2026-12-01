@@ -181,6 +181,21 @@ test("a part whose step does not link it by its plugin-root path throws, naming 
     () => skillLines(file, { parts: { Two: "two.md" } }).text(),
     /step Two links two\.md/,
   );
+  fs.writeFileSync(
+    file,
+    SKILL.replace(
+      " as [two.md](${CLAUDE_PLUGIN_ROOT}/skills/s/two.md) says",
+      "",
+    ).replace(
+      "then [root.md]",
+      "then [two.md](${CLAUDE_PLUGIN_ROOT}/skills/s/two.md), then [root.md]",
+    ),
+  );
+  assert.throws(
+    () => skillLines(file, { parts: { Two: "two.md" } }).text(),
+    /step Two links two\.md/,
+    "a link in another step does not count",
+  );
 });
 
 test("runLine throws, naming the line, when the command never started", () => {

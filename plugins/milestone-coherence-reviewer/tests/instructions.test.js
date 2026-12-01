@@ -14,9 +14,9 @@ const DIGESTS = {
   "agents/coherence-reviewer.md":
     "a894644680e36274456dce209d7a6758ad085923f83732660ddf5307f8bbde7b",
   "skills/review/SKILL.md":
-    "927ae928330b4771f42076f529ea75f4353680438d849fe1dd34e53ef9fc8992",
+    "d132a0b06505457aee8486c56e3e9b1976ae0d6e92ae0f90370fd294ae61a59e",
   "skills/review/propose.md":
-    "6815635bcd07f5e152c4aec7e397150c94da8e0c1b85cdac1ebc5385b37ebdb5",
+    "c5ef4d7ff7dafd01887cac68302f646e6c125ea65421f3a183689ca653b4d5c3",
   "skills/review/route.md":
     "7c3488cf9394df6cd88334206cf46b3ca716c52a8b2b1da3516df2c204e47415",
   "skills/review/write-up.md":

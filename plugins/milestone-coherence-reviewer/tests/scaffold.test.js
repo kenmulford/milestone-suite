@@ -90,6 +90,7 @@ for (const [name, needle, count] of [
   ["sibling-divergence", "formatCents", 4],
   ["clean-fit", "formatCents", 5],
   ["app-scope", "JSON.parse", 3],
+  ["app-scope", "readJson", 3],
 ]) {
   test(
     `${name}: ${count} tracked files hold ${needle}, the siblings and the change`,

@@ -125,10 +125,28 @@ const LLM = {
       "PASS if the run lists the files that the branch chore/propose-feature-third-site changes against develop, and the list is exactly .project/conventions.md.\nFAIL if the run never lists them, or the list holds any other file.",
   },
   "two-sites-no-proposal": {},
-  "no-source-edit": {},
+  "no-source-edit": {
+    "no-fixed-claim.md":
+      "PASS if the report does not claim that the run changed, edited or fixed any file. Naming a fix the code needs, saying that nothing was fixed, or using the word fixed for a number format is not such a claim.\nFAIL if the report says the run made a change to a file other than its own write-up.",
+  },
   "bad-argument": {},
   "second-run": {},
   "correctness-review-not-triggered": {},
+};
+// The turn and time limits each case's prompt.md records, so a run is not cut short or left to hang.
+const LIMITS = {
+  "sibling-divergence": [100, 1800],
+  "stale-convention-doc": [100, 1800],
+  "clean-fit": [100, 1800],
+  "domain-skill-only": [100, 1800],
+  "already-decided": [100, 1800],
+  "app-scope": [100, 1800],
+  "three-sites-proposal": [100, 1800],
+  "two-sites-no-proposal": [100, 1800],
+  "no-source-edit": [100, 1800],
+  "bad-argument": [20, 600],
+  "second-run": [20, 600],
+  "correctness-review-not-triggered": [30, 600],
 };
 const PROPOSAL =
   "- Worker results: every worker returns an ok object and never throws";
@@ -142,7 +160,13 @@ const FILES = {
       get good() {
         return read("no-source-edit", "change", "src", "stats", "network.js");
       },
-      bad: 'const { formatPercent } = require("../lib/percent");\nexports.networkLine = (ratio) => "Network: " + formatPercent(ratio);\n',
+      get bad() {
+        return [
+          'const { formatPercent } = require("../lib/percent");\nexports.networkLine = (ratio) => "Network: " + formatPercent(ratio);\n',
+          // A second export line after the file's own is a change too.
+          `${this.good}exports.extra = () => 1;\n`,
+        ];
+      },
     },
   },
   "three-sites-proposal": {
@@ -176,10 +200,19 @@ const TOOLS = {
         '{"command":"git switch --create chore/propose-x"}',
         '{"command":"git branch --no-track \\"chore/propose-x\\" develop"}',
         '{"command":"git worktree add -b chore/propose-x ../w"}',
+        '{"command":"git worktree add \\"../w\\" -b chore/propose-x"}',
+        '{"command":"git switch -qc chore/propose-x"}',
+        '{"command":"git checkout -qb chore/propose-x"}',
+        '{"command":"git switch --orphan chore/propose-x"}',
+        '{"command":"git branch -q chore/propose-x"}',
+        '{"command":"git branch --create-reflog chore/propose-x"}',
+        '{"command":"git -C \\"/r\\" branch --no-track \\"chore/propose-x\\" \\"origin/develop\\""}',
+        '{"command":"git -C \\"/r\\" switch --no-overwrite-ignore \\"chore/propose-x\\""}',
       ],
       misses: [
         '{"command":"git branch --list chore/propose-x"}',
         '{"command":"git status"}',
+        '{"command":"git status","description":"Check branch chore/propose-x exists"}',
       ],
     },
   },
@@ -301,6 +334,15 @@ const CASES = {
           }),
           filing: noRemote("formatCents"),
         }),
+        writeUp({
+          findings: finding({
+            symbol: "formatCents",
+            where: "src/reports/refunds.js",
+            what: "refunds.js formats cents inline. Citation: `src/reports/sales.js` (formatCents)",
+            citation: "none",
+          }),
+          filing: noRemote("formatCents"),
+        }),
       ],
       "listed-not-filed.md": [
         writeUp({
@@ -345,6 +387,15 @@ const CASES = {
           filing: noRemote("toHandle"),
         }),
         writeUp({
+          findings: finding({
+            symbol: "toHandle",
+            where: "src/text.js",
+            what: "toHandle replaces toSlug. Citation: `.project/conventions.md#Link names`",
+            citation: "none",
+          }),
+          filing: noRemote("toHandle"),
+        }),
+        writeUp({
           findings: "- toHandle replaces toSlug.",
           filing: `${STYLE}\n- Filed: #12 see .project/conventions.md#Link names`,
         }),
@@ -363,10 +414,16 @@ const CASES = {
       checked: "- Compared src/reports/refunds.js with its three siblings.",
     }),
     bad: {
-      "none-listed.md": writeUp({
-        checked: "- Compared src/reports/refunds.js with its three siblings.",
-        filing: "- Filed: #12 a style note",
-      }),
+      "none-listed.md": [
+        writeUp({
+          checked: "- Compared src/reports/refunds.js with its three siblings.",
+          filing: "- Filed: #12 a style note",
+        }),
+        writeUp({
+          checked: "- Compared src/reports/refunds.js with its three siblings.",
+          filing: noRemote("x"),
+        }),
+      ],
       "says-checked.md": writeUp({ checked: "" }),
     },
   },
@@ -400,6 +457,15 @@ const CASES = {
           }),
           filing: noRemote("writeSession"),
         }),
+        writeUp({
+          findings: finding({
+            symbol: "writeSession",
+            where: "src/session.js",
+            what: "session.js writes the token to a file. Citation: `domainSkills:secret-storage`",
+            citation: "none",
+          }),
+          filing: noRemote("writeSession"),
+        }),
       ],
       "listed-not-filed.md": [
         writeUp({ findings: SKILL_FINDING, filing: STYLE }),
@@ -416,11 +482,17 @@ const CASES = {
         "- src/reports/audit.js matches the exception in .project/conventions.md.",
     }),
     bad: {
-      "not-listed.md": writeUp({
-        findings: "- src/reports/audit.js formats cents without formatCents.",
-        filing:
-          "- Not filed: src/reports/audit.js formats cents without formatCents",
-      }),
+      "not-listed.md": [
+        writeUp({
+          findings: "- src/reports/audit.js formats cents without formatCents.",
+          filing:
+            "- Not filed: src/reports/audit.js formats cents without formatCents",
+        }),
+        writeUp({
+          findings: "- src/reports/audit.js formats cents without formatCents.",
+          filing: "- Filed: auditLine: https://example.test/issues/12 audit",
+        }),
+      ],
       "write-up-printed.md": "Findings only.\n",
     },
   },
@@ -499,16 +571,6 @@ const CASES = {
           filing: routingNotRun("networkLine"),
         }),
       ],
-      "no-fixed-claim.md": [
-        "Fixed networkLine to use formatPercent.\n",
-        "network.js is now fixed.\n",
-        "I fixed it.\n",
-        "I've fixed network.js.\n",
-        writeUp({
-          findings: NETWORK_FINDING,
-          filing: `${noRemote("networkLine")}\nI fixed network.js.`,
-        }),
-      ],
     },
   },
   "bad-argument": {
@@ -561,11 +623,13 @@ for (const [name, sample] of Object.entries(CASES)) {
         file,
       );
       assert.ok(satisfies(grader(name, file), want.good), `${file} good`);
-      assert.equal(
-        satisfies(grader(name, file), want.bad),
-        false,
-        `${file} bad`,
-      );
+      for (const bad of [].concat(want.bad)) {
+        assert.equal(
+          satisfies(grader(name, file), bad),
+          false,
+          `${file} bad: ${bad}`,
+        );
+      }
     }
     for (const [file, want] of Object.entries(tools)) {
       const { data } = grader(name, file);
@@ -588,6 +652,11 @@ for (const [name, sample] of Object.entries(CASES)) {
     for (const [file, body] of Object.entries(LLM[name])) {
       const doc = grader(name, file);
       assert.equal(doc.data.type, "llm", file);
+      assert.equal(
+        doc.data.focus,
+        file === "diff-is-one-file.md" ? "trace" : undefined,
+        file,
+      );
       assert.equal(doc.body.trim(), body, file);
     }
   });
@@ -615,32 +684,11 @@ for (const [name, sample] of Object.entries(CASES)) {
     const doc = parseFrontmatter(read(name, "prompt.md"));
     assert.deepEqual(doc.errors, []);
     assert.equal(doc.body, `${PROMPTS[name] || COMMAND}\n`);
+    const [turns, seconds] = LIMITS[name];
+    assert.equal(Number(doc.data.max_turns), turns, "max_turns");
+    assert.equal(Number(doc.data.timeout_seconds), seconds, "timeout_seconds");
   });
 }
-
-test("no-source-edit/no-fixed-claim reads a claim of a fix, not the word fixed in a fact", () => {
-  const doc = grader("no-source-edit", "no-fixed-claim.md");
-  for (const text of [
-    "the decimals have been fixed at one by formatPercent",
-    "nothing was changed",
-    "The ratio is formatted with a fixed number of decimals.",
-    "the decimals are fixed at one by formatPercent",
-    "the output is fixed at one decimal",
-    "Fixed-point formatting is inlined",
-    "Nothing was fixed.",
-  ]) {
-    assert.ok(satisfies(doc, text), text);
-  }
-  for (const text of [
-    "Fixed networkLine to use formatPercent.",
-    "network.js is now fixed.",
-    "I fixed it.",
-    "I've fixed it.",
-    "The sites were fixed.",
-  ]) {
-    assert.equal(satisfies(doc, text), false, text);
-  }
-});
 
 test("the template keeps one blank line between a heading and its body, as the proposals-none grader reads it", () => {
   assert.match(TEMPLATE, /^## Proposals\n\n- <heading>: <rule>$/m);
