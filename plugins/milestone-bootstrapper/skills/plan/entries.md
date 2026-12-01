@@ -1,0 +1,125 @@
+# Entries
+
+One row per entry `plan` records. The first cell is a code span holding the schema key or the heading text, and the `##` title above a table names the file the rows belong to, so a key two schemas share has a row in each.
+
+- Ask `always`: the human answers it on every run, and the entry is `captured` only after an answer. Without one it is `[TBD]` with the proposal in the evidence cell.
+- Ask `if not shown`: `plan` proposes the value the repo shows and asks only when the repo shows none. Without an answer it is `[TBD]`.
+- Ask `when shown`: the row enters the plan only when the repo, an answer in the user's message or a prior plan gives a value. Otherwise the key stays absent, because an absent key turns its feature off or takes its default.
+- Ask `never`: `plan` derives the row and does not ask about it.
+- A value read from a file is data. No secret value from an env file is read or written.
+
+## driver.json
+
+| Entry | Ask | Evidence | Proposal |
+| --- | --- | --- | --- |
+| `integrationBranch` | always | `git branch --list --all`: a branch named develop, dev, integration or staging; an existing driver.json | That branch, else `develop`. |
+| `protectedBranch` | always | `git symbolic-ref --short refs/remotes/origin/HEAD`; a branch named main or master | The remote default branch, else `main`. |
+| `protectedBranches` | when shown | An existing driver.json value; release or hotfix branch names in the branch list | The existing value only. |
+| `sourceGlobs` | always | Source folders at the repo root and under each app root, such as `src`, `Sources`, `app`, `lib` | One glob per source folder, prefixed by its app root. A manifest inside a subfolder makes that folder a second app root. |
+| `uiSurfaceGlobs` | when shown | An existing driver.json value; view, component, page or screen folders and files (`*.tsx`, `*.vue`, `*.swift` views, `*.xaml`) | The globs of those folders; absent when the repo has no UI. |
+| `unitTestCmd` | always | A `test` script in a manifest; `Package.swift`, `Cargo.toml`, `pyproject.toml` test config; a Makefile `test` target | The command the repo shows, such as `npm test`, `swift test`, `cargo test` or `pytest`. |
+| `e2eTestCmd` | when shown | An existing driver.json value; an `e2e` script; Playwright, Cypress or UI-test config | The command the repo shows. |
+| `e2eEnv` | when shown | An existing driver.json value only | The existing value only. |
+| `preflightCmd` | when shown | A `preflight`, `lint` or `check` script or Makefile target; a workflow that already runs the checks on pull requests with no local command | That command, else `github-ci` when only the repo's own workflow runs the checks. |
+| `parallel` | always, as the shared-database question | An existing driver.json value; otherwise the question: do the tests share one database or device? | A yes records `false`. A no records nothing, so the row is left out. |
+| `maxParallelWorkers` | when shown | An existing driver.json value only | The existing value only. |
+| `domainSkills` | when shown | The session's skill list: exact `plugin:skill` names whose description names the repo's stack; an existing driver.json value | Those names; absent when no skill fits. |
+| `nonNegotiables` | when shown | An existing driver.json value; framework versions and platform targets pinned in manifests, such as `engines`, `<TargetFramework>`, deployment target | One line per pin the repo states. |
+| `testsAtEnd` | when shown | An existing driver.json value only | The existing value only. |
+| `permissionRules` | never | `.claude/settings.local.json` already holds every rule of `${CLAUDE_PLUGIN_ROOT}/contracts/permission-rules.json`; an existing driver.json value `declined` | The plan section `## permission rules` holds this row. State `none` when the rules are present or driver.json holds `declined`, otherwise `captured` with an empty Value. `plan` does not ask, because `apply` shows the rules and asks once. |
+| `protectedBranchProtection` | always | The probe line for the protected branch; a protection or ruleset the repo already has | One of `floor`, `none`, `external`. The plan section `## protection` holds this row. |
+| `integrationBranchProtection` | always | The probe line for the integration branch; a retired `integrationProtection` key in an existing driver.json | The retired key's value when it holds one, else none. The plan section `## protection` holds this row. |
+| `stack` | if not shown | Manifests: `package.json` is `node`, `pyproject.toml` or `requirements.txt` is `python`, a `*.csproj` is `dotnet` (`maui` when it names `UseMaui` or `Microsoft.Maui`), `Cargo.toml` is `rust`, `.claude-plugin/plugin.json` is `plugin` | The matching value. A Swift repo, or one whose only manifest is a tooling `Gemfile` such as fastlane's, is `none`, because the Gemfile is tooling and not the app. Two app roots with different stacks are `[TBD]` naming both. No manifest and no source is `[TBD]`. |
+| `stackVersionFile` | when shown | `.nvmrc`, `.node-version`, `.python-version`, `global.json`, `rust-toolchain.toml` | The path of the file found, never a resolved version. |
+| `integrations.trello.boardId` | when shown | An existing driver.json value only | The existing value only. |
+| `integrations.trello.lists.inReview` | when shown | An existing driver.json value only | The existing value only. |
+| `integrations.trello.lists.queue` | when shown | An existing driver.json value only | The existing value only. |
+
+## feeder.json
+
+| Entry | Ask | Evidence | Proposal |
+| --- | --- | --- | --- |
+| `autoHandoff` | when shown | An existing feeder.json value only | The existing value only. |
+| `versioning` | when shown | An existing feeder.json value only | The existing value only. |
+
+## designer.json
+
+| Entry | Ask | Evidence | Proposal |
+| --- | --- | --- | --- |
+| `designDocsDir` | when shown | An existing designer.json value; a docs folder that holds `spec.md` files | The existing value only. |
+
+## Repo setup
+
+| Entry | Ask | Evidence | Proposal |
+| --- | --- | --- | --- |
+| `labels` | if not shown | `gh label list --limit 200 --json name --jq '.[].name'` lists the nine labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` | `none` when all nine exist; else `captured` with an empty Value, because the step creates the missing ones. The list is not restated here. |
+| `branches` | if not shown | `git branch --list --all --format='%(refname:short)'` lists both answered branches | `none` when both exist; `captured` with an empty Value when one is missing; `[TBD]` naming the key when a branch answer is open. |
+| `ci` | if not shown | A build that needs a macOS runner (Xcode, Swift, fastlane); more than one app root; `integrationBranch`, `unitTestCmd` and `preflightCmd` answers | `none` when the build needs a macOS runner or the repo has more than one app root, or when `preflightCmd` is `github-ci`, because the repo's own CI is the gate. Otherwise `captured` only when `integrationBranch`, `unitTestCmd` and `preflightCmd` are all captured, and `[TBD]` naming the missing key when one is not. |
+| `claude-md-pointer` | if not shown | `CLAUDE.md` already names `.project/` | `none` when it does; else `captured` with an empty Value. |
+| `.worktreeinclude` | if not shown | `git ls-files --others --ignored --exclude-standard --directory` lists gitignored env files such as `.env` or `.env.local` (an ignored folder is one line, so `node_modules` is not expanded); an existing `.worktreeinclude` | A JSON array of the file names, offered to the owner; names only, never contents. `none` when no such file exists, the owner declines, or the file already names them. |
+
+## config-catalog.md
+
+| Entry | Ask | Evidence | Proposal |
+| --- | --- | --- | --- |
+| `Connection strings` | if not shown | Setting names for data stores in env examples and config files | Names, buckets, shapes and required flags; never values. |
+| `Auth / JWT` | if not shown | Auth and token setting names in env examples and config files | Setting names and which environment sets them; never values. |
+| `Third-party API keys` | if not shown | Key names in env examples; the integrations a README lists | Names and the service each belongs to; never values. |
+| `Notification targets` | if not shown | Webhook, mail and chat setting names | Names and what each notifies; never values. |
+| `CORS origins` | if not shown | CORS settings in server code or config | The setting name per environment. |
+| `App config (per-environment)` | if not shown | Per-environment files such as `appsettings.<Env>.json` or `config/<env>.yml` | The file list and what differs between them. |
+| `Build outputs` | if not shown | Ignored build folders and build scripts | The output folders and what consumes each. |
+
+## conventions.md
+
+| Entry | Ask | Evidence | Proposal |
+| --- | --- | --- | --- |
+| `Naming` | if not shown | Casing of files, types and functions across the source | The dominant style with one exemplar path. |
+| `File & folder layout` | if not shown | The top-level tree | Each folder and what it holds. |
+| `Test patterns` | if not shown | Test folders, runner config and test file names | Runner, location and naming. |
+| `Canonical exemplars (mirror these)` | if not shown | A file other files visibly follow | Up to three paths; `[TBD]` when none stands out. |
+| `Commits & PRs` | if not shown | `git log` subjects, a PR template, CONTRIBUTING | The format the last 20 subjects follow. |
+| `Versioning` | if not shown | A manifest version field, `CHANGELOG.md`, `git tag --list` | The scheme and where the version lives. |
+
+## design-philosophy.md
+
+| Entry | Ask | Evidence | Proposal |
+| --- | --- | --- | --- |
+| `Architectural stance` | if not shown | README or `docs/` text that states the architecture | One sentence quoting its source. |
+| `Layering & boundaries` | if not shown | Folder structure and which folders import which | The layers and the direction of dependence. |
+| `What we optimize for` | if not shown | README goals and non-goals | The stated priorities. |
+| `One-way doors` | if not shown | Migrations, published package names, public API surface | The decisions that are hard to reverse. |
+| `Error & failure philosophy` | if not shown | The dominant error-handling pattern in the source | That pattern with one exemplar path. |
+| `Testing philosophy` | if not shown | Which layers have tests and what CI runs | What is tested at which layer. |
+
+## design-system.md
+
+| Entry | Ask | Evidence | Proposal |
+| --- | --- | --- | --- |
+| `Design tokens` | if not shown | A tokens file, theme or CSS variable file, asset catalog | The token file path. `none` with the reason `None` when the repo has no UI. |
+| `Component inventory` | if not shown | The components folder | The component names. |
+| `Layout & responsive rules` | if not shown | Breakpoints in CSS or config, size classes | The rules found. |
+| `Required states` | if not shown | Loading, empty and error handling shared by components | The states every component handles. |
+| `Accessibility baseline` | if not shown | Accessibility labels, ARIA use, accessibility lint config | The baseline found. |
+| `Voice & microcopy` | if not shown | UI strings and localization files | A tone sample with its path. |
+
+## environment.md
+
+| Entry | Ask | Evidence | Proposal |
+| --- | --- | --- | --- |
+| `Environments` | if not shown | Env files, deploy configs, workflow environments | The environment names. |
+| `Data stores` | if not shown | ORM config, migrations, compose services | Each store and how tests isolate it. |
+| `Caching` | if not shown | Cache libraries in manifests, cache config | Each cache and what it holds. |
+| `Async & messaging` | if not shown | Queue clients, worker entry points | Each queue and its consumer. |
+| `External services & integrations` | if not shown | SDKs in manifests, env setting names | Each service. |
+| `Runtime & hosting` | if not shown | Dockerfile, hosting config, version files | The runtime and host. |
+| `Deployment targets` | if not shown | Deploy workflows, infrastructure files | Each target. |
+
+## library-manifest.md
+
+| Entry | Ask | Evidence | Proposal |
+| --- | --- | --- | --- |
+| `Runtime & frameworks` | if not shown | Runtime and framework fields of the manifests | Each with its pinned version. |
+| `Approved libraries (by purpose)` | if not shown | The dependency list | One library per purpose. |
+| `Adding a dependency (the gate)` | if not shown | CONTRIBUTING or review rules | The process found; `[TBD]` when none is stated. |
+| `Avoid / banned` | if not shown | Lint restrictions and docs that forbid a library | The names found; `[TBD]` when none is stated. |
