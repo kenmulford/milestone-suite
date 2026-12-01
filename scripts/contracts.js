@@ -8,6 +8,9 @@ const table = {
   'comments.json': ['milestone-driver', 'milestone-feeder'],
   'trello.json': ['milestone-driver', 'milestone-feeder'],
   'issue-body.json': ['milestone-driver', 'milestone-feeder', 'milestone-coherence-reviewer'],
+  'driver.schema.json': ['milestone-bootstrapper', 'milestone-driver', 'milestone-feeder', 'milestone-designer', 'milestone-coherence-reviewer'],
+  'feeder.schema.json': ['milestone-bootstrapper', 'milestone-feeder'],
+  'designer.schema.json': ['milestone-bootstrapper', 'milestone-designer', 'milestone-feeder'],
 };
 
 function isPlugin(root, name) {
