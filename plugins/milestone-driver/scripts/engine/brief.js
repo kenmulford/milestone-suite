@@ -146,7 +146,7 @@ function brief(repo, config, args) {
     folded = new Set(open.filter((i) => trailers.has(i.number)).map((i) => i.number));
     const origin = `refs/remotes/origin/${config.integrationBranch}`;
     // The flags, not the user's diff settings, decide the headers #116 reads.
-    diff = git(repo, ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", `${origin}...${ref}`, "--"], "git diff");
+    diff = git(repo, ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short", "--ignore-submodules=none", "--src-prefix=a/", "--dst-prefix=b/", `${origin}...${ref}`, "--"], "git diff");
   }
 
   const permissions = Object.create(null);

@@ -155,7 +155,7 @@ test("--milestone and --issue write into triage-<number>, no range.diff, read no
   assert.deepEqual(names(viaIssue), ["issue-6.md", "milestone.md"]);
   assert.equal(read(triage(w), "issue-6.md"), bytes);
   assert.equal(read(triage(w), "milestone.md"), "the milestone");
-  assert.ok(!fs.existsSync(path.join(triage(w), "range.diff")) || true);
+  assert.ok(!fs.existsSync(path.join(triage(w), "range.diff")), "neither mode writes range.diff");
   assert.ok(!S.exists(w, `refs/heads/${BASE}`));
 });
 
@@ -199,6 +199,25 @@ test("a milestone with no open issue writes milestone.md and an empty range.diff
   assert.equal(read(out.runFolder, "range.diff"), "");
   assert.equal(read(out.runFolder, "milestone.md"), "d");
 });
+
+// A run branch that changes a gitlink, made without a real submodule.
+function gitlinkWorld() {
+  const w = world({ branch: false });
+  w.git("switch", "-c", BASE);
+  w.git("update-index", "--add", "--cacheinfo", `160000,${w.git("rev-parse", "HEAD").trim()},sub`);
+  w.git("commit", "-m", "gitlink");
+  w.git("switch", "main");
+  return w;
+}
+
+for (const [key, value] of [["diff.submodule", "log"], ["diff.ignoreSubmodules", "all"]]) {
+  test(`range.diff holds the header of a changed gitlink under ${key}=${value}`, T, () => {
+    const w = gitlinkWorld();
+    w.git("config", key, value);
+    const diff = read(ok(w, { issues: [] }).runFolder, "range.diff");
+    assert.match(diff, /^diff --git a\/sub b\/sub$/m);
+  });
+}
 
 test("range.diff is origin's integration branch against the run branch, with headers no user setting changes", T, () => {
   const w = world({ branch: false });
