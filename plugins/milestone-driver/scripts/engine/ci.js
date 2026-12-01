@@ -2,7 +2,11 @@
 
 const path = require("node:path");
 
+const { readConfig } = require("../read-config.js");
 const { ProbeError, ghJson, git, readRunFile, runFolderOf, verifyRef, RUN_BRANCH } = require("./state.js");
+
+// The preflightCmd value that leaves the decision to the pull request's own CI; gate.js names the same bytes and a test compares them.
+const DEFER_TO_CI = "github-ci";
 
 const INTERVAL_MS = 30000;
 const NO_CHECK_MS = 90000;
@@ -76,7 +80,7 @@ function verdict(o) {
 // The one loop. `gh` is (args, check, probe) and throws a ProbeError for a failed call; `gate` says whether gates.json passed on the tree of `sha`.
 //
 // A poll reads the head first, so a list of check runs is only ever read after the head was seen to equal `sha`. The list is of `sha` itself, whatever the head is by then: a push between the two reads moves the head after the read, never the list, and the verdict names `sha`.
-function watch({ pr, sha, gh, sleep: wait, now, gate, first = null }) {
+function watch({ pr, sha, gh, sleep: wait, now, gate, first = null, defer = false }) {
   let start = null;
   let previous = null;
   let checks = [];
@@ -135,6 +139,8 @@ function watch({ pr, sha, gh, sleep: wait, now, gate, first = null }) {
     checks = pages.flatMap((p) => p.check_runs).map((r) => ({ name: printable(r.name), state: stateOf(r) }));
     if (checks.length === 0 && waiting.length === 0 && failing.length === 0) {
       if (elapsed < NO_CHECK_MS) return null;
+      // The profile named the pull request's own CI as the decider, so a passing local gate is not read.
+      if (defer) return done("none", { line: `${RED} Pull request #${pr} has no checks, and preflightCmd ${DEFER_TO_CI} leaves the decision to them. Left open.` });
       if (gate()) return done("green", { basis: "gate" });
       const line = `${RED} Pull request #${pr} has no checks and no passing local gate. Left open. Set unitTestCmd so a local gate can run.`;
       return done("none", { line });
@@ -161,6 +167,9 @@ function run(args, deps = {}) {
   if (problem !== null) return { error: problem };
   const repo = args.repo;
   const pr = Number(args._[0]);
+  // Read once, before any gh call: a profile that cannot be read throws the ConfigError that engine.js ends with exit 3, and never reaches a verdict.
+  const set = readConfig(repo).preflightCmd;
+  const defer = typeof set === "string" && set.trim() === DEFER_TO_CI;
   const gh = deps.gh ?? ((a, check, probe) => ghJson(repo, a, check, probe));
   try {
     let first;
@@ -189,7 +198,7 @@ function run(args, deps = {}) {
         !gates.gates.some((g) => g.status === "fail")
       );
     };
-    return watch({ pr, sha, gh, sleep: deps.sleep ?? sleep, now: deps.now ?? (() => performance.now()), gate, first });
+    return watch({ pr, sha, gh, sleep: deps.sleep ?? sleep, now: deps.now ?? (() => performance.now()), gate, first, defer });
   } catch (err) {
     if (err instanceof ProbeError) return { stop: err.message };
     throw err;

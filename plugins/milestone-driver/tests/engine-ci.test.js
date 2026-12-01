@@ -757,6 +757,97 @@ test("a failed suite is listed in every verdict that lists checks, after the run
   assert.deepEqual(names.out.checks, [{ name: "a b suite", state: "fail" }, { name: "(red circle)x suite", state: "fail" }]);
 });
 
+// ---- preflightCmd github-ci: the pull request's own CI decides
+
+const PROFILE_BASE = { integrationBranch: "main", protectedBranch: "production", sourceGlobs: ["src/**"], unitTestCmd: "node --test" };
+const DEFER_LINE = `${RED} Pull request #5 has no checks, and preflightCmd github-ci leaves the decision to them. Left open.`;
+const writeProfile = (root, extra, raw) => S.writeFile(path.join(root, ".milestone-config", "driver.json"), raw ?? JSON.stringify({ ...PROFILE_BASE, ...extra }));
+
+test("with preflightCmd github-ci, trimmed, and no check run after 90 seconds the verdict is none with its own line, whatever gates.json holds", T, () => {
+  for (const value of ["github-ci", "  github-ci", "github-ci  ", "\tgithub-ci\n"]) {
+    const passing = scene({ gates: GATE_PASS });
+    writeProfile(passing.root, { preflightCmd: value });
+    const r = go(passing, { api: [api()] });
+    assert.deepEqual(r.out, { result: "none", pr: 5, sha: passing.sha, head: passing.sha, checks: [], line: DEFER_LINE }, JSON.stringify(value));
+    assert.deepEqual(r.polls, every30(4), JSON.stringify(value));
+    const bare = scene();
+    writeProfile(bare.root, { preflightCmd: value });
+    assert.equal(go(bare, { api: [api()] }).out.line, DEFER_LINE);
+    const other = scene({ gates: () => ({ tree: "0".repeat(40), gates: [] }) });
+    writeProfile(other.root, { preflightCmd: value });
+    assert.equal(go(other, { api: [api()] }).out.line, DEFER_LINE);
+  }
+});
+
+test("with preflightCmd github-ci and check runs listed the verdict is the checks' own", T, () => {
+  const s = scene({ gates: GATE_PASS });
+  writeProfile(s.root, { preflightCmd: "github-ci" });
+  const green = go(s, { api: [api(runOf("unit-tests"))] });
+  assert.equal(green.out.result, "green");
+  assert.equal(green.out.basis, "checks");
+  assert.equal(go(s, { api: [api(runOf("unit-tests", "completed", "failure"))] }).out.result, "red");
+});
+
+test("any other preflightCmd, or none, keeps the local-gate rule", T, () => {
+  for (const extra of [{ preflightCmd: "GitHub-CI" }, { preflightCmd: "github-ci x" }, { preflightCmd: "" }, { preflightCmd: "npm run lint" }, {}]) {
+    const label = JSON.stringify(extra);
+    const passing = scene({ gates: GATE_PASS });
+    writeProfile(passing.root, extra);
+    const green = go(passing, { api: [api()] });
+    assert.equal(green.out.basis, "gate", label);
+    assert.deepEqual(green.polls, every30(4), label);
+    const bare = scene();
+    writeProfile(bare.root, extra);
+    assert.equal(go(bare, { api: [api()] }).out.line, NONE_LINE, label);
+  }
+});
+
+test("a profile that cannot be read ends the call with exit 3 and the profile's message before any gh call, and never in a verdict", T, () => {
+  const world = (raw) => {
+    const w = S.world({ profile: null });
+    if (raw !== null) S.writeFile(path.join(w.root, ".milestone-config", "driver.json"), raw);
+    return { w, root: w.root, sha: "a".repeat(40) };
+  };
+  const valid = { integrationBranch: "main", protectedBranch: "production", sourceGlobs: ["src/**"] };
+  const cases = [
+    ["no driver.json", null],
+    ["empty", ""],
+    ["not JSON", "{"],
+    ["not an object", "[]"],
+    ["a key of the wrong type", JSON.stringify({ ...valid, preflightCmd: 5 })],
+    ["a required key missing", JSON.stringify({ integrationBranch: "main" })],
+  ];
+  for (const [name, raw] of cases) {
+    const s = world(raw);
+    const { r, stub } = cli(s, [viewRow(s.sha, BRANCH), apiRow(s.sha, [runOf("unit-tests")])]);
+    assert.equal(r.status, 3, name);
+    assert.equal(r.stdout, "", name);
+    assert.match(r.stderr, /\S\n$/, name);
+    assert.doesNotMatch(r.stderr, /"result"/, name);
+    assert.deepEqual(stub.calls(), [], name);
+    const seen = [];
+    assert.throws(() => withGh((args) => (seen.push(args), { status: 1 }), () => ci().run({ _: ["5"], repo: s.root })), (err) => err.exitCode === 3, name);
+    assert.deepEqual(seen, [], name);
+  }
+});
+
+test("the profile is read once, before the poll: a change during the poll does not change the verdict", T, () => {
+  const deferred = scene({ gates: GATE_PASS });
+  writeProfile(deferred.root, { preflightCmd: "github-ci" });
+  const kept = go(deferred, { api: [api()] }, { advance: (ms) => (writeProfile(deferred.root, {}), ms) });
+  assert.equal(kept.out.line, DEFER_LINE);
+  const local = scene({ gates: GATE_PASS });
+  writeProfile(local.root, {});
+  const flipped = go(local, { api: [api()] }, { advance: (ms) => (writeProfile(local.root, { preflightCmd: "github-ci" }), ms) });
+  assert.equal(flipped.out.basis, "gate");
+});
+
+test("ci.js and gate.js name the github-ci value with the same bytes", () => {
+  const named = (file) => /const DEFER_TO_CI = "([^"]*)";/.exec(fs.readFileSync(file, "utf8"))?.[1];
+  assert.equal(named(CI), "github-ci");
+  assert.equal(named(path.join(PLUGIN, "scripts", "gate.js")), named(CI));
+});
+
 test("the intervals and limits are 30 seconds, 90 seconds and 60 minutes, and sleep waits and returns at once with nothing to await", () => {
   const c = ci();
   assert.equal(c.INTERVAL_MS, 30000);
