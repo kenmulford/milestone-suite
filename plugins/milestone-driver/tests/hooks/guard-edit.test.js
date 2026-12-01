@@ -6,7 +6,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 
-const { repoPool, cleanEnv } = require("../../../../tests/helpers/repo.js");
+const { repoPool, cleanEnv, git } = require("../../../../tests/helpers/repo.js");
 const { tempPool } = require("../../../../tests/helpers/temp.js");
 const { matchesGlob } = require("../../hooks/guard/glob.js");
 
@@ -240,6 +240,56 @@ test("a link that points at a file or folder that does not exist yet is followed
   fs.symlinkSync("c2", path.join(bare.root, "docs", "c1"));
   fs.symlinkSync("c1", path.join(bare.root, "docs", "c2"));
   passes(run(write(bare.root, "docs/c1")));
+});
+
+test("a payload cwd outside the project does not hide it: the git top level of CLAUDE_PROJECT_DIR is a root too", () => {
+  const { root } = repoWith();
+  const plain = temp("guard-edit-plain-");
+  const otherRepo = repoWith(null).root;
+  fs.mkdirSync(path.join(root, "docs"));
+  const env = envOf({ CLAUDE_PROJECT_DIR: root });
+  for (const cwd of [plain, otherRepo]) {
+    const source = path.join(root, "plugins", "a.js");
+    denied(run(write(cwd, source), { env }));
+    passes(run(write(cwd, source), { env: envOf() }));
+    passes(run(write(cwd, source, { agent_id: "a1", agent_type: IMPLEMENTER }), { env }));
+    passes(run(write(cwd, path.join(root, "docs", "a.md")), { env }));
+    passes(run(write(cwd, path.join(root, "notes", "a.js")), { env }));
+    passes(run(write(cwd, path.join(cwd, "plugins", "a.js")), { env }));
+    denied(run(write(cwd, source), { env: envOf({ CLAUDE_PROJECT_DIR: path.join(root, "docs") }) }));
+  }
+});
+
+test("where one root lies inside the other and both contain the path, only the innermost root judges it", () => {
+  const { root } = repoWith({ ...PROFILE, sourceGlobs: ["**"] });
+  const inner = path.join(root, "sub");
+  fs.mkdirSync(inner);
+  git(inner, ["init", "--initial-branch=main"]);
+  writeProfile(inner, { ...PROFILE, sourceGlobs: ["**"] });
+  const env = envOf({ CLAUDE_PROJECT_DIR: root });
+  passes(run(write(inner, path.join(inner, "docs", "a.js")), { env }));
+  passes(run(write(inner, path.join(inner, ".claude", "settings.json")), { env }));
+  denied(run(write(inner, path.join(inner, "lib", "a.js")), { env }));
+  denied(run(write(inner, path.join(root, "other", "a.js")), { env }));
+  passes(run(write(root, path.join(inner, "docs", "a.js")), { env: envOf({ CLAUDE_PROJECT_DIR: inner }) }));
+  denied(run(write(root, path.join(inner, "lib", "a.js")), { env: envOf({ CLAUDE_PROJECT_DIR: inner }) }));
+});
+
+test("a path that is ~ or starts ~/ is judged as given and as the path in the home folder", () => {
+  const home = temp("guard-edit-home-");
+  const proj = path.join(home, "proj");
+  fs.mkdirSync(proj);
+  writeProfile(proj);
+  const env = envOf({ HOME: home, USERPROFILE: home });
+  const at = (file, extra) => run(write(proj, file, extra), { env });
+  denied(at("~/proj/plugins/a.js"));
+  if (process.platform === "win32") denied(at("~\\proj\\plugins\\a.js"));
+  passes(at("~/proj/plugins/a.js", { agent_id: "a1", agent_type: IMPLEMENTER }));
+  passes(at("~/proj/notes/a.js"));
+  passes(at("~/proj/docs/a.md"));
+  passes(at("~x/proj/plugins/a.js"));
+  passes(at("~/plugins/a.js"));
+  passes(at("~"));
 });
 
 test("a path named through a link to the project root gives the same decision as the real path", POSIX, () => {

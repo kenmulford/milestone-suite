@@ -117,12 +117,17 @@ function block(profile) {
 function main(args, env = process.env) {
   const input = readInput();
   const payloadDir = input && typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : null;
-  const dir = payloadDir || env.CLAUDE_PROJECT_DIR || process.cwd();
+  // The payload cwd's own profile decides where it has one, and CLAUDE_PROJECT_DIR's where it has none, so a session that moved to a folder without a profile stays guarded.
+  const dirs = [payloadDir, env.CLAUDE_PROJECT_DIR].filter((d) => typeof d === "string" && d !== "");
+  if (dirs.length === 0) dirs.push(process.cwd());
   const name = input && typeof input.tool_name === "string" ? input.tool_name : null;
   if (name !== null && !TOOL.test(name)) return 0;
   let profile = null;
   try {
-    profile = readProfile(dir);
+    for (const dir of dirs) {
+      profile = readProfile(dir);
+      if (profile !== null) break;
+    }
     if (profile === null) return 0;
     if (name === null) return block(profile);
     const toolInput = isObject(input.tool_input) ? input.tool_input : {};

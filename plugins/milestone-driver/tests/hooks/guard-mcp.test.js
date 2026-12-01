@@ -346,6 +346,22 @@ test("a profile with CRLF line ends and a BOM gives the same decisions as the sa
   assert.deepEqual(plain.map((r) => r !== null), [false, true, true, true, false]);
 });
 
+test("mcp reads the profile of the payload cwd, and only where that folder has none, that of CLAUDE_PROJECT_DIR", () => {
+  const dir = project();
+  const away = project(null);
+  const staging = project({ ...PROFILE, integrationBranch: "staging" });
+  const stub = newStub([]);
+  const env = (cpd) => envOf({ stub, extra: { CLAUDE_PROJECT_DIR: cpd } });
+  denied(call(away, "create_pull_request", { base: "main" }, { env: env(dir) }), "opening a PR", "main");
+  passes(call(away, "create_pull_request", { base: "develop" }, { env: env(dir) }));
+  passes(call(away, "create_pull_request", { base: "main" }, { env: envOf({ stub }) }));
+  passes(call(away, "create_pull_request", { base: "main" }, { env: env(project(null)) }));
+  passes(call(staging, "create_pull_request", { base: "staging" }, { env: env(dir) }));
+  denied(call(staging, "create_pull_request", { base: "develop" }, { env: env(dir) }), "opening a PR", "develop", "staging");
+  denied(call(away, "push_files", { owner: "o", repo: "r", branch: "main" }, { env: env(dir) }), "pushing", "main");
+  passes(call(away, "push_files", { owner: "o", repo: "r", branch: "issue/9-x" }, { env: env(dir) }));
+});
+
 test("mcp fails closed where a profile exists and the payload cannot be read or parsed", () => {
   const dir = project();
   const { env } = stubbed([]);

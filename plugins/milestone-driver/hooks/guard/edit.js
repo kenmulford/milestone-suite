@@ -1,6 +1,7 @@
 "use strict";
 
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { readProfile, runGit } = require("./profile.js");
 const { matchesGlob } = require("./glob.js");
@@ -78,19 +79,50 @@ function below(base, target) {
   return rel.split(path.sep).filter((s) => s !== "");
 }
 
-// The root and the segments of one form of the path. A folder in .claude/worktrees/ is a checkout of its own, and a file directly in .claude/worktrees/ is under .claude/.
-function locate(roots, target) {
-  for (const root of roots) {
-    let segments = below(root, target);
-    if (segments === null) continue;
-    let dir = root;
-    while (segments[0] === ".claude" && segments[1] === "worktrees" && segments.length >= 4) {
-      dir = path.join(dir, ".claude", "worktrees", segments[2]);
-      segments = segments.slice(3);
-    }
-    return { dir, segments };
+// A project root as named and by its real path, so a path given either way is found below it.
+function projectOf(dir) {
+  const root = topLevel(dir);
+  const real = realPath(root) || root;
+  return { real, forms: real === root ? [root] : [root, real] };
+}
+
+// The payload cwd and CLAUDE_PROJECT_DIR are both roots, because a session that moved to another folder must not unguard the project.
+function projectsOf(input, env) {
+  const named = [input.cwd, env.CLAUDE_PROJECT_DIR].filter((d) => typeof d === "string" && d !== "");
+  if (named.length === 0) named.push(process.cwd());
+  const projects = [];
+  for (const dir of named) {
+    const project = projectOf(path.resolve(dir));
+    if (!projects.some((p) => p.real === project.real)) projects.push(project);
   }
-  return null;
+  return projects;
+}
+
+// Every root that holds the path, with the checkout dir and the segments below it. A folder in .claude/worktrees/ is a checkout of its own, and a file directly in .claude/worktrees/ is under .claude/. Where one root lies inside another and both hold the path, the innermost judges it alone, so a nested checkout's own exempt folders are not read against the outer base.
+function locate(projects, target) {
+  const hits = [];
+  for (const project of projects) {
+    for (const base of project.forms) {
+      let segments = below(base, target);
+      if (segments === null) continue;
+      let dir = base;
+      while (segments[0] === ".claude" && segments[1] === "worktrees" && segments.length >= 4) {
+        dir = path.join(dir, ".claude", "worktrees", segments[2]);
+        segments = segments.slice(3);
+      }
+      hits.push({ project, dir, segments });
+      break;
+    }
+  }
+  return hits.filter((hit) => !hits.some((other) => other !== hit && below(hit.project.real, other.project.real) !== null));
+}
+
+// A path that is ~ or starts ~/ or ~\ is also the path in the home folder, because a shell would expand it there.
+function withHome(given) {
+  if (given === "~" || given.startsWith("~/") || given.startsWith("~\\")) {
+    return [given, path.join(os.homedir(), given.slice(2))];
+  }
+  return [given];
 }
 
 function profileOf(dir, profiles) {
@@ -115,25 +147,22 @@ function run(input, env) {
     (p) => typeof p === "string" && p !== "",
   );
   if (named.length === 0) return false;
-  const start =
-    typeof input.cwd === "string" && input.cwd !== ""
-      ? input.cwd
-      : env.CLAUDE_PROJECT_DIR || process.cwd();
-  const root = topLevel(start);
-  const roots = [root, realPath(root)].filter((r, i, all) => all.indexOf(r) === i);
+  const projects = projectsOf(input, env);
+  const start = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : env.CLAUDE_PROJECT_DIR || process.cwd();
   const profiles = new Map();
-  for (const p of named) {
-    const resolved = path.resolve(start, p);
+  for (const given of named.flatMap(withHome)) {
+    const resolved = path.resolve(start, given);
     const real = realPath(resolved);
     if (real === null) {
       // A cycle or too long a chain has no place to land, so with a profile it is judged as source.
-      const found = locate(roots, resolved);
-      if (profileOf(found ? found.dir : root, profiles) !== null) return true;
+      const hits = locate(projects, resolved);
+      const dirs = hits.length > 0 ? hits.map((h) => h.dir) : projects.map((p) => p.forms[0]);
+      if (dirs.some((dir) => profileOf(dir, profiles) !== null)) return true;
       continue;
     }
     // Each form is judged with its own exemption, so a path through a link into source is denied although the link sits under docs/.
     for (const form of resolved === real ? [resolved] : [resolved, real]) {
-      if (denies(locate(roots, form), profiles)) return true;
+      if (locate(projects, form).some((hit) => denies(hit, profiles))) return true;
     }
   }
   return false;
