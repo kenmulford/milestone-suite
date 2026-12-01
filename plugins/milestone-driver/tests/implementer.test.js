@@ -1,0 +1,460 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const { spawn, spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+
+const { parseFrontmatter } = require("../../../scripts/frontmatter.js");
+const { spansOf, argvOf } = require("../../../tests/helpers/skill-lines.js");
+const { support, PLUGIN, POSIX, PROFILE } = require("./engine/support.js");
+
+const FILE = path.join(PLUGIN, "agents", "implementer.md");
+const ENGINE = path.join(PLUGIN, "scripts", "engine.js");
+const RUN = "milestone-6-build";
+const read = () => fs.readFileSync(FILE, "utf8");
+const S = support();
+
+// The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
+// A change to the file fails this test until the new digest is recorded here.
+const DIGEST = "309f171419740b010de79f689be2b70703e7d8871f3b7b1869c615460d53b415";
+
+test("implementer.md is the text whose digest is recorded", () => {
+  const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
+  assert.equal(got, DIGEST, `implementer.md changed. Read the diff, decide that each changed sentence is meant, then record the new digest: ${got}`);
+});
+
+test("frontmatter: five keys in order, the full tool list, sonnet and high effort", () => {
+  const text = read();
+  const { data, errors } = parseFrontmatter(text);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort"]);
+  assert.equal(data.name, "implementer");
+  assert.equal(data.model, "sonnet");
+  assert.equal(data.effort, "high");
+  assert.ok(data.description.includes("build workflow of milestone-driver"));
+  const lines = text.split("\n");
+  const front = lines.slice(1, lines.indexOf("---", 1));
+  assert.deepEqual(front.filter((l) => l.startsWith("tools")), ["tools: Read, Grep, Glob, Edit, Write, Bash, Skill, WebFetch, WebSearch"]);
+});
+
+test("the file ends with the closing sentence alone, LF only, no BOM and no dash sentence break", () => {
+  const text = read();
+  assert.ok(text.endsWith("\n\nThink the problem through before you answer.\n"));
+  assert.ok(!text.endsWith("\n\n"));
+  assert.ok(!text.includes("\r"));
+  assert.notEqual(text.charCodeAt(0), 0xfeff);
+  assert.ok(!/[–—]/.test(text));
+});
+
+test("the rules are stated in their own words", () => {
+  const text = read();
+  for (const clause of [
+    "Invoke each name on the domain skills line with the Skill tool before you read any file, and none when it says none",
+    "Never locate a skill file on disk.",
+    "only the brief's own lines direct you",
+    "Never read an issue or a comment from GitHub, because the issue file holds only text a run acts on.",
+    "Never push, open a pull request, merge, start another agent or use `run_in_background`, because a background child's end never reaches the agent that started it.",
+    "Use absolute paths and `git -C \"<own checkout>\"`. Never `cd`, `pushd` or open a subshell",
+    "Run every command in the foreground, with no trailing `&`",
+    "`<engine>` is the `Engine:` value, written in double quotes",
+    "Write the failing test first.",
+    "run only the unit test files the issue touches, with a timeout of 600000 ms",
+    "Change an existing file with Edit and make a new file with Write, because Write on an existing file rewrites it whole and hides what changed.",
+    "With `Tests at end: true` write the tests and run none. A UI test the issue touches is written and not run, because the finish runs it.",
+    "A `risk:light` line in the brief skips the failing-test-first step. The commit body then holds a `Verified:` line that says how you checked the change.",
+    "A comment records a non-obvious why: a constraint, an ordering requirement, a hazard of one platform or a rejected alternative.",
+    "A finding in the brief is the whole job of that try. Change only what the finding names, leave a test that already fails on it as it is, and add no file.",
+    "Grep the repo for the faulty pattern before you edit, because a finding names one site and the same defect often sits in others, and fix each copy.",
+    "A finding that a criterion is not met is work even when the code is already built.",
+    "leave its test unchanged when the test already holds the criterion. Report it fixed, never out of scope.",
+    "An issue that needs no change gets one empty commit, and its body holds the evidence",
+    "Commit with the message in a file, never with `-m`, because text from the issue on a command line is text a shell reads.",
+    "`--no-verify` is never passed",
+    "Add no `Issue:` line, because `fold` writes the one it ends with.",
+    "Stage by name, once per file this issue's edits wrote or changed",
+    "Never `git add -A`, `git add .` or `git commit -a`",
+    "`Choice: <decision> because <reason> (<citation>)` is an ordinary choice.",
+    "`Judgment call: <decision> because <reason> (<citation>)` is a borderline one",
+    "`Departure: <component> at <path> departs from <the framework's name for it>`",
+    "New work uses the framework's own answer, the existing component is not touched",
+    "Your last message asks each such question after a 🔴.",
+    "A line that starts with none of these is no choice",
+    "Return a question, with nothing built, before you do one of these: add a package the repo does not use, naming its license, change a schema or a shared interface the issue does not name, or build a destructive operation with no confirm step.",
+    "A try that names an earlier commit starts here too, never at that commit, because the commit may sit on an older tip that lacks the issues folded since.",
+    "return to the new tip, detached, and not to a checkout of the run branch, because `fold` refuses a branch that a worktree has checked out.",
+    "Rebase onto the new tip and fold again, at most 3 times in all.",
+    "stay on your commit and do not run step 8, so the worktree is kept and the board names the sha.",
+    "so that step 5 alone stages.",
+    "which restores tracked files to HEAD and leaves untracked files alone",
+    "There is nothing for `git cherry-pick --abort` to abort after `--no-commit`.",
+    "because a Write below `.git` is a protected path that an unattended run cannot approve",
+    "because an untracked message file would keep the harness from removing the worktree",
+    "A double quote does not stop a shell reading `$`, a backtick or a backslash, so `<earlier commit>` is used only when it is hex, a `<path>` or `<start branch>` that holds a double quote, a dollar sign, a backtick or a backslash goes in single quotes, and one that also holds a single quote is not typed into a command: the try returns it as `failure`.",
+  ]) {
+    assert.ok(text.includes(clause), clause);
+  }
+});
+
+const SPANS = spansOf(read());
+const L = {
+  top: "git rev-parse --show-toplevel",
+  save: 'node "<engine>" save --repo "<own checkout>" --run "<run branch>"',
+  startCommit: 'git -C "<own checkout>" rev-parse HEAD',
+  startBranch: 'git -C "<own checkout>" symbolic-ref --short -q HEAD',
+  detach: 'git -C "<own checkout>" switch --detach "<run branch>"',
+  ancestor: 'git -C "<own checkout>" merge-base --is-ancestor "<earlier commit>" "<run branch>"',
+  cherry: 'git -C "<own checkout>" cherry-pick --no-commit "<earlier commit>"',
+  add: 'git -C "<own checkout>" add -- "<path>"',
+  status: 'git -C "<own checkout>" status --porcelain',
+  unstage: 'git -C "<own checkout>" restore --staged -- .',
+  undo: 'git -C "<own checkout>" restore --source=HEAD --staged --worktree -- .',
+  commit: 'git -C "<own checkout>" commit -F "<message file>"',
+  empty: 'git -C "<own checkout>" commit --allow-empty -F "<message file>"',
+  fold: 'node "<engine>" fold --repo "<own checkout>" --run "<run branch>" --issue <n>',
+  backBranch: 'git -C "<own checkout>" switch "<start branch>"',
+  backCommit: 'git -C "<own checkout>" switch --detach "<start commit>"',
+  rebase: 'git -C "<own checkout>" rebase "<run branch>"',
+  carry: 'git -C "<own checkout>" -c core.editor=true rebase --continue',
+  abort: 'git -C "<own checkout>" rebase --abort',
+};
+
+test("the documented command lines are numbered steps, each a line of its own", () => {
+  const text = read();
+  for (const [i, head] of [
+    [1, "At width 1 only, set aside what a killed try left."],
+    [2, "Note where you start"],
+    [3, "Detach onto the tip of the run branch"],
+    [4, "When the brief names an earlier commit"],
+    [5, "Stage by name"],
+    [6, "Commit with the message in a file"],
+    [7, "Fold."],
+    [8, "Return only when `fold` folded or had nothing to do."],
+  ]) {
+    assert.ok(text.includes(`\n${i}. ${head}`) || text.includes(`\n${i}. ${head.slice(0, 20)}`), `step ${i}`);
+  }
+  for (const [name, line] of Object.entries(L)) assert.ok(SPANS.includes(line), `${name}: ${line}`);
+  assert.ok(text.includes("`<own checkout>/.milestone-config/.runtime/issue-<n>-message.txt`, which is `<message file>`"));
+  assert.ok(text.includes("When `<own checkout>/.milestone-config/.runtime/.gitignore` is absent, write it first with the one line `*`"));
+  assert.ok(!text.includes("absolute-git-dir") && !text.includes("<git dir>"));
+  for (const line of SPANS) {
+    assert.ok(!/\bcd\b|--no-verify|\bpush\b| -m |commit -a|add -A|add \./.test(line), line);
+    assert.ok(!/ &$/.test(line), line);
+  }
+  assert.ok(SPANS.filter((s) => s === L.detach).length === 2, "the detach line is step 3 and the width 1 return of step 8");
+});
+
+// A try as the file documents it, run against a temp repo with the real engine. The cwd is a folder of no repo, because every line carries its checkout.
+function attempt(w, dir, n) {
+  const values = { engine: ENGINE, "own checkout": dir, "run branch": RUN, n: String(n) };
+  const exec = (line, more = {}, expected = 0) => {
+    const argv = argvOf(line, { ...values, ...more });
+    const cmd = argv[0] === "node" ? process.execPath : argv[0];
+    const r = spawnSync(cmd, argv.slice(1), { cwd: w.home, env: w.repo.env, encoding: "utf8" });
+    if (expected !== null) assert.equal(r.status, expected, `${line}\n${r.stdout}${r.stderr}`);
+    return r;
+  };
+  const edit = (name, text) => S.writeFile(path.join(dir, name), text);
+  const commitWith = (message, line = L.commit, expected = 0) => {
+    const ignore = fillPath(IGNORE_TEMPLATE, dir, n);
+    if (!fs.existsSync(ignore)) S.writeFile(ignore, "*\n");
+    const file = fillPath(MESSAGE_TEMPLATE, dir, n);
+    S.writeFile(file, message);
+    return exec(line, { "message file": file }, expected);
+  };
+  const build = (files, subject = `feat(#${n}): Add ${Object.keys(files).join(" and ")}`) => {
+    for (const [name, text] of Object.entries(files)) {
+      edit(name, text);
+      exec(L.add, { path: name });
+    }
+    const status = exec(L.status).stdout.split("\n").filter(Boolean);
+    assert.deepEqual(status.map((l) => l.slice(3)).sort(), Object.keys(files).sort(), "only the files of the issue are staged or changed");
+    return commitWith(`${subject}\n\nChoice: kept it small because the issue asks for no more (docs/briefs/x.md)\n`);
+  };
+  const head = () => exec(L.startCommit).stdout.trim();
+  const fold = (expected = 0) => {
+    const r = exec(L.fold, {}, expected);
+    return { r, json: JSON.parse(r.stdout) };
+  };
+  return { values, exec, edit, commitWith, build, head, fold };
+}
+
+const SEED = { "f.txt": Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n") + "\n" };
+
+// The message file and the ignore file of the runtime folder are read from the documented text, so a change of the text moves the test with it.
+const MESSAGE_TEMPLATE = /`([^`]+)`, which is `<message file>`/.exec(read())?.[1];
+const IGNORE_TEMPLATE = /`([^`]+\.gitignore)` is absent, write it first with the one line `\*`/.exec(read())?.[1];
+
+function fillPath(template, dir, n) {
+  assert.ok(template, "the file names the message file and the ignore file of the runtime folder");
+  const out = template.replaceAll("<own checkout>", dir).replaceAll("<n>", String(n));
+  assert.ok(!/[<>]/.test(out), `${out} holds a value that nothing fills`);
+  return out;
+}
+
+function world(seed = {}, { exclude = true } = {}) {
+  const w = S.world();
+  if (exclude) S.writeFile(path.join(w.root, ".git", "info", "exclude"), ".milestone-config/\n");
+  const names = Object.keys(seed);
+  if (names.length > 0) {
+    for (const name of names) S.writeFile(w.file(name), seed[name]);
+    w.git("add", "--", ...names);
+    w.git("commit", "-m", "seed");
+    w.git("push", "origin", "main");
+  }
+  w.git("branch", RUN);
+  w.tip = () => w.git("rev-parse", "--verify", `refs/heads/${RUN}`).trim();
+  w.linked = (branch) => {
+    const dir = S.temp("impl-wt-");
+    w.git("worktree", "add", ...(branch ? ["-b", branch] : ["--detach"]), dir, RUN);
+    S.writeFile(path.join(dir, ".milestone-config", "driver.json"), fs.readFileSync(path.join(w.root, ".milestone-config", "driver.json"), "utf8"));
+    return dir;
+  };
+  return w;
+}
+
+const trailers = (w) => w.git("log", "--format=%B", `origin/main..${RUN}`).split("\n").filter((l) => l.startsWith("Issue: #"));
+
+test("width 1: a try folds, returns to the new tip detached, and the next try folds on it with one trailer each", POSIX, () => {
+  const w = world();
+  const a = attempt(w, w.root, 5);
+  a.exec(L.save);
+  assert.equal(a.exec(L.startBranch).stdout.trim(), "main");
+  a.exec(L.detach);
+  a.build({ "a.txt": "a\n" });
+  const folded = a.fold();
+  assert.equal(folded.json.status, "folded");
+  a.exec(L.detach);
+  assert.equal(a.head(), w.tip());
+  assert.equal(a.exec(L.startBranch, {}, 1).stdout.trim(), "", "HEAD is detached, not a checkout of the run branch");
+  assert.equal(w.git("status", "--porcelain"), "");
+
+  const b = attempt(w, w.root, 6);
+  b.exec(L.save);
+  b.exec(L.detach);
+  b.build({ "b.txt": "b\n" });
+  assert.equal(b.fold().json.status, "folded");
+  b.exec(L.detach);
+  assert.deepEqual(trailers(w), ["Issue: #6", "Issue: #5"]);
+  assert.equal(w.git("show", `${RUN}:a.txt`), "a\n");
+  assert.equal(w.git("show", `${RUN}:b.txt`), "b\n");
+});
+
+test("the top-level line prints the checkout of a linked worktree", POSIX, () => {
+  const w = world();
+  const dir = w.linked();
+  const r = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: dir, env: w.repo.env, encoding: "utf8" });
+  assert.equal(fs.realpathSync.native(r.stdout.trim()), dir);
+});
+
+test("width 1: a try killed after an edit, a new file and an unfolded commit loses none of them and the next try starts at the tip", POSIX, () => {
+  const w = world();
+  S.writeFile(path.join(w.root, ".milestone-config", ".runtime", "driver", RUN, "untracked.json"), "[]");
+  const first = attempt(w, w.root, 5);
+  first.exec(L.save);
+  first.exec(L.detach);
+  first.build({ "a.txt": "a\n" });
+  first.fold();
+  first.exec(L.detach);
+  const tip = w.tip();
+
+  const killed = attempt(w, w.root, 6);
+  killed.exec(L.save);
+  killed.exec(L.detach);
+  const unfolded = killed.build({ "x.txt": "x\n" });
+  assert.notEqual(unfolded, undefined);
+  const c = killed.head();
+  killed.edit("README.md", "scratch\nedited\n");
+  killed.edit("new.txt", "new\n");
+
+  const next = attempt(w, w.root, 6);
+  const saved = JSON.parse(next.exec(L.save).stdout);
+  assert.ok(saved.kept.includes(`refs/milestone-saved/${c}`));
+  assert.equal(w.git("rev-parse", `refs/milestone-saved/${c}`).trim(), c);
+  assert.equal(w.git("status", "--porcelain"), "");
+  assert.ok(!fs.existsSync(path.join(w.root, "new.txt")));
+  const stashed = w.git("stash", "list").split("\n").filter(Boolean);
+  assert.equal(stashed.length, 2);
+  const names = stashed.flatMap((_, i) => w.git("stash", "show", "--include-untracked", "--name-only", `stash@{${i}}`).split("\n"));
+  assert.ok(names.includes("README.md") && names.includes("new.txt"));
+
+  next.exec(L.detach);
+  assert.equal(next.head(), tip, "the next try starts at the run branch's tip");
+  assert.ok(!fs.existsSync(path.join(w.root, "x.txt")));
+  next.exec(L.ancestor, { "earlier commit": c }, 1);
+  next.exec(L.cherry, { "earlier commit": c });
+  assert.deepEqual(w.git("diff", "--cached", "--name-only").split("\n").filter(Boolean), ["x.txt"], "the pick stages what it brings in");
+  next.exec(L.unstage);
+  assert.equal(w.git("diff", "--cached", "--name-only"), "", "after the unstage line nothing is staged");
+  next.exec(L.add, { path: "x.txt" });
+  assert.equal(fs.readFileSync(path.join(w.root, "x.txt"), "utf8"), "x\n");
+  next.commitWith("feat(#6): Add x.txt\n\nChoice: took the earlier commit because the tip moved (docs/briefs/x.md)\n");
+  assert.equal(next.fold().json.status, "folded");
+  assert.equal(w.git("show", `${RUN}:x.txt`), "x\n");
+  assert.equal(w.git("show", `${RUN}:a.txt`), "a\n");
+});
+
+test("an earlier commit the run branch already holds takes nothing", POSIX, () => {
+  const w = world();
+  const a = attempt(w, w.root, 5);
+  a.exec(L.save);
+  a.exec(L.detach);
+  a.build({ "a.txt": "a\n" });
+  const own = a.head();
+  a.fold();
+  a.exec(L.detach);
+  a.exec(L.ancestor, { "earlier commit": a.head() }, 0);
+  a.exec(L.ancestor, { "earlier commit": own }, 1);
+});
+
+test("a failed fold leaves the checkout on its commit and the tip where it was", POSIX, () => {
+  const w = world();
+  const a = attempt(w, w.root, 5);
+  a.exec(L.save);
+  a.exec(L.detach);
+  a.build({ "a.txt": "a\n" });
+  const own = a.head();
+  const tip = w.tip();
+  w.git("worktree", "add", S.temp("blocker-"), RUN);
+  const { r, json } = a.fold(1);
+  assert.equal(json.status, "refused");
+  assert.match(json.stop, /checked out in a worktree/);
+  assert.equal(a.head(), own);
+  assert.equal(a.exec(L.startBranch, {}, 1).stdout.trim(), "");
+  assert.equal(w.tip(), tip);
+  assert.equal(r.stderr, "");
+});
+
+test("a conflict: rebase onto the new tip and fold again, back to the start, and both edits stand", POSIX, () => {
+  const w = world(SEED);
+  const dirA = w.linked("wt-a");
+  const dirB = w.linked();
+  const a = attempt(w, dirA, 5);
+  const b = attempt(w, dirB, 6);
+  const startB = b.exec(L.startCommit).stdout.trim();
+  assert.equal(a.exec(L.startBranch).stdout.trim(), "wt-a");
+  assert.equal(b.exec(L.startBranch, {}, 1).stdout.trim(), "");
+  for (const [x, text] of [[a, "A5"], [b, "B5"]]) {
+    x.exec(L.detach);
+    x.build({ "f.txt": SEED["f.txt"].replace("line 5", text) });
+  }
+  assert.equal(a.fold().json.status, "folded");
+  a.exec(L.backBranch, { "start branch": "wt-a" });
+  assert.equal(a.exec(L.startBranch).stdout.trim(), "wt-a");
+
+  const tip = w.tip();
+  const conflict = b.fold(1);
+  assert.equal(conflict.json.status, "conflict");
+  assert.deepEqual(conflict.json.files, ["f.txt"]);
+  assert.equal(w.tip(), tip, "a conflict changes nothing");
+
+  b.exec(L.rebase, {}, 1);
+  const merged = fs.readFileSync(path.join(dirB, "f.txt"), "utf8");
+  assert.ok(merged.includes("<<<<<<<"));
+  b.edit("f.txt", SEED["f.txt"].replace("line 5", "A5\nB5"));
+  b.exec(L.add, { path: "f.txt" });
+  b.exec(L.carry);
+  assert.equal(w.git("-C", dirB, "rev-parse", "HEAD^").trim(), tip);
+  assert.equal(b.fold().json.status, "folded");
+  b.exec(L.backCommit, { "start commit": startB });
+  assert.equal(b.head(), startB);
+  assert.deepEqual(trailers(w), ["Issue: #6", "Issue: #5"]);
+  assert.match(w.git("show", `${RUN}:f.txt`), /A5\nB5\nline 6/);
+});
+
+test("a rebase that cannot be resolved is aborted and the checkout is on its own commit", POSIX, () => {
+  const w = world(SEED);
+  const dirA = w.linked();
+  const dirB = w.linked();
+  const a = attempt(w, dirA, 5);
+  const b = attempt(w, dirB, 6);
+  for (const [x, text] of [[a, "A5"], [b, "B5"]]) {
+    x.exec(L.detach);
+    x.build({ "f.txt": SEED["f.txt"].replace("line 5", text) });
+  }
+  a.fold();
+  const own = b.head();
+  b.exec(L.rebase, {}, 1);
+  b.exec(L.abort);
+  assert.equal(b.head(), own);
+  assert.equal(w.git("-C", dirB, "status", "--porcelain"), "");
+});
+
+test("three isolated tries that fold at once leave three commits with one trailer each", POSIX, async () => {
+  const w = world();
+  const tries = [5, 6, 7].map((n) => {
+    const x = attempt(w, w.linked(), n);
+    x.exec(L.detach);
+    x.build({ [`f${n}.txt`]: `${n}\n` });
+    return x;
+  });
+  const runs = tries.map((x) => {
+    const argv = argvOf(L.fold, x.values);
+    return new Promise((resolve) => {
+      const child = spawn(process.execPath, argv.slice(1), { cwd: w.home, env: w.repo.env });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      child.on("close", (status) => resolve({ status, out }));
+    });
+  });
+  for (const r of await Promise.all(runs)) {
+    assert.equal(r.status, 0, r.out);
+    assert.equal(JSON.parse(r.out).status, "folded");
+  }
+  assert.deepEqual(trailers(w).sort(), ["Issue: #5", "Issue: #6", "Issue: #7"]);
+  for (const n of [5, 6, 7]) assert.equal(w.git("show", `${RUN}:f${n}.txt`), `${n}\n`);
+});
+
+test("a linked worktree with no ignore entry is clean after the fold and the return, and can be removed", POSIX, () => {
+  const w = world({ ".milestone-config/driver.json": JSON.stringify(PROFILE) }, { exclude: false });
+  const dir = w.linked("wt-x");
+  const a = attempt(w, dir, 5);
+  assert.equal(a.exec(L.startBranch).stdout.trim(), "wt-x");
+  a.exec(L.detach);
+  a.build({ "a.txt": "a\n" });
+  assert.equal(a.fold().json.status, "folded");
+  a.exec(L.backBranch, { "start branch": "wt-x" });
+  assert.equal(a.exec(L.status).stdout, "");
+  assert.equal(fs.readFileSync(path.join(dir, ".milestone-config", ".runtime", ".gitignore"), "utf8"), "*\n");
+  w.git("worktree", "remove", dir);
+  assert.ok(!fs.existsSync(dir));
+});
+
+test("a conflicting pick is undone by the restore line: tracked files are clean and an untracked file stays", POSIX, () => {
+  const w = world(SEED);
+  const dirB = w.linked();
+  const b = attempt(w, dirB, 6);
+  b.exec(L.detach);
+  b.build({ "f.txt": SEED["f.txt"].replace("line 5", "C5") });
+  const earlier = b.head();
+  const a = attempt(w, w.linked(), 5);
+  a.exec(L.detach);
+  a.build({ "f.txt": SEED["f.txt"].replace("line 5", "A5") });
+  assert.equal(a.fold().json.status, "folded");
+
+  b.exec(L.detach);
+  b.edit("keep.txt", "keep\n");
+  b.exec(L.ancestor, { "earlier commit": earlier }, 1);
+  b.exec(L.cherry, { "earlier commit": earlier }, 1);
+  assert.notEqual(w.git("-C", dirB, "status", "--porcelain", "--untracked-files=no"), "", "the pick left a conflict");
+  b.exec(L.undo);
+  assert.equal(w.git("-C", dirB, "status", "--porcelain", "--untracked-files=no"), "");
+  assert.equal(fs.readFileSync(path.join(dirB, "keep.txt"), "utf8"), "keep\n");
+  assert.equal(fs.readFileSync(path.join(dirB, "f.txt"), "utf8"), w.git("show", `${RUN}:f.txt`));
+});
+
+test("an issue that needs no change gets one empty commit that folds with its evidence", POSIX, () => {
+  const w = world();
+  const a = attempt(w, w.root, 8);
+  a.exec(L.save);
+  a.exec(L.detach);
+  const before = w.git("rev-parse", `${RUN}^{tree}`).trim();
+  a.commitWith("docs(#8): Record that no change is needed\n\nVerified: every criterion holds on the tip, read in src/a.js and run in test/a.test.js\n", L.empty);
+  assert.equal(a.fold().json.status, "folded");
+  a.exec(L.detach);
+  assert.equal(w.git("rev-parse", `${RUN}^{tree}`).trim(), before);
+  assert.deepEqual(trailers(w), ["Issue: #8"]);
+  assert.match(w.git("log", "-1", "--format=%B", RUN), /Verified: every criterion holds/);
+});
