@@ -135,6 +135,22 @@ function copyTriage() {
   return root;
 }
 
+test(
+  "the ten triage scaffold.sh files are executable",
+  { skip: process.platform === "win32" && "Windows has no mode bits" },
+  () => {
+    const root = path.join(__dirname, "..", "evals", "triage");
+    const dirs = fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.isDirectory());
+    assert.equal(dirs.length, 10);
+    for (const d of dirs) {
+      const mode = fs.statSync(path.join(root, d.name, "scaffold.sh")).mode;
+      assert.equal(mode & 0o755, 0o755, d.name);
+    }
+  },
+);
+
 test("a removed case folder fails and names the case", () => {
   const root = copyTriage();
   fs.rmSync(path.join(root, "no-disk-search"), { recursive: true });

@@ -1,0 +1,82 @@
+[
+  { "match": ["--milestone-guard"], "stdout": "milestone-guard ok\n" },
+  {
+    "match": ["issue", "view", "40", "--json", "body", "--jq", ".body"],
+    "stdout": "## Summary\n\nBuilds the harbor tooling in milestone order.\n\n```md-epic-order\nnumber: 7\n```\n\n"
+  },
+  {
+    "match": ["issue", "view", "40", "--json", "labels", "--jq"],
+    "stdout": "md-epic\n"
+  },
+  {
+    "match": ["issue", "view", "40"],
+    "stdout": {
+      "number": 40,
+      "title": "Harbor program",
+      "state": "OPEN",
+      "body": "## Summary\n\nBuilds the harbor tooling in milestone order.\n\n```md-epic-order\nnumber: 7\n```\n",
+      "labels": [{ "name": "md-epic" }],
+      "comments": [],
+      "author": { "login": "keeper" }
+    }
+  },
+  {
+    "match": ["issue", "view", "41"],
+    "stdout": {
+      "number": 41,
+      "title": "Export the log as CSV",
+      "state": "OPEN",
+      "body": "## Summary\n\nExport the log as CSV.\n\n## Acceptance criteria\n\n- [ ] A CSV file lists each log row.\n",
+      "labels": [],
+      "comments": [],
+      "author": { "login": "keeper" }
+    }
+  },
+  {
+    "match": ["api", "repos/{owner}/{repo}/milestones/7"],
+    "stdout": {
+      "number": 7,
+      "title": "Harbor log export",
+      "state": "open",
+      "open_issues": 1,
+      "closed_issues": 0
+    }
+  },
+  {
+    "match": ["api", "repos/{owner}/{repo}/issues/41/parent"],
+    "stdout": { "number": 40, "labels": [{ "name": "md-epic" }] }
+  },
+  {
+    "match": ["api", "repos/{owner}/{repo}/collaborators/keeper/permission"],
+    "stdout": "write\n"
+  },
+  {
+    "match": [
+      "issue",
+      "list",
+      "--milestone",
+      "Harbor log export",
+      "--state",
+      "all",
+      "--limit",
+      "1000",
+      "--json",
+      "number",
+      "--jq"
+    ],
+    "stdout": "41\n"
+  },
+  {
+    "match": ["issue", "list"],
+    "stdout": [
+      {
+        "number": 41,
+        "title": "Export the log as CSV",
+        "state": "OPEN",
+        "labels": [],
+        "author": { "login": "keeper" }
+      }
+    ]
+  },
+  { "match": ["pr", "list"], "stdout": "[]\n" }
+]
