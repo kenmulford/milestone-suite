@@ -81,30 +81,52 @@ function topLevelKeys(lines) {
   return keys;
 }
 
-function typeLines(lines) {
-  const types = [];
-  for (const line of lines) {
-    const m = /^\s*(?:-\s+)?type:\s*["']?([^"'\s#]+)/.exec(line);
-    if (m) types.push(m[1]);
+const TYPE_LINE = /^type:\s*["']?([^"'\s#]+)/;
+
+// A grader's type is read only from a line at the indent of the grader's own keys, so a nested `type:` is never its type.
+function itemType(itemLines) {
+  const first = /^(\s*)-(?:(\s+)(.*))?$/.exec(itemLines[0]);
+  const inline = first[3] !== undefined && /\S/.test(first[3]);
+  const firstKey = inline ? undefined : itemLines.slice(1).find((l) => /\S/.test(l));
+  const keyIndent = inline ? first[1].length + 1 + first[2].length : firstKey === undefined ? -1 : /^\s*/.exec(firstKey)[0].length;
+  const own = [inline ? first[3] : '', ...itemLines.slice(1).filter((l) => /\S/.test(l) && /^\s*/.exec(l)[0].length === keyIndent).map((l) => l.slice(keyIndent))];
+  for (const line of own) {
+    const m = TYPE_LINE.exec(line);
+    if (m) return m[1];
   }
-  return types;
+  return null;
 }
 
-function graderTypes(dir, caseYamlLines) {
-  const types = [];
+// Returns one { where, type } per grader: grader files in sorted order, then case.yaml graders in order. type is null when absent.
+function graders(dir, caseYamlLines) {
+  const found = [];
   const gradersDir = path.join(dir, 'graders');
   if (fs.existsSync(gradersDir)) {
     for (const file of fs.readdirSync(gradersDir).filter((f) => f.endsWith('.md')).sort()) {
-      types.push(...typeLines(frontmatter(readText(path.join(gradersDir, file)))));
+      const own = frontmatter(readText(path.join(gradersDir, file))).map((l) => TYPE_LINE.exec(l)).find(Boolean);
+      found.push({ where: `graders/${file}`, type: own ? own[1] : null });
     }
   }
   const start = caseYamlLines.findIndex((line) => /^graders:/.test(line));
-  if (start !== -1) {
+  const inlineValue = start === -1 ? '' : caseYamlLines[start].replace(/^graders:/, '').replace(/(^|\s)#.*$/, '').trim();
+  // Flow-style values are beyond these helpers: report the one unreadable grader rather than skip it.
+  if (inlineValue !== '' && !/^\[\s*\]$/.test(inlineValue)) found.push({ where: 'case.yaml grader 1', type: null });
+  else if (start !== -1) {
     const rest = caseYamlLines.slice(start + 1);
     const next = rest.findIndex((line) => /^[A-Za-z_][\w-]*:/.test(line));
-    types.push(...typeLines(next === -1 ? rest : rest.slice(0, next)));
+    const block = next === -1 ? rest : rest.slice(0, next);
+    const dashes = block.filter((l) => /^\s*-(\s|$)/.test(l));
+    if (dashes.length) {
+      const indent = /^\s*/.exec(dashes[0])[0].length;
+      const items = [];
+      for (const line of block) {
+        if (/^\s*-(\s|$)/.test(line) && /^\s*/.exec(line)[0].length === indent) items.push([line]);
+        else if (items.length) items[items.length - 1].push(line);
+      }
+      items.forEach((item, i) => found.push({ where: `case.yaml grader ${i + 1}`, type: itemType(item) }));
+    }
   }
-  return types;
+  return found;
 }
 
 function scaffoldPath(dir, caseYamlLines) {
@@ -130,8 +152,13 @@ function checkStatic(dir, label) {
   for (const key of topLevelKeys(caseYamlLines)) {
     if (!CASE_KEYS.has(key)) failures.push(`${label}: unknown frontmatter key ${key}`);
   }
-  if (!graderTypes(dir, caseYamlLines).some((type) => GRADER_TYPES.has(type))) {
+  const found = graders(dir, caseYamlLines);
+  if (!found.some((g) => GRADER_TYPES.has(g.type))) {
     failures.push(`${label}: no grader of a known type (${[...GRADER_TYPES].join(', ')})`);
+  }
+  for (const { where, type } of found) {
+    if (type === null) failures.push(`${label}: no type in ${where}`);
+    else if (!GRADER_TYPES.has(type)) failures.push(`${label}: unknown grader type ${type} in ${where}`);
   }
   return { failures, scaffold: scaffoldPath(dir, caseYamlLines) };
 }
@@ -219,18 +246,64 @@ test('a scaffold that exits 1 fails naming the case and the exit code', { skip: 
   assert.match(failures[0], /^scaffold-exit-1: scaffold exited 1\b/);
 });
 
-test('a grader with an unknown type does not count as a grader', () => {
-  const dir = writeCase({
-    'prompt.md': '---\nname: odd\n---\n',
-    'graders/odd.md': '---\ntype: vibes\n---\n',
-  });
+function failuresOf(label, files) {
+  const dir = writeCase(files);
   try {
-    const failures = checkCase(dir, 'odd');
-    assert.equal(failures.length, 1);
-    assert.match(failures[0], /^odd: no grader of a known type/);
+    return checkCase(dir, label);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+test('a grader with an unknown type does not count as a grader and is named', () => {
+  const failures = failuresOf('odd', {
+    'prompt.md': '---\nname: odd\n---\n',
+    'graders/odd.md': '---\ntype: vibes\n---\n',
+  });
+  assert.equal(failures.length, 2);
+  assert.match(failures[0], /^odd: no grader of a known type/);
+  assert.equal(failures[1], 'odd: unknown grader type vibes in graders/odd.md');
+});
+
+test('one unknown grader type fails even when another grader is valid', () => {
+  assert.deepEqual(failuresOf('mix', {
+    'graders/a.md': '---\ntype: regex\n---\n',
+    'case.yaml': 'name: mix\ngraders:\n  - type: regex\n  - type: vibes\n',
+  }), ['mix: unknown grader type vibes in case.yaml grader 2']);
+});
+
+test('a grader file with no top-level type or no frontmatter fails with no type', () => {
+  assert.deepEqual(failuresOf('nt', {
+    'graders/a.md': '---\ntype: regex\n---\n',
+    'graders/b.md': '---\noptions:\n  type: regex\n---\n',
+    'graders/c.md': 'type: regex\n',
+  }), ['nt: no type in graders/b.md', 'nt: no type in graders/c.md']);
+});
+
+test('a nested type line in a case.yaml grader is never its type', () => {
+  assert.deepEqual(failuresOf('nest', {
+    'case.yaml': 'name: nest\ngraders:\n  - type: regex\n  - name: b\n    options:\n      type: regex\n',
+  }), ['nest: no type in case.yaml grader 2']);
+});
+
+test('case.yaml graders at indent 0, with type not first, quoted, or in flow style', () => {
+  assert.deepEqual(failuresOf('ind', {
+    'case.yaml': 'name: ind\ngraders:\n- name: a\n  type: "regex"\n- type: regex\n',
+  }), []);
+  assert.deepEqual(failuresOf('flow', {
+    'case.yaml': 'name: flow\ngraders: []\n',
+  }).length, 1);
+});
+
+test('a case with only typeless graders gets the no-grader message and one line each', () => {
+  assert.deepEqual(failuresOf('bare', {
+    'graders/a.md': '---\nname: a\n---\n',
+    'case.yaml': 'name: bare\ngraders:\n  - name: b\n',
+  }), [
+    `bare: no grader of a known type (${[...GRADER_TYPES].join(', ')})`,
+    'bare: no type in graders/a.md',
+    'bare: no type in case.yaml grader 1',
+  ]);
 });
 
 test('a case.yaml grader of a known type counts and a case with no scaffold runs none', () => {
@@ -242,4 +315,17 @@ test('a case.yaml grader of a known type counts and a case with no scaffold runs
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a list item whose dash stands alone is a grader read at its first key indent', () => {
+  assert.deepEqual(failuresOf('lone', {
+    'graders/a.md': '---\ntype: regex\n---\n',
+    'case.yaml': 'name: lone\ngraders:\n  -\n    type: vibes\n',
+  }), ['lone: unknown grader type vibes in case.yaml grader 1']);
+});
+
+test('a flow-style graders value that is not empty reports no type in grader 1', () => {
+  const a = { 'graders/a.md': '---\ntype: regex\n---\n' };
+  assert.deepEqual(failuresOf('flow2', { ...a, 'case.yaml': 'name: flow2\ngraders: [{type: regex}]\n' }), ['flow2: no type in case.yaml grader 1']);
+  assert.deepEqual(failuresOf('flow3', { ...a, 'case.yaml': 'name: flow3\ngraders: []\n' }), []);
 });
