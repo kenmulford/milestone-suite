@@ -49,6 +49,10 @@ function refExists(cwd, ref) {
   }
 }
 
+function refCommit(cwd, ref) {
+  return git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
+}
+
 function firstErrorLine(err) {
   const text = String((err && err.stderr) || (err && err.message) || "");
   return (
@@ -71,7 +75,9 @@ function fetchOldRefs({
 
   for (const entry of entries) {
     const ref = `refs/old/${entry.name}`;
-    if (refExists(root, ref)) {
+    const exists = refExists(root, ref);
+    // A pull head has no pin, so any commit of a suite ref stands; a plugin ref is skipped only at its pin.
+    if (exists && (!entry.plugin || refCommit(root, ref) === entry.source)) {
       result.skipped.push(ref);
       continue;
     }
@@ -84,7 +90,8 @@ function fetchOldRefs({
         ...depth,
         "--no-tags",
         remote,
-        `${entry.source}:${ref}`,
+        // The + moves a ref that sits at another commit; a failed fetch leaves it in place.
+        `${exists ? "+" : ""}${entry.source}:${ref}`,
       ]);
       result.fetched.push(ref);
     } catch (err) {

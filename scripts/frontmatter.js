@@ -339,12 +339,17 @@ function parseLines(L) {
   L.forEach((line) => {
     if (/^[ \t]*\t|^ *-[ \t]*\t/.test(line))
       err(`line "${trimWs(line)}" has a tab in its indentation`);
-    if (/[\x00-\x08\x0b-\x1f\x7f]/.test(line))
+    if (CONTROL.test(line) || NONCHARACTER.test(line))
       err(`line "${trimWs(line)}" holds a control character`);
   });
   const data = mapLoop(0, Object.create(null));
   return { data, errors };
 }
+
+// C0 and C1 controls except U+0085, the noncharacters U+FFFE and U+FFFF, and unpaired surrogates.
+const CONTROL =
+  /[\x00-\x08\x0b-\x1f\x7f-\x84\x86-\x9f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+const NONCHARACTER = new RegExp(`[${String.fromCharCode(0xfffe, 0xffff)}]`);
 
 // The text between the first two --- lines; a missing fence is the one error, with the whole text as the body.
 function parseFrontmatter(text) {

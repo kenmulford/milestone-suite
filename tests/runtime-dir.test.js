@@ -156,6 +156,30 @@ test("pruning one name leaves every other name as it was", () => {
   });
 });
 
+test("an entry that vanishes during the age check prints no removal line", (t) => {
+  withRoot((root) => {
+    const dir = path.join(runtime(root), "driver");
+    const old = path.join(dir, "old");
+    fs.mkdirSync(old, { recursive: true });
+    fs.writeFileSync(path.join(old, "a.txt"), "x");
+    age(path.join(old, "a.txt"), 40);
+    age(old, 40);
+    const realReaddir = fs.readdirSync;
+    t.mock.method(fs, "readdirSync", (p, ...rest) => {
+      const names = realReaddir(p, ...rest);
+      return p === old ? [...names, "ghost"] : names;
+    });
+    const written = [];
+    t.mock.method(process.stderr, "write", (s) => {
+      written.push(String(s));
+      return true;
+    });
+    runtimeDir("driver", root);
+    assert.deepEqual(written, []);
+    assert.ok(!fs.existsSync(old));
+  });
+});
+
 test("a bad name exits 2 with one stderr line, no stdout and nothing created", () => {
   withRoot((root) => {
     for (const args of [[], [""], ["."], [".."], ["a/b"], ["a\\b"]]) {

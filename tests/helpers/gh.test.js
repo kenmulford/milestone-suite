@@ -11,6 +11,20 @@ const { createRepo } = require("./repo.js");
 const skip =
   process.platform === "win32" ? "the gh stub is a POSIX executable" : false;
 
+test("env() adds no trailing separator when the base has no PATH or an empty one", () => {
+  const stub = createGhStub([]);
+  try {
+    assert.equal(stub.env({}).PATH, stub.dir);
+    assert.equal(stub.env({ PATH: "" }).PATH, stub.dir);
+    assert.equal(
+      stub.env({ PATH: "/bin" }).PATH,
+      [stub.dir, "/bin"].join(path.delimiter),
+    );
+  } finally {
+    stub.dispose();
+  }
+});
+
 function runGh(stub, args) {
   return stub.run("gh", args);
 }

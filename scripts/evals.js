@@ -42,7 +42,8 @@ function parseArgs(argv) {
   return opts;
 }
 
-function resultDirs(target) {
+// Folders under evals/results/; with `aggregate` only those holding an aggregate-result.json, otherwise any with content.
+function resultDirs(target, { aggregate = true } = {}) {
   const dir = path.join(target, "evals", "results");
   if (!fs.existsSync(dir)) return [];
   return fs
@@ -50,9 +51,25 @@ function resultDirs(target) {
     .filter(
       (e) =>
         e.isDirectory() &&
-        fs.existsSync(path.join(dir, e.name, "aggregate-result.json")),
+        (aggregate
+          ? fs.existsSync(path.join(dir, e.name, "aggregate-result.json"))
+          : fs.readdirSync(path.join(dir, e.name)).length > 0),
     )
     .map((e) => e.name);
+}
+
+// A paid run's output is not repeated for free, so it is copied out before anything is read or the temp folder goes.
+function copyOldResults(target, pluginDir, names) {
+  const from = path.join(target, "evals", "results");
+  const into = path.join(pluginDir, "evals", "results");
+  if (!names.length) return;
+  fs.mkdirSync(into, { recursive: true });
+  for (const name of names) {
+    let dest = path.join(into, `old-${name}`);
+    for (let n = 2; fs.existsSync(dest); n += 1)
+      dest = path.join(into, `old-${name}-${n}`);
+    fs.cpSync(path.join(from, name), dest, { recursive: true });
+  }
 }
 
 function stringEnd(text, start) {
@@ -208,6 +225,7 @@ function appendRows(file, rows) {
 function run({ root, argv, env = process.env }) {
   const lines = [];
   let tmp = null;
+  let keep = false;
   try {
     const opts = parseArgs(argv);
     if (!opts.plugin || !Object.hasOwn(CAPS, opts.plugin)) {
@@ -227,6 +245,7 @@ function run({ root, argv, env = process.env }) {
     }
 
     const before = new Set(resultDirs(target));
+    const beforeAny = new Set(resultDirs(target, { aggregate: false }));
     const spawned = spawnSync(
       "claude",
       claudeArgs({ target, plugin, caseGlob: opts.caseGlob }),
@@ -238,6 +257,19 @@ function run({ root, argv, env = process.env }) {
         maxBuffer: 1 << 30,
       },
     );
+    if (opts.old) {
+      const folders = resultDirs(target, { aggregate: false })
+        .filter((d) => !beforeAny.has(d))
+        .sort();
+      try {
+        copyOldResults(target, pluginDir, folders);
+      } catch (err) {
+        keep = true;
+        throw new RunError(
+          `could not copy the eval results, they stay in ${tmp}: ${String(err.message).replace(/\s*\n\s*/g, " ")}`,
+        );
+      }
+    }
     const added = resultDirs(target)
       .filter((d) => !before.has(d))
       .sort();
@@ -294,7 +326,7 @@ function run({ root, argv, env = process.env }) {
         typeof score === "number" && Number.isFinite(score)
           ? score.toFixed(2)
           : "n/a";
-      return `| ${c.name.replaceAll("|", "\\|")} | ${text} | ${arm} | ${MODEL} | ${JUDGE_MODEL} |`;
+      return `| ${c.name.replace(/\s+/g, " ").trim().replaceAll("|", "\\|")} | ${text} | ${arm} | ${MODEL} | ${JUDGE_MODEL} |`;
     });
     if (!rows.length) throw new RunError("aggregate-result.json has no cases");
     appendRows(path.join(pluginDir, "evals", "RESULTS.md"), rows);
@@ -315,7 +347,7 @@ function run({ root, argv, env = process.env }) {
     lines.push(err.message);
     return { code: 1, lines };
   } finally {
-    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+    if (tmp && !keep) fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 

@@ -49,6 +49,15 @@ const table = {
   ],
 };
 
+function lstatOrNull(p) {
+  try {
+    return fs.lstatSync(p);
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  }
+}
+
 function expectedCopies(root) {
   const isPlugin = new Map();
   const copies = [];
@@ -80,6 +89,16 @@ function copyContracts(root) {
       throw new Error(`missing source contracts/${file}`);
     }
   }
+  // Stale files go before the copies, because on a case-insensitive disk a stale Labels.json is the same file as the fresh labels.json.
+  // A folder or link stays for findDrift to report, and nothing is deleted through a linked contracts folder.
+  for (const { path: rel, problem } of findDrift(root)) {
+    if (problem !== "unexpected") continue;
+    const file = path.join(root, rel);
+    const parent = lstatOrNull(path.dirname(file));
+    const st = lstatOrNull(file);
+    if (parent !== null && parent.isDirectory() && st !== null && st.isFile())
+      fs.unlinkSync(file);
+  }
   for (const { src, dest } of expectedCopies(root)) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(src, dest);
@@ -99,8 +118,11 @@ function findDrift(root) {
   for (const { rel, src, dest } of expectedCopies(root)) {
     expected.add(rel);
     if (noSource.has(path.basename(src))) continue;
-    if (!fs.existsSync(dest)) {
+    const st = lstatOrNull(dest);
+    if (st === null) {
       drift.push({ path: rel, problem: "missing" });
+    } else if (!st.isFile()) {
+      drift.push({ path: rel, problem: "not a file" });
     } else if (!fs.readFileSync(dest).equals(fs.readFileSync(src))) {
       drift.push({ path: rel, problem: "differs" });
     }

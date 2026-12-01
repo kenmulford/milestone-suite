@@ -939,6 +939,13 @@ test("path words: prose, links, line suffixes and dot paths", opts, () => {
       ["bold", "Read **scripts/run.js**.", script, true],
       ["bold, no period", "Read **scripts/run.js**", script, true],
       ["italic", "Read *scripts/run.js*.", script, true],
+      [
+        "dot slash beside the file",
+        "Run `./run.js`.",
+        { "skills/a/run.js": "" },
+        true,
+      ],
+      ["dot slash naming nothing", "Run `./missing.js`.", {}, false],
       ["dot-dot only", "Go to `../`.", {}, false],
       ["dot-dot twice", "Go to `../..`.", {}, false],
       [
@@ -1008,15 +1015,39 @@ test("root-prefixed paths", opts, () => {
       [
         "placeholder",
         "Read `${CLAUDE_PLUGIN_ROOT}/references/<n>.md`.",
-        {},
+        { "references/x.md": "" },
         false,
       ],
-      ["glob", "Run `${CLAUDE_PLUGIN_ROOT}/scripts/*.js`.", {}, false],
+      ["glob", "Run `${CLAUDE_PLUGIN_ROOT}/scripts/*.js`.", script, false],
       [
         "brace list",
         "Run `${CLAUDE_PLUGIN_ROOT}/scripts/{a,b}.js`.",
+        script,
+        false,
+      ],
+      [
+        "placeholder with nothing before it",
+        "Run `${CLAUDE_PLUGIN_ROOT}/<name>`.",
         {},
         false,
+      ],
+      [
+        "placeholder after a missing folder",
+        "Run `${CLAUDE_PLUGIN_ROOT}/nowhere/scripts/<name>.js`.",
+        script,
+        true,
+      ],
+      [
+        "placeholder after a parent segment",
+        "Run `${CLAUDE_PLUGIN_ROOT}/../other/scripts/<name>.js`.",
+        script,
+        true,
+      ],
+      [
+        "glob after a parent segment",
+        "Run `${CLAUDE_PLUGIN_ROOT}/../other/*.js`.",
+        script,
+        true,
       ],
       ["three dots", "Run `${CLAUDE_PLUGIN_ROOT}/...`.", {}, false],
       ["ellipsis", "Run `${CLAUDE_PLUGIN_ROOT}/…`.", {}, false],
@@ -1030,6 +1061,56 @@ test("root-prefixed paths", opts, () => {
     ],
     /^FAIL p: path: .*SKILL\.md: \$\{CLAUDE_PLUGIN_ROOT\}\/\S* names nothing inside the plugin$/,
   );
+});
+
+test("frontmatter strings are read by the path rules", opts, () => {
+  const lacks =
+    /^FAIL p: path: skills[\\/]a[\\/]SKILL\.md: scripts\/run\.js lacks the \$\{CLAUDE_PLUGIN_ROOT\}\/ prefix$/;
+  const cases = [
+    ["a string", "allowed-tools: Bash(node scripts/run.js)", "Body.", lacks],
+    ["a nested list", "tools:\n  - scripts/run.js", "Body.", lacks],
+    ["a nested map", "x:\n  k: scripts/run.js", "Body.", lacks],
+    ["a list in a list", "x:\n  - [scripts/run.js, other]", "Body.", lacks],
+    [
+      "frontmatter and body",
+      "allowed-tools: Bash(node scripts/run.js)",
+      "Run scripts/run.js now.",
+      lacks,
+    ],
+    [
+      "a root path naming nothing",
+      "allowed-tools: Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/missing.js)",
+      "Body.",
+      /^FAIL p: path: skills[\\/]a[\\/]SKILL\.md: \$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/missing\.js names nothing inside the plugin$/,
+    ],
+  ];
+  for (const [label, front, body, expected] of cases) {
+    const r = run(
+      plugin({
+        "skills/a/SKILL.md": skill(`name: a\n${front}`, `${body}\n`),
+        "scripts/run.js": "",
+      }),
+    );
+    assert.equal(r.status, 1, `${label}\n${r.stdout}`);
+    assert.equal(r.fails.length, 1, `${label}\n${r.stdout}`);
+    assert.match(r.fails[0], expected, label);
+  }
+  const ok = run(
+    plugin({
+      "skills/a/SKILL.md": skill(
+        "name: a\nallowed-tools: Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/run.js)\nnote: consumer/path.js",
+      ),
+      "scripts/run.js": "",
+    }),
+  );
+  assert.equal(ok.status, 0, ok.stdout);
+  const agent = run(
+    plugin({
+      "agents/b.md": skill("name: b\ntools:\n  - scripts/run.js"),
+      "scripts/run.js": "",
+    }),
+  );
+  assert.equal(agent.fails.length, 1, agent.stdout);
 });
 
 test("an unbraced plugin root variable gives one path line", opts, () => {

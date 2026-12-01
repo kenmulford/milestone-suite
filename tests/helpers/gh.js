@@ -30,7 +30,10 @@ function createGhStub(table) {
   const stub = {
     dir,
     env(base = process.env) {
-      return { ...base, PATH: [dir, base.PATH].join(path.delimiter) };
+      return {
+        ...base,
+        PATH: [dir, base.PATH].filter(Boolean).join(path.delimiter),
+      };
     },
     // An empty or relative PATH entry is read from the child's working directory, so a gh there precedes the stub.
     assertStubFirst(env, cwd = process.cwd()) {

@@ -37,11 +37,16 @@ if (mode === 'stderr') {
   console.error('boom: not logged in');
   process.exit(2);
 }
-const dir = path.join(evalsDir, 'results', String(Date.now()));
+const dir = path.join(evalsDir, 'results', mode === 'fixed' ? 'fixed-ts' : String(Date.now()));
 fs.mkdirSync(dir, { recursive: true });
+if (mode === 'noagg') {
+  fs.writeFileSync(path.join(dir, 'log.txt'), 'paid output');
+  process.exit(0);
+}
 const aggregate = { cases: [{ name: 'case-one', aggregates: { score: 0.8333 } }] };
 if (mode === 'partial' || mode === 'signal-partial') Object.assign(aggregate, { partial: true, partialReason: 'cost cap reached' });
 if (mode === 'names') aggregate.cases = [{ name: 'a|b', aggregates: { score: 1 } }];
+if (mode === 'spaces') aggregate.cases = [{ name: '  a \\t b\\n  c ', aggregates: { score: 1 } }];
 if (mode === 'badname') aggregate.cases = [{ name: 'good', aggregates: { score: 1 } }, { name: 7 }];
 const raw = mode.startsWith('raw:') ? mode.slice(4) : JSON.stringify(aggregate);
 fs.writeFileSync(path.join(dir, 'aggregate-result.json'), raw);
@@ -121,6 +126,136 @@ test(
       fs.readFileSync(s.results, "utf8"),
       `${HEADER}| case-one | 0.83 | new | claude-sonnet-5-5 | claude-sonnet-5-5 |\n`,
     );
+  },
+);
+
+test(
+  "every run of white space in a case name becomes one space and the name is trimmed",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setup(t);
+    assert.equal(s.exec([PLUGIN], "spaces").code, 0);
+    assert.equal(
+      fs.readFileSync(s.results, "utf8"),
+      `${HEADER}| a b c | 1.00 | new | claude-sonnet-5-5 | claude-sonnet-5-5 |\n`,
+    );
+  },
+);
+
+function setupOld(t) {
+  const s = setup(t, { git: true });
+  fs.mkdirSync(path.join(s.repo.root, "old-src"), { recursive: true });
+  fs.writeFileSync(path.join(s.repo.root, "old-src", "skill.md"), "old\n");
+  s.repo.git(["add", "old-src"]);
+  s.repo.git(["commit", "-m", "old plugin"]);
+  s.repo.git(["update-ref", `refs/old/${PLUGIN}`, "HEAD"]);
+  s.resultsDir = path.join(s.evalsDir, "results");
+  s.kept = () =>
+    fs.existsSync(s.resultsDir) ? fs.readdirSync(s.resultsDir).sort() : [];
+  return s;
+}
+
+test(
+  "--old copies the results folder to old-<name> before it removes the temp folder",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setupOld(t);
+    assert.equal(s.exec([PLUGIN, "--old"]).code, 0);
+    const [call] = s.calls();
+    assert.equal(fs.existsSync(call.target), false);
+    const kept = s.kept();
+    assert.equal(kept.length, 1);
+    assert.match(kept[0], /^old-\d+$/);
+    assert.ok(
+      fs.existsSync(path.join(s.resultsDir, kept[0], "aggregate-result.json")),
+    );
+  },
+);
+
+test(
+  "--old keeps the files of a result that cannot be read",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setupOld(t);
+    const out = s.exec([PLUGIN, "--old"], "raw:{not json");
+    assert.equal(out.code, 1);
+    assert.equal(out.lines.length, 1);
+    assert.equal(fs.existsSync(s.results), false);
+    const [call] = s.calls();
+    assert.equal(fs.existsSync(call.target), false);
+    const kept = s.kept();
+    assert.equal(kept.length, 1);
+    assert.ok(
+      fs.existsSync(path.join(s.resultsDir, kept[0], "aggregate-result.json")),
+    );
+  },
+);
+
+test(
+  "--old keeps a results folder that holds no aggregate",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setupOld(t);
+    const out = s.exec([PLUGIN, "--old"], "noagg");
+    assert.equal(out.code, 1);
+    assert.equal(out.lines.length, 1);
+    assert.match(out.lines[0], /no new aggregate-result\.json/);
+    const kept = s.kept();
+    assert.equal(kept.length, 1);
+    assert.match(kept[0], /^old-/);
+    assert.equal(
+      fs.readFileSync(path.join(s.resultsDir, kept[0], "log.txt"), "utf8"),
+      "paid output",
+    );
+  },
+);
+
+test(
+  "--old gives a second copy of the same name a -2 and -3 suffix",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setupOld(t);
+    for (let i = 0; i < 3; i += 1) {
+      assert.equal(s.exec([PLUGIN, "--old"], "fixed").code, 0);
+    }
+    assert.deepEqual(s.kept(), [
+      "old-fixed-ts",
+      "old-fixed-ts-2",
+      "old-fixed-ts-3",
+    ]);
+  },
+);
+
+test(
+  "--old leaves the temp folder and prints its path on one line when the copy fails",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setupOld(t);
+    fs.writeFileSync(s.resultsDir, "not a folder");
+    const out = s.exec([PLUGIN, "--old"]);
+    assert.equal(out.code, 1);
+    assert.equal(out.lines.length, 1);
+    assert.equal(fs.existsSync(s.results), false);
+    const [call] = s.calls();
+    t.after(() => fs.rmSync(call.target, { recursive: true, force: true }));
+    assert.ok(out.lines[0].includes(call.target), out.lines[0]);
+    assert.ok(fs.existsSync(path.join(call.target, "evals", "results")));
+  },
+);
+
+test(
+  "--old that adds no results folder reports its own error and makes no results folder",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setupOld(t);
+    fs.writeFileSync(s.resultsDir, "not a folder");
+    const out = s.exec([PLUGIN, "--old"], "none");
+    assert.equal(out.code, 1);
+    assert.equal(out.lines.length, 1);
+    assert.match(out.lines[0], /no new aggregate-result\.json/);
+    const [call] = s.calls();
+    assert.equal(fs.existsSync(call.target), false);
+    assert.equal(fs.readFileSync(s.resultsDir, "utf8"), "not a folder");
   },
 );
 

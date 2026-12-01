@@ -231,6 +231,34 @@ test("failed and duplicate values", () => {
   );
 });
 
+test("C1 controls, noncharacters and lone surrogates fail as control characters", () => {
+  const bad = [
+    "\u0080",
+    "\u0084",
+    "\u0086",
+    "\u009f",
+    "￾",
+    "￿",
+    "\ud800",
+    "\udc00",
+    "\ud83d",
+  ];
+  for (const ch of bad) {
+    const r = parseYaml(`a: x${ch}y\n`);
+    assert.ok(
+      r.errors.some((e) => /control character/.test(e)),
+      JSON.stringify(ch),
+    );
+  }
+  for (const ok of ["\u0085", " ", "\u{1f600}", "😀"]) {
+    const r = parseYaml(`a: "x${ok}y"\n`);
+    assert.ok(
+      !r.errors.some((e) => /control character/.test(e)),
+      JSON.stringify(ok),
+    );
+  }
+});
+
 test("hidden keys", () => {
   const cr = parseYaml("# x\rbogus: 1\n");
   assert.equal(cr.errors.length, 1);

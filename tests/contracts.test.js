@@ -348,11 +348,95 @@ test("findDrift reports a missing source once, does not throw, and still reports
   });
 });
 
+test("findDrift reports a copy that is no regular file and does not throw", () => {
+  withRoot(allPlugins, (root) => {
+    copyContracts(root);
+    const rel = `plugins/${allPlugins[0]}/contracts/${files[0]}`;
+    const dest = path.join(root, rel);
+    fs.rmSync(dest);
+    fs.mkdirSync(dest);
+    assert.deepEqual(
+      findDrift(root).filter((d) => d.path === rel),
+      [{ path: rel, problem: "not a file" }],
+    );
+  });
+});
+
+test("copyContracts deletes an unexpected regular file and keeps a dotfile, a folder and a link", () => {
+  withRoot(allPlugins, (root) => {
+    const dir = path.join(root, "plugins", allPlugins[0], "contracts");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "stale.json"), "{}\n");
+    fs.writeFileSync(path.join(dir, ".hidden"), "x\n");
+    fs.mkdirSync(path.join(dir, "folder"));
+    let linked = true;
+    try {
+      fs.symlinkSync(
+        path.join(root, "contracts", files[0]),
+        path.join(dir, "link.json"),
+      );
+    } catch {
+      linked = false;
+    }
+    copyContracts(root);
+    assert.ok(!fs.existsSync(path.join(dir, "stale.json")));
+    assert.ok(fs.existsSync(path.join(dir, ".hidden")));
+    assert.ok(fs.existsSync(path.join(dir, "folder")));
+    const left = findDrift(root).filter((d) => d.problem === "unexpected");
+    const rel = (n) => `plugins/${allPlugins[0]}/contracts/${n}`;
+    assert.deepEqual(
+      left.map((d) => d.path),
+      linked ? [rel("folder"), rel("link.json")] : [rel("folder")],
+    );
+  });
+});
+
+test("copyContracts deletes nothing through a linked plugin contracts folder", () => {
+  withRoot(allPlugins, (root) => {
+    const dir = path.join(root, "plugins", allPlugins[0], "contracts");
+    try {
+      fs.symlinkSync(path.join(root, "contracts"), dir, "dir");
+    } catch {
+      return;
+    }
+    fs.writeFileSync(path.join(root, "contracts", "stale.json"), "{}\n");
+    copyContracts(root);
+    assert.ok(fs.existsSync(path.join(root, "contracts", "stale.json")));
+    for (const name of files)
+      assert.ok(fs.existsSync(path.join(root, "contracts", name)), name);
+  });
+});
+
+test("copyContracts replaces a differently cased stale copy, whatever the disk", () => {
+  withRoot(allPlugins, (root) => {
+    const dir = path.join(root, "plugins", allPlugins[0], "contracts");
+    fs.mkdirSync(dir, { recursive: true });
+    const lower = files.find((f) => table[f].includes(allPlugins[0]));
+    const upper = lower[0].toUpperCase() + lower.slice(1);
+    fs.writeFileSync(path.join(dir, upper), "stale\n");
+    copyContracts(root);
+    const names = fs.readdirSync(dir);
+    assert.ok(names.includes(lower), names.join());
+    assert.ok(!names.includes(upper), names.join());
+  });
+});
+
+test("copyContracts with a missing source deletes nothing", () => {
+  withRoot(allPlugins, (root) => {
+    const dir = path.join(root, "plugins", allPlugins[0], "contracts");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "stale.json"), "{}\n");
+    fs.rmSync(path.join(root, "contracts", files[0]));
+    assert.throws(() => copyContracts(root), /missing source/);
+    assert.ok(fs.existsSync(path.join(dir, "stale.json")));
+  });
+});
+
 test("the repo has no drift", () => {
   const drift = findDrift(repoRoot);
   assert.deepEqual(
     drift,
     [],
-    `${drift.map((d) => `${d.path}: ${d.problem}`).join("\n")}\nan unexpected file is removed by hand, a file with no table row gets one in scripts/contracts.js, every other drift is fixed by node scripts/contracts.js`,
+    `${drift.map((d) => `${d.path}: ${d.problem}`).join("\n")}\nan unexpected folder or link is removed by hand, an unexpected file is removed by node scripts/contracts.js, a file with no table row gets one in scripts/contracts.js, every other drift is fixed by node scripts/contracts.js`,
   );
 });

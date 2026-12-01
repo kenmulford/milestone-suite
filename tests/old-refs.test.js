@@ -95,12 +95,18 @@ test("first run creates all seven refs at their pinned commits and git show read
     git(cwd, ["rev-parse", "refs/old/suite-pr-63"]).trim(),
     commits["suite-pr-63"],
   );
-  assert.equal(git(cwd, ["show", "refs/old/suite-pr-63:pr63.txt"]).trim(), "pr63.txt");
+  assert.equal(
+    git(cwd, ["show", "refs/old/suite-pr-63:pr63.txt"]).trim(),
+    "pr63.txt",
+  );
   assert.equal(
     git(cwd, ["rev-parse", "refs/old/suite-pr-53"]).trim(),
     commits["suite-pr-53"],
   );
-  assert.equal(git(cwd, ["show", "refs/old/suite-pr-53:pr53.txt"]).trim(), "pr53.txt");
+  assert.equal(
+    git(cwd, ["show", "refs/old/suite-pr-53:pr53.txt"]).trim(),
+    "pr53.txt",
+  );
   assert.equal(git(cwd, ["status", "--porcelain"]).trim(), "");
 });
 
@@ -160,14 +166,53 @@ test("the CLI exits 1 and prints the failed line when a fetch fails", () => {
   assert.match(out, /^failed refs\/old\/suite-pr-53: /m);
 });
 
-test("an existing ref at a different commit is skipped and left as it is", () => {
+test("a plugin ref at a different commit is fetched again and moved to its pin", () => {
   const cwd = makeClone();
   const other = git(cwd, ["rev-parse", "HEAD"]).trim();
   git(cwd, ["update-ref", "refs/old/milestone-driver", other]);
   const result = fetchOldRefs({ cwd, base, suiteRemote, entries });
-  assert.ok(result.skipped.includes("refs/old/milestone-driver"));
-  assert.equal(git(cwd, ["rev-parse", "refs/old/milestone-driver"]).trim(), other);
-  assert.equal(result.fetched.length, 6);
+  assert.ok(result.fetched.includes("refs/old/milestone-driver"));
+  assert.equal(
+    git(cwd, ["rev-parse", "refs/old/milestone-driver"]).trim(),
+    commits["milestone-driver"],
+  );
+  assert.equal(result.fetched.length, 7);
+});
+
+test("a plugin ref at a different commit stays as it is when the fetch fails", () => {
+  const cwd = makeClone();
+  const other = git(cwd, ["rev-parse", "HEAD"]).trim();
+  git(cwd, ["update-ref", "refs/old/milestone-driver", other]);
+  const result = fetchOldRefs({
+    cwd,
+    base: pathToFileURL(path.join(tmp, "nowhere")).href,
+    suiteRemote,
+    entries: entries.slice(0, 5),
+  });
+  assert.ok(result.failed.includes("refs/old/milestone-driver"));
+  assert.equal(
+    git(cwd, ["rev-parse", "refs/old/milestone-driver"]).trim(),
+    other,
+  );
+});
+
+test("a plugin ref at its pin makes no fetch, and a suite ref at any commit is skipped", () => {
+  const cwd = makeClone();
+  const other = git(cwd, ["rev-parse", "HEAD"]).trim();
+  git(cwd, ["update-ref", "refs/old/suite-pr-63", other]);
+  fetchOldRefs({ cwd, base, suiteRemote, entries: [entries[3]] });
+  const result = fetchOldRefs({
+    cwd,
+    base: pathToFileURL(path.join(tmp, "nowhere")).href,
+    suiteRemote,
+    entries: [entries[3], entries[5]],
+  });
+  assert.deepEqual(result.skipped.sort(), [
+    "refs/old/milestone-driver",
+    "refs/old/suite-pr-63",
+  ]);
+  assert.deepEqual(result.failed, []);
+  assert.equal(git(cwd, ["rev-parse", "refs/old/suite-pr-63"]).trim(), other);
 });
 
 test("a suite entry is fetched with full history and a plugin entry stays shallow", () => {
@@ -191,8 +236,14 @@ test("a suite entry is fetched with full history and a plugin entry stays shallo
     suiteRemote: pathToFileURL(suiteDir).href,
     entries: [{ name: "suite-pr-9", source: "refs/pull/9/head" }],
   });
-  assert.equal(git(suite, ["rev-parse", "--is-shallow-repository"]).trim(), "false");
-  assert.equal(git(suite, ["show", "refs/old/suite-pr-9~1:one.txt"]).trim(), "one");
+  assert.equal(
+    git(suite, ["rev-parse", "--is-shallow-repository"]).trim(),
+    "false",
+  );
+  assert.equal(
+    git(suite, ["show", "refs/old/suite-pr-9~1:one.txt"]).trim(),
+    "one",
+  );
 
   const shallow = makeClone();
   fetchOldRefs({
@@ -201,5 +252,8 @@ test("a suite entry is fetched with full history and a plugin entry stays shallo
     suiteRemote,
     entries: entries.slice(0, 1),
   });
-  assert.equal(git(shallow, ["rev-parse", "--is-shallow-repository"]).trim(), "true");
+  assert.equal(
+    git(shallow, ["rev-parse", "--is-shallow-repository"]).trim(),
+    "true",
+  );
 });

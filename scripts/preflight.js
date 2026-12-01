@@ -167,8 +167,9 @@ function pathWords(body) {
       word.includes("$CLAUDE_PLUGIN_ROOT")
     )
       continue;
+    // The slash test runs before stripping, so ./run.js is a path word.
+    if (!word.includes("/")) continue;
     const clean = stripWord(word);
-    if (!clean.includes("/")) continue;
     if (clean.split("/").every((s) => s === "" || s === "." || s === ".."))
       continue;
     words.add(clean);
@@ -212,8 +213,11 @@ function rootProblems(body, pluginDir) {
       if (cut.test(body[i]) || (body[i] === ">" && !tail.includes("<"))) break;
       tail += body[i];
     }
-    if (/[<*{]|\.\.\.|…/.test(tail)) continue;
-    const bare = stripWord(tail);
+    const segments = tail.split("/");
+    const mark = segments.findIndex((s) => /[<*{]|\.\.\.|…/.test(s));
+    // Only the segments before the first marked one are read, and they must stay inside the plugin and exist.
+    const bare =
+      mark === -1 ? stripWord(tail) : segments.slice(0, mark).join("/");
     if (bare === "") continue;
     const target = path.resolve(pluginDir, bare);
     if (!inPlugin(pluginDir, target) || !fs.existsSync(target))
@@ -228,26 +232,39 @@ function rootProblems(body, pluginDir) {
   return [...found];
 }
 
+// Every string value of the parsed frontmatter, nested lists and maps included; keys are not read.
+function frontmatterStrings(value, out = []) {
+  if (typeof value === "string") out.push(value);
+  else if (Array.isArray(value))
+    for (const v of value) frontmatterStrings(v, out);
+  else if (value && typeof value === "object")
+    for (const v of Object.values(value)) frontmatterStrings(v, out);
+  return out;
+}
+
 function checkMarkdown(name, pluginDir, rel, { frontmatter = true } = {}) {
   const text = fs.readFileSync(path.join(pluginDir, rel), "utf8");
   let body = text;
+  const texts = [];
   if (frontmatter) {
     const fm = parseFrontmatter(text);
     for (const e of fm.errors) fail(name, "frontmatter", `${rel}: ${e}`);
     body = fm.body;
+    texts.push(...frontmatterStrings(fm.data));
   }
+  texts.push(body);
   const fileDir = path.dirname(path.join(pluginDir, rel));
-  for (const word of pathWords(body)) {
-    if (insidePlugin(pluginDir, fileDir, word)) {
-      fail(
-        name,
-        "path",
-        `${rel}: ${word} lacks the \${CLAUDE_PLUGIN_ROOT}/ prefix`,
-      );
+  // A path named in both frontmatter and body is one failure.
+  const lines = new Set();
+  for (const t of texts) {
+    for (const word of pathWords(t)) {
+      if (insidePlugin(pluginDir, fileDir, word)) {
+        lines.add(`${word} lacks the \${CLAUDE_PLUGIN_ROOT}/ prefix`);
+      }
     }
+    for (const problem of rootProblems(t, pluginDir)) lines.add(problem);
   }
-  for (const problem of rootProblems(body, pluginDir))
-    fail(name, "path", `${rel}: ${problem}`);
+  for (const line of lines) fail(name, "path", `${rel}: ${line}`);
 }
 
 function listMarkdown(dir, rel = "") {
