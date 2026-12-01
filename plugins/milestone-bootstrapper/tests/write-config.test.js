@@ -1,0 +1,581 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const { makeTemp } = require("../../../tests/helpers/temp.js");
+
+const script = path.resolve(__dirname, "..", "scripts", "write-config.js");
+const contracts = path.resolve(__dirname, "..", "contracts");
+const { run: runInProcess } = require("../scripts/write-config.js");
+const KINDS = ["driver", "feeder", "designer"];
+
+function withRoot(fn) {
+  const root = makeTemp("write-config-test-");
+  try {
+    fn(root);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function run(cwd, ...args) {
+  return spawnSync(process.execPath, [script, ...args], {
+    cwd,
+    encoding: "utf8",
+  });
+}
+
+function canon(obj) {
+  return `${JSON.stringify(obj, null, 2)}\n`;
+}
+
+function file(root, name = "driver.json") {
+  return path.join(root, ".milestone-config", name);
+}
+
+function seed(root, content, name = "driver.json") {
+  const target = file(root, name);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, content);
+  return target;
+}
+
+function readJson(target) {
+  return JSON.parse(fs.readFileSync(target, "utf8"));
+}
+
+function names(dir) {
+  return fs.readdirSync(dir).sort();
+}
+
+function assertSameBytes(target, before) {
+  assert.ok(fs.readFileSync(target).equals(before), `${target} changed`);
+}
+
+function assertRefused(r, needle) {
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, needle);
+  assert.equal(r.stdout, "");
+}
+
+function sample(spec) {
+  if (spec.enum) return spec.enum[0];
+  return {
+    string: "x",
+    "string[]": ["x"],
+    boolean: true,
+    integer: 3,
+    object: { a: 1 },
+  }[spec.type];
+}
+
+function nest(key, value) {
+  return key
+    .split(".")
+    .reverse()
+    .reduce((inner, part) => ({ [part]: inner }), value);
+}
+
+test("a --set keeps parallel, e2eTestCmd, integrations and a key the schema does not name, and writes 2-space LF JSON", () => {
+  withRoot((root) => {
+    const before = {
+      parallel: true,
+      e2eTestCmd: "npm run e2e",
+      integrations: { trello: { boardId: "b1" } },
+      customKey: { x: [1, 2] },
+    };
+    seed(root, JSON.stringify(before));
+    const r = run(root, "driver", "--set", 'unitTestCmd="npm test"');
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(
+      fs.readFileSync(file(root), "utf8"),
+      canon({ ...before, unitTestCmd: "npm test" }),
+    );
+    assert.deepEqual(names(path.join(root, ".milestone-config")), [
+      "driver.json",
+    ]);
+  });
+});
+
+test("--set parses the text after the first = as JSON and replaces the value at that key", () => {
+  withRoot((root) => {
+    seed(root, canon({ unitTestCmd: "old", e2eEnv: { keep: 1 } }));
+    const r = run(
+      root,
+      "driver",
+      "--set",
+      "unitTestCmd=make test A=1",
+      "--set",
+      'e2eEnv={"url":"http://h/?a=b"}',
+    );
+    assertRefused(r, /unitTestCmd/);
+
+    const ok = run(
+      root,
+      "driver",
+      "--set",
+      'unitTestCmd="make test A=1"',
+      "--set",
+      'e2eEnv={"url":"http://h/?a=b"}',
+    );
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.deepEqual(readJson(file(root)), {
+      unitTestCmd: "make test A=1",
+      e2eEnv: { url: "http://h/?a=b" },
+    });
+  });
+});
+
+test("a --set of every key in each schema succeeds for its kind", () => {
+  for (const kind of KINDS) {
+    const schema = readJson(path.join(contracts, `${kind}.schema.json`));
+    for (const [key, spec] of Object.entries(schema.keys)) {
+      withRoot((root) => {
+        const value = sample(spec);
+        const r = run(root, kind, "--set", `${key}=${JSON.stringify(value)}`);
+        assert.equal(r.status, 0, `${kind} ${key}: ${r.stderr}`);
+        assert.deepEqual(readJson(file(root, `${kind}.json`)), nest(key, value));
+      });
+    }
+  }
+});
+
+test("an absent feeder.json or designer.json plus one valid --set creates the folder and a file holding only that key", () => {
+  for (const [kind, arg] of [
+    ["feeder", 'autoHandoff="off"'],
+    ["designer", 'designDocsDir="docs/d"'],
+  ]) {
+    withRoot((root) => {
+      const r = run(root, kind, "--set", arg);
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(names(path.join(root, ".milestone-config")), [
+        `${kind}.json`,
+      ]);
+      const [key, json] = [arg.split("=")[0], JSON.parse(arg.split("=")[1])];
+      assert.equal(
+        fs.readFileSync(file(root, `${kind}.json`), "utf8"),
+        canon({ [key]: json }),
+      );
+    });
+  }
+});
+
+test("an absent file with no --set, or with a result of {}, is not created and exits 0", () => {
+  withRoot((root) => {
+    const r = run(root, "feeder");
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(names(root), []);
+  });
+  withRoot((root) => {
+    const r = run(root, "driver", "--unset", "integrationGranularity");
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(names(root), []);
+  });
+  withRoot((root) => {
+    fs.mkdirSync(path.join(root, ".milestone-config"));
+    const r = run(root, "designer");
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(names(path.join(root, ".milestone-config")), []);
+  });
+});
+
+const BAD = [
+  ["an unknown key", "nope=1", /nope/],
+  ["a wrong type", "unitTestCmd=1", /unitTestCmd/],
+  ["a value that is not JSON", "unitTestCmd=npm test", /unitTestCmd/],
+  ["an integer given as 1.5", "maxParallelWorkers=1.5", /maxParallelWorkers/],
+  ["a string[] holding a number", 'sourceGlobs=["a",1]', /sourceGlobs/],
+  ["null", "unitTestCmd=null", /unitTestCmd/],
+  ["a flag with no =", "unitTestCmd", /unitTestCmd/],
+  ["a value outside the enum", 'stack="cobol"', /stack/],
+  ["a retired key", 'versioning="semver"', /versioning/],
+];
+
+test("an unknown key, wrong type, non-JSON value, out-of-enum value or retired key exits 1 naming the key and leaves the file unchanged or uncreated", () => {
+  for (const [label, arg, needle] of BAD) {
+    withRoot((root) => {
+      const target = seed(root, JSON.stringify({ parallel: true }));
+      const before = fs.readFileSync(target);
+      assertRefused(run(root, "driver", "--set", arg), needle);
+      assertSameBytes(target, before);
+      assert.deepEqual(names(path.dirname(target)), ["driver.json"], label);
+    });
+    withRoot((root) => {
+      assertRefused(run(root, "driver", "--set", arg), needle);
+      assert.deepEqual(names(root), [], label);
+    });
+  }
+});
+
+test("with several --set flags and one invalid, nothing is written", () => {
+  withRoot((root) => {
+    const target = seed(root, "{ \"parallel\": true }");
+    const before = fs.readFileSync(target);
+    const r = run(
+      root,
+      "driver",
+      "--set",
+      'unitTestCmd="ok"',
+      "--set",
+      "maxParallelWorkers=1.5",
+    );
+    assertRefused(r, /maxParallelWorkers/);
+    assertSameBytes(target, before);
+    assert.deepEqual(names(path.dirname(target)), ["driver.json"]);
+  });
+});
+
+test("__proto__, constructor and toString, alone or inside a dotted key, are unknown keys for --set and --unset", () => {
+  const keys = [
+    "__proto__",
+    "constructor",
+    "toString",
+    "integrations.__proto__",
+    "integrations.trello.constructor.x",
+    "toString.integrations",
+  ];
+  for (const key of keys) {
+    for (const flag of ["--set", "--unset"]) {
+      withRoot((root) => {
+        const target = seed(root, canon({ parallel: true }));
+        const before = fs.readFileSync(target);
+        const arg = flag === "--set" ? `${key}={}` : key;
+        assertRefused(run(root, "driver", flag, arg), /unknown key/);
+        assertSameBytes(target, before);
+      });
+    }
+  }
+});
+
+test("a dotted --set creates absent parents, keeps siblings, and exits 1 naming the key when an existing parent is not a plain object", () => {
+  withRoot((root) => {
+    seed(root, canon({ integrations: { trello: { boardId: "b" } } }));
+    const r = run(
+      root,
+      "driver",
+      "--set",
+      'integrations.trello.lists.queue="Todo"',
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readJson(file(root)), {
+      integrations: { trello: { boardId: "b", lists: { queue: "Todo" } } },
+    });
+  });
+  for (const parent of ['"x"', "null", "[]", '{ "trello": 5 }']) {
+    withRoot((root) => {
+      const target = seed(root, `{ "integrations": ${parent} }`);
+      const before = fs.readFileSync(target);
+      const r = run(
+        root,
+        "driver",
+        "--set",
+        'integrations.trello.lists.queue="Todo"',
+      );
+      assertRefused(r, /integrations\.trello\.lists\.queue/);
+      assertSameBytes(target, before);
+    });
+  }
+});
+
+test("a dotted --unset removes the leaf and keeps its parents, and exits 0 with no write when a parent is missing or not an object", () => {
+  withRoot((root) => {
+    seed(
+      root,
+      canon({
+        integrations: {
+          trello: { lists: { inProgress: "Doing", queue: "Queue" } },
+        },
+      }),
+    );
+    const r = run(
+      root,
+      "driver",
+      "--unset",
+      "integrations.trello.lists.inProgress",
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readJson(file(root)), {
+      integrations: { trello: { lists: { queue: "Queue" } } },
+    });
+  });
+  withRoot((root) => {
+    seed(root, canon({ integrations: { trello: { lists: { inProgress: "x" } } } }));
+    const r = run(
+      root,
+      "driver",
+      "--unset",
+      "integrations.trello.lists.inProgress",
+    );
+    assert.deepEqual(readJson(file(root)), {
+      integrations: { trello: { lists: {} } },
+    });
+    assert.equal(r.status, 0);
+  });
+  for (const content of ["{ \"parallel\": true }", '{ "integrations": "x" }', '{ "integrations": { "trello": [] } }']) {
+    withRoot((root) => {
+      const target = seed(root, content);
+      const before = fs.readFileSync(target);
+      const r = run(
+        root,
+        "driver",
+        "--unset",
+        "integrations.trello.lists.inProgress",
+      );
+      assert.equal(r.status, 0, r.stderr);
+      assertSameBytes(target, before);
+    });
+  }
+});
+
+test("--unset removes a retired key and keeps every other key", () => {
+  withRoot((root) => {
+    seed(
+      root,
+      canon({ versioning: false, integrationGranularity: "milestone", parallel: true, extra: 1 }),
+    );
+    const r = run(root, "driver", "--unset", "versioning");
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readJson(file(root)), {
+      integrationGranularity: "milestone",
+      parallel: true,
+      extra: 1,
+    });
+    assert.deepEqual(names(path.join(root, ".milestone-config")), [
+      "driver.json",
+    ]);
+  });
+});
+
+test("--unset of a key not on the retired list exits 1 with the file unchanged, and of an absent retired key exits 0 with no write", () => {
+  for (const key of ["parallel", "notAKey"]) {
+    withRoot((root) => {
+      const target = seed(root, '{"parallel":true}');
+      const before = fs.readFileSync(target);
+      assertRefused(run(root, "driver", "--unset", key), new RegExp(key));
+      assertSameBytes(target, before);
+    });
+  }
+  withRoot((root) => {
+    const target = seed(root, '{ "parallel": true }');
+    const before = fs.readFileSync(target);
+    const r = run(root, "driver", "--unset", "versioning");
+    assert.equal(r.status, 0, r.stderr);
+    assertSameBytes(target, before);
+  });
+});
+
+test("an --unset that reduces an existing file to {} writes {}", () => {
+  withRoot((root) => {
+    seed(root, canon({ versioning: true }));
+    const r = run(root, "driver", "--unset", "versioning");
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(fs.readFileSync(file(root), "utf8"), "{}\n");
+  });
+});
+
+test("a result equal to the parsed file writes nothing: bytes stay and no temp file remains", () => {
+  withRoot((root) => {
+    const target = seed(root, '{\t"parallel":true,"unitTestCmd":"x" }');
+    const before = fs.readFileSync(target);
+    const r = run(root, "driver", "--set", "parallel=true", "--set", 'unitTestCmd="x"');
+    assert.equal(r.status, 0, r.stderr);
+    assertSameBytes(target, before);
+    assert.deepEqual(names(path.dirname(target)), ["driver.json"]);
+  });
+});
+
+test("a file with a BOM and CRLF is read, an identical result leaves its bytes, and a changed result is written as LF without a BOM", () => {
+  withRoot((root) => {
+    const text = '﻿{\r\n  "parallel": true\r\n}\r\n';
+    const target = seed(root, text);
+    const before = fs.readFileSync(target);
+    const same = run(root, "driver", "--set", "parallel=true");
+    assert.equal(same.status, 0, same.stderr);
+    assertSameBytes(target, before);
+
+    const changed = run(root, "driver", "--set", 'unitTestCmd="x"');
+    assert.equal(changed.status, 0, changed.stderr);
+    assert.equal(
+      fs.readFileSync(target, "utf8"),
+      canon({ parallel: true, unitTestCmd: "x" }),
+    );
+  });
+});
+
+test("a file that is not valid JSON or not a JSON object exits 1 and is left unchanged", () => {
+  for (const content of [
+    "{ not json",
+    "",
+    "null",
+    "[]",
+    '"text"',
+    "7",
+    "﻿null\r\n",
+  ]) {
+    withRoot((root) => {
+      const target = seed(root, content);
+      const before = fs.readFileSync(target);
+      const r = run(root, "driver", "--set", 'unitTestCmd="x"');
+      assertRefused(r, /driver\.json/);
+      assertSameBytes(target, before);
+      assert.deepEqual(names(path.dirname(target)), ["driver.json"]);
+    });
+  }
+});
+
+test("an unknown kind exits 1 naming it, and a missing schema copy exits 1 naming the file", () => {
+  withRoot((root) => {
+    assertRefused(run(root, "../x", "--set", "a=1"), /\.\.\/x/);
+    assertRefused(run(root, "trello"), /trello/);
+    assert.deepEqual(names(root), []);
+  });
+  withRoot((root) => {
+    const plugin = path.join(root, "plugin");
+    fs.mkdirSync(path.join(plugin, "scripts"), { recursive: true });
+    const copy = path.join(plugin, "scripts", "write-config.js");
+    fs.copyFileSync(script, copy);
+    const repo = path.join(root, "repo");
+    fs.mkdirSync(repo);
+    const r = spawnSync(process.execPath, [copy, "driver", "--set", "parallel=true"], {
+      cwd: repo,
+      encoding: "utf8",
+    });
+    assertRefused(r, /driver\.schema\.json/);
+    assert.deepEqual(names(repo), []);
+  });
+});
+
+test("an unknown argument, a flag with no value and a missing kind each print one usage line and exit 1", () => {
+  const cases = [
+    ["driver", "--bogus"],
+    ["driver", "extra"],
+    ["driver", "--set"],
+    ["driver", "--unset"],
+    ["driver", "--repo"],
+    ["driver", "--set", "--unset", "versioning"],
+    ["driver", "--repo", "a", "--repo", "b"],
+    [],
+    ["--set", "parallel=true"],
+  ];
+  for (const args of cases) {
+    withRoot((root) => {
+      const r = run(root, ...args);
+      assertRefused(r, /usage: /);
+      assert.equal(r.stderr.trimEnd().split("\n").length, 1, args.join(" "));
+      assert.deepEqual(names(root), []);
+    });
+  }
+});
+
+test("a key named by two flags is a refusal and nothing is written", () => {
+  for (const flags of [
+    ["--set", "parallel=true", "--set", "parallel=false"],
+    ["--set", "parallel=true", "--set", "parallel=true"],
+    ["--set", "versioning=1", "--unset", "versioning"],
+    ["--unset", "versioning", "--unset", "versioning"],
+  ]) {
+    withRoot((root) => {
+      const target = seed(root, canon({ versioning: true }));
+      const before = fs.readFileSync(target);
+      const key = flags[1].split("=")[0];
+      assertRefused(run(root, "driver", ...flags), new RegExp(key));
+      assertSameBytes(target, before);
+    });
+  }
+});
+
+test("--repo targets that folder and the current folder is the default", () => {
+  withRoot((root) => {
+    const elsewhere = path.join(root, "elsewhere");
+    const target = path.join(root, "target");
+    fs.mkdirSync(elsewhere);
+    fs.mkdirSync(target);
+    const r = run(elsewhere, "driver", "--repo", target, "--set", "parallel=true");
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readJson(file(target)), { parallel: true });
+    assert.deepEqual(names(elsewhere), []);
+
+    const d = run(elsewhere, "driver", "--set", "parallel=false");
+    assert.equal(d.status, 0, d.stderr);
+    assert.deepEqual(readJson(file(elsewhere)), { parallel: false });
+
+    const rel = run(root, "driver", "--repo", "target", "--set", "parallel=false");
+    assert.equal(rel.status, 0, rel.stderr);
+    assert.deepEqual(readJson(file(target)), { parallel: false });
+  });
+});
+
+test("--repo naming a folder that does not exist, or a file, exits 1 and creates nothing", () => {
+  withRoot((root) => {
+    const missing = path.join(root, "missing");
+    assertRefused(run(root, "driver", "--repo", missing, "--set", "parallel=true"), /missing/);
+    assert.deepEqual(names(root), []);
+
+    const plain = path.join(root, "plain");
+    fs.writeFileSync(plain, "x");
+    assertRefused(run(root, "driver", "--repo", plain, "--set", "parallel=true"), /plain/);
+    assert.deepEqual(names(root), ["plain"]);
+    assert.equal(fs.readFileSync(plain, "utf8"), "x");
+  });
+});
+
+test(".milestone-config existing as a file exits 1 with one line and no temp file", () => {
+  withRoot((root) => {
+    const blocker = path.join(root, ".milestone-config");
+    fs.writeFileSync(blocker, "not a folder");
+    const r = run(root, "driver", "--set", "parallel=true");
+    assertRefused(r, /\.milestone-config/);
+    assert.equal(r.stderr.trimEnd().split("\n").length, 1);
+    assert.deepEqual(names(root), [".milestone-config"]);
+    assert.equal(fs.readFileSync(blocker, "utf8"), "not a folder");
+  });
+});
+
+test(
+  "a .milestone-config/<kind>.json that is a link is read through and written at its real path, so the link survives",
+  { skip: process.platform === "win32" },
+  () => {
+    withRoot((root) => {
+      const real = path.join(root, "real");
+      fs.mkdirSync(real);
+      fs.writeFileSync(path.join(real, "driver.json"), canon({ parallel: true }));
+      fs.mkdirSync(path.join(root, ".milestone-config"));
+      const link = file(root);
+      fs.symlinkSync(path.join("..", "real", "driver.json"), link);
+
+      const r = run(root, "driver", "--set", 'unitTestCmd="x"');
+      assert.equal(r.status, 0, r.stderr);
+      assert.ok(fs.lstatSync(link).isSymbolicLink());
+      assert.equal(
+        fs.readlinkSync(link),
+        path.join("..", "real", "driver.json"),
+      );
+      assert.deepEqual(readJson(path.join(real, "driver.json")), {
+        parallel: true,
+        unitTestCmd: "x",
+      });
+      assert.deepEqual(names(real), ["driver.json"]);
+      assert.deepEqual(names(path.join(root, ".milestone-config")), [
+        "driver.json",
+      ]);
+    });
+  },
+);
+
+test("the temp file is removed when the rename fails", (t) => {
+  withRoot((root) => {
+    const target = seed(root, canon({ parallel: true }));
+    const before = fs.readFileSync(target);
+    t.mock.method(fs, "renameSync", () => {
+      throw new Error("rename blocked");
+    });
+    const r = runInProcess(["driver", "--set", 'unitTestCmd="x"'], root);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /rename blocked/);
+    assertSameBytes(target, before);
+    assert.deepEqual(names(path.dirname(target)), ["driver.json"]);
+  });
+});
