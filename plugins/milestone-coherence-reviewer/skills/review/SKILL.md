@@ -53,7 +53,7 @@ argument-hint: "[branch | #pr | range | app [pattern]]"
 
   `^[A-Za-z0-9._][A-Za-z0-9._/-]*$`
 
-- Agent text that enters an issue or pull request body is made inert, because GitHub would notify a person or link and close an issue: in the Summary and Acceptance lines of an issue and in the heading, rule and sites lines of a proposal body, outside a code span, every `&` is written `&amp;` first, because GitHub reads an entity such as `&num;12` as its character before it links or notifies, and then an `@` before a letter or digit, a `#` before a digit, the `-` of a `GH-` in any case before a digit and the `:` of a `://` carry `<!-- -->` behind them, because GitHub shows the marks as text inside a code span. Every citation, in the Design line of an issue and in the citation line of a proposal body too, is in a code span whose backtick run is one longer than the longest run in the citation, with one space inside each end, because a shorter run would end the span inside the citation.
+- Agent text that enters an issue or pull request body is made inert, because GitHub would notify a person or link and close an issue: the text after `- `, `- [ ] `, `- Convention followed: `, `  - Sites: ` or `  - Citation: ` of a line is in a code span whose backtick run is one longer than the longest run in the text, with one space inside each end and the text itself unchanged, because GitHub reads nothing inside a code span and a shorter run would end it inside the text.
 
 ## Loop
 

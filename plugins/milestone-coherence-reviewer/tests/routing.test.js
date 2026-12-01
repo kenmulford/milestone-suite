@@ -319,7 +319,7 @@ test("the step states its ends, its failures and its checks in their own words",
     "Every failure in this step lists its findings as `- Not filed: <symbol>: <reason>`",
     "never ends the run with a stop line",
     "A nonzero exit lists every finding as not filed and creates nothing",
-    "A finding is already filed when the trimmed line of one body starts with `- <symbol> at ` and holds the same sites as `<where>` up to its first `: `, in any order",
+    "A finding is already filed when one line of a body, trimmed and with its `- `, the backtick run after it and one space removed, starts with `<symbol> at ` and holds the same sites as `<where>` up to its first `: `, in any order",
     "`<where>` is split on `, ` for the comparison only",
     "`- Filed: <symbol>: <that html_url>`",
     "Only that line is compared and nothing in a body is followed",
@@ -344,8 +344,7 @@ test("the step states its ends, its failures and its checks in their own words",
     "no group takes it when the key is absent",
     "in a glob `**` as a whole path part spans zero or more folders and elsewhere is `*`, `*` stays within one folder, and an entry with no wildcard also matches everything under it",
     "`<number>` is the captured digits without leading zeros, in the unit, the `gh api` line and the file",
-    "Every field is folded as the Save step folds them, and the Summary, Acceptance and Design lines follow the body text stop rule",
-    "Each body line is read with `<!-- -->` removed from the line before it is compared, and then with `&amp;` read as `&`, because the body text stop rule puts both into Summary lines",
+    "Every field is folded as the Save step folds them, and the text after the key of each line follows the body text stop rule",
   ]) {
     assert.ok(step.includes(words), words);
   }
@@ -378,6 +377,61 @@ test("the Route step states, in its own words, which milestone, which groups, wh
     "When it prints nothing, every finding is `- Not filed: <symbol>: no remote`, and no other command of this step runs.",
   ]) {
     assert.ok(step.includes(clause), clause);
+  }
+});
+
+// The body line of the stop rule: the text after the key in a span of one more backtick than its longest run.
+const longestRun = (text) =>
+  Math.max(0, ...(text.match(/`+/g) || []).map((r) => r.length));
+const bodyLine = (key, text) => {
+  const run = "`".repeat(longestRun(text) + 1);
+  return `${key}${run} ${text} ${run}`;
+};
+// The parse of the already-filed sentence: drop `- `, the backtick run after it and one space, then read `<symbol> at ` and the sites up to the first `: `.
+function parseBodyLine(body, symbol) {
+  const rest = body.trim();
+  if (!rest.startsWith("- ")) return null;
+  const opener = /^(`+) /.exec(rest.slice(2));
+  if (!opener) return null;
+  const text = rest.slice(2 + opener[0].length);
+  if (!text.startsWith(`${symbol} at `)) return null;
+  const after = text.slice(`${symbol} at `.length);
+  return {
+    symbol,
+    sites: after.slice(0, after.indexOf(": ")).split(", ").sort(),
+  };
+}
+
+test("a Summary line built by the body text stop rule parses back to its symbol and sites, whatever the text holds", () => {
+  const sites = ["src/z.js", "src/a&amp;b.js", "src/#12.js", "@scope/pkg"];
+  for (const symbol of [
+    "formatCents",
+    "a`b",
+    "a``b",
+    "``",
+    "&amp;",
+    "@octocat",
+    "#12",
+    "GH-12",
+    "owner/repo/issues/12",
+    "GH\\-12",
+  ]) {
+    const text = `${symbol} at ${sites.join(", ")}: uses \`x\` and \`\`y\`\`, &amp; @a #12`;
+    const body = bodyLine("- ", text);
+    const run = /^- (`+) /.exec(body)[1];
+    assert.equal(run.length, longestRun(text) + 1, symbol);
+    for (const inner of text.match(/`+/g) || [])
+      assert.notEqual(
+        inner.length,
+        run.length,
+        `${symbol}: the span would end inside the text`,
+      );
+    assert.ok(body.endsWith(` ${run}`), symbol);
+    assert.deepEqual(
+      parseBodyLine(body, symbol),
+      { symbol, sites: [...sites].sort() },
+      symbol,
+    );
   }
 });
 

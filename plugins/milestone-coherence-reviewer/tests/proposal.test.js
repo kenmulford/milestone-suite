@@ -324,8 +324,8 @@ test("the step states its ends, its failures and its checks in their own words",
     "An entry whose exemplar does not resolve as a `path (anchor)` citation of the Check the return step is skipped as `- Not opened: <heading>: the exemplar is not a file reference`",
     "A failure after the cut, up to the commit, undoes only this run's own edit",
     "A first line that exits nonzero opens nothing and undoes nothing, because it touches no file.",
-    "A second line that exits nonzero runs the branch line of the Unit and lookup step: when it prints `chore/propose-<unit>`, the Failure bullet applies with the reason `the cut exited nonzero after it switched`, because a hook can fail after git switched, and any other output runs the delete line of the Failure bullet, because a switch can fail before or while it writes files, then the status line of the Tree-with-changes bullet. An output there adds the last line below once under `## Filing`, because the tree was clean at Start, so what it prints is this run's, and the skill restores nothing there.",
-    "After the cut, an entry whose exemplar does not resolve in the checkout, or whose path is not a line of the output below, read as the Conventions bullet reads it, is skipped as `- Not opened: <heading>: the exemplar is not on <proposal base>`, because a merged rule must name a file that is there and an ignored file stays on disk after the switch. When the tool saves a long output to a file, that file is searched for the line with the Grep tool, every regex character of the path escaped, because the tool shows only its start. With none left, the Failure bullet's lines run and nothing is appended.",
+    "A second line that exits nonzero runs the branch line of the Unit and lookup step: when it prints `chore/propose-<unit>`, the Failure bullet applies with the reason `the cut exited nonzero after it switched`, because a hook can fail after git switched, and any other output runs the delete line of the Failure bullet, because a switch can fail before or while it writes files, then the status line of the Tree-with-changes bullet. An output there, or a status line that exits nonzero, adds the last line below once under `## Filing` after the `- Not opened:` lines, with the reason of the cut, because the tree was clean at Start, so what it prints is this run's, and the skill restores nothing there.",
+    "After the cut, an entry whose exemplar does not resolve in the checkout, or whose path is not a line of the output below, read as the Conventions bullet reads it, is skipped as `- Not opened: <heading>: the exemplar is not on <proposal base>`, because a merged rule must name a file that is there and an ignored file stays on disk after the switch. When the tool saves a long output to a file, that file is searched for the line with the Grep tool, every regex character of the path escaped and the pattern set between `^` and `$`, so a longer path never counts, because the tool shows only its start. With none left, the Failure bullet's lines run and nothing is appended.",
     "A bullet that opens nothing, and the Failure bullet once its lines ran, go to the Last bullet.",
     "unless the `gh pr list` failed, because a failed list does not show that no pull request is open",
     "A printed URL that does not match the pattern is a failed create with the reason `the printed URL is not a pull request URL`",
@@ -358,7 +358,7 @@ test("the step states its ends, its failures and its checks in their own words",
     "A failed check leaves the pull request open with the reason `a required check failed`, a timeout with the reason `required checks did not finish in 10 minutes`, and any other exit with its first stderr line",
     "A merge denied after a no-checks answer runs the checks line, the merge state line and the merge line once more",
     "while it prints `UNKNOWN` run it again, at most five more times",
-    "the body text stop rule",
+    "and the text after the key of each entry line follows the body text stop rule",
     "Any other denied merge leaves it open",
     "No `--auto` and no `--admin`",
     "Last, rewrite `<folder>/<unit>.md`",
@@ -552,6 +552,24 @@ test(
       run(c, L.merge(), { "proposal n": "7", "proposal sha": "a".repeat(40) }),
       "merge",
     );
+    const rules = JSON.parse(
+      fs.readFileSync(
+        path.join(PLUGIN, "..", "..", "contracts", "permission-rules.json"),
+        "utf8",
+      ),
+    ).allow.filter((r) => r.startsWith("Bash(gh pr merge "));
+    assert.equal(rules.length, 1);
+    const allowed = new RegExp(
+      `^${rules[0]
+        .slice("Bash(".length, -1)
+        .split("*")
+        .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+        .join(".*")}$`,
+    );
+    const text = L.merge()
+      .replace("<proposal n>", "7")
+      .replace("<proposal sha>", "a".repeat(40));
+    assert.match(text, allowed, "the merge line matches the allow rule");
     assert.deepEqual(c.gh.argv(), [
       ["pr", "checks", "7", "--watch", "--required"],
       [
@@ -562,6 +580,8 @@ test(
         "--delete-branch",
         "--match-head-commit",
         "a".repeat(40),
+        "--body",
+        "",
       ],
     ]);
   },
