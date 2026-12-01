@@ -31,8 +31,9 @@ Verified on 2026-11-30 against `develop` at `594642c` here and `develop` in each
 - This brief is merged into `develop` at `docs/briefs/2026-11-30-suite-rewrite.md` and the fetches of item 1.2 are run once, both before `/milestone-feeder:plan`, so the planner and every build worktree can read them. Every milestone's slice carries the constraints and the fenced table in full, and every issue cites this file.
 - No issue waits on an eval, a sign-in or a live run. It is done when its code, tests, eval cases and graders exist and the tests pass. An acceptance line that names an eval case is met when the case loads (1.5). Ken runs the evals and live checks (For Ken), their scores block nothing, and an implementer never runs `claude plugin eval`.
 - Each issue writes its own script, hook and loop tests first and ends green. The first item of sections 2 to 6 holds only what no code has to pass: eval cases, their seeded repos and carried data rows.
-- That first item also creates the plugin before any other issue of its milestone: `plugin.json` at `0.0.0`, `LICENSE`, `CHANGELOG.md`, a `README.md` of at least 40 words (the validator's minimum), `assets/milestone-suite-icon.png` copied to `.claude-plugin/icon.png`, and a run of `scripts/contracts.js`. The last item sets the version, writes the README and the CHANGELOG entry, and changes the catalog entry.
-- The driver merges each milestone into `develop`. The release pull request is the one Ken opens from `develop` to `main`. A decision an implementer records goes in the commit body.
+- That first item also creates the plugin before any other issue of its milestone: `plugin.json` at `0.0.0`, `LICENSE`, `CHANGELOG.md`, a `README.md` of at least 40 words (the validator's minimum), `assets/milestone-suite-icon.png` copied to `.claude-plugin/icon.png`, and a run of `scripts/contracts.js`. The last item writes the README and the CHANGELOG entry under `## Unreleased`.
+- Versions and the marketplace manifest change only in item 7.1 (Ken, 2026-11-30). Every `plugin.json` stays at `0.0.0` and `.claude-plugin/marketplace.json` is not touched in milestones 1 to 6. Item 7.1 gives each plugin its major version bump and updates the manifest. No test asserts a version or the `## Unreleased` heading before 7.1, because 7.1 changes both.
+- The driver merges each milestone into `develop`. The release pull request is the one Ken opens from `develop` to `main` after milestone 7. A decision an implementer records goes in the commit body.
 
 **Constraints to hold across all items:**
 - Claude Code only (Ken, 2026-11-30). No Codex manifest, runtime map, hook, branch or README section is written.
@@ -67,7 +68,7 @@ The repo can host, test and ship five plugins before any of them is rewritten.
 **Work:**
 - `driver.json`: add `plugins/**`, `contracts/**`, `scripts/**` and `tests/**` to `sourceGlobs`. Set `unitTestCmd` to `node --test "plugins/*/tests/**/*.test.js" "tests/**/*.test.js"`, `preflightCmd` to `node scripts/preflight.js`, `parallel` to `true` and `maxParallelWorkers` to `8`. `versioning` stays `false`.
 - `CLAUDE.md`, under 80 lines: the layout, the two commands, the constraints above that bind a file an agent writes, how to read old code (item 1.2), and one line per component naming the page to read before writing it (skills, sub-agents, hooks, workflows, plugins/manifest-reference, plugin-evals, all under `https://code.claude.com/docs/en/`).
-- `CLAUDE.md` also holds the release rule: the last issue of a milestone that changes a plugin sets that plugin's `version` in `plugin.json` and adds its `CHANGELOG.md` entry, because an installed plugin only updates when the version changes and the driver edits no version.
+- `CLAUDE.md` also holds the release rule, in two sentences. Until item 7.1, every `plugin.json` stays at `0.0.0` and no issue edits `marketplace.json`. After it, the last issue of a milestone that changes a plugin sets that plugin's `version` in `plugin.json` and adds its `CHANGELOG.md` entry, because an installed plugin only updates when the version changes and the driver edits no version.
 
 **Acceptance:** `unitTestCmd` exits 0 on the empty layout, on Node 22.
 
@@ -250,7 +251,7 @@ No agent, workflow or hook, because it has no fan-out and no gate. With `gh` mis
 
 **Acceptance:** a second run changes nothing. A no leaves the settings file unchanged. The committed `.claude/settings.json` is never written.
 
-### 2.9 Not carried over, and release
+### 2.9 Not carried over, and docs
 
 | Old | Reason |
 |---|---|
@@ -260,11 +261,11 @@ No agent, workflow or hook, because it has no fan-out and no gate. With `gh` mis
 | labels `in progress` and `logic` | no reader in the rewrite |
 | key `integrationProtection` | 2.7. `plan` proposes its value for `integrationBranchProtection` |
 
-**Acceptance:** `plugin.json` is 1.0.0, the catalog entry is `./plugins/milestone-bootstrapper`, and `docs/live-check.md` has the bootstrapper's section (a run on a throwaway public repo).
+**Acceptance:** `CHANGELOG.md` has the `## Unreleased` entry, `plugin.json` is still `0.0.0`, and `docs/live-check.md` has the bootstrapper's section (a run on a throwaway public repo).
 
 ## 3. Coherence
 
-After a build, one read-only agent reports where the change does not fit how the app is already built. It heals and never gates: trivial to medium drift is fixed in the build, large drift becomes one issue, and nothing here blocks a merge. It ships before the driver, because the new driver reads `coherence-result.json`. Driver 1.35.0 hands the agent a range and no diff file, so until driver 2.0.0 its pass ends with one line and the standalone `review` is the check. Paths below are in `refs/old/milestone-coherence-reviewer`.
+After a build, one read-only agent reports where the change does not fit how the app is already built. It heals and never gates: trivial to medium drift is fixed in the build, large drift becomes one issue, and nothing here blocks a merge. It is built before the driver, because the new driver reads `coherence-result.json`. Paths below are in `refs/old/milestone-coherence-reviewer`.
 
 | Kind | Name | Job |
 |---|---|---|
@@ -348,7 +349,7 @@ No hook, no config file, no script of its own.
 
 **Acceptance:** `three-sites-proposal` grades that the branch differs by one file and that the starting branch is checked out at the end.
 
-### 3.7 Not carried over, and release
+### 3.7 Not carried over, and docs
 
 | Old | Reason |
 |---|---|
@@ -356,7 +357,7 @@ No hook, no config file, no script of its own.
 | `resolve-config`, `memory-mirror`, size budgets, version and script citation checkers | no reader, or replaced above |
 | eight `docs/` files (20,751 words), `BRIEF.md`, the Codex layer, the superpowers requirement | one rule, one place |
 
-**Acceptance:** `plugin.json` is 1.0.0, the catalog entry is `./plugins/milestone-coherence-reviewer`, `CHANGELOG.md` names `sweep` and its replacement, and `docs/live-check.md` has the coherence-reviewer's section: `review` on a branch, on a merged pull request and on `app` in a throwaway repo.
+**Acceptance:** the `## Unreleased` entry of `CHANGELOG.md` names `sweep` and its replacement, `plugin.json` is still `0.0.0`, and `docs/live-check.md` has the coherence-reviewer's section: `review` on a branch, on a merged pull request and on `app` in a throwaway repo.
 
 ## 4. Driver
 
@@ -563,7 +564,7 @@ Drives a milestone from triage to a merged pull request with nobody present. The
 
 **Acceptance:** editing `.project/conventions.md` makes it due. Editing `README.md` does not. A quote that occurs 0 or 2 times is dropped.
 
-### 4.10 Not carried over, and release
+### 4.10 Not carried over, and docs
 
 | Old | Reason |
 |---|---|
@@ -577,11 +578,11 @@ Drives a milestone from triage to a merged pull request with nobody present. The
 | `docs/architecture.md`, `consumer-setup.md`, `profile-schema.md`, old specs and CHANGELOG entries | README and `docs/driver-config.md` in the plugin, where a test finds every key of `driver.schema.json` |
 | label `in progress`, keys `integrationGranularity`, `versioning`, `visualCapture`, `ciWorkflow`, `projectDocs`, `standingDocs`, `trello.lists.inProgress`, the agent-name keys | no reader |
 
-**Acceptance:** `plugin.json` is 2.0.0, the catalog entry is `./plugins/milestone-driver`, and `docs/live-check.md` has the driver's section: a throwaway public repo, three issues at width 2 with known seeded defects, a 4-minute test command, one forced fold conflict, one command that prompts and one killed agent. The section says what passing is: one invocation reaches the board with no user message and zero prompts, three trailers, a merged pull request with every issue state correct, one worktree left (the killed agent's), and at least as many seeded defects found in round one as 1.35.0 found.
+**Acceptance:** `CHANGELOG.md` has the `## Unreleased` entry, `plugin.json` is still `0.0.0`, and `docs/live-check.md` has the driver's section: a throwaway public repo, three issues at width 2 with known seeded defects, a 4-minute test command, one forced fold conflict, one command that prompts and one killed agent. The section says what passing is: one invocation reaches the board with no user message and zero prompts, three trailers, a merged pull request with every issue state correct, one worktree left (the killed agent's), and at least as many seeded defects found in round one as 1.35.0 found.
 
 ## 5. Feeder
 
-One brief becomes one reviewed plan file, then exactly those issues on GitHub. A rerun never duplicates, reopens or overwrites what it did not write. A verified bug becomes one ready-to-build issue. Agents judge. Scripts render, check and write. This milestone also ships a second driver release, because 5.8 and 5.9 change what triage reads. Paths below are in `refs/old/milestone-feeder`.
+One brief becomes one reviewed plan file, then exactly those issues on GitHub. A rerun never duplicates, reopens or overwrites what it did not write. A verified bug becomes one ready-to-build issue. Agents judge. Scripts render, check and write. This milestone also edits the driver's `triage-reviewer`, because 5.8 and 5.9 change what triage reads. Paths below are in `refs/old/milestone-feeder`.
 
 | Kind | Name | Job |
 |---|---|---|
@@ -606,7 +607,7 @@ No hook and no setup skill. Keys: `versioning` and `autoHandoff` in `feeder.json
 **Evidence:** `tests/README.md` says the plugin is "not installed as slash commands in the harness session", and the last graded run (2026-11-21, #592) used stand-ins for the shipped agents. Last verdicts of the 16 scenarios: pass 01, 02, 03, 04, 06, 10, 12, 12b, 15 and 17, partial 11 and 13, fail 14, expected fail 18, 19 and 20.
 
 **Work:**
-- 26 evals. Each scenario is one case: `brief.md` is the prompt, `project/` the seeded repo, each MUST a grader on files or tool calls, with one `llm` grader in 02, 03, 06, 12 and 20, where the rule is a judgment. 13 and 14 get a control case. `plan`, `file`, `update` and `remediate` each get one prompt that starts them and one that does not.
+- 26 evals. Each scenario is one case: the old `brief.md` becomes `prompt.md`, `project/` the seeded repo, each MUST a grader on files or tool calls, with one `llm` grader in 02, 03, 06, 12 and 20, where the rule is a judgment. 13 and 14 get a control case. `plan`, `file`, `update` and `remediate` each get one prompt that starts them and one that does not.
 - `docs/live-check.md` lists the cases that need a workflow as steps, in case `--allow-tools "Workflow(milestone-feeder:breakdown)"` does not let an eval start one.
 - The `check-issue-body` and `build-order` fixtures stay, because each records a shipped failure, except those that pin shell parity.
 - `benchmarks/fixtures/relay/` moves to `plugins/milestone-feeder/evals/`.
@@ -698,7 +699,7 @@ No hook and no setup skill. Keys: `versioning` and `autoHandoff` in `feeder.json
 
 **Acceptance:** one test per lookup step, two matches, none, and a set outside the repo. A fixture set gives `ui` issues whose pointers resolve and whose `Controls:` match it.
 
-### 5.10 Not carried over, and release
+### 5.10 Not carried over, and docs
 
 | Old | Reason |
 |---|---|
@@ -708,7 +709,7 @@ No hook and no setup skill. Keys: `versioning` and `autoHandoff` in `feeder.json
 | the file map, grounding digest, incremental re-plan, issue-template translation, the `logic` label, the line `build order: milestone X of N` | agents read the repo, or no reader |
 | keys `projectDocs`, `architectAgent`, `issueAuthorAgent`, `issueSize`, `agentIssueTemplate`, feeder `sourceGlobs` | no reader |
 
-**Acceptance:** the feeder's `plugin.json` is 2.0.0 and the driver's 2.1.0. The catalog entry is `./plugins/milestone-feeder`. `docs/live-check.md` has the feeder's section: `plan`, `create`, the handoff, one `remediate`, one `update` and one `file` on a throwaway public repo.
+**Acceptance:** the `## Unreleased` entries of the feeder and of the driver name what this milestone changed in each. Both `plugin.json` files are still `0.0.0`. `docs/live-check.md` has the feeder's section: `plan`, `create`, the handoff, one `remediate`, one `update` and one `file` on a throwaway public repo.
 
 ## 6. Designer
 
@@ -788,7 +789,7 @@ No hook, no setup skill, no GitHub write. One key, `designDocsDir` in `designer.
 
 **Acceptance:** a three-screen fixture opens with the network off. A screen holding `</iframe>`, quotes and non-ASCII text is unchanged inside the page.
 
-### 6.8 Not carried over, and release
+### 6.8 Not carried over, and docs
 
 | Old | Reason |
 |---|---|
@@ -797,19 +798,31 @@ No hook, no setup skill, no GitHub write. One key, `designDocsDir` in `designer.
 | the rerun diff, held folders, name echo, `needs-input-<slug>.md` | git shows the diff, and gaps live in the spec |
 | size gate, validator, their tests and CI (9,680 words), `.project/`, 30 `brief:<line>` citations | root CI, and paths that exist only in the plugin's own repo |
 
-**Acceptance:** `plugin.json` is 1.0.0, the catalog entry is `./plugins/milestone-designer`, and `docs/live-check.md` has the designer's section: a two-screen brief on a throwaway repo, with one hand-built date field in the repo, asked about once, reviewed, changed once, approved and planned.
+**Acceptance:** `CHANGELOG.md` has the `## Unreleased` entry, `plugin.json` is still `0.0.0`, and `docs/live-check.md` has the designer's section: a two-screen brief on a throwaway repo, with one hand-built date field in the repo, asked about once, reviewed, changed once, approved and planned.
 
 ## 7. Cut-over
 
-Each plugin's catalog entry changes in the last issue of its own milestone. This milestone removes what the move needed. Work in the five old repos is under For Ken, because a driver run here cannot write there.
+Every plugin gets its major version and the marketplace manifest moves to this repo's plugins here, in one release (Ken, 2026-11-30). This milestone also removes what the move needed. Work in the five old repos is under For Ken, because a driver run here cannot write there.
 
-### 7.1 Catalog
+### 7.1 Major versions and the marketplace manifest
 
-**Evidence:** until the last flip the catalog holds old `url` entries beside `./plugins/<name>` ones, and `preflight` accepts both (1.4).
+**Evidence:** all five `plugin.json` files are at `0.0.0` and all five catalog sources are old `url` entries. `preflight` accepts both source forms (1.4).
 
-**Work:** every catalog source is `./plugins/<name>`, and `preflight` accepts nothing else. Each entry's description says what the plugin does now.
+**Work:**
+- Each plugin gets a major version bump in `plugin.json`, and its `## Unreleased` heading becomes that version:
 
-**Acceptance:** a fixture catalog with a `url` source fails `preflight`.
+| Plugin | Old version | New version |
+|---|---|---|
+| milestone-bootstrapper | 0.10.1 | 1.0.0 |
+| milestone-designer | 0.3.0 | 1.0.0 |
+| milestone-feeder | 1.2.2 | 2.0.0 |
+| milestone-driver | 1.35.0 | 2.0.0 |
+| milestone-coherence-reviewer | 0.6.0 | 1.0.0 |
+
+- `.claude-plugin/marketplace.json`: all five sources become `./plugins/<name>`, and each entry's description says what the plugin does now. `preflight` accepts no other source.
+- `CLAUDE.md` loses the first sentence of its release rule (1.1), and the second one starts at "The last issue".
+
+**Acceptance:** the five versions are the ones above and no `## Unreleased` heading is left. A lasting test finds a CHANGELOG heading for each `plugin.json` version and five `./plugins/<name>` sources, and it names no version, because the next release changes them. A fixture catalog with a `url` source fails `preflight`.
 
 ### 7.2 README
 
@@ -835,14 +848,14 @@ No issue is made from this section.
 
 1. To start: merge this brief into `develop`, because every build worktree is cut from it, close pull requests #63, #53 and #64 unmerged (1.2 fetches what is carried from the first two), run the fetches of 1.2, then run `/milestone-feeder:plan docs/briefs/2026-11-30-suite-rewrite.md`.
 2. Before milestone 4, copy the driver transcripts out of the session store. It keeps 37 days, and the seeded-defect baseline of 4.10 is counted from them.
-3. Before each release pull request, run `node scripts/evals.js <plugin> --old`, `node scripts/evals.js <plugin>` and the plugin's section of `docs/live-check.md`. They need your sign-in and cost money. The first run of each plugin also answers four questions:
+3. After each of milestones 2 to 6 merges, and before milestone 7 starts because 7.3 deletes `--old`, run `node scripts/evals.js <plugin> --old`, `node scripts/evals.js <plugin>` and the plugin's section of `docs/live-check.md`. They need your sign-in and cost money. The first run of each plugin also answers four questions:
    - Does an eval prompt start a user-only skill (2.1)?
    - Does an eval with `gh` in it reach a stub that `scaffold_script` made (4.1)? If not, those cases become steps in `docs/live-check.md`.
    - Does an eval start a plugin workflow (5.1)?
    - Does the prompt guard of 4.3 deny in auto mode? If not, delete its file, its entry and its test.
-4. Open and merge each release pull request from `develop` to `main`, then run `claude plugin tag plugins/<plugin>`. The tag is `<plugin>--v<version>`.
+4. After milestone 7, open and merge the one release pull request from `develop` to `main`, then run `claude plugin tag plugins/<plugin>` for each plugin. The tag is `<plugin>--v<version>`.
 5. After 1.4, optional: require `unit-tests` and `preflight` on `develop` and `main`.
-6. After 7.1, install all five from this marketplace into an empty config directory and run the README's commands once. Then one pull request per old repo changes its catalog entry to a `git-subdir` source, `https://github.com/kenmulford/milestone-suite.git` and `plugins/<plugin>`, so an install made from that repo keeps updating. Delete no `marketplace.json`, because every install made from that repo needs it. Check one install per old marketplace.
+6. After that merge, install all five from this marketplace into an empty config directory and run the README's commands once. Then one pull request per old repo changes its catalog entry to a `git-subdir` source, `https://github.com/kenmulford/milestone-suite.git` and `plugins/<plugin>`, so an install made from that repo keeps updating. Delete no `marketplace.json`, because every install made from that repo needs it. Check one install per old marketplace.
 7. Close the 29 open issues of the five old repos and suite issue 60 (counted 2026-11-30): link the release when the rewrite answers one, else file its text here. Answered: 191 by 2.7, 755 and 806 by 4.6, suite 60 by 4.5.
 8. Commit or copy the uncommitted drafts in three old checkouts (bootstrapper, designer, coherence-reviewer).
 9. Point the scheduled external-issue triage at this repo, then archive the five repos. An archived repo still serves its catalog.
@@ -853,7 +866,6 @@ Each row has a default. The build uses it until Ken says otherwise.
 
 | Question | Default |
 |---|---|
-| Version numbers | bootstrapper, coherence-reviewer and designer 1.0.0, driver and feeder 2.0.0 |
 | Import the old git history | No. The archives keep it |
 | Tags in this repo | One per plugin release, made by Ken. The suite itself stays untagged |
 | Spend | About $270 for the old baseline (estimates: $180 in evals, $88 in one driver run and one feeder run), and the evals again on the new plugins. `scripts/evals.js` caps each run (1.5) |
