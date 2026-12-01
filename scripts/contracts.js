@@ -26,16 +26,20 @@ const table = {
   ],
 };
 
-function isPlugin(root, name) {
-  return fs.existsSync(path.join(root, 'plugins', name, '.claude-plugin', 'plugin.json'));
-}
-
 function expectedCopies(root) {
+  const isPlugin = new Map();
   const copies = [];
   for (const [file, plugins] of Object.entries(table)) {
     for (const plugin of plugins) {
-      if (isPlugin(root, plugin)) {
-        copies.push({ file, plugin, rel: `plugins/${plugin}/contracts/${file}` });
+      if (!isPlugin.has(plugin)) {
+        isPlugin.set(plugin, fs.existsSync(path.join(root, 'plugins', plugin, '.claude-plugin', 'plugin.json')));
+      }
+      if (isPlugin.get(plugin)) {
+        copies.push({
+          rel: `plugins/${plugin}/contracts/${file}`,
+          src: path.join(root, 'contracts', file),
+          dest: path.join(root, 'plugins', plugin, 'contracts', file),
+        });
       }
     }
   }
@@ -48,20 +52,18 @@ function copyContracts(root) {
       throw new Error(`missing source contracts/${file}`);
     }
   }
-  for (const { file, rel } of expectedCopies(root)) {
-    const dest = path.join(root, ...rel.split('/'));
+  for (const { src, dest } of expectedCopies(root)) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.copyFileSync(path.join(root, 'contracts', file), dest);
+    fs.copyFileSync(src, dest);
   }
 }
 
 function findDrift(root) {
   const drift = [];
-  for (const { file, rel } of expectedCopies(root)) {
-    const dest = path.join(root, ...rel.split('/'));
+  for (const { rel, src, dest } of expectedCopies(root)) {
     if (!fs.existsSync(dest)) {
       drift.push({ path: rel, problem: 'missing' });
-    } else if (!fs.readFileSync(dest).equals(fs.readFileSync(path.join(root, 'contracts', file)))) {
+    } else if (!fs.readFileSync(dest).equals(fs.readFileSync(src))) {
       drift.push({ path: rel, problem: 'differs' });
     }
   }

@@ -1,13 +1,9 @@
 'use strict';
 
 const fs = require('node:fs');
-
-const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+const { compileWorkflow } = require('../../scripts/workflow.js');
 
 async function runWorkflow(scriptPath, { args, agent: responder } = {}) {
-  const source = fs
-    .readFileSync(scriptPath, 'utf8')
-    .replace(/^(\s*)export const meta\b/, '$1const meta');
   const calls = [];
   const record = (fn, callArgs) => calls.push({ fn, args: callArgs });
 
@@ -45,7 +41,7 @@ async function runWorkflow(scriptPath, { args, agent: responder } = {}) {
   const log = (...callArgs) => record('log', callArgs);
   const phase = (...callArgs) => record('phase', callArgs);
 
-  const run = new AsyncFunction('agent', 'parallel', 'pipeline', 'log', 'phase', 'args', source);
+  const run = compileWorkflow(fs.readFileSync(scriptPath, 'utf8'));
   const result = await run(agent, parallel, pipeline, log, phase, args);
   return { result, calls };
 }

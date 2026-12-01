@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { createGhStub, assertStubFirst } = require('./gh.js');
+const { createGhStub } = require('./gh.js');
+const { createRepo } = require('./repo.js');
 
 const skip = process.platform === 'win32' ? 'the gh stub is a POSIX executable' : false;
 
@@ -52,13 +53,27 @@ test('assertStubFirst throws when another gh precedes the stub on PATH', { skip 
   const stub = createGhStub([]);
   const other = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-other-'));
   try {
-    assert.doesNotThrow(() => assertStubFirst(stub.env()));
+    assert.doesNotThrow(() => stub.assertStubFirst(stub.env()));
     fs.writeFileSync(path.join(other, 'gh'), '#!/bin/sh\n', { mode: 0o755 });
     const env = stub.env();
     env.PATH = [other, stub.dir].join(path.delimiter);
-    assert.throws(() => assertStubFirst(env), /first gh on PATH/);
+    assert.throws(() => stub.assertStubFirst(env), /first gh on PATH/);
   } finally {
     stub.dispose();
     fs.rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test('env(base) layers the stub on a repo env and keeps its other variables', { skip }, () => {
+  const stub = createGhStub([]);
+  const repo = createRepo();
+  try {
+    const env = stub.env(repo.env);
+    stub.assertStubFirst(env);
+    assert.equal(env.GIT_AUTHOR_NAME, repo.env.GIT_AUTHOR_NAME);
+    assert.equal(env.PATH, [stub.dir, repo.env.PATH].join(path.delimiter));
+  } finally {
+    repo.dispose();
+    stub.dispose();
   }
 });

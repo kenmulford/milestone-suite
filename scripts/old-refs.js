@@ -82,4 +82,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { fetchOldRefs, DEFAULT_ENTRIES, PLUGIN_COMMITS };
+module.exports = { fetchOldRefs };

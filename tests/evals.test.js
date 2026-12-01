@@ -6,7 +6,6 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { createRepo } = require('./helpers/repo.js');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const PLUGINS_DIR = path.join(REPO_ROOT, 'plugins');
@@ -40,11 +39,11 @@ function walk(dir, found) {
 }
 
 // Cases under an eval root, labelled by their path relative to the label base.
-function findCases(evalRoot, labelBase) {
+function findCases(evalRoot) {
   if (!fs.existsSync(evalRoot)) return [];
   const root = isCase(evalRoot) ? [evalRoot] : walk(evalRoot, []);
   return root
-    .map((dir) => ({ dir, label: path.relative(labelBase, dir).split(path.sep).join('/') }))
+    .map((dir) => ({ dir, label: path.relative(evalRoot, dir).split(path.sep).join('/') }))
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
@@ -54,7 +53,7 @@ function findRealCases() {
   for (const plugin of fs.readdirSync(PLUGINS_DIR, { withFileTypes: true })) {
     if (!plugin.isDirectory()) continue;
     const evalRoot = path.join(PLUGINS_DIR, plugin.name, 'evals');
-    for (const found of findCases(evalRoot, evalRoot)) {
+    for (const found of findCases(evalRoot)) {
       cases.push({ dir: found.dir, label: `${plugin.name}/${found.label}` });
     }
   }
@@ -138,9 +137,8 @@ function checkStatic(dir, label) {
 }
 
 function runScaffold(script, label) {
-  const repo = createRepo();
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'scaffold-run-')));
   try {
-    const base = path.dirname(repo.root);
     const cwd = fs.mkdtempSync(path.join(base, 'scaffold-'));
     const home = fs.mkdtempSync(path.join(base, 'home-'));
     const out = spawnSync('bash', [script], {
@@ -153,7 +151,7 @@ function runScaffold(script, label) {
     if (out.status !== 0) return [`${label}: scaffold exited ${out.status} (${path.basename(script)})`];
     return [];
   } finally {
-    repo.dispose();
+    fs.rmSync(base, { recursive: true, force: true });
   }
 }
 
@@ -173,13 +171,13 @@ function writeCase(files) {
 }
 
 for (const { dir, label } of findRealCases()) {
-  test(`eval case ${label}`, { skip: false }, () => {
+  test(`eval case ${label}`, () => {
     assert.deepEqual(checkCase(dir, label), []);
   });
 }
 
 test('the fixture walk finds the ok case and the three bad cases', () => {
-  const labels = findCases(FIXTURES, FIXTURES).map((c) => c.label);
+  const labels = findCases(FIXTURES).map((c) => c.label);
   assert.deepEqual(labels, ['no-grader', 'ok', 'scaffold-exit-1', 'unknown-key']);
 });
 
@@ -190,14 +188,14 @@ test('the walk skips results and mocks folders', () => {
     'mocks/m/case.yaml': 'name: m\n',
   });
   try {
-    assert.deepEqual(findCases(root, root).map((c) => c.label), ['case-a']);
+    assert.deepEqual(findCases(root).map((c) => c.label), ['case-a']);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
 test('a missing evals folder yields no case', () => {
-  assert.deepEqual(findCases(path.join(os.tmpdir(), 'no-such-evals-folder'), os.tmpdir()), []);
+  assert.deepEqual(findCases(path.join(os.tmpdir(), 'no-such-evals-folder')), []);
 });
 
 test('the ok fixture passes', { skip: process.platform === 'win32' }, () => {

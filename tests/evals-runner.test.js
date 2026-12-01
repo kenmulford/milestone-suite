@@ -34,19 +34,22 @@ if (mode === 'partial') Object.assign(aggregate, { partial: true, partialReason:
 fs.writeFileSync(path.join(dir, 'aggregate-result.json'), JSON.stringify(aggregate));
 `;
 
-function setup(t) {
-  const repo = createRepo();
+function setup(t, { git = false } = {}) {
+  const repo = git ? createRepo() : null;
+  const root = repo ? repo.root : fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'evals-runner-')));
   const stubDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'claude-stub-')));
   fs.writeFileSync(path.join(stubDir, 'claude'), STUB_SOURCE, { mode: 0o755 });
   t.after(() => {
-    repo.dispose();
+    if (repo) repo.dispose();
+    else fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(stubDir, { recursive: true, force: true });
   });
-  const evalsDir = path.join(repo.root, 'plugins', PLUGIN, 'evals');
+  const evalsDir = path.join(root, 'plugins', PLUGIN, 'evals');
   fs.mkdirSync(path.join(evalsDir, 'case-one'), { recursive: true });
   fs.writeFileSync(path.join(evalsDir, 'case-one', 'prompt.md'), 'Say hello.\n');
   return {
     repo,
+    root,
     evalsDir,
     results: path.join(evalsDir, 'RESULTS.md'),
     calls() {
@@ -55,8 +58,9 @@ function setup(t) {
       return fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
     },
     exec(argv, mode = 'ok') {
-      const env = { ...repo.env, PATH: [stubDir, repo.env.PATH].join(path.delimiter), STUB_MODE: mode };
-      return run({ root: repo.root, argv, env });
+      const base = repo ? repo.env : process.env;
+      const env = { ...base, PATH: [stubDir, base.PATH].join(path.delimiter), STUB_MODE: mode };
+      return run({ root, argv, env });
     },
   };
 }
@@ -68,7 +72,7 @@ test('runs claude once with the target first and the fixed flags, then writes th
   const calls = s.calls();
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].argv, [
-    'plugin', 'eval', path.join(s.repo.root, 'plugins', PLUGIN),
+    'plugin', 'eval', path.join(s.root, 'plugins', PLUGIN),
     '--runs', '3', '--ablation', 'none', '--scaffold', '--trust-plugin', '--no-publish',
     '--model', 'claude-sonnet-5-5', '--judge-model', 'claude-sonnet-5-5',
     '--max-cost-usd', '40',
@@ -109,7 +113,7 @@ test('--case adds the glob to the argv and nothing else changes', { skip: SKIP_S
 
 test('workflow scripts add one --allow-tools entry each, last in the argv', { skip: SKIP_STUB }, (t) => {
   const s = setup(t);
-  const wf = path.join(s.repo.root, 'plugins', PLUGIN, 'workflows');
+  const wf = path.join(s.root, 'plugins', PLUGIN, 'workflows');
   fs.mkdirSync(wf, { recursive: true });
   fs.writeFileSync(path.join(wf, 'a.js'), "export const meta = { name: 'alpha', description: 'x' };\n");
   fs.writeFileSync(path.join(wf, 'b.js'), "export const meta = {\n  description: 'y',\n  name: \"beta\",\n};\n");
@@ -129,7 +133,7 @@ test('a plugin with no workflows gets no --allow-tools', { skip: SKIP_STUB }, (t
 });
 
 test('--old runs the export, writes old rows, and removes the temp folder', { skip: SKIP_STUB }, (t) => {
-  const s = setup(t);
+  const s = setup(t, { git: true });
   const { repo } = s;
   fs.mkdirSync(path.join(repo.root, 'old-src'), { recursive: true });
   fs.writeFileSync(path.join(repo.root, 'old-src', 'skill.md'), 'old\n');
@@ -153,7 +157,7 @@ test('--old runs the export, writes old rows, and removes the temp folder', { sk
 });
 
 test('--old with no refs/old/<plugin> exits 1 naming old-refs.js and starts no claude', { skip: SKIP_STUB }, (t) => {
-  const s = setup(t);
+  const s = setup(t, { git: true });
   const out = s.exec([PLUGIN, '--old']);
   assert.equal(out.code, 1);
   assert.equal(out.lines.length, 1);

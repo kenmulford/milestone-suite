@@ -7,6 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { compileWorkflow } = require('./workflow.js');
 
 const root = path.resolve(process.argv[2] || path.join(__dirname, '..'));
 const failures = [];
@@ -104,9 +105,8 @@ function checkMarkdown(name, pluginDir, rel, topFolders) {
 
 function checkWorkflow(name, pluginDir, rel) {
   const text = fs.readFileSync(path.join(pluginDir, rel), 'utf8');
-  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   try {
-    new AsyncFunction(text.replace(/^(\s*)export\s+const\s+meta\b/m, '$1const meta'));
+    compileWorkflow(text);
   } catch (err) {
     fail(name, 'workflow', `${rel}: ${err.message}`);
   }

@@ -64,15 +64,7 @@ before(() => {
   const suiteDir = path.join(remotes, 'suite.git');
   suiteRemote = pathToFileURL(suiteDir).href;
   commits['suite-pr-63'] = makeBare(suiteDir, 'refs/pull/63/head', 'pr63.txt');
-  const work = `${suiteDir}.work`;
-  fs.mkdirSync(work);
-  git(work, ['init', '-q']);
-  fs.writeFileSync(path.join(work, 'pr53.txt'), 'pr53\n');
-  git(work, ['add', '.']);
-  git(work, ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'pr53']);
-  commits['suite-pr-53'] = git(work, ['rev-parse', 'HEAD']);
-  git(work, ['push', '-q', suiteDir, 'HEAD:refs/pull/53/head']);
-  fs.rmSync(work, { recursive: true, force: true });
+  commits['suite-pr-53'] = makeBare(suiteDir, 'refs/pull/53/head', 'pr53.txt');
   entries.push({ name: 'suite-pr-63', source: 'refs/pull/63/head' });
   entries.push({ name: 'suite-pr-53', source: 'refs/pull/53/head' });
 });
@@ -95,7 +87,8 @@ test('first run creates all seven refs at their pinned commits and git show read
   assert.equal(git(cwd, ['rev-parse', 'refs/old/suite-pr-63']), commits['suite-pr-63']);
   assert.equal(git(cwd, ['show', 'refs/old/suite-pr-63:pr63.txt']), 'pr63.txt');
   assert.equal(git(cwd, ['rev-parse', 'refs/old/suite-pr-53']), commits['suite-pr-53']);
-  assert.equal(git(cwd, ['show', 'refs/old/suite-pr-53:pr53.txt']), 'pr53');  assert.equal(git(cwd, ['status', '--porcelain']), '');
+  assert.equal(git(cwd, ['show', 'refs/old/suite-pr-53:pr53.txt']), 'pr53.txt');
+  assert.equal(git(cwd, ['status', '--porcelain']), '');
 });
 
 test('second run skips all seven refs and changes nothing, even with the remote unreachable', () => {

@@ -27,8 +27,14 @@ function createGhStub(table) {
   const log = path.join(dir, 'calls.log');
   return {
     dir,
-    env() {
-      return { ...process.env, PATH: [dir, process.env.PATH].join(path.delimiter), GH_STUB_DIR: dir };
+    env(base = process.env) {
+      return { ...base, PATH: [dir, base.PATH].join(path.delimiter) };
+    },
+    assertStubFirst(env) {
+      const first = (env.PATH || '')
+        .split(path.delimiter)
+        .find((entry) => entry && fs.existsSync(path.join(entry, 'gh')));
+      if (first !== dir) throw new Error(`first gh on PATH is in ${first}, not the stub dir ${dir}`);
     },
     argv() {
       if (!fs.existsSync(log)) return [];
@@ -40,14 +46,4 @@ function createGhStub(table) {
   };
 }
 
-// The stub's dir travels in env.GH_STUB_DIR, which env() sets, so the check needs only the env.
-function assertStubFirst(env) {
-  const first = (env.PATH || '')
-    .split(path.delimiter)
-    .find((entry) => entry && fs.existsSync(path.join(entry, 'gh')));
-  if (first !== env.GH_STUB_DIR) {
-    throw new Error(`first gh on PATH is in ${first}, not the stub dir ${env.GH_STUB_DIR}`);
-  }
-}
-
-module.exports = { createGhStub, assertStubFirst };
+module.exports = { createGhStub };

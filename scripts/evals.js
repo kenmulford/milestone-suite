@@ -94,7 +94,7 @@ function exportOld(root, plugin, env) {
       recursive: true,
       filter: (p) => {
         const rel = path.relative(src, p);
-        return rel !== 'results' && rel !== 'RESULTS.md' && !rel.startsWith(`results${path.sep}`);
+        return rel !== 'results' && rel !== 'RESULTS.md';
       },
     });
   } catch (err) {
