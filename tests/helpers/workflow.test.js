@@ -50,14 +50,15 @@ return { meta: meta.name, one, many, piped };
 });
 
 test('a script with no agent, parallel or pipeline call has empty calls and undefined args', () =>
-  withScript('return args;\n', async (file) => {
+  withScript("export const meta = { name: 'fixture' };\nreturn args;\n", async (file) => {
     const { result, calls } = await runWorkflow(file);
     assert.equal(result, undefined);
     assert.deepEqual(calls, []);
   }));
 
 test('a throwing parallel thunk and pipeline stage each resolve to null', () => {
-  const source = `const par = await parallel([() => { throw new Error('boom'); }, () => 7]);
+  const source = `export const meta = { name: 'fixture' };
+const par = await parallel([() => { throw new Error('boom'); }, () => 7]);
 const pipe = await pipeline([1, 2], (prev) => { if (prev === 1) throw new Error('stage'); return prev; }, (prev) => prev + 1);
 return { par, pipe };
 `;
@@ -68,12 +69,12 @@ return { par, pipe };
 });
 
 test('a script that throws makes runWorkflow reject with that error', () =>
-  withScript("throw new Error('script failed');\n", async (file) => {
+  withScript("export const meta = { name: 'fixture' };\nthrow new Error('script failed');\n", async (file) => {
     await assert.rejects(runWorkflow(file), { message: 'script failed' });
   }));
 
 test('an agent call with no responder returns null', () =>
-  withScript("return await agent('anything');\n", async (file) => {
+  withScript("export const meta = { name: 'fixture' };\nreturn await agent('anything');\n", async (file) => {
     const { result, calls } = await runWorkflow(file);
     assert.equal(result, null);
     assert.equal(calls.length, 1);

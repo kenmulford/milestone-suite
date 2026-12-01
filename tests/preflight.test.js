@@ -208,6 +208,18 @@ test(
 );
 
 test(
+  "a workflow with no export const meta fails naming the file",
+  opts,
+  () => {
+    const root = plugin({ "workflows/w.js": "return 1;\n" });
+    const r = run(root);
+    assert.equal(r.status, 1);
+    assert.equal(r.fails.length, 1, r.stdout);
+    assert.match(r.fails[0], /^FAIL p: workflow: workflows[\\/]w\.js: .*export const meta/);
+  },
+);
+
+test(
   "quoted, block, flow, list and colon-free plain values pass the frontmatter check",
   opts,
   () => {
