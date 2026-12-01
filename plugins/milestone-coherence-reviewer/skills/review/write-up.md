@@ -2,6 +2,9 @@ Read at <head commit>: the checked-out commit does not contain <sha>.
 
 # Coherence: <unit>
 
+Reviewed: <sha>
+Tree: <tree>
+Scope: <scope>
 Dropped: <n>
 
 ## Checked
@@ -29,4 +32,4 @@ Dropped: <n>
 
 ## Filing
 
-None.
+- Not filed: <symbol>: routing has not run

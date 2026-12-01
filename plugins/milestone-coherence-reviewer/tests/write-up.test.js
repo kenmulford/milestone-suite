@@ -40,12 +40,12 @@ function grader(evalCase, name) {
   return new RegExp(data.pattern, data.flags);
 }
 
-// Headings, the Dropped line and the blank lines stay; each run of other lines is one `~`.
+// Headings, the title block lines and the blank lines stay; each run of other lines is one `~`.
 function skeleton(lines) {
   const out = [];
   for (const line of lines) {
     if (line.startsWith("# Coherence:")) out.push("# Coherence:");
-    else if (line.startsWith("Dropped:")) out.push("Dropped:");
+    else if (/^(Reviewed|Tree|Scope|Dropped): /.test(line)) out.push(line.slice(0, line.indexOf(":") + 1));
     else if (line === "" || line.startsWith("#")) out.push(line);
     else if (out[out.length - 1] !== "~") out.push("~");
   }
@@ -59,8 +59,11 @@ const fillLine = (line, values) =>
     return fold(values[name]);
   });
 
-// Fills the template the way step 10 words it: a block per entry, `None.` for an empty section.
-function render({ commit = null, unit, dropped, sources, grounding = [], findings = [], proposals = [] }) {
+const SHA = "a".repeat(40);
+const TREE = "b".repeat(40);
+
+// Fills the template the way the Save step words it: a block per entry, `None.` for an empty section.
+function render({ commit = null, unit, dropped, sources, grounding = [], findings = [], proposals = [], scope = "change" }) {
   const lines = template().split("\n");
   const body = commit ? lines : lines.slice(2);
   const out = [];
@@ -70,11 +73,12 @@ function render({ commit = null, unit, dropped, sources, grounding = [], finding
     "## Reduced grounding": grounding.map((g) => ({ grounding: g })),
     "## Findings": findings,
     "## Proposals": proposals.map((p) => ({ ...p, sites: p.sites.join(", "), diverging: p.diverging.join(", ") || "none" })),
+    "## Filing": findings,
   };
   while (i < body.length) {
     const line = body[i];
     if (!(line in entries)) {
-      out.push(fillLine(line, { unit, n: dropped, ...(commit || { "head commit": "", sha: "" }) }));
+      out.push(fillLine(line, { unit, n: dropped, sha: SHA, tree: TREE, scope, "head commit": "", ...(commit || {}) }));
       i += 1;
       continue;
     }
@@ -118,16 +122,19 @@ test("the template is plain markdown with one Dropped line of its own, no code f
   const at = lines.indexOf("Dropped: <n>");
   assert.ok(at > 0);
   assert.equal(lines.filter((l) => l.startsWith("Dropped:")).length, 1);
-  assert.equal(lines[at - 1], "");
-  assert.equal(lines[at + 1], "");
-  assert.equal(lines[at - 2], "# Coherence: <unit>");
+  assert.deepEqual(lines.slice(at - 5, at + 2), [
+    "# Coherence: <unit>",
+    "",
+    "Reviewed: <sha>",
+    "Tree: <tree>",
+    "Scope: <scope>",
+    "Dropped: <n>",
+    "",
+  ]);
 });
 
-test("the template's lines and order equal the second-run write-up without its values and the lines the next issue adds", () => {
-  const held = fs
-    .readFileSync(SECOND_RUN, "utf8")
-    .split("\n")
-    .filter((l) => !/^(Reviewed|Tree|Scope): /.test(l));
+test("the template's lines and order equal the second-run write-up without its values", () => {
+  const held = fs.readFileSync(SECOND_RUN, "utf8").split("\n");
   const lines = template().split("\n");
   assert.equal(lines[0], "Read at <head commit>: the checked-out commit does not contain <sha>.");
   assert.equal(lines[1], "");
@@ -136,7 +143,7 @@ test("the template's lines and order equal the second-run write-up without its v
     lines.filter((l) => l.startsWith("## ")),
     ["## Checked", "## Reduced grounding", "## Findings", "## Proposals", "## Filing"],
   );
-  assert.equal(lines[lines.indexOf("## Filing") + 2], "None.");
+  assert.equal(lines[lines.indexOf("## Filing") + 2], "- Not filed: <symbol>: routing has not run");
 });
 
 test("the commit line exits 0 when the checkout holds the reviewed head, 1 when it does not and 128 for an unknown commit", () => {
@@ -150,7 +157,7 @@ test("the commit line exits 0 when the checkout holds the reviewed head, 1 when 
   const otherSha = repo.git(["rev-parse", "HEAD"]).trim();
   repo.git(["checkout", "main"]);
 
-  const line = only((s) => s.includes("merge-base --is-ancestor"), "is-ancestor");
+  const line = only((s) => s.endsWith('merge-base --is-ancestor "<sha>" HEAD'), "is-ancestor");
   assert.equal(line, 'git -C "<root>" merge-base --is-ancestor "<sha>" HEAD');
   const run = (sha) => {
     const out = spawnSync("git", ["-C", repo.root, "merge-base", "--is-ancestor", sha, "HEAD"], { env: repo.env, encoding: "utf8" });
@@ -166,7 +173,7 @@ test("the commit line exits 0 when the checkout holds the reviewed head, 1 when 
   assert.equal(printed.stdout.trim(), head);
 
   const text = skillText();
-  assert.ok(text.indexOf("merge-base --is-ancestor") < text.indexOf("8. **Dispatch.**"), "no command follows the dispatch");
+  assert.ok(text.indexOf("merge-base --is-ancestor") < text.indexOf("9. **Dispatch.**"), "no command follows the dispatch");
   const first = render({ commit: { "head commit": head, sha: otherSha }, unit: "u", dropped: 0, sources: SOURCES }).split("\n");
   assert.equal(first[0], `Read at ${head}: the checked-out commit does not contain ${otherSha}.`);
   assert.equal(first[1], "");
@@ -193,7 +200,7 @@ test("a return that is not one result prints the one no-result line, which stand
 
 test("the return step drops and counts an entry that misses the contract or whose citation does not resolve", () => {
   const text = skillText();
-  const step = text.slice(text.indexOf("9. **Check the return.**"), text.indexOf("10. **Print.**"));
+  const step = text.slice(text.indexOf("10. **Check the return.**"), text.indexOf("11. **Save.**"));
   for (const words of [
     "${CLAUDE_PLUGIN_ROOT}/contracts/coherence-result.json",
     "a field is missing, of another type or outside what the contract allows",
@@ -215,26 +222,31 @@ test("the return step drops and counts an entry that misses the contract or whos
   );
 });
 
-test("the last step is Print, after Check the return, and nothing follows it", () => {
+test("the last step is Print, after Save and Check the return, and nothing follows it", () => {
   const text = skillText();
   const steps = [...text.slice(text.indexOf("## Loop")).matchAll(/^(\d+)\. \*\*(.+?)\.\*\*/gm)].map((m) => [Number(m[1]), m[2]]);
-  assert.deepEqual(steps.slice(-3), [
-    [8, "Dispatch"],
-    [9, "Check the return"],
-    [10, "Print"],
+  assert.deepEqual(steps.slice(-4), [
+    [9, "Dispatch"],
+    [10, "Check the return"],
+    [11, "Save"],
+    [12, "Print"],
   ]);
-  const print = text.slice(text.indexOf("10. **Print.**"));
-  assert.ok(print.includes("[write-up.md](${CLAUDE_PLUGIN_ROOT}/skills/review/write-up.md)"));
+  const save = text.slice(text.indexOf("11. **Save.**"), text.indexOf("12. **Print.**"));
+  assert.ok(save.includes("[write-up.md](${CLAUDE_PLUGIN_ROOT}/skills/review/write-up.md)"));
   for (const words of [
-    "outside any code fence, because the graders and the reader read plain lines",
-    "a run where every entry was dropped included",
     "each run of whitespace and line breaks folded to one space, because a field with a line break could open a section of its own",
-    "`## Filing` holds `None.`",
     "An empty section holds the one line `None.`",
+  ]) {
+    assert.ok(save.includes(words), words);
+  }
+  const print = text.slice(text.indexOf("12. **Print.**"));
+  for (const words of [
+    "outside any code fence, because the reader reads plain lines",
+    "a run where every entry was dropped included",
   ]) {
     assert.ok(print.includes(words), words);
   }
-  assert.ok(print.trimEnd().split("\n").every((l) => !/^\d+\. \*\*/.test(l) || l.startsWith("10. ")));
+  assert.ok(print.trimEnd().split("\n").every((l) => !/^\d+\. \*\*/.test(l) || l.startsWith("12. ")));
 });
 
 test("a filled template passes the graders of the finding, proposal and clean-fit cases", () => {

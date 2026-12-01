@@ -186,7 +186,7 @@ test("the file is plain UTF-8 with no dash, no BOM, no CR and fewer than 500 lin
   assert.ok(text.endsWith("\n"));
 });
 
-test("the stop rules and the loop come first, and the loop is ten bold-led numbered steps", () => {
+test("the stop rules and the loop come first, and the loop is twelve bold-led numbered steps", () => {
   const text = skillText();
   const headings = text.split("\n").filter((l) => l.startsWith("#"));
   assert.deepEqual(headings, ["# review", "## Stop rules", "## Loop"]);
@@ -201,11 +201,13 @@ test("the stop rules and the loop come first, and the loop is ten bold-led numbe
       [3, "Classify"],
       [4, "Resolve the scope"],
       [5, "Runtime folder"],
-      [6, "Diff file"],
-      [7, "Earlier write-ups and decided items"],
-      [8, "Dispatch"],
-      [9, "Check the return"],
-      [10, "Print"],
+      [6, "Unit and lookup"],
+      [7, "Diff file"],
+      [8, "Earlier write-ups and decided items"],
+      [9, "Dispatch"],
+      [10, "Check the return"],
+      [11, "Save"],
+      [12, "Print"],
     ],
   );
 });
@@ -235,7 +237,7 @@ test("the driver.json line is stated before the argument line, and step 2 comes 
   const text = skillText();
   assert.ok(text.indexOf("driver.json <problem>") < text.indexOf("Argument not recognized"));
   assert.ok(text.indexOf("2. **Config.**") < text.indexOf("3. **Classify.**"));
-  assert.ok(text.indexOf("3. **Classify.**") < text.indexOf("8. **Dispatch.**"));
+  assert.ok(text.indexOf("3. **Classify.**") < text.indexOf("9. **Dispatch.**"));
 });
 
 test("the no-form line passes the bad-argument grader", () => {
