@@ -905,6 +905,51 @@ test("scan fix: a URL argument that is not a pull request URL refuses before any
   assert.deepEqual(stub.argv(), [PR_LOOKUP(url), ["pr", "merge", url]]);
 });
 
+test("scan fix: a field key with [ or ] whose root is empty or a branch key, or a branch key with white space around it, refuses; other bracket keys run", () => {
+  const ok = ["-f", "branch=issue/9-x"];
+  checkDenials([
+    ["pushing", UK, ...PUT, "repos/o/r/contents/a.txt", "-f", "branch[=main", ...ok, ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/a.txt", "-f", "branch[]=main", ...ok, ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/a.txt", "-F", "branch[]=main", ...ok, ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/a.txt", "-f", "[branch]=main", ...ok, ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/a.txt", "-f", "[]=main", ...ok, ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/a.txt", "-f", " branch [x]=main", ...ok, ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/a.txt", "-f", "branch =main", ...ok, ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/a.txt", "-f", "branch\t=main", ...ok, ...MSG],
+    ["opening a PR", UB, "api", "repos/o/r/pulls", "-f", "base[x]=main", "-f", "base=develop", "-f", "head=x"],
+    ["pushing", UK, "api", "repos/o/r/git/refs", "-f", "ref]=x", "-f", "ref=refs/heads/x", "-f", "sha=1"],
+    ["pushing", UK, "api", "-X", "POST", "repos/o/r/branches/feature/rename", "-f", "new_name[=main", "-f", "new_name=y"],
+  ]);
+  checkAllows([
+    [...PUT, "repos/o/r/contents/a.txt", "-f", "labels[]=a", ...ok, ...MSG],
+    [...PUT, "repos/o/r/contents/a.txt", "-f", "committer[name]=x", ...ok, ...MSG],
+    [...PUT, "repos/o/r/contents/a.txt", "-F", "committer[email]=x", ...ok, ...MSG],
+    ["api", "repos/o/r/pulls", "-f", "labels[]=a", "-f", "base=develop", "-f", "head=x"],
+  ]);
+});
+
+test("scan fix: on a gated write every query key must be [A-Za-z0-9_-]+ and none of the branch keys, and an empty pair changes nothing", () => {
+  const ok = ["-f", "branch=issue/9-x", ...MSG];
+  checkDenials([
+    ["pushing", UK, ...PUT, "repos/o/r/contents/x?branch[]=main", ...ok],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/x?[branch]=main", ...ok],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/x?%20branch=main", ...ok],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/x?+branch=main", ...ok],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/x?x;branch=main", ...ok],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/x?a=1;branch=main", ...ok],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/x?a.b=1", ...ok],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/x?=1", ...ok],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/x?%zz=1", ...ok],
+  ]);
+  checkAllows([
+    [...PUT, "repos/o/r/contents/x?per_page=1&page=2", ...ok],
+    [...PUT, "repos/o/r/contents/x?", ...ok],
+    [...PUT, "repos/o/r/contents/x?a=1&", ...ok],
+    [...PUT, "repos/o/r/contents/x?a_b-c=1&D2=x", ...ok],
+    ["api", "repos/o/r/contents/x?branch[]=main"],
+  ]);
+});
+
 test("scan fix: the scp form without a user, host:o/r, names the repo o/r, so an ssh alias as origin or in GH_REPO stays gated", () => {
   for (const raw of ["gh-alias:o/r", "gh-alias:o/r.git", "git@github.com:o/r.git", "https://github.com/o/r", "C:\\repos\\o\\r.git"])
     assert.equal(gh().repoKey(raw), "o/r", raw);

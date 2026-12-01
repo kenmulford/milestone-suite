@@ -413,6 +413,10 @@ function readFields(ctx, call) {
     const text = eq < 0 ? "" : value.slice(eq + 1);
     const typed = name === "field";
     if (typed && text.startsWith("@")) unread = true;
+    // A key with [ or ] is nested under its root, and a branch key with white space around it is another key to the guard and the same one to the server.
+    const bracket = key.search(/[[\]]/);
+    const root = (bracket < 0 ? key : key.slice(0, bracket)).trim();
+    if (bracket < 0 ? root !== key && BRANCH_KEYS.has(root) : root === "" || BRANCH_KEYS.has(root)) ambiguous = true;
     if (BRANCH_KEYS.has(key)) {
       if (given.has(key) || (typed && (JSON_TYPED.test(text) || JSON_TYPED.test(fill(ctx, text))))) ambiguous = true;
       given.add(key);
@@ -422,13 +426,17 @@ function readFields(ctx, call) {
   return { map, unread, ambiguous };
 }
 
-// True when the query string of the endpoint names a branch key. A key that cannot be decoded counts as one.
-function queryNamesBranch(text) {
+const QUERY_KEY = /^[A-Za-z0-9_-]+$/;
+
+// True when a key of the endpoint's query string is a branch key or is not plain: GitHub's parser may read brackets, white space or a ; as another key. A key that cannot be decoded counts as one, and an empty pair counts as none.
+function queryKeysAmbiguous(text) {
   const m = /^[^?#]*\?([^#]*)/.exec(text);
   if (m === null) return false;
-  for (const pair of m[1].split("&")) {
+  for (const pair of m[1].split(/[&;]/)) {
+    if (pair === "") continue;
     try {
-      if (BRANCH_KEYS.has(decodeURIComponent(pair.split("=")[0].replace(/\+/g, " ")))) return true;
+      const key = decodeURIComponent(pair.split("=")[0].replace(/\+/g, " "));
+      if (!QUERY_KEY.test(key) || BRANCH_KEYS.has(key)) return true;
     } catch {
       return true;
     }
@@ -461,7 +469,7 @@ function judgeApi(ctx, argv, call, raw) {
   if (!/^[A-Za-z0-9._-]+$/.test(owner) || !/^[A-Za-z0-9._-]+$/.test(repo)) throw new Refusal(route.action, unknown);
   if (!actsOnOrigin(ctx, [`${owner}/${repo}`], route.action)) return;
   const { map, unread, ambiguous } = readFields(ctx, call);
-  if (unread || ambiguous || queryNamesBranch(fill(ctx, raw))) throw new Refusal(route.action, unknown);
+  if (unread || ambiguous || queryKeysAmbiguous(fill(ctx, raw))) throw new Refusal(route.action, unknown);
   const host = typeof call.flags.get("hostname") === "string" ? call.flags.get("hostname") : "";
   const selection = host === "" ? `${owner}/${repo}` : `${host}/${owner}/${repo}`;
   const defaultBranch = () => {
