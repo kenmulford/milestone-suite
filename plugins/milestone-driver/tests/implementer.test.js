@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "309f171419740b010de79f689be2b70703e7d8871f3b7b1869c615460d53b415";
+const DIGEST = "6c415fc118fb256b057c675daedf7d8a9f7de0f31d9bc8357c7b226f67505741";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -96,6 +96,15 @@ test("the rules are stated in their own words", () => {
   ]) {
     assert.ok(text.includes(clause), clause);
   }
+});
+
+test("the Mode: fix sentence stands before step 1 of the git sequence", () => {
+  const text = read();
+  const sentence =
+    "A prompt that says `Mode: fix` replaces the fold steps: commit on the checked-out branch with `git commit`, do not run `git switch --detach` or `engine.js fold`, add no `Issue:` line, and end with the commit sha.";
+  assert.equal(text.split(sentence).length - 1, 1);
+  assert.ok(text.indexOf("## The git sequence") < text.indexOf(sentence));
+  assert.ok(text.indexOf(sentence) < text.indexOf("\n1. At width 1 only"));
 });
 
 const SPANS = spansOf(read());

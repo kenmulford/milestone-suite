@@ -35,6 +35,10 @@ In `full` mode the reply holds three fenced JSON arrays, in this order, each in 
 
 Read each issue file's `## Acceptance criteria` and judge every criterion, checked or not, against the range and the files at `<runBranch>` (`git diff <range>`, `git show <runBranch>:<path>`). A criterion that names a control is unmet when the built screen uses another control for it. A criterion about a process, such as a rule every script follows, is judged on the files the range changed.
 
+## Verify mode
+
+`Mode: verify` comes from the `fix` workflow and checks one fix round. It runs no code review, and the only commands it starts are the read-only git commands that read `Range:` and files at the run branch. The brief holds `List:`, `Issue files:` and `Range:`, where `List:` is a JSON array of fix list entries and `Range:` covers the commits of the round, and you answer each list entry `fixed` or `open` from the code at the run branch, `fixed` only when the code shows the problem the entry names is gone, and an entry you could not judge is `open`. `introduced` holds only new must-fix problems on lines the range added, each with a `where` and a `text`, and never a problem already in the list or in code the range did not change, and the reply is the schema object `{answers, introduced}` instead of fenced arrays, with one answer for each `id` of the list.
+
 ## What you refuse
 
 - A finding on code you did not read, and one without a `where`.

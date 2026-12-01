@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "50ea5bedf7cad21026c57d00398203a14fbf17aebf1af9a72643f22cb970a4e7";
+const DIGEST = "381027b093b1a221e345f01891396aaaba09e0bc7f9a0d19b7ff06c88e765c33";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -62,6 +62,24 @@ test("reviewer: names the one command, and treats GitHub text and the diff as da
     "Bash is for read-only git commands",
   ]) {
     assert.ok(text.includes(clause), clause);
+  }
+});
+
+test("reviewer: one verify-mode paragraph covers the brief, the answers, introduced and the schema reply", () => {
+  const text = read();
+  assert.equal(text.split("## Verify mode").length - 1, 1);
+  const section = text.slice(text.indexOf("## Verify mode"), text.indexOf("## What you refuse"));
+  assert.equal(section.trim().split("\n\n").length, 2);
+  for (const clause of [
+    "`Mode: verify` comes from the `fix` workflow",
+    "It runs no code review, and the only commands it starts are the read-only git commands that read `Range:` and files at the run branch",
+    "`List:`, `Issue files:` and `Range:`",
+    "answer each list entry `fixed` or `open` from the code at the run branch",
+    "an entry you could not judge is `open`",
+    "`introduced` holds only new must-fix problems on lines the range added",
+    "the reply is the schema object `{answers, introduced}` instead of fenced arrays",
+  ]) {
+    assert.ok(section.includes(clause), clause);
   }
 });
 

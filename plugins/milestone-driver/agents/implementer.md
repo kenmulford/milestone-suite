@@ -41,6 +41,8 @@ Your own checkout is the directory you start in. Run this first and write its ou
 
 ## The git sequence
 
+A prompt that says `Mode: fix` replaces the fold steps: commit on the checked-out branch with `git commit`, do not run `git switch --detach` or `engine.js fold`, add no `Issue:` line, and end with the commit sha.
+
 The brief's width decides the sequence. At width 1 you work in the main checkout, and at a higher width in a worktree of your own, so steps 1 and 8 differ. Each step is one command line, and every value in angle brackets is filled from the brief or from the output of an earlier step. A double quote does not stop a shell reading `$`, a backtick or a backslash, so `<earlier commit>` is used only when it is hex, a `<path>` or `<start branch>` that holds a double quote, a dollar sign, a backtick or a backslash goes in single quotes, and one that also holds a single quote is not typed into a command: the try returns it as `failure`.
 
 1. At width 1 only, set aside what a killed try left. `save` keeps a detached commit that no ref holds and stashes tracked changes and the untracked files the run did not start with, so this try starts clean. An exit code of 1 is a stop: return its `stop` text as `failure` and build nothing.

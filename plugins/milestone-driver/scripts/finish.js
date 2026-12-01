@@ -4,6 +4,7 @@
 //   range --run <branch> --repo <dir>                                  prints {kind, files} read from range.diff
 //   write --run <branch> --round <k> --result <file> --repo <dir>      writes finish.json and, after a coherence run, the coherence write-up
 //   stamp --run <branch> --repo <dir>                                  moves the Reviewed: and Tree: lines of the write-up to HEAD
+//   update --run <branch> --round <k> --answers <file> --introduced <file> --repo <dir>   records a fix round in finish.json and stamps the write-up
 // stdout is one JSON line. {"error"} is a usage problem (exit 2), {"stop"} a refusal (exit 1), and a profile error prints on stderr alone (exit 3).
 
 const fs = require("node:fs");
@@ -26,7 +27,11 @@ const COMMANDS = {
   range: ["run"],
   write: ["run", "round", "result"],
   stamp: ["run"],
+  update: ["run", "round", "answers", "introduced"],
 };
+const STATES = ["open", "fixed"];
+const FINISH_KEYS = ["commit", "tree", "round", "findings", "coherence", "notices"];
+const FINDING_KEYS = ["id", "source", "severity", "where", "text", "mustFix", "state"];
 
 class UsageError extends Error {}
 class StopError extends Error {}
@@ -346,12 +351,16 @@ function writeUpOf(unit, commit, tree, c) {
   return `# Coherence: ${unit}\n\nReviewed: ${commit}\nTree: ${tree}\n\n## Findings\n\n${section(findings)}\n\n## Proposals\n\n${section(proposals)}\n`;
 }
 
-function writeCommand(repo, flags) {
-  const run = runOf(flags);
+function roundOf(flags) {
   if (typeof flags.round !== "string" || !/^[1-9]\d*$/.test(flags.round) || !Number.isSafeInteger(Number(flags.round))) {
     throw new UsageError("--round must be a positive integer");
   }
-  const round = Number(flags.round);
+  return Number(flags.round);
+}
+
+function writeCommand(repo, flags) {
+  const run = runOf(flags);
+  const round = roundOf(flags);
   if (typeof flags.result !== "string" || flags.result === "") throw new UsageError("--result <file> is required");
   const bytes = readPlain(path.resolve(flags.result), "--result", UsageError);
   if (bytes === null) throw new UsageError("--result does not exist");
@@ -387,13 +396,8 @@ function writeCommand(repo, flags) {
 
 // ---- stamp
 
-function stampCommand(repo, flags) {
-  const run = runOf(flags);
-  const file = path.join(coherenceFolder(repo), `${unitOf(run)}.md`);
-  const bytes = readPlain(file, "the write-up", StopError);
-  if (bytes === null) return { stamped: false, writeUp: null };
-  const { commit, tree } = headOf(repo, run);
-  // Latin-1 keeps every byte as it is, and only the two ASCII lines of the head are rewritten.
+// The write-up's bytes with the two head lines moved to commit and tree. Latin-1 keeps every other byte as it is.
+function stampedBytes(bytes, commit, tree) {
   const lines = bytes.toString("latin1").split("\n");
   const heading = lines.findIndex((l) => l.startsWith("## "));
   const head = heading === -1 ? lines.length : heading;
@@ -404,8 +408,122 @@ function stampCommand(repo, flags) {
   const eol = (line) => (line.endsWith("\r") ? "\r" : "");
   lines[reviewed] = `Reviewed: ${commit}${eol(lines[reviewed])}`;
   lines[treeLine] = `Tree: ${tree}${eol(lines[treeLine])}`;
-  replaceFiles([[file, Buffer.from(lines.join("\n"), "latin1")]]);
+  return Buffer.from(lines.join("\n"), "latin1");
+}
+
+function stampCommand(repo, flags) {
+  const run = runOf(flags);
+  const file = path.join(coherenceFolder(repo), `${unitOf(run)}.md`);
+  const bytes = readPlain(file, "the write-up", StopError);
+  if (bytes === null) return { stamped: false, writeUp: null };
+  const { commit, tree } = headOf(repo, run);
+  replaceFiles([[file, stampedBytes(bytes, commit, tree)]]);
   return { stamped: true, writeUp: file, commit, tree };
+}
+
+// ---- update
+
+function inputFile(flags, name) {
+  if (typeof flags[name] !== "string" || flags[name] === "") throw new UsageError(`--${name} <file> is required`);
+  const bytes = readPlain(path.resolve(flags[name]), `--${name}`, StopError);
+  if (bytes === null) throw new StopError(`--${name} does not exist`);
+  const text = bytes.toString("utf8");
+  try {
+    return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch {
+    throw new StopError(`--${name} is not JSON`);
+  }
+}
+
+// A gate answer names no finding because gates.json holds the gates, and a merge answer names none because a merge conflict of `ready` enters the fix list as merge-<k>, so each is skipped after its shape is checked. checkFinish refuses a finding with such an id, so a skipped answer never hides a real one.
+const LIST_ONLY_ID = /^(?:gate|merge)-/;
+
+function checkAnswers(list) {
+  if (!Array.isArray(list)) throw new StopError("--answers must hold a JSON array");
+  const seen = new Set();
+  const answers = [];
+  list.forEach((a, i) => {
+    if (!isObject(a) || !isText(a.id)) throw new StopError(`--answers[${i}] needs an id`);
+    if (!STATES.includes(a.state)) throw new StopError(`--answers[${i}] has an unknown state`);
+    if (LIST_ONLY_ID.test(a.id)) return;
+    if (seen.has(a.id)) throw new StopError(`--answers holds two answers for ${oneLine(a.id)}`);
+    seen.add(a.id);
+    answers.push({ id: a.id, state: a.state });
+  });
+  return answers;
+}
+
+function checkIntroduced(list) {
+  if (!Array.isArray(list)) throw new StopError("--introduced must hold a JSON array");
+  return list.map((e, i) => {
+    if (!isObject(e) || !isText(e.where) || !isText(e.text)) throw new StopError(`--introduced[${i}] needs a where and a text`);
+    return { where: e.where, text: e.text };
+  });
+}
+
+function checkFinish(value) {
+  const shape = (o, keys) => isObject(o) && Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k));
+  const bad = (why) => {
+    throw new StopError(`finish.json is not the known shape: ${why}`);
+  };
+  if (!shape(value, FINISH_KEYS)) bad("its keys are not commit, tree, round, findings, coherence and notices");
+  if (!SHA.test(String(value.commit)) || !SHA.test(String(value.tree))) bad("commit or tree is not a sha");
+  if (!Number.isSafeInteger(value.round) || value.round < 1) bad("round is not a positive integer");
+  if (!Array.isArray(value.findings)) bad("findings is not an array");
+  if (value.coherence !== null && !isObject(value.coherence)) bad("coherence is neither null nor an object");
+  if (!Array.isArray(value.notices) || !value.notices.every((n) => typeof n === "string")) bad("notices is not an array of strings");
+  const ids = new Set();
+  value.findings.forEach((f, i) => {
+    const text = ["id", "source", "severity", "where", "text"];
+    if (!shape(f, FINDING_KEYS) || !text.every((k) => typeof f[k] === "string") || typeof f.mustFix !== "boolean" || !STATES.includes(f.state)) bad(`findings[${i}]`);
+    if (LIST_ONLY_ID.test(f.id)) bad(`findings[${i}] has an id with the reserved prefix gate- or merge-`);
+    if (ids.has(f.id)) bad(`findings[${i}] repeats an id`);
+    ids.add(f.id);
+  });
+  return value;
+}
+
+// Everything is checked before the first write, and finish.json and the stamped write-up move in one replaceFiles call.
+function updateCommand(repo, flags) {
+  const run = runOf(flags);
+  const round = roundOf(flags);
+  const answers = checkAnswers(inputFile(flags, "answers"));
+  const introduced = checkIntroduced(inputFile(flags, "introduced"));
+  const folder = runFolderOf(repo, run);
+  if (!plainFolder(repo, folder)) throw new StopError("the run folder is missing or holds a link");
+  const finishFile = path.join(folder, "finish.json");
+  const bytes = readPlain(finishFile, "finish.json", StopError);
+  if (bytes === null) throw new StopError("finish.json is missing");
+  let parsed;
+  try {
+    parsed = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw new StopError("finish.json is not JSON");
+  }
+  const file = checkFinish(parsed);
+  if (round < file.round) throw new StopError(`--round ${round} is below the round ${file.round} of finish.json: the input is stale`);
+  const byId = new Map(file.findings.map((f) => [f.id, f]));
+  for (const a of answers) if (!byId.has(a.id)) throw new StopError(`--answers names ${oneLine(a.id)}, which finish.json does not hold`);
+  const added = [];
+  introduced.forEach((e, i) => {
+    const id = `verify-${round}-${i + 1}`;
+    const held = byId.get(id);
+    if (held === undefined) {
+      added.push({ id, source: "review", severity: "important", where: e.where, text: e.text, mustFix: true, state: "open" });
+    } else if (held.where !== e.where || held.text !== e.text) {
+      throw new StopError(`finish.json already holds ${id} with other text`);
+    }
+  });
+
+  const { commit, tree } = headOf(repo, run);
+  const states = new Map(answers.map((a) => [a.id, a.state]));
+  const findings = [...file.findings.map((f) => (states.has(f.id) ? { ...f, state: states.get(f.id) } : f)), ...added];
+  const pairs = [[finishFile, `${JSON.stringify({ ...file, commit, tree, round, findings }, null, 2)}\n`]];
+  const writeUp = path.join(coherenceFolder(repo), `${unitOf(run)}.md`);
+  const current = readPlain(writeUp, "the write-up", StopError);
+  if (current !== null) pairs.push([writeUp, stampedBytes(current, commit, tree)]);
+  replaceFiles(pairs);
+  return { commit, tree, round, finish: finishFile, writeUp: current === null ? null : writeUp, answered: answers.length, introduced: introduced.length };
 }
 
 // ---- entry
@@ -417,6 +535,7 @@ function dispatch(argv) {
   const repo = resolveRepo(flags.repo);
   if (name === "range") return rangeCommand(repo, flags);
   if (name === "write") return writeCommand(repo, flags);
+  if (name === "update") return updateCommand(repo, flags);
   return stampCommand(repo, flags);
 }
 
