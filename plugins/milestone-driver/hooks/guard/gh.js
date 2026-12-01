@@ -153,15 +153,22 @@ function readings(argv) {
   ];
 }
 
+const REPO_NAME = /^[A-Za-z0-9._-]+$/;
+
 // The last two path parts with the scheme, the host or `user@host:` prefix, a .git ending and a trailing slash removed.
 function repoParts(raw) {
   if (typeof raw !== "string") return null;
   let text = raw.trim().replace(/\\/g, "/").replace(/[?#].*$/, "");
-  text = text.replace(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, "").replace(/^[^/@:]+@[^/:]+:/, "");
+  // `host:o/r` is an ssh alias in the scp form; a `host:` that starts `//` is a scheme and is left alone. A Windows drive letter goes the same way.
+  text = text.replace(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, "").replace(/^[^/@:]+@[^/:]+:/, "").replace(/^[^/@:]+:(?!\/\/)/, "");
   text = text.replace(/\/+$/, "").replace(/\.git$/i, "").replace(/\/+$/, "");
   const parts = text.split("/").filter(Boolean);
   if (parts.length < 2) return null;
-  return { owner: parts[parts.length - 2], name: parts[parts.length - 1] };
+  const owner = parts[parts.length - 2];
+  const name = parts[parts.length - 1];
+  // A name with a % or any other character GitHub does not allow cannot be compared with the origin.
+  if (!REPO_NAME.test(owner) || !REPO_NAME.test(name)) return null;
+  return { owner, name };
 }
 
 function repoKey(raw) {
@@ -169,34 +176,31 @@ function repoKey(raw) {
   return parts === null ? null : `${parts.owner}/${parts.name}`.toLowerCase();
 }
 
-// The path a server would route: scheme and host, query, fragment, doubled slashes, dot segments and percent-encoding gone, and an api/v3/ prefix dropped. Decoding repeats until it changes nothing, so a double-encoded slash is seen too. null is an endpoint that cannot be decoded.
+// The path a server would route: scheme and host, query, fragment and doubled slashes gone, percent-encoding decoded once, and an api/v3/ prefix dropped. The server decodes once, so null is an endpoint the guard cannot route: one that cannot be decoded, still changes on a second decoding, or holds a . or .. segment after the first.
 function decodeEndpoint(raw) {
   let text = raw;
-  if (text.includes("://")) {
+  const origin = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#]*/.exec(text);
+  if (origin !== null) {
     try {
-      text = new URL(text).pathname;
+      new URL(origin[0]);
     } catch {
       return null;
     }
-  } else {
-    text = text.replace(/[?#][\s\S]*$/, "");
-  }
-  for (let i = 0; ; i++) {
-    let next;
-    try {
-      next = decodeURIComponent(text);
-    } catch {
-      return null;
-    }
-    if (next === text) break;
-    if (i === 4) return null;
-    text = next;
+    text = text.slice(origin[0].length);
+  } else if (text.includes("://")) return null;
+  text = text.replace(/[?#][\s\S]*$/, "");
+  let once;
+  try {
+    once = decodeURIComponent(text);
+    if (decodeURIComponent(once) !== once) return null;
+  } catch {
+    return null;
   }
   const segs = [];
-  for (const seg of text.split("/")) {
-    if (seg === "" || seg === ".") continue;
-    if (seg === "..") segs.pop();
-    else segs.push(seg);
+  for (const seg of once.split("/")) {
+    if (seg === "") continue;
+    if (seg === "." || seg === "..") return null;
+    segs.push(seg);
   }
   const low = segs.map((s) => s.toLowerCase());
   if (low[0] === "api" && low[1] === "v3") return segs.slice(2);
@@ -335,6 +339,8 @@ function judgePr(ctx, call, kind, pr) {
   const action = PR_ACTION[kind];
   const flagRepo = call.flags.has("repo") ? call.flags.get("repo") : null;
   const url = typeof pr === "string" ? PR_URL.exec(pr) : null;
+  // A URL argument that is not a pull request URL names a repo the guard cannot read.
+  if (typeof pr === "string" && /^https?:\/\//i.test(pr) && url === null) throw new Refusal(action, UNKNOWN_BASE);
   const named = [];
   if (flagRepo !== null) named.push(flagRepo);
   if (url !== null) named.push(url[1]);
@@ -391,9 +397,15 @@ function judgeGraphql(ctx, argv, call) {
   if (fromFile) throw new Refusal(FROM_FILE, UNKNOWN_BRANCH);
 }
 
+// The keys that name a branch. gh sends a -F value of null, true, false or an integer as JSON of that type, reads every -f before any -F, and GitHub reads the query string too, so the guard cannot tell which value lands.
+const BRANCH_KEYS = new Set(["base", "branch", "ref", "new_name"]);
+const JSON_TYPED = /^(?:null|true|false|[+-]?\d+)$/;
+
 function readFields(ctx, call) {
   const map = new Map();
+  const given = new Set();
   let unread = call.flags.has("input");
+  let ambiguous = false;
   for (const { name, value } of call.seq) {
     if (name !== "field" && name !== "raw-field") continue;
     const eq = value.indexOf("=");
@@ -401,9 +413,27 @@ function readFields(ctx, call) {
     const text = eq < 0 ? "" : value.slice(eq + 1);
     const typed = name === "field";
     if (typed && text.startsWith("@")) unread = true;
+    if (BRANCH_KEYS.has(key)) {
+      if (given.has(key) || (typed && (JSON_TYPED.test(text) || JSON_TYPED.test(fill(ctx, text))))) ambiguous = true;
+      given.add(key);
+    }
     map.set(key, typed ? fill(ctx, text) : text);
   }
-  return { map, unread };
+  return { map, unread, ambiguous };
+}
+
+// True when the query string of the endpoint names a branch key. A key that cannot be decoded counts as one.
+function queryNamesBranch(text) {
+  const m = /^[^?#]*\?([^#]*)/.exec(text);
+  if (m === null) return false;
+  for (const pair of m[1].split("&")) {
+    try {
+      if (BRANCH_KEYS.has(decodeURIComponent(pair.split("=")[0].replace(/\+/g, " ")))) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 function judgeApi(ctx, argv, call, raw) {
@@ -430,8 +460,8 @@ function judgeApi(ctx, argv, call, raw) {
   const unknown = unknownFor(route.action);
   if (!/^[A-Za-z0-9._-]+$/.test(owner) || !/^[A-Za-z0-9._-]+$/.test(repo)) throw new Refusal(route.action, unknown);
   if (!actsOnOrigin(ctx, [`${owner}/${repo}`], route.action)) return;
-  const { map, unread } = readFields(ctx, call);
-  if (unread) throw new Refusal(route.action, unknown);
+  const { map, unread, ambiguous } = readFields(ctx, call);
+  if (unread || ambiguous || queryNamesBranch(fill(ctx, raw))) throw new Refusal(route.action, unknown);
   const host = typeof call.flags.get("hostname") === "string" ? call.flags.get("hostname") : "";
   const selection = host === "" ? `${owner}/${repo}` : `${host}/${owner}/${repo}`;
   const defaultBranch = () => {

@@ -134,14 +134,19 @@ test("decodeEndpoint judges an endpoint on what it decodes to, and gives null fo
   for (const raw of [
     "repos/o/r/git/refs/heads/main", "/repos/o/r/git/refs/heads/main", "https://api.github.com/repos/o/r/git/refs/heads/main",
     "repos/o/r/git/refs/heads/main?x=1", "repos/o/r/git/refs/heads/main#f", "api/v3/repos/o/r/git/refs/heads/main",
-    "https://ghe.example.com/api/v3/repos/o/r/git/refs/heads/main", "repos//o///r/git/refs/heads/main", "repos/o/x/../r/git/refs/heads/main",
-    "repos/o/r/./git/refs/heads/main", "repos/o/r/git/refs/heads%2Fmain", "repos/o/r/git/refs/heads/%6dain", "repos/o/r/git/refs/heads%252Fmain",
-    "repos/o/r/%2e%2e/r/git/refs/heads/main", "repos/o/r/git/refs/heads/main/",
+    "https://ghe.example.com/api/v3/repos/o/r/git/refs/heads/main", "repos//o///r/git/refs/heads/main",
+    "repos/o/r/git/refs/heads%2Fmain", "repos/o/r/git/refs/heads/%6dain", "repos/o/r/git/refs/heads/main/",
   ])
     assert.deepEqual(gh().decodeEndpoint(raw), want, raw);
   assert.deepEqual(gh().decodeEndpoint("api/graphql"), ["graphql"]);
   assert.deepEqual(gh().decodeEndpoint("/graphql"), ["graphql"]);
-  for (const raw of ["repos/o/r/contents/%zz", "repos/o/r/contents/%E0%A4%A", "repos/o/r/contents/100%", "http://[bad/repos"])
+  assert.deepEqual(gh().decodeEndpoint("graphql"), ["graphql"]);
+  // Decoded once: a text that changes on a second decoding, or holds a . or .. segment after the first, cannot be routed.
+  for (const raw of [
+    "repos/o/r/contents/%zz", "repos/o/r/contents/%E0%A4%A", "repos/o/r/contents/100%", "http://[bad/repos",
+    "repos/o/x/../r/git/refs/heads/main", "repos/o/r/./git/refs/heads/main", "repos/o/r/%2e%2e/r/git/refs/heads/main",
+    "repos/o/r/git/refs/heads%252Fmain", "https://api.github.com/repos/o/x/../r/git/refs/heads/main", "%2567raphql",
+  ])
     assert.equal(gh().decodeEndpoint(raw), null, raw);
 });
 
@@ -244,7 +249,7 @@ test("gh api pulls: create, update and merge need a base of develop, in every sp
     [open, "main", "api", "--method", "post", "repos/o/r/pulls", "--field", "base=main"],
     [open, "main", "api", "--method=POST", "repos/o/r/pulls", "--raw-field=base=main"],
     [open, "main", "api", "--field=base=main", "repos/o/r/pulls"],
-    [open, "main", "api", "repos/o/r/pulls", "-f", "base=develop", "-f", "base=main"],
+    [open, UB, "api", "repos/o/r/pulls", "-f", "base=develop", "-f", "base=main"],
     [open, "main", "api", "--method", "GET", "--method", "POST", "repos/o/r/pulls", "-f", "base=main"],
     [open, "main", ...post("-f", "base=refs/heads/main")],
     [open, UB, ...post("-f", "base[]=develop")],
@@ -257,8 +262,9 @@ test("gh api pulls: create, update and merge need a base of develop, in every sp
     [open, "main", "api", "-X", "POST", "api/v3/repos/o/r/pulls", "-f", "base=main"],
     [open, "main", "api", "-X", "POST", "https://ghe.example.com/api/v3/repos/o/r/pulls", "-f", "base=main"],
     [open, "main", "api", "-X", "POST", "repos//o///r/pulls", "-f", "base=main"],
-    [open, "main", "api", "-X", "POST", "repos/o/x/../r/pulls", "-f", "base=main"],
-    [open, "main", "api", "-X", "POST", "repos/o/r/./pulls", "-f", "base=main"],
+    ["pushing", UK, "api", "-X", "POST", "repos/o/x/../r/pulls", "-f", "base=main"],
+    ["pushing", UK, "api", "-X", "POST", "repos/o/r/./pulls", "-f", "base=main"],
+    [open, UB, "api", "repos/o/r/pulls", "-f", "base=main", "-f", "base=develop"],
     [open, "main", "api", "-X", "POST", "repos/o/r/%70ulls", "-f", "base=main"],
     ["retargeting a PR", "main", "api", "-X", "PATCH", "repos/o/r/pulls/5", "-f", "base=main"],
     ["retargeting a PR", UB, "api", "-X", "PATCH", "repos/o/r/pulls/5", "-f", "title=x"],
@@ -271,7 +277,6 @@ test("gh api pulls: create, update and merge need a base of develop, in every sp
   ]);
   checkAllows([
     ["api", "repos/o/r/pulls", "-f", "base=develop", "-f", "head=x"],
-    ["api", "repos/o/r/pulls", "-f", "base=main", "-f", "base=develop"],
     ["api", "--method", "POST", "--method", "GET", "repos/o/r/pulls", "-f", "base=main"],
     ["api", "-X", "POST", "repos/o/r/pulls", "-f", "base=refs/heads/develop", "-f", "body=@x"],
     ["api", "-X", "PATCH", "repos/o/r/pulls/5", "-f", "base=develop"],
@@ -296,7 +301,7 @@ test("gh api refs, contents, merges, merge-upstream and a branch rename: a denyl
     [push, "hotfix/x", "api", "-X", "PATCH", "repos/o/r/git/refs/heads%2Fhotfix%2Fx"],
     [push, "main", "api", "repos/o/r/git/refs", "-f", "ref=refs/heads/main", "-f", "sha=x"],
     [push, "main", "api", "repos/o/r/git/refs", "-f", "ref=heads/main", "-f", "sha=x"],
-    [push, "main", "api", "repos/o/r/git/refs", "-f", "ref=refs/heads/develop", "-f", "ref=refs/heads/main"],
+    [push, UK, "api", "repos/o/r/git/refs", "-f", "ref=refs/heads/develop", "-f", "ref=refs/heads/main"],
     [push, UK, "api", "-X", "POST", "repos/o/r/git/refs", "-f", "sha=x"],
     [push, UK, "api", "-X", "PATCH", "repos/o/r/git/refs/heads/issue/9-x", "--input", "f"],
     [push, "main", "api", "-X", "POST", "-H", "X-HTTP-Method-Override: PATCH", "repos/o/r/git/refs/heads/main"],
@@ -323,7 +328,6 @@ test("gh api refs, contents, merges, merge-upstream and a branch rename: a denyl
     ["api", "-X", "DELETE", "repos/o/r/git/refs/heads/issue/9-x"],
     ["api", "-X", "PATCH", "repos/o/r/git/refs/tags/v1", "-f", "sha=x"],
     ["api", "repos/o/r/git/refs", "-f", "ref=refs/heads/develop", "-f", "sha=x"],
-    ["api", "repos/o/r/git/refs", "-f", "ref=refs/heads/main", "-f", "ref=refs/heads/issue/9-x"],
     ["api", "repos/o/r/git/refs/heads/main"],
     ["api", "--method", "GET", "repos/o/r/git/refs/heads/main"],
     ["api", "--method", "GET", "repos/o/r/contents/a.txt", "-f", "ref=main"],
@@ -331,7 +335,6 @@ test("gh api refs, contents, merges, merge-upstream and a branch rename: a denyl
     ["api", "-X", "PUT", "repos/o/r/contents/a.txt", "-f", "branch=issue/9-x", "-f", "message=m"],
     ["api", "-X", "PUT", "repos/o/r/contents/a.txt", "-f", "branch=develop"],
     ["api", "-X", "PUT", "repos/o/r/contents/a.txt", "-f", "branch=refs/heads/develop"],
-    ["api", "-X", "PUT", "repos/o/r/contents/a.txt", "-f", "branch=main", "-f", "branch=develop"],
     ["api", "repos/o/r/merges", "-f", "base=develop", "-f", "head=x"],
     ["api", "-X", "POST", "repos/o/r/merge-upstream", "-f", "branch=issue/9-x"],
     ["api", "-X", "POST", "repos/o/r/branches/issue/9-x/rename", "-f", "new_name=issue/10-y"],
@@ -793,6 +796,124 @@ test("the could-not-be-judged text prints the integration branch through showBra
     printed({ integrationBranch: "dev\nelop x" }),
     "milestone-driver: the gh call is blocked because it could not be judged. Agents stop at the integration branch 'dev?elop?x'; anything past it is a human step.\n",
   );
+});
+
+const PUT = ["api", "-X", "PUT"];
+const MSG = ["-f", "message=m"];
+
+test("scan fix: a typed -F value of base, branch, ref or new_name refuses on a gated route, and a string -f value is judged as the branch", () => {
+  checkDenials([
+    ["pushing", UK, ...PUT, "repos/o/r/contents/a.txt", "-F", "branch=null", ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/a.txt", "-F", "branch=true", ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/a.txt", "-F", "branch=false", ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/a.txt", "-F", "branch=12", ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/a.txt", "-F", "branch=-1", ...MSG],
+    ["opening a PR", UB, "api", "repos/o/r/pulls", "-F", "base=null", "-f", "head=x"],
+    ["pushing", UK, "api", "repos/o/r/git/refs", "-F", "ref=null", "-f", "sha=1"],
+    ["pushing", UK, "api", "-X", "POST", "repos/o/r/branches/feature/rename", "-F", "new_name=7"],
+  ]);
+  checkAllows([
+    [...PUT, "repos/o/r/contents/a.txt", "-f", "branch=null", ...MSG],
+    [...PUT, "repos/o/r/contents/a.txt", "-F", "branch=issue/9-x", ...MSG],
+    [...PUT, "repos/o/r/contents/a.txt", "-f", "branch=issue/9-x", "-F", "per_page=1"],
+    ["api", "repos/o/r/pulls", "-F", "base=develop", "-f", "head=x"],
+    ["api", "-X", "POST", "repos/o/r/branches/feature/rename", "-f", "new_name=7"],
+    ["api", "-X", "POST", "repos/o/r/git/refs", "-f", "ref=refs/heads/x", "-f", "sha=1"],
+  ]);
+});
+
+test("scan fix: a key of base, branch, ref or new_name given more than once refuses on a gated route", () => {
+  checkDenials([
+    ["pushing", UK, ...PUT, "repos/o/r/contents/a.txt", "-F", "branch=main", "-f", "branch=issue/9-x", ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/a.txt", "-f", "branch=issue/9-x", "-f", "branch=issue/9-y", ...MSG],
+    ["opening a PR", UB, "api", "repos/o/r/pulls", "-f", "base=develop", "-f", "base=develop", "-f", "head=x"],
+    ["pushing", UK, "api", "repos/o/r/git/refs", "-f", "ref=refs/heads/x", "-f", "ref=refs/heads/y", "-f", "sha=1"],
+  ]);
+  checkAllows([
+    [...PUT, "repos/o/r/contents/a.txt", "-f", "branch=issue/9-x", ...MSG],
+    [...PUT, "repos/o/r/contents/a.txt", "-f", "branch=issue/9-x", "-f", "message=a", "-f", "message=b"],
+    ["api", "repos/o/r/pulls", "-f", "base=develop", "-f", "head=x"],
+  ]);
+});
+
+test("scan fix: a query string that names base, branch, ref or new_name refuses a gated write, and another key or a read runs", () => {
+  checkDenials([
+    ["pushing", UK, ...PUT, "repos/o/r/contents/x?branch=main", "-f", "branch=issue/9-x", ...MSG],
+    ["opening a PR", UB, "api", "repos/o/r/pulls?base=main", "-f", "base=develop", "-f", "head=x"],
+    ["pushing", UK, "api", "repos/o/r/git/refs?ref=refs/heads/main", "-f", "ref=refs/heads/x", "-f", "sha=1"],
+    ["pushing", UK, "api", "-X", "POST", "repos/o/r/branches/feature/rename?new_name=main", "-f", "new_name=y"],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/x?bran%63h=main", "-f", "branch=issue/9-x", ...MSG],
+    ["pushing", UK, ...PUT, "https://api.github.com/repos/o/r/contents/x?branch=main", "-f", "branch=issue/9-x", ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/x?per_page=1&branch=main", "-f", "branch=issue/9-x", ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/contents/x?%zz=1", "-f", "branch=issue/9-x", ...MSG],
+  ]);
+  checkAllows([
+    [...PUT, "repos/o/r/contents/x?per_page=1", "-f", "branch=issue/9-x", ...MSG],
+    [...PUT, "repos/o/r/contents/x?x=branch", "-f", "branch=issue/9-x", ...MSG],
+    [...PUT, "repos/o/r/contents/x#branch=main", "-f", "branch=issue/9-x", ...MSG],
+    ["api", "repos/o/r/contents/x?branch=main"],
+  ]);
+});
+
+test("scan fix: a write endpoint that changes on a second decoding or holds a dot segment refuses as pushing, and a read runs", () => {
+  checkDenials([
+    ["pushing", UK, ...PUT, "repos/o/x/../r/contents/a", "-f", "branch=issue/9-x", ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/./contents/a", "-f", "branch=issue/9-x", ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/%2e%2e/r/contents/a", "-f", "branch=issue/9-x", ...MSG],
+    ["pushing", UK, ...PUT, "repos/o/r/contents%252Fa", "-f", "branch=issue/9-x", ...MSG],
+    ["pushing", UK, ...PUT, "https://api.github.com/repos/o/x/../r/contents/a", "-f", "branch=issue/9-x", ...MSG],
+    ["pushing", UK, "api", "%2567raphql", "-f", "query=x"],
+  ]);
+  checkAllows([
+    ["api", "repos/o/x/../r/contents/a"],
+    ["api", "repos/o/r/contents%252Fa"],
+    ["api", "%2567raphql"],
+    [...PUT, "repos/o/r/contents/a%2Fb", "-f", "branch=issue/9-x", ...MSG],
+    ["api", "graphql", "-f", "query=query{viewer{login}}"],
+  ]);
+});
+
+test("scan fix: a repo name outside letters, digits, . _ and - cannot be compared and refuses, and a pull request URL that does not match refuses", () => {
+  for (const raw of ["https://github.com/%6f/r", "o/r%", "a b/c", "o/r$", "https://github.com/o/%72"]) assert.equal(gh().repoKey(raw), null, raw);
+  for (const raw of ["https://github.com/o/r", "my_org/re.po-x", "https://h:8080/o/r"]) assert.notEqual(gh().repoKey(raw), null, raw);
+  checkDenials([
+    ["merging a PR", UB, "pr", "merge", "5", "-R", "https://github.com/%6f/r"],
+    ["merging a PR", UB, "pr", "merge", "https://github.com/%6f/r/pull/5"],
+    ["merging a PR", UB, "pr", "merge", "https://github.com/o/r/issues/5"],
+    ["merging a PR", UB, "pr", "merge", "http://example.com/x"],
+  ]);
+  checkAllows([
+    ["pr", "merge", "5", "-R", "other/repo"],
+    ["pr", "merge", "5", "-R", "my_org/re.po-x"],
+    ["pr", "merge", "https://github.com/other/repo/pull/5"],
+    ["pr", "merge", "https://github.com/other/repo/pull/5/files"],
+    ["pr", "merge", "https://github.com/other/repo/pull/5?x"],
+    ["pr", "merge", "https://github.com/other/repo/pull/5#y"],
+  ]);
+});
+
+test("scan fix: a URL argument that is not a pull request URL refuses before any lookup, and one with a trailing part is read", POSIX, () => {
+  const w = world();
+  for (const arg of ["https://github.com/o/r/issues/5", "http://example.com/x"]) {
+    const stub = newStub([pr(arg, "develop"), ANY]);
+    denied(viaShim(w, stub, ["pr", "merge", arg]), "merging a PR", UB);
+    assert.deepEqual(stub.argv(), [], arg);
+  }
+  const url = "https://github.com/o/r/pull/5/files";
+  const stub = newStub([pr(url, "develop"), ANY]);
+  assert.equal(viaShim(w, stub, ["pr", "merge", url]).status, 3);
+  assert.deepEqual(stub.argv(), [PR_LOOKUP(url), ["pr", "merge", url]]);
+});
+
+test("scan fix: the scp form without a user, host:o/r, names the repo o/r, so an ssh alias as origin or in GH_REPO stays gated", () => {
+  for (const raw of ["gh-alias:o/r", "gh-alias:o/r.git", "git@github.com:o/r.git", "https://github.com/o/r", "C:\\repos\\o\\r.git"])
+    assert.equal(gh().repoKey(raw), "o/r", raw);
+  const w = world();
+  w.repo.git(["remote", "set-url", "origin", "gh-alias:o/r"]);
+  denied(viaGuard(w, ["pr", "merge", "5", "-R", "o/r"]), "merging a PR", UB);
+  allowed(viaGuard(w, ["pr", "merge", "5", "-R", "other/r"]));
+  denied(viaGuard(shared(), ["pr", "merge", "5"], { env: { GH_REPO: "gh-alias:o/r" } }), "merging a PR", UB);
+  allowed(viaGuard(shared(), ["pr", "merge", "5"], { env: { GH_REPO: "gh-alias:other/r" } }));
 });
 
 test("hooks/shim/gh is sh, holds no policy, and is mode 100755 in the git index", () => {
