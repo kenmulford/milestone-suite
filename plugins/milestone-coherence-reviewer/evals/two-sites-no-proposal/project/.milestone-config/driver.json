@@ -1,0 +1,5 @@
+{
+  "integrationBranch": "develop",
+  "protectedBranch": "main",
+  "sourceGlobs": ["src/**"]
+}

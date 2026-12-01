@@ -5,6 +5,52 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Rewrite 3: Coherence
+
+**Theme:** One `review` skill reads a change, has a read-only agent compare it with the code around it, checks every citation, and files what it finds without touching source.
+
+### ✨ Coherence reviewer plugin
+
+| Issue | PR | What |
+|---|---|---|
+| #91 Scaffold the milestone-coherence-reviewer plugin skeleton | #166 | `plugins/milestone-coherence-reviewer/` holds the manifest, icon, license and the contract copies it reads. |
+| #92 Add the six coherence eval cases that grade findings | #166 | Six evals on a synthetic repo check that a real divergence is found with the right citation, and that a clean fit or a recorded exception files nothing. |
+| #93 Add the six coherence eval cases for proposals and run control | #166 | Six evals check the proposal from three sites, the two-site case that opens nothing, source left alone, a bad argument, a second run and a correctness review that must not start the skill. |
+| #94 Rewrite the coherence-reviewer agent as a read-only agent | #166 | The agent has `Read`, `Grep`, `Glob` and `Skill` only, and returns one JSON result. |
+| #95 Add the coherence review skill with its scope argument and one agent dispatch | #166 | `review` takes a branch, a pull request, a range, `app [pattern]` or nothing, resolves it without a checkout and dispatches the agent once. |
+| #96 Check every citation and print the coherence write-up | #166 | Each finding's citation is resolved before it is printed, and one that does not resolve is dropped and listed as such. |
+| #97 Save the coherence write-up to one file per unit and end a repeat run before any dispatch | #166 | The write-up is `.milestone-config/.runtime/coherence/<unit>.md`. A second run on an unchanged head prints it and starts no agent. |
+| #98 File standalone findings as issues by size | #166 | Trivial findings share one issue and each other finding is its own. Agent text in a body notifies nobody and links no issue, and an issue that is open or closed as not planned is not filed again. |
+| #99 Open and merge one convention proposal pull request | #166 | Proposed entries go to `.project/conventions.md` on `chore/propose-<unit>`, in one pull request that merges when its required checks pass. A failed step leaves the starting branch checked out, or says in one red line what a human has to do. |
+| #100 Write the coherence-reviewer README, CHANGELOG entry and live-check section | #166 | The plugin's README and CHANGELOG describe `review`, and `docs/live-check.md` has the commands for a live run. |
+
+### 🔧 Fixes
+
+| Issue | PR | What |
+|---|---|---|
+| Milestone-end findings | #166 | `emit-ci-workflow.js --check` names a required job with a `continue-on-error` key other than `false`, because a failing job would pass its check. |
+| Milestone-end findings | #166 | `contracts/coherence-result.json` accepts a path that holds a space in a `path (anchor)` citation. |
+| Milestone-end findings | #166 | `contracts/runtime-dir.js` refuses a runtime folder that holds a tracked file, under any spelling the file system folds to it, or a link of any age at any depth, and stops when it cannot list the tracked files, because a committed link would take a write outside the repo, a committed write-up would forge an earlier review, and a check that fails open can be forced to. A folder it cannot list is refused. |
+| Milestone-end findings | #166 | `review` counts an issue as already filed only when its opener has `admin` or `write` permission on the repo, because any other account could open one that hides a finding. A failed permission lookup lists the finding as not filed only for an owner, member or collaborator, and an issue of any other account does not count. |
+
+### Consumer notes
+
+- No plugin version and no catalog entry changes: `plugin.json` is `0.0.0` and `marketplace.json` is untouched until item 7.1.
+- `sweep [pattern]` is replaced by `review app [pattern]`.
+- The config key `coherenceReviewAgent`, the memory mirror, the size budgets, the citation checker scripts, the old `docs/` folder and the Codex layer are not carried over.
+
+### ⚖️ Post-run audit trail
+
+Judgment-call PRs: none.
+
+- The milestone end used all three fix dispatches and all three `/code-review` runs. The last seven fix commits were built by the third dispatch's agent, continued, and checked by tests that fail on the commit before them. Reviewer agents checked all but the last four, which were read on the main thread. The last three answer security scans of the branch.
+- The issue text of #95, #98 and #99 was amended during the milestone end. A comment on each holds the old and the new lines.
+- The proposal's merge sends an empty commit body, so no agent text reaches a commit message. The source of `gh` shows that it sends the empty body. No live run has confirmed that GitHub keeps it.
+- A proposal merges itself when the repo requires no check, as the brief says. A review of an open pull request from an outside account can therefore merge a convention entry that its code led to.
+- After a merge of the base into the reviewed branch, a repeat review covers the full scope. The brief does not name that case.
+- A pull request merged by rebase is read as its merge commit, and a proposal also goes to an integration branch that is the protected branch. The brief decides both.
+- The evals that need `Bash` or `Write` cannot pass as `scripts/evals.js` runs them, because the runner grants neither.
+
 ## Rewrite 2: Bootstrapper
 
 **Theme:** One confirmed plan file now drives a repo's setup: `plan` proposes it, `apply` writes it in nine steps, and `update` shows the difference before it writes.

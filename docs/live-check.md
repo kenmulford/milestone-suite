@@ -29,3 +29,15 @@ Steps 5 to 12 are one run on one throwaway public repo.
 ## milestone-driver
 
 ## milestone-coherence-reviewer
+
+`<clone>` is the absolute path of a clone of this repo. Seed each throwaway repo in its own empty folder with `bash <clone>/plugins/milestone-coherence-reviewer/evals/<case>/scaffold.sh`, then start each session in that folder with `claude --plugin-dir <clone>/plugins/milestone-coherence-reviewer`. Steps 1 to 3 are one run, steps 4 to 7 one run and steps 8 and 9 one run.
+
+1. `review` on a branch: in an empty folder, run `bash <clone>/plugins/milestone-coherence-reviewer/evals/sibling-divergence/scaffold.sh`. The throwaway repo has the branch `develop`, the checked-out branch `feature/refunds-report` and no remote.
+2. Run `/milestone-coherence-reviewer:review`. It prints one write-up that starts `# Coherence: feature-refunds-report` and holds `Scope: change`. One finding names `formatCents` and cites a sibling report, and `## Filing` lists it as `- Not filed: <symbol>: no remote`.
+3. Run `/milestone-coherence-reviewer:review` again. It prints the text of the saved write-up unchanged and starts no agent.
+4. `review` on a merged pull request: in another empty folder, run `bash <clone>/plugins/milestone-coherence-reviewer/evals/sibling-divergence/scaffold.sh`, then `gh repo create coherence-live-check --public --source . --push`, then `git push origin develop feature/refunds-report`.
+5. Run `gh pr create --base develop --head feature/refunds-report --title "Add refunds report" --body "Live check."`, then `gh pr merge 1 --merge`.
+6. Run `git switch develop`, then `git pull --ff-only origin develop`, so the checked-out commit contains the merge commit.
+7. Run `/milestone-coherence-reviewer:review 1`. It prints a write-up that starts `# Coherence: pr-1`, holds `Scope: change` and has the merge commit as `Reviewed:`. `## Filing` lists the finding as `- Filed: <symbol>: <url>`, and that URL is an issue titled `Coherence: <symbol>`, or `Coherence: trivial drift in pr-1` when its size is `drift-trivial`, in the repo. Delete the throwaway repo.
+8. `review app`: in another empty folder, run `bash <clone>/plugins/milestone-coherence-reviewer/evals/app-scope/scaffold.sh`. The throwaway repo has the branch `develop` and no remote.
+9. Run `/milestone-coherence-reviewer:review app`. It prints a write-up that starts `# Coherence: app` and holds `Scope: app`. One finding says JSON files are read two ways and lists `src/orders/load-orders.js`, `src/stock/load-stock.js`, `src/users/load-users.js` and `src/vendors/load-vendors.js`, and `## Filing` lists it as `- Not filed: <symbol>: no remote`.

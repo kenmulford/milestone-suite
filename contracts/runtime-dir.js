@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 // Lower case only: Designer and designer. name the designer folder on some file systems, and the prune skip compares the exact name.
@@ -13,11 +14,15 @@ function validName(name) {
 }
 
 // A worktree has .git as a file, so any entry of that name marks the root.
-function repoRoot(start) {
+function gitDirOf(start) {
   for (let dir = start; ; dir = path.dirname(dir)) {
     if (lstatOrNull(path.join(dir, ".git")) !== null) return dir;
-    if (path.dirname(dir) === dir) return start;
+    if (path.dirname(dir) === dir) return null;
   }
+}
+
+function repoRoot(start) {
+  return gitDirOf(start) ?? start;
 }
 
 function lstatOrNull(p) {
@@ -41,6 +46,17 @@ function newestMtime(p) {
   return newest;
 }
 
+// Device and inode name a file whatever its spelling; a part that is missing has no id.
+function idOf(p) {
+  try {
+    const st = fs.lstatSync(p, { bigint: true });
+    return `${st.dev}:${st.ino}`;
+  } catch (err) {
+    if (err.code === "ENOENT" || err.code === "ENOTDIR") return null;
+    throw err;
+  }
+}
+
 // A link on the path would let a write or removal land outside the repo, so each part is checked before and after it is created.
 function ensureDir(p) {
   let st = lstatOrNull(p);
@@ -58,6 +74,80 @@ function ensureDir(p) {
   }
 }
 
+// A committed link would take a write outside the repo and a committed file would pass for an earlier run's output, so a tracked entry stops the run. Only a folder with no .git at or above it, or no git program, has nothing to list; any other failure stops the run, because a check that fails open can be forced to.
+function assertNothingTracked(root) {
+  if (gitDirOf(root) === null) return;
+  // GIT_DIR, GIT_INDEX_FILE and GIT_LITERAL_PATHSPECS change what git lists, so the child gets none of them.
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    // Windows names are case-insensitive, so git_dir is GIT_DIR there.
+    if (!key.toUpperCase().startsWith("GIT_")) env[key] = value;
+  }
+  const out = spawnSync("git", ["-C", root, "ls-files", "-z"], {
+    encoding: "utf8",
+    maxBuffer: Infinity,
+    env,
+  });
+  if (out.error && out.error.code === "ENOENT") return;
+  if (out.error || out.status !== 0) {
+    const detail = out.error
+      ? out.error.message
+      : out.stderr.split("\n")[0] ||
+        `git exited with ${out.status ?? out.signal}`;
+    throw new Error(`cannot list tracked files in ${root}: ${detail}`);
+  }
+  // A file system can fold a name beyond ASCII case, so a spelling is also the folder when it is the same file.
+  const config = idOf(path.join(root, ".milestone-config"));
+  const runtime = idOf(path.join(root, ".milestone-config", ".runtime"));
+  const firstSeen = new Map();
+  const pairSeen = new Map();
+  const same = (seen, key, rel, id) => {
+    if (!seen.has(key)) {
+      seen.set(key, id !== null && idOf(path.join(root, ...rel)) === id);
+    }
+    return seen.get(key);
+  };
+  for (const entry of out.stdout.split("\0")) {
+    if (entry === "") continue;
+    const lower = entry.toLowerCase();
+    let tracked =
+      lower === ".milestone-config" ||
+      lower === ".milestone-config/.runtime" ||
+      lower.startsWith(".milestone-config/.runtime/");
+    if (!tracked) {
+      const [first, second] = entry.split("/");
+      tracked =
+        same(firstSeen, first, [first], config) &&
+        (second === undefined ||
+          same(pairSeen, `${first}/${second}`, [first, second], runtime));
+    }
+    if (tracked) {
+      throw new Error(
+        `${entry} is tracked by git; a runtime folder holds no tracked file`,
+      );
+    }
+  }
+}
+
+// A link anywhere in the folder would be followed by the next write, and the prune leaves a link in designer and a link below the first level, so the whole tree is walked and no link is entered.
+function assertNoLinks(dir) {
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch (err) {
+    // An entry that vanished is skipped; a folder that cannot be listed is unchecked, and a link in it would be followed.
+    if (err.code === "ENOENT" || err.code === "ENOTDIR") return;
+    throw new Error(`cannot check ${dir} for links: ${err.message}`);
+  }
+  for (const entry of names) {
+    const full = path.join(dir, entry);
+    const st = lstatOrNull(full);
+    if (st === null) continue;
+    if (st.isSymbolicLink()) throw new Error(`${full} must not be a link`);
+    if (st.isDirectory()) assertNoLinks(full);
+  }
+}
+
 function runtimeDir(name, root = process.cwd(), now = Date.now()) {
   if (!validName(name)) throw new Error(USAGE);
   const realRoot = fs.realpathSync(root);
@@ -69,6 +159,7 @@ function runtimeDir(name, root = process.cwd(), now = Date.now()) {
   }
   if (fs.realpathSync(dir) !== dir)
     throw new Error(`${dir} resolves elsewhere`);
+  assertNothingTracked(realRoot);
 
   const ignore = path.join(path.dirname(dir), ".gitignore");
   const ignoreStat = lstatOrNull(ignore);
@@ -97,6 +188,7 @@ function runtimeDir(name, root = process.cwd(), now = Date.now()) {
       }
     }
   }
+  assertNoLinks(dir);
   return dir;
 }
 

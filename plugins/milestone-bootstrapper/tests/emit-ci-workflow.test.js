@@ -1370,7 +1370,62 @@ const checkJobs = (jobs, on = ON_OK) => checked(frame({ on, jobs }));
 const unitJob = (body) =>
   `jobs:\n  unit-tests:\n${body}  preflight:\n    name: preflight\n`;
 
-test("a required job with a strategy, uses or if key of its own, or a value on its key's line, reads as not generated with its reason", () => {
+test("a job's continue-on-error: false is no reason and every other value is, and a step's own key stays the consumer's", () => {
+  const ok = checkJobs(
+    unitJob("    name: unit-tests\n    continue-on-error: false\n"),
+  );
+  assert.deepEqual(ok.refused, []);
+  assert.equal(ok.generated, true);
+  const noted = checkJobs(
+    unitJob(
+      "    name: unit-tests\n    continue-on-error: false # kept on purpose\n",
+    ),
+  );
+  assert.deepEqual(noted.refused, []);
+  const step = checkJobs(
+    unitJob(
+      "    steps:\n      - run: x\n        continue-on-error: true\n    name: unit-tests\n",
+    ),
+  );
+  assert.deepEqual(step.refused, []);
+  for (const value of [
+    "true",
+    "'false'",
+    '"false"',
+    "False",
+    "${{ github.event_name == 'push' }}",
+    "",
+  ]) {
+    const got = checkJobs(unitJob(`    continue-on-error: ${value}\n`));
+    assert.equal(got.generated, false, value);
+    assert.ok(
+      got.refused.includes("the job unit-tests has the key continue-on-error"),
+      `${value}: ${got.refused}`,
+    );
+  }
+  const preflight = checkJobs(
+    "jobs:\n  unit-tests:\n    name: unit-tests\n  preflight:\n    continue-on-error: true\n",
+  );
+  assert.ok(
+    preflight.refused.includes(
+      "the job preflight has the key continue-on-error",
+    ),
+    String(preflight.refused),
+  );
+});
+
+test("a job's strategy, uses, if or needs key is a reason with the value false too, because only continue-on-error: false is none", () => {
+  for (const key of ["strategy", "uses", "if", "needs"]) {
+    const got = checkJobs(unitJob(`    ${key}: false\n`));
+    assert.equal(got.generated, false, key);
+    assert.ok(
+      got.refused.includes(`the job unit-tests has the key ${key}`),
+      `${key}: ${got.refused}`,
+    );
+  }
+});
+
+test("a required job with a strategy, uses, if, needs or continue-on-error key of its own, or a value on its key's line, reads as not generated with its reason", () => {
   const rows = [
     [
       "strategy",
@@ -1403,6 +1458,11 @@ test("a required job with a strategy, uses or if key of its own, or a value on i
       "needs on preflight",
       "jobs:\n  unit-tests:\n  preflight:\n    needs: unit-tests\n",
       "the job preflight has the key needs",
+    ],
+    [
+      "continue-on-error",
+      unitJob("    name: unit-tests\n    continue-on-error: true\n"),
+      "the job unit-tests has the key continue-on-error",
     ],
     [
       "a value on the key's line",

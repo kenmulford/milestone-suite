@@ -74,7 +74,7 @@
                 "pattern": "^\\.project/[^/\\s]+\\.md#\\S.*$"
               },
               {
-                "pattern": "^\\S+ \\(.+\\)$"
+                "pattern": "^(?! |\\.project/[^/\\s]+\\.md#)(?:(?! \\().)+ \\(.+\\)$"
               },
               {
                 "pattern": "^domainSkills:\\S+$"
@@ -136,7 +136,7 @@
                 "pattern": "^\\.project/[^/\\s]+\\.md#\\S.*$"
               },
               {
-                "pattern": "^\\S+ \\(.+\\)$"
+                "pattern": "^(?! |\\.project/[^/\\s]+\\.md#)(?:(?! \\().)+ \\(.+\\)$"
               },
               {
                 "pattern": "^domainSkills:\\S+$"
