@@ -1,0 +1,6 @@
+{
+  "integrationBranch": "develop",
+  "protectedBranch": "main",
+  "sourceGlobs": ["src/**", "packages/**"],
+  "unitTestCmd": "npm --prefix packages/report test"
+}
