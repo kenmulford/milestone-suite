@@ -5,6 +5,7 @@ const path = require("node:path");
 // One name per line, so the issue that adds a mode adds one line and no two edits meet.
 const MODES = [
   "pre-push",
+  "prompt",
   "session",
 ];
 
