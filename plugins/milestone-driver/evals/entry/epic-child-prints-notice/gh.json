@@ -9,6 +9,34 @@
     "stdout": "md-epic\n"
   },
   {
+    "match": ["api", "repos/{owner}/{repo}/issues/40"],
+    "stdout": {
+      "number": 40,
+      "state": "open",
+      "title": "Harbor program",
+      "labels": [{ "name": "md-epic" }],
+      "user": { "login": "keeper" },
+      "created_at": "2026-01-01T00:00:00Z"
+    }
+  },
+  {
+    "match": ["api", "graphql", "-f", "query=query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){issue(number:$number){title body lastEditedAt editor{__typename login}}}}", "-F", "owner={owner}", "-F", "repo={repo}", "-F", "number=40"],
+    "stdout": {
+      "data": {
+        "repository": {
+          "issue": {
+            "title": "Harbor program",
+            "body": "## Summary\n\nBuilds the harbor tooling in milestone order.\n\n```md-epic-order\nnumber: 7\n```\n",
+            "lastEditedAt": null,
+            "editor": null
+          }
+        }
+      }
+    }
+  },
+  { "match": ["api", "repos/{owner}/{repo}/issues/40/comments?per_page=100", "--paginate", "--slurp"], "stdout": [[]] },
+  { "match": ["api", "repos/{owner}/{repo}/issues/40/events", "--paginate", "--slurp"], "stdout": [[]] },
+  {
     "match": ["issue", "view", "40"],
     "stdout": {
       "number": 40,

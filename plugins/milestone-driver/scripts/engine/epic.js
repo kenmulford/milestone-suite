@@ -1,15 +1,17 @@
 "use strict";
 
-// engine.js epic <n> --repo <dir>: reads the body of an md-epic parent and prints the milestone list of its md-epic-order block, or the cause that parks the parent, with the absolute `epic-<n>.md` in the driver runtime folder where the skill writes its park comment. It reads one issue and makes only that folder.
+// engine.js epic <n> --repo <dir>: reads an md-epic parent and prints the milestone list of its md-epic-order block, or the cause that parks the parent, with the absolute `epic-<n>.md` in the driver runtime folder where the skill writes its park comment. A parent opened or last changed by an account with no write access is a stop, because its text is not the owner's. It reads and makes only that folder.
 
 const path = require("node:path");
 const { ProbeError, ghJson } = require("./state.js");
+const { examine } = require("./brief.js");
 const { runtimeDir } = require("../../contracts/runtime-dir.js");
 const mdEpicOrder = require("../../contracts/md-epic-order.js");
 
 const BOOLEAN = [];
 const LABEL = "md-epic";
 const CAUSE_MAX = 300;
+const API = "repos/{owner}/{repo}/";
 
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -25,8 +27,14 @@ function causeOf(err) {
   return oneLine(message.split("\n")[0]) || "the md-epic-order block was rejected";
 }
 
-// The body must be a string, because a null body is a failed read and not an empty block.
-const validView = (v) => isObject(v) && typeof v.body === "string" && Array.isArray(v.labels) && v.labels.every((l) => isObject(l) && typeof l.name === "string");
+// The shape `brief` reads for one listed issue: the number, the author, the creation date and the labels.
+const validItem = (n) => (v) =>
+  isObject(v) &&
+  v.number === n &&
+  (v.user === null || (isObject(v.user) && typeof v.user.login === "string")) &&
+  typeof v.created_at === "string" &&
+  Array.isArray(v.labels) &&
+  v.labels.every((l) => isObject(l) && typeof l.name === "string");
 
 function usageProblem(args) {
   for (const key of Object.keys(args)) if (!["_", "repo"].includes(key)) return `unknown flag --${key}`;
@@ -57,17 +65,22 @@ function run(args, deps = {}) {
   const repo = args.repo;
   const n = Number(args._[0]);
   const gh = deps.gh ?? ((a, check, probe) => ghJson(repo, a, check, probe));
+  const inspect = deps.examine ?? examine;
   const parse = deps.parse ?? mdEpicOrder.parse;
   const folder = deps.runtimeDir ?? runtimeDir;
-  let view;
+  let item;
+  let seen;
   try {
-    view = gh(["issue", "view", String(n), "--json", "body,labels"], validView, `gh issue view ${n}`);
+    item = gh(["api", `${API}issues/${n}`], validItem(n), `gh api issues/${n}`);
+    if (item.pull_request !== undefined) return { stop: `#${n} is a pull request` };
+    // Only an exact label makes a body worth reading further.
+    if (!item.labels.some((l) => l.name === LABEL)) return { stop: `#${n} has no ${LABEL} label` };
+    seen = inspect(repo, item);
   } catch (err) {
     if (err instanceof ProbeError) return { stop: err.message };
     throw err;
   }
-  // Only an exact label makes a body worth parsing.
-  if (!view.labels.some((l) => l.name === LABEL)) return { stop: `#${n} has no ${LABEL} label` };
+  if (seen.isOut) return { stop: `#${n} was opened or last changed by ${oneLine(seen.login)}, who has no write access. Edit it or comment on it from an account with write access and run again.` };
   // runtimeDir refuses a linked or tracked folder, so the comment file is only ever named inside a folder it checked.
   let file;
   try {
@@ -75,9 +88,10 @@ function run(args, deps = {}) {
   } catch (err) {
     return { stop: oneLine(err instanceof Error ? err.message : err) };
   }
+  // The body is the one of the facts read, which ran first and is the one `isOut` judged.
   let numbers;
   try {
-    numbers = parse(view.body);
+    numbers = parse(seen.f.body);
   } catch (err) {
     return { park: causeOf(err), file };
   }

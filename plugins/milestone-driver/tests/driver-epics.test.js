@@ -5,26 +5,18 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
-const { repoPool, commitFile } = require("../../../tests/helpers/repo.js");
-const { stubPool, skip } = require("../../../tests/helpers/gh.js");
-const { tempPool } = require("../../../tests/helpers/temp.js");
+const { commitFile } = require("../../../tests/helpers/repo.js");
 const { spansOf } = require("../../../tests/helpers/skill-lines.js");
 const { parse, render } = require("../contracts/md-epic-order.js");
 const { ProbeError } = require("../scripts/engine/state.js");
-
-// A child git of the engine holds no variable of the session that runs the tests.
-for (const key of Object.keys(process.env)) if (key.startsWith("GIT_")) delete process.env[key];
-Object.assign(process.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+const { support, API, POSIX, issue, labels } = require("./engine/support.js");
 
 const PLUGIN = path.resolve(__dirname, "..");
-const ENGINE = path.join(PLUGIN, "scripts", "engine.js");
 const EPIC = path.join(PLUGIN, "scripts", "engine", "epic.js");
 const epic = () => require(EPIC);
 const RED = "\u{1F534}";
 const read = (file) => fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
-const newRepo = repoPool();
-const mkStub = stubPool();
-const temp = tempPool();
+const S = support();
 
 // ---- the 20 carried rows
 
@@ -79,12 +71,16 @@ test("parse refuses a repeated number, so a list holds each milestone once", () 
   assert.throws(() => parse(render([25, 26]).replace("number: 26", "number: 25")), /repeated number 25/);
 });
 
-// ---- engine.js epic, in process
+// ---- engine.js epic, in process, with the two reads faked
 
-const view = (body, labels = ["md-epic"]) => ({ body, labels: labels.map((name) => ({ name })) });
+const AT = "2026-01-01T00:00:00Z";
+const itemOf = (names = ["md-epic"], extra = {}) => ({ number: 40, user: { login: "ken" }, created_at: AT, labels: names.map((name) => ({ name })), ...extra });
+// A view is the REST item plus the body of the facts read.
+const view = (body, names = ["md-epic"]) => ({ view: true, body, item: itemOf(names) });
 const BLOCK = (...lines) => `Intro text.\n\n\`\`\`md-epic-order\n${lines.join("\n")}\n\`\`\`\n`;
 const RT = path.join(path.sep, "runtime", "driver");
 const FILE = path.join(RT, "epic-40.md");
+const ITEM_CALL = ["api", `${API}issues/40`];
 
 // The fake answers as ghJson does: a value that fails the check is a failed probe.
 function fakeGh(answer) {
@@ -97,16 +93,19 @@ function fakeGh(answer) {
   };
   return { gh, calls };
 }
-const run = (answer, args = ["40"], deps = {}) => {
-  const fake = fakeGh(answer);
-  const out = epic().run({ _: args, repo: "/repo" }, { gh: fake.gh, runtimeDir: () => RT, ...deps });
-  return { out, calls: fake.calls };
-};
+function run(answer, args = ["40"], deps = {}) {
+  const fake = fakeGh(answer && answer.view ? answer.item : answer);
+  const seen = [];
+  const examine = (repo, item) => (seen.push(item), { f: { body: answer && answer.body }, isOut: false, login: "ken" });
+  const out = epic().run({ _: args, repo: "/repo" }, { gh: fake.gh, examine, runtimeDir: () => RT, ...deps });
+  return { out, calls: fake.calls, seen };
+}
 
-test("a block that lists 25, 26 and 31 prints the numbers in order and the comment file, and the read is one gh issue view of body and labels", () => {
-  const { out, calls } = run(view(BLOCK("number: 25", "number: 26", "number: 31")));
+test("a block that lists 25, 26 and 31 prints the numbers in order and the comment file, and the item read is one REST call whose item goes to the facts read", () => {
+  const { out, calls, seen } = run(view(BLOCK("number: 25", "number: 26", "number: 31")));
   assert.deepEqual(out, { numbers: [25, 26, 31], file: FILE });
-  assert.deepEqual(calls, [["issue", "view", "40", "--json", "body,labels"]]);
+  assert.deepEqual(calls, [ITEM_CALL]);
+  assert.deepEqual(seen, [itemOf()]);
 });
 
 test("the body reaches parse unchanged, line ends, control characters and outer white space included", () => {
@@ -162,36 +161,58 @@ test("a parser result that is not a list of integers is a stop, never a list", (
   }
 });
 
-test("a body that is null, missing or not a string is a failed read, and parse is never called", () => {
-  for (const body of [null, undefined, 7, ["x"], { a: 1 }]) {
-    let called = false;
-    const { out } = run({ body, labels: [{ name: "md-epic" }] }, ["40"], { parse: () => ((called = true), [1]) });
-    assert.deepEqual(Object.keys(out), ["stop"], String(body));
+test("an item read that is not an issue of this number with a user, a date and labels is a failed read, and nothing after it runs", () => {
+  const good = itemOf();
+  const bad = [null, [], "text", {}, { ...good, number: 41 }, { ...good, number: "40" }, { ...good, labels: "md-epic" }, { ...good, labels: [{}] }, { ...good, created_at: undefined }, { ...good, created_at: 5 }, { ...good, user: "ken" }, { ...good, user: { login: 7 } }];
+  for (const answer of bad) {
+    let touched = false;
+    const { out } = run(answer, ["40"], { examine: () => ((touched = true), { f: { body: "" }, isOut: false }), parse: () => ((touched = true), [1]), runtimeDir: () => ((touched = true), RT) });
+    assert.deepEqual(Object.keys(out), ["stop"], JSON.stringify(answer));
     assert.match(out.stop, /not the expected shape/);
-    assert.equal(called, false);
+    assert.equal(touched, false, JSON.stringify(answer));
   }
-  for (const answer of [null, [], "text", { body: "x" }, { body: "x", labels: [{}] }, { body: "x", labels: "md-epic" }]) {
-    assert.deepEqual(Object.keys(run(answer).out), ["stop"], JSON.stringify(answer));
-  }
+  assert.deepEqual(run({ view: true, body: BLOCK("number: 1"), item: { ...good, user: null } }).out, { numbers: [1], file: FILE });
 });
 
 test("a failed read is a stop with the one line of the failure, and any other error is not caught here", () => {
-  const { out } = run(new ProbeError("gh issue view 40", "gh: boom\nsecond"));
-  assert.deepEqual(out, { stop: "gh issue view 40: gh: boom second" });
+  const { out } = run(new ProbeError("gh api issues/40", "gh: boom\nsecond"));
+  assert.deepEqual(out, { stop: "gh api issues/40: gh: boom second" });
   assert.throws(() => run(new TypeError("other")), /other/);
 });
 
-test("the label test is exact: a body without md-epic is never parsed, and no runtime folder is made for it", () => {
-  for (const labels of [[], ["MD-EPIC"], ["md-epic "], ["md_epic"], ["epic"], ["md-epic-order"], ["xmd-epic"]]) {
-    let called = false;
-    let made = false;
-    const deps = { parse: () => ((called = true), [1]), runtimeDir: () => ((made = true), RT) };
-    const { out } = run(view(BLOCK("number: 1"), labels), ["40"], deps);
-    assert.deepEqual(out, { stop: "#40 has no md-epic label" }, JSON.stringify(labels));
-    assert.equal(called, false);
-    assert.equal(made, false);
+test("a pull request number is a stop, and no label check, facts read, folder or parse follows", () => {
+  let touched = false;
+  const item = { ...itemOf(), pull_request: { url: "x" } };
+  const { out } = run(item, ["40"], { examine: () => ((touched = true), {}), parse: () => ((touched = true), [1]), runtimeDir: () => ((touched = true), RT) });
+  assert.deepEqual(out, { stop: "#40 is a pull request" });
+  assert.equal(touched, false);
+});
+
+test("the label test is exact: a body without md-epic makes no facts read, no folder and no parse", () => {
+  for (const names of [[], ["MD-EPIC"], ["md-epic "], ["md_epic"], ["epic"], ["md-epic-order"], ["xmd-epic"]]) {
+    let touched = false;
+    const deps = { examine: () => ((touched = true), { f: { body: "" }, isOut: false }), parse: () => ((touched = true), [1]), runtimeDir: () => ((touched = true), RT) };
+    const { out } = run(view(BLOCK("number: 1"), names), ["40"], deps);
+    assert.deepEqual(out, { stop: "#40 has no md-epic label" }, JSON.stringify(names));
+    assert.equal(touched, false, JSON.stringify(names));
   }
   assert.deepEqual(run(view(BLOCK("number: 1"), ["bug", "md-epic"])).out, { numbers: [1], file: FILE });
+});
+
+test("an outside parent is a stop that names the account, and no folder is made and nothing is parsed", () => {
+  let touched = false;
+  const deps = { examine: () => ({ f: { body: BLOCK("number: 1") }, isOut: true, login: "mallory" }), parse: () => ((touched = true), [1]), runtimeDir: () => ((touched = true), RT) };
+  const { out } = run(view(BLOCK("number: 1")), ["40"], deps);
+  assert.deepEqual(out, { stop: OUTSIDE("mallory") });
+  assert.equal(touched, false);
+});
+
+test("a failed facts read is a stop with its error, before any folder or parse, and any other error is not caught here", () => {
+  let touched = false;
+  const deps = { examine: () => { throw new ProbeError("gh api graphql", "boom\nsecond"); }, parse: () => ((touched = true), [1]), runtimeDir: () => ((touched = true), RT) };
+  assert.deepEqual(run(view(BLOCK("number: 1")), ["40"], deps).out, { stop: "gh api graphql: boom second" });
+  assert.equal(touched, false);
+  assert.throws(() => run(view("x"), ["40"], { examine: () => { throw new TypeError("other"); } }), /other/);
 });
 
 test("a runtime folder that runtimeDir refuses is a stop with its error folded to one line, for a list and for a rejected block", () => {
@@ -209,80 +230,174 @@ test("an issue number that is not a positive safe integer without a leading zero
     assert.deepEqual(Object.keys(out), ["error"], JSON.stringify(args));
     assert.deepEqual(calls, []);
   }
-  const flag = fakeGh(view(BLOCK("number: 1")));
+  const flag = fakeGh(itemOf());
   assert.match(epic().run({ _: ["40"], repo: "/repo", zzz: true }, { gh: flag.gh }).error, /unknown flag --zzz/);
   assert.match(epic().run({ _: ["40"] }, { gh: flag.gh }).error, /--repo <dir> is required/);
   assert.deepEqual(flag.calls, []);
   assert.deepEqual(epic().BOOLEAN, []);
 });
 
-// ---- engine.js epic, in its own process against a stub gh
+// ---- engine.js epic against a stub gh, with the real facts read and the real isOutside
 
-const row = (view40, status = 0, stderr = "") => ({ match: ["issue", "view", "40", "--json", "body,labels"], stdout: typeof view40 === "string" ? view40 : JSON.stringify(view40), status, stderr });
-function engine(rows, args = ["epic", "40"], prep = () => {}) {
-  const repo = newRepo();
-  prep(repo);
-  const stub = mkStub(rows);
-  const out = stub.run(process.execPath, [ENGINE, ...args, "--repo", repo.root], { cwd: repo.root });
-  return { out, stub, repo };
+const T1 = "2026-01-02T00:00:00Z";
+const T2 = "2026-01-03T00:00:00Z";
+const OUTSIDE = (login) => `#40 was opened or last changed by ${login}, who has no write access. Edit it or comment on it from an account with write access and run again.`;
+const GOOD = BLOCK("number: 25", "number: 26", "number: 31");
+const comment = (login, created_at, body = "A note.") => ({ user: login === null ? null : { login }, created_at, body });
+const edited = (login, lastEditedAt, extra = {}) => ({ lastEditedAt, editor: { __typename: "User", login }, ...extra });
+const failing = (match) => ({ match, stdout: "", status: 1, stderr: "gh: boom\nsecond\n" });
+const COMMENTS = [`${API}issues/40/comments?per_page=100`, "--paginate", "--slurp"];
+const EVENTS = [`${API}issues/40/events`, "--paginate", "--slurp"];
+
+// `o`: item (REST fields), body (REST body), perms, comments, events, edit (the GraphQL fields), override (rows first in the table).
+function ep(o = {}, args = ["epic", "40"], prep = () => {}, opts = {}) {
+  const w = S.world();
+  prep(w);
+  const single = issue(40, { labels: labels("md-epic"), body: o.body ?? GOOD, ...(o.item ?? {}) });
+  const rows = S.table({
+    brief: true,
+    single,
+    perms: o.perms,
+    comments: o.comments === undefined ? undefined : { 40: o.comments },
+    events: o.events === undefined ? undefined : { 40: o.events },
+    edit: o.edit === undefined ? undefined : { 40: o.edit },
+    override: o.override,
+  });
+  const stub = S.mkStub(rows);
+  const r = S.exec(w, [...args, "--repo", w.root], { stub, ...opts });
+  return { r, stub, w };
 }
-const POSIX = { skip: skip || (process.platform === "win32" && "needs a POSIX shell or a link") };
-const fileOf = (repo) => path.join(fs.realpathSync(repo.root), ".milestone-config", ".runtime", "driver", "epic-40.md");
+const fileOf = (w) => path.join(fs.realpathSync(w.root), ".milestone-config", ".runtime", "driver", "epic-40.md");
+const folderMade = (w) => fs.existsSync(path.join(w.root, ".milestone-config", ".runtime", "driver"));
+const listed = (x) => {
+  const line = S.parsed(x.r);
+  assert.deepEqual(line, { numbers: [25, 26, 31], file: fileOf(x.w) });
+};
+const outside = (x, login) => {
+  assert.equal(S.stopped(x.r, /^#40 was opened or last changed by /), OUTSIDE(login));
+  assert.equal(folderMade(x.w), false, "no runtime folder");
+};
 
-test("engine.js epic prints one JSON line with the list, the file and exit 0, and gh sees one issue view and nothing else", POSIX, () => {
-  const { out, stub, repo } = engine([row(view(BLOCK("number: 25", "number: 26", "number: 31")))]);
-  assert.equal(out.status, 0, out.stderr);
-  assert.equal(out.stdout, `${JSON.stringify({ numbers: [25, 26, 31], file: fileOf(repo) })}\n`);
-  assert.deepEqual(stub.argv(), [["issue", "view", "40", "--json", "body,labels"]]);
+test("an author with write access and no edit is not outside: one JSON line, exit 0, the list and the file", POSIX, () => {
+  const x = ep({}, ["epic", "40"], () => {}, { spawn: true });
+  assert.equal(x.r.status, 0, x.r.stderr);
+  assert.equal(x.r.stdout, `${JSON.stringify({ numbers: [25, 26, 31], file: fileOf(x.w) })}\n`);
+  assert.deepEqual(x.stub.argv()[0], ITEM_CALL);
 });
 
-test("engine.js epic prints a park and the file with exit 0 for each rejected form", POSIX, () => {
-  for (const [name, [body]] of Object.entries(REJECTED)) {
-    const { out, repo } = engine([row(view(body))]);
-    assert.equal(out.status, 0, `${name}: ${out.stderr}`);
-    const line = JSON.parse(out.stdout);
-    assert.deepEqual(Object.keys(line), ["park", "file"], name);
-    assert.equal(line.file, fileOf(repo), name);
-    assert.equal(out.stdout.split("\n").length, 2, `${name} prints one line`);
+test("an author without write access, with no edit, is outside", () => {
+  outside(ep({ item: { user: { login: "mallory" } }, perms: { mallory: "read" } }), "mallory");
+});
+
+test("an outsider's edit after an insider's comment keeps the parent outside", () => {
+  const x = ep({ item: { user: { login: "mallory" } }, perms: { mallory: "read" }, comments: [comment("ken", T1)], edit: edited("mallory", T2) });
+  outside(x, "mallory");
+});
+
+test("an insider's edit of an outsider's parent releases it, and the body that is parsed is the one that edit left", () => {
+  listed(ep({ item: { user: { login: "mallory" } }, perms: { mallory: "read" }, edit: edited("ken", T1) }));
+});
+
+test("an outsider's rename keeps the parent outside and names the renamer, even when the author has write access", () => {
+  const x = ep({ perms: { mallory: "read" }, events: [{ event: "renamed", actor: { login: "mallory" }, created_at: T1 }] });
+  outside(x, "mallory");
+});
+
+test("an insider's comment after the outsider's edit releases the parent", () => {
+  listed(ep({ item: { user: { login: "mallory" } }, perms: { mallory: "read" }, edit: edited("mallory", T1), comments: [comment("ken", T2)] }));
+});
+
+test("a suite comment from an insider does not release the parent", () => {
+  const opener = JSON.parse(read(path.join(PLUGIN, "contracts", "comments.json"))).openers.parked;
+  outside(ep({ item: { user: { login: "mallory" } }, perms: { mallory: "read" }, comments: [comment("ken", T1, `${opener}x`)] }), "mallory");
+});
+
+test("an outsider's comment changes nothing: it neither releases an outside parent nor makes an inside one outside", () => {
+  outside(ep({ item: { user: { login: "mallory" } }, perms: { mallory: "read", eve: "read" }, comments: [comment("eve", T1)] }), "mallory");
+  listed(ep({ perms: { mallory: "read" }, comments: [comment("mallory", T1, "hello")] }));
+});
+
+test("a deleted account is outside and the stop names ghost", () => {
+  outside(ep({ item: { user: null } }), "ghost");
+});
+
+test("a failed permission read counts as no access", () => {
+  const x = ep({ item: { user: { login: "carol" } }, override: [failing(["api", `${API}collaborators/carol/permission`])] });
+  outside(x, "carol");
+});
+
+test("a login with odd text is folded to one line in the stop", () => {
+  const x = ep({ item: { user: { login: "evil\nlogin\u{2028}[x]" } } });
+  assert.equal(S.stopped(x.r, /^#40 was opened or last changed by /), OUTSIDE("evil login [x]"));
+  assert.equal(folderMade(x.w), false);
+});
+
+test("a pull request number is a stop after one read, and a parent without the label makes no facts read", () => {
+  const pr = ep({ item: { pull_request: { url: "x" } } });
+  assert.equal(S.stopped(pr.r, /is a pull request/), "#40 is a pull request");
+  assert.deepEqual(pr.stub.argv(), [ITEM_CALL]);
+  const plain = ep({ item: { labels: labels("bug") } });
+  assert.equal(S.stopped(plain.r, /no md-epic label/), "#40 has no md-epic label");
+  assert.deepEqual(plain.stub.argv(), [ITEM_CALL]);
+  assert.equal(folderMade(plain.w), false);
+});
+
+test("the body that is parsed is the body of the GraphQL read, not the one of the item read", () => {
+  const x = ep({ body: BLOCK("number: 99"), edit: { body: GOOD } });
+  listed(x);
+});
+
+test("a failed read of the comments, the events or the GraphQL facts, or a GraphQL body that is null, is a stop with no folder", () => {
+  const cases = [
+    [{ override: [failing(["api", ...COMMENTS])] }, /gh api issues\/40\/comments/],
+    [{ override: [failing(["api", ...EVENTS])] }, /gh api issues\/40\/events/],
+    [{ override: [failing(["api", "graphql"])] }, /gh api graphql/],
+    [{ edit: { body: null } }, /gh api graphql: the output is not the expected shape/],
+    [{ edit: null }, /gh api graphql: the output is not the expected shape/],
+  ];
+  for (const [o, pattern] of cases) {
+    const x = ep(o);
+    assert.match(S.stopped(x.r, pattern), pattern);
+    assert.equal(folderMade(x.w), false);
   }
 });
 
-test("engine.js epic makes the runtime folder with the .gitignore that runtimeDir writes", POSIX, () => {
-  const { out, repo } = engine([row(view(BLOCK("number: 1")))]);
-  assert.equal(out.status, 0, out.stderr);
-  const runtime = path.join(fs.realpathSync(repo.root), ".milestone-config", ".runtime");
+test("a failed read of the item is exit 1 with a stop, and a rejected block still prints a park with the file", () => {
+  const x = ep({ override: [failing(["api", `${API}issues/40`])] });
+  S.stopped(x.r, /gh api issues\/40/);
+  for (const [name, [body]] of Object.entries(REJECTED)) {
+    const y = ep({ body });
+    const line = S.parsed(y.r);
+    assert.deepEqual(Object.keys(line), ["park", "file"], name);
+    assert.equal(line.file, fileOf(y.w), name);
+  }
+});
+
+test("engine.js epic makes the runtime folder with the .gitignore that runtimeDir writes", () => {
+  const x = ep();
+  listed(x);
+  const runtime = path.join(fs.realpathSync(x.w.root), ".milestone-config", ".runtime");
   assert.ok(fs.statSync(path.join(runtime, "driver")).isDirectory());
   assert.equal(fs.readFileSync(path.join(runtime, ".gitignore"), "utf8"), "*\n");
 });
 
 test("engine.js epic ends in a stop, with no file, for a linked runtime folder and for a tracked one", POSIX, () => {
-  const away = temp("epic-away-");
-  const linked = engine([row(view(BLOCK("number: 1")))], ["epic", "40"], (repo) => {
-    fs.mkdirSync(path.join(repo.root, ".milestone-config"));
-    fs.symlinkSync(away, path.join(repo.root, ".milestone-config", ".runtime"), "dir");
+  const away = S.temp("epic-away-");
+  const linked = ep({}, ["epic", "40"], (w) => {
+    fs.mkdirSync(path.join(w.root, ".milestone-config"), { recursive: true });
+    fs.symlinkSync(away, path.join(w.root, ".milestone-config", ".runtime"), "dir");
   });
-  assert.equal(linked.out.status, 1, linked.out.stdout + linked.out.stderr);
-  assert.deepEqual(Object.keys(JSON.parse(linked.out.stdout)), ["stop"]);
-  assert.match(JSON.parse(linked.out.stdout).stop, /link/);
+  assert.match(S.stopped(linked.r, /link/), /link/);
   assert.deepEqual(fs.readdirSync(away), []);
-  const tracked = engine([row(view(BLOCK("number: 1")))], ["epic", "40"], (repo) => commitFile(repo, ".milestone-config/.runtime/driver/old.md", "x\n"));
-  assert.equal(tracked.out.status, 1, tracked.out.stdout + tracked.out.stderr);
-  assert.match(JSON.parse(tracked.out.stdout).stop, /tracked/);
+  const tracked = ep({}, ["epic", "40"], (w) => commitFile(w.repo, ".milestone-config/.runtime/driver/old.md", "x\n"));
+  assert.match(S.stopped(tracked.r, /tracked/), /tracked/);
 });
 
-test("engine.js epic exits 1 with a stop for a failed read, a body that is null and an issue without the label", POSIX, () => {
-  for (const rows of [[row("", 1, "gh: boom\nsecond\n")], [row(view(null))], [row(view(BLOCK("number: 1"), []))], [row("not json")]]) {
-    const { out } = engine(rows);
-    assert.equal(out.status, 1, out.stdout + out.stderr);
-    assert.deepEqual(Object.keys(JSON.parse(out.stdout)), ["stop"]);
-  }
-});
-
-test("engine.js epic exits 2 for a wrong argument and runs no gh call", POSIX, () => {
-  for (const args of [["epic"], ["epic", "0"], ["epic", "40", "41"], ["epic", "40", "--zzz"], ["epic", "abc"], ["epic", "40", "--repo"]]) {
-    const { out, stub } = engine([row(view(BLOCK("number: 1")))], args);
-    assert.equal(out.status, 2, `${args.join(" ")}: ${out.stdout}${out.stderr}`);
-    assert.deepEqual(stub.argv(), []);
+test("engine.js epic exits 2 for a wrong argument and runs no gh call", () => {
+  for (const args of [["epic"], ["epic", "0"], ["epic", "40", "41"], ["epic", "40", "--zzz"], ["epic", "abc"]]) {
+    const x = ep({}, args);
+    assert.equal(x.r.status, 2, `${args.join(" ")}: ${x.r.stdout}${x.r.stderr}`);
+    assert.deepEqual(x.stub.argv(), []);
   }
 });
 
@@ -296,7 +411,7 @@ const sectionOf = (text, name) => {
   assert.ok(found, `section ${name}`);
   return found;
 };
-const itemOf = (text, n) => {
+const itemIn = (text, n) => {
   const found = sectionOf(text, "Epic parents").split(/^(?=\d+\. )/m).find((p) => p.startsWith(`${n}. `));
   assert.ok(found, `item ${n}`);
   return found;
@@ -387,20 +502,22 @@ test("the epic path takes no lock, makes no branch, runs no table step, and read
   ascending(s, ["\n1. ", `\`${EPIC_LINES[0]}\``, "\n2. ", `\`${EPIC_LINES[1]}\``, `\`${EPIC_LINES[2]}\``, "\n3. ", `\`${EPIC_LINES[3]}\``, "\n4. ", `\`${EPIC_LINES[4]}\``, `\`${EPIC_LINES[5]}\``, "\n5. ", `\`${EPIC_LINES[6]}\``, "\n6. ", `\`${EPIC_LINES[7]}\``, `\`${EPIC_LINES[8]}\``]);
 });
 
-test("the epic line prints the comment file that runtimeDir checked with both results, and the skill names no path of its own", () => {
-  const two = itemOf(I, 2);
+test("the epic line prints the comment file that runtimeDir checked with both results, an outside parent is an exit 1 with no label and no comment, and the skill names no path of its own", () => {
+  const two = itemIn(I, 2);
   has(two, [
     '`{"numbers": [<number>, ...], "file": "<file>"}`',
     '`{"park": "<cause>", "file": "<file>"}`',
     "`<file>` is the absolute `epic-<n>.md` in the runtime folder that `runtimeDir` checked, and a folder it refuses is a `stop`",
+    "an outside parent, whose text is not the owner's, is an exit 1 of the same kind",
   ]);
-  const four = itemOf(I, 4);
+  ascending(two, ["Exit 1 or 2 is one red line holding its text, with no label and no comment", "an outside parent, whose text is not the owner's, is an exit 1 of the same kind", "Exit 0 prints one JSON line"]);
+  const four = itemIn(I, 4);
   has(four, ["Then write `<file>` with the Write tool and name no other path, because only that folder was checked"]);
   assert.ok(!sectionOf(I, "Epic parents").includes(".runtime/driver"), "the epic path holds a path of its own");
 });
 
 test("a milestone entry is read before the first drive: only a 404 is an unknown milestone and parks, any other failure is one red line and parks nothing, and a title with a line break or control character stops with the second title line", () => {
-  const three = itemOf(I, 3);
+  const three = itemIn(I, 3);
   has(three, [
     "Before the first drive",
     "Only a 404 answer, which `gh` marks with `(HTTP 404)` in its error, is an unknown milestone, and it parks the parent by item 4",
@@ -413,7 +530,7 @@ test("a milestone entry is read before the first drive: only a 404 is an unknown
 });
 
 test("a park adds the label, posts one comment that the repeat rule can skip, prints the parked line and sends one PushNotification", () => {
-  const four = itemOf(I, 4);
+  const four = itemIn(I, 4);
   has(four, [
     "as item 1 of step 5 of `solve-milestone` does",
     "`openers.parked` and `tableHeaders.parked`",
@@ -430,14 +547,14 @@ test("a park adds the label, posts one comment that the repeat rule can skip, pr
 
 test("needs decision comes off the parent only after the block parses and every entry resolves, and a failed call is run once more", () => {
   const s = sectionOf(I, "Epic parents");
-  const five = itemOf(I, 5);
+  const five = itemIn(I, 5);
   has(five, ["only when the labels read in item 1 hold `needs decision`, compared ignoring case", "A call that fails is run once more, and a second failure is one line", "before the first drive"]);
   ascending(s, ["\n3. ", "\n4. ", "\n5. ", "\n6. "]);
   assert.ok(s.indexOf("`needs decision` comes off") > s.indexOf("Before the first drive"));
 });
 
 test("the drive goes in listed order one milestone at a time, skips a milestone with no open issue, and never ends the turn at the Skill call or at the board of a driven run", () => {
-  const six = itemOf(I, 6);
+  const six = itemIn(I, 6);
   has(six, [
     "one task item per listed milestone",
     "each listed milestone at most once",
@@ -452,7 +569,7 @@ test("the drive goes in listed order one milestone at a time, skips a milestone 
 });
 
 test("the count of closed_issues before a drive is written into the task item of the milestone, and the shipped test reads it from there", () => {
-  const six = itemOf(I, 6);
+  const six = itemIn(I, 6);
   has(six, [
     "writes `closed_issues` into the text of the milestone's task item as `closed before: <count>`, because a count held only in context is lost at compaction",
     "`closed_issues` rose over the `closed before` count in the text of its task item",
@@ -462,7 +579,7 @@ test("the count of closed_issues before a drive is written into the task item of
 });
 
 test("after a compaction the rows of a driven run win over the milestone item, and the rows of an earlier drive are all marked", () => {
-  const six = itemOf(I, 6);
+  const six = itemIn(I, 6);
   has(six, [
     "After compaction, while a task item of a driven `solve-milestone` run is open, the run goes on at the first open row item, and the epic path goes on at its first open milestone item only when no row item is open, because a drive that still runs would otherwise be started a second time",
     "Each drive makes its row items fresh and its step 17 marks every row, so the rows of an earlier drive are all marked",
@@ -473,7 +590,7 @@ test("after a compaction the rows of a driven run win over the milestone item, a
 });
 
 test("a milestone is shipped by the exact test, and a milestone that is not shipped stops the epic with one red line and no label or comment", () => {
-  const six = itemOf(I, 6);
+  const six = itemIn(I, 6);
   has(six, [
     "no issue of it is open",
     "every open issue carries `needs decision`, `needs design` or `blocked`, compared ignoring case",
@@ -515,7 +632,11 @@ test("the two epic evals hold the rows their runs call, in the same table", () =
   const MS = "repos/{owner}/{repo}/milestones/7";
   const calls = [
     ["issue", "view", "40", "--json", "labels", "--jq", ".labels[].name"],
-    ["issue", "view", "40", "--json", "body,labels"],
+    ["api", `${API}issues/40`],
+    ["api", "graphql", "-f", "query=" + require("../scripts/engine/brief.js").QUERY, "-F", "owner={owner}", "-F", "repo={repo}", "-F", "number=40"],
+    ["api", `${API}issues/40/comments?per_page=100`, "--paginate", "--slurp"],
+    ["api", `${API}issues/40/events`, "--paginate", "--slurp"],
+    ["api", `${API}collaborators/keeper/permission`],
     ["api", MS],
     ["api", "repos/{owner}/{repo}/issues/41/parent"],
     ["issue", "list", "--milestone", "7", "--state", "all", "--limit", "1000", "--json", "number", "--jq", "map(.number) | min"],
@@ -524,8 +645,17 @@ test("the two epic evals hold the rows their runs call, in the same table", () =
   ];
   for (const call of calls) assert.ok(at(call) >= 0, JSON.stringify(call));
   assert.equal(rowOf(calls[0]).stdout, "md-epic\n");
-  assert.equal(rowOf(calls[4]).stdout, "41\n");
-  assert.deepEqual(rowOf(calls[2]).stdout.number, 7);
+  const item = rowOf(calls[1]).stdout;
+  assert.equal(item.number, 40);
+  assert.deepEqual(item.labels, [{ name: "md-epic" }]);
+  assert.deepEqual(item.user, { login: "keeper" });
+  assert.equal(typeof item.created_at, "string");
+  assert.ok(rowOf(calls[2]).stdout.data.repository.issue.body.includes("```md-epic-order\nnumber: 7\n```"));
+  assert.deepEqual(rowOf(calls[3]).stdout, [[]]);
+  assert.deepEqual(rowOf(calls[4]).stdout, [[]]);
+  assert.deepEqual(rowOf(calls[5]).stdout, { permission: "write" });
+  assert.deepEqual(rowOf(calls[6]).stdout.number, 7);
+  assert.equal(rowOf(calls[8]).stdout, "41\n");
   const title = rowOf(["api", MS, "--jq", ".title"]);
   assert.equal(title.stdout, "Harbor log export\n");
   assert.ok(tables[0].indexOf(title) < tables[0].findIndex((r) => r.match.length === 2 && r.match[1] === MS), "the title row comes before the plain milestone row");

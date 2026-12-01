@@ -99,6 +99,33 @@ function loadFacts(repo, item) {
   };
 }
 
+// One issue's provenance, shared with `epic.js`: its facts, whether it is outside, and the account to name when it is. `permissions` is the caller's cache of one answer per login, and a failed permission read is no access, so it can only make an issue outside.
+function examine(repo, item, permissions = Object.create(null)) {
+  const writes = (login) => {
+    if (login === null || !LOGIN.test(login)) return false;
+    if (!(login in permissions)) {
+      try {
+        permissions[login] = ghJson(repo, ["api", `${API}collaborators/${login}/permission`], (v) => isObject(v) && typeof v.permission === "string").permission;
+      } catch (err) {
+        if (!(err instanceof ProbeError)) throw err;
+        permissions[login] = "none";
+      }
+    }
+    return hasWriteAccess(permissions[login]);
+  };
+  const f = loadFacts(repo, item);
+  const logins = [f.author, f.editor, ...f.renames.map((r) => r.actor), ...f.comments.map((c) => c.author)];
+  for (const login of logins) writes(login);
+  const asked = { author: f.author, createdAt: item.created_at, lastEditedAt: f.lastEditedAt, editor: f.editor, renames: f.renames, comments: f.comments };
+  const isOut = isOutside(asked, permissions);
+  let login = null;
+  if (isOut) {
+    const stranger = !writes(f.author) ? f.author : (f.renames.find((r) => !writes(r.actor)) ?? { actor: f.author }).actor;
+    login = stranger ?? "ghost";
+  }
+  return { f, isOut, login, writes };
+}
+
 function issueFile(item, comments) {
   const labels = item.labels.map((l) => fold(l.name)).join(", ");
   const head = `# #${item.number} ${fold(item.title)}\n`;
@@ -150,36 +177,16 @@ function brief(repo, config, args) {
   }
 
   const permissions = Object.create(null);
-  const writes = (login) => {
-    if (login === null || !LOGIN.test(login)) return false;
-    if (!(login in permissions)) {
-      try {
-        permissions[login] = ghJson(repo, ["api", `${API}collaborators/${login}/permission`], (v) => isObject(v) && typeof v.permission === "string").permission;
-      } catch (err) {
-        if (!(err instanceof ProbeError)) throw err;
-        permissions[login] = "none";
-      }
-    }
-    return hasWriteAccess(permissions[login]);
-  };
-
   const facts = new Map();
   const outside = [];
   const edges = [];
   let omitted = 0;
   for (const item of open) {
-    const f = loadFacts(repo, item);
-    const logins = [f.author, f.editor, ...f.renames.map((r) => r.actor), ...f.comments.map((c) => c.author)];
-    for (const login of logins) writes(login);
-    const asked = { author: f.author, createdAt: item.created_at, lastEditedAt: f.lastEditedAt, editor: f.editor, renames: f.renames, comments: f.comments };
-    const isOut = isOutside(asked, permissions);
+    const { f, isOut, login, writes } = examine(repo, item, permissions);
     const shown = f.comments.filter((c) => writes(c.author));
     omitted += f.comments.length - shown.length;
     facts.set(item.number, { shown, isOut, title: f.title, body: f.body });
-    if (isOut) {
-      const stranger = !writes(f.author) ? f.author : (f.renames.find((r) => !writes(r.actor)) ?? { actor: f.author }).actor;
-      outside.push({ number: item.number, login: stranger ?? "ghost" });
-    }
+    if (isOut) outside.push({ number: item.number, login });
     for (const dependsOn of parseEdges(item.number, f.body)) edges.push({ issue: item.number, dependsOn });
   }
   edges.sort((a, b) => a.issue - b.issue || a.dependsOn - b.dependsOn);
@@ -257,4 +264,4 @@ function run(args) {
   }
 }
 
-module.exports = { run, parseEdges, QUERY };
+module.exports = { run, parseEdges, QUERY, examine };
