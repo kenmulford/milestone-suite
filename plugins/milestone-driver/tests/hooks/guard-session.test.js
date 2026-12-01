@@ -126,6 +126,27 @@ test("with a profile, session copies hooks/ and installs the git entry, and prin
   entryInstalled(repo, data);
 });
 
+const RLO = String.fromCharCode(0x202e);
+
+test("session prints the integration branch with unsafe characters replaced and cut to 200, and a plain name unchanged", () => {
+  const cases = [
+    ["develop", "develop"],
+    ["feature/é-1", "feature/é-1"],
+    ["develop\n'x\"`\\" + RLO + "z" + "y".repeat(300), ("develop??x????z" + "y".repeat(300)).slice(0, 200)],
+  ];
+  for (const [name, shown] of cases) {
+    const repo = newRepo();
+    writeProfile(repo.root, JSON.stringify({ ...PROFILE, integrationBranch: name }));
+    const data = path.join(temp("guard-session-data-"), "data");
+    const r = session(repo, { env: envOf(repo, { CLAUDE_PLUGIN_DATA: data, CLAUDE_PID: undefined }) });
+    assert.equal(
+      r.stdout,
+      `${RULES[0]}\n${PREFIX}Agents stop at the integration branch '${shown}'; anything past it is a human step.\n`,
+      name.slice(0, 20),
+    );
+  }
+});
+
 test("a file executable in hooks/ is executable in the data copy", POSIX, () => {
   const repo = newRepo();
   writeProfile(repo.root, JSON.stringify(PROFILE));

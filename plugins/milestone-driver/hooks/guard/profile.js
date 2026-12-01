@@ -107,6 +107,14 @@ function profileFolders(dir, hook) {
   if (hookCommon !== null && path.basename(hookCommon) === ".git") {
     folders.push(path.dirname(hookCommon));
   }
+  // A repo with a separate git folder names its checkout nowhere else: install.js wrote it to milestone-guard.root. A failed read adds nothing.
+  if (hook && hookCommon !== null) {
+    const root = runGit(dir, ["config", "--local", "--get", "milestone-guard.root"], { hook });
+    if (succeeded(root)) {
+      const folder = oneLine(root.stdout);
+      if (path.isAbsolute(folder) && sameRepo(folder, hookCommon)) folders.push(folder);
+    }
+  }
   return folders.filter((folder, i) => folders.indexOf(folder) === i);
 }
 
@@ -144,8 +152,14 @@ function isDenied(branch, profile) {
   );
 }
 
-function denyText(action, branch, profile) {
-  return `milestone-driver: ${action} into '${branch}' is blocked. Agents stop at the integration branch '${profile.integrationBranch}'; anything past it is a human step.`;
+// A branch name enters the session text, so each control, format or line/paragraph separator character, quote, backtick and backslash becomes `?`, and the text is cut to 200 characters (code points, so no surrogate pair is split).
+const UNSAFE_IN_TEXT = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}'"`\\]/gu;
+function showBranch(value) {
+  return [...String(value).replace(UNSAFE_IN_TEXT, "?")].slice(0, 200).join("");
 }
 
-module.exports = { readProfile, isDenied, denyText, runGit };
+function denyText(action, branch, profile) {
+  return `milestone-driver: ${action} into '${showBranch(branch)}' is blocked. Agents stop at the integration branch '${showBranch(profile.integrationBranch)}'; anything past it is a human step.`;
+}
+
+module.exports = { readProfile, isDenied, denyText, runGit, showBranch };

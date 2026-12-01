@@ -2,7 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { readProfile, runGit } = require("./profile.js");
+const { readProfile, runGit, showBranch } = require("./profile.js");
 const { install } = require("./install.js");
 
 const PREFIX = "milestone-driver: ";
@@ -63,7 +63,7 @@ function run(env, lines) {
   });
   lines.push(
     `${PREFIX}Source files are written only by the milestone-driver:implementer agent.`,
-    `${PREFIX}Agents stop at the integration branch '${profile.integrationBranch}'; anything past it is a human step.`,
+    `${PREFIX}Agents stop at the integration branch '${showBranch(profile.integrationBranch)}'; anything past it is a human step.`,
   );
   const branch = heldBranch(dir, env);
   if (branch !== null)

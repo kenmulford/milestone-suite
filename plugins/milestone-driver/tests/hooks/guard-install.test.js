@@ -97,6 +97,28 @@ test("install never follows a link in the data folder or in hooks/", POSIX, () =
   assert.equal(fs.existsSync(path.join(data, "linked-file.js")), false);
 });
 
+test("install writes milestone-guard.root in a checkout that is not a linked worktree, on old git too, and writes none from a linked worktree", () => {
+  const { hooks } = fakePlugin();
+  const topOf = (dir) =>
+    spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: dir, env: cleanEnv(), encoding: "utf8" }).stdout.trim();
+  for (const gitVersion of ["2.54.0", "2.40.0"]) {
+    const repo = newRepo();
+    run({ dir: repo.root, data: temp("guard-install-data-"), source: hooks, gitVersion });
+    assert.deepEqual(configValues(repo.root, "milestone-guard.root"), [topOf(repo.root)], gitVersion);
+    run({ dir: repo.root, data: temp("guard-install-data-"), source: hooks, gitVersion });
+    assert.deepEqual(configValues(repo.root, "milestone-guard.root"), [topOf(repo.root)], gitVersion);
+  }
+  const linked = newRepo();
+  run({ dir: linked.worktree, data: temp("guard-install-data-"), source: hooks });
+  assert.deepEqual(configValues(linked.root, "milestone-guard.root"), []);
+  const base = temp("guard-install-sep-");
+  const work = path.join(base, "work");
+  fs.mkdirSync(work);
+  spawnSync("git", ["init", "--initial-branch=main", `--separate-git-dir=${path.join(base, "sep.git")}`], { cwd: work, env: cleanEnv() });
+  run({ dir: work, data: temp("guard-install-data-"), source: hooks });
+  assert.deepEqual(configValues(work, "milestone-guard.root"), [topOf(work)]);
+});
+
 test("install in a folder outside git writes no git config and does not throw", () => {
   const { hooks } = fakePlugin();
   const dir = temp("guard-nogit-");

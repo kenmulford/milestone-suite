@@ -9,7 +9,7 @@ const test = require("node:test");
 const { repoPool, commitFile, cleanEnv, git } = require("../../../../tests/helpers/repo.js");
 const { tempPool } = require("../../../../tests/helpers/temp.js");
 const { install, supportsConfigHooks } = require("../../hooks/guard/install.js");
-const { readProfile, isDenied, denyText, runGit } = require("../../hooks/guard/profile.js");
+const { readProfile, isDenied, denyText, runGit, showBranch } = require("../../hooks/guard/profile.js");
 
 // install and readProfile start git from this process, so it holds no GIT_ variable of the session that runs the tests and reads no global config.
 for (const key of Object.keys(process.env)) if (key.startsWith("GIT_")) delete process.env[key];
@@ -276,13 +276,26 @@ test("with no profile or a rejected one, pre-push exits 0, prints nothing and th
   }
 });
 
-test("a stdin line with fewer than three fields is skipped, a source with a space is judged, and a remote ref outside refs/heads/ passes", () => {
+const unjudged = (integ = "develop") =>
+  `milestone-driver: push is blocked because the pushed refs could not be judged. Agents stop at the integration branch '${integ}'; anything past it is a human step.`;
+
+test("an empty stdin line is skipped, a line whose remote ref does not start with refs/ refuses the push, a source with a space is judged, and a remote ref outside refs/heads/ passes", () => {
   const { repo, data } = world();
   const run = (input) =>
     spawnSync(process.execPath, [path.join(data, "guard.js"), "pre-push"], { cwd: repo.root, env: envOf(repo), encoding: "utf8", input });
-  const short = run("refs/heads/x a refs/heads/main\n\nrefs/heads/main a\nrefs/heads/main\n");
-  assert.equal(short.status, 0);
-  assert.equal(short.stderr, "");
+  for (const input of ["", "\n", "\n\n"]) {
+    const empty = run(input);
+    assert.equal(empty.status, 0, JSON.stringify(input));
+    assert.equal(empty.stderr, "");
+  }
+  for (const input of ["refs/heads/x a refs/heads/main\n", "refs/heads/x a main b\n", "refs/heads/main\n", "x\n\nrefs/heads/x a refs/heads/feature b\n"]) {
+    const short = run(input);
+    assert.equal(short.status, 1, JSON.stringify(input));
+    assert.equal(short.stderr, `${unjudged()}\n`, JSON.stringify(input));
+  }
+  const both = run("refs/heads/x a refs/heads/main b\nbad\n");
+  assert.equal(both.status, 1);
+  assert.equal(both.stderr, `${deny("main")}\n${unjudged()}\n`);
   const spaced = run("HEAD^{/add w} a refs/heads/main b\n");
   assert.equal(spaced.status, 1);
   assert.equal(spaced.stderr, `${deny("main")}\n`);
@@ -290,6 +303,106 @@ test("a stdin line with fewer than three fields is skipped, a source with a spac
   const full = run("refs/heads/x a refs/heads/main b\r\nrefs/heads/x a refs/heads/release/1.0 c\r\n");
   assert.equal(full.status, 1);
   assert.equal(full.stderr, `${deny("main")}\n${deny("release/1.0")}\n`);
+});
+
+test("a source that holds a line break is refused as not judged, and a source with a space beside it passes", () => {
+  const { repo, data } = world();
+  const run = (input) =>
+    spawnSync(process.execPath, [path.join(data, "guard.js"), "pre-push"], { cwd: repo.root, env: envOf(repo), encoding: "utf8", input });
+  const broken = run("HEAD^{/a\nb} a refs/heads/feature b\n");
+  assert.equal(broken.status, 1);
+  assert.equal(broken.stderr, `${unjudged()}\n`);
+  const spaced = run("HEAD^{/a b} a refs/heads/feature b\n");
+  assert.equal(spaced.status, 0);
+  assert.equal(spaced.stderr, "");
+});
+
+const NBSP = String.fromCharCode(0xa0);
+const RLO = String.fromCharCode(0x202e);
+const LS = String.fromCharCode(0x2028);
+const PS = String.fromCharCode(0x2029);
+const NUL = String.fromCharCode(0);
+const DEL = String.fromCharCode(0x7f);
+
+test("a branch name with a no-break space is judged whole by a real push", () => {
+  const { repo } = world();
+  const bad = `release/a${NBSP}b`;
+  refused(push(repo, ["push", "origin", `main:refs/heads/${bad}`]), repo, bad);
+  assert.equal(remoteSha(repo, bad), null);
+  const ok = push(repo, ["push", "origin", `main:refs/heads/feature/a${NBSP}b`]);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.notEqual(remoteSha(repo, `feature/a${NBSP}b`), null);
+});
+
+test("showBranch replaces unsafe characters and cuts to 200, and denyText and the not-judged line print it", () => {
+  assert.equal(showBranch("develop"), "develop");
+  assert.equal(showBranch(`feature/é-1${NBSP}x`), `feature/é-1${NBSP}x`);
+  assert.equal(showBranch("a\n'b\"`c\\d" + RLO + "e" + LS + "f" + PS + "g" + NUL + "h" + DEL + "i"), "a??b??c?d?e?f?g?h?i");
+  assert.equal(showBranch("y".repeat(300)), "y".repeat(200));
+  assert.equal([...showBranch("\u{1F600}".repeat(250))].length, 200);
+  const profile = { integrationBranch: "d'v" };
+  assert.equal(
+    denyText("push", "a\nb", profile),
+    "milestone-driver: push into 'a?b' is blocked. Agents stop at the integration branch 'd?v'; anything past it is a human step.",
+  );
+  assert.equal(
+    denyText("unknown base", "x", profile),
+    "milestone-driver: unknown base into 'x' is blocked. Agents stop at the integration branch 'd?v'; anything past it is a human step.",
+  );
+  const { repo, data } = world({ ...PROFILE, integrationBranch: "dev\nelop'x" });
+  refused(push(repo, ["push", "origin", "main:main"]), repo, "main", "dev?elop?x");
+  const r = spawnSync(process.execPath, [path.join(data, "guard.js"), "pre-push"], {
+    cwd: repo.root, env: envOf(repo), encoding: "utf8", input: "bad\n",
+  });
+  assert.equal(r.stderr, `${unjudged("dev?elop?x")}\n`);
+});
+
+function separateRepo(profile, data) {
+  const base = temp("guard-sep-");
+  const remote = path.join(base, "remote.git");
+  const work = path.join(base, "work");
+  const gitDir = path.join(base, "sep.git");
+  git(base, ["init", "--bare", "--initial-branch=main", remote]);
+  fs.mkdirSync(work);
+  git(work, ["init", "--initial-branch=main", `--separate-git-dir=${gitDir}`]);
+  // A separate git folder that does not name its checkout (no core.worktree) leaves a hook run by --git-dir no other way to find the profile.
+  spawnSync("git", ["--git-dir", gitDir, "config", "--unset", "core.worktree"], { env: cleanEnv() });
+  fs.writeFileSync(path.join(work, "README.md"), "x\n");
+  git(work, ["add", "README.md"]);
+  git(work, ["commit", "-m", "c0"]);
+  git(work, ["remote", "add", "origin", remote]);
+  git(work, ["push", "origin", "main"]);
+  writeProfile(work, profile);
+  install({ dir: work, data, source: HOOKS, say: () => {} });
+  git(work, ["commit", "--allow-empty", "-m", "c1"]);
+  return { work, gitDir, remote };
+}
+
+test("git --git-dir from another folder finds the profile of a separate git folder through milestone-guard.root, and a key of another repo or a relative one reads none", () => {
+  const { work, gitDir, remote } = separateRepo(PROFILE, temp("guard-sep-data-"));
+  const elsewhere = temp("guard-elsewhere-");
+  const env = { ...cleanEnv(), CLAUDE_CODE_CHILD_SESSION: "1" };
+  env.PATH = `${path.dirname(process.execPath)}${path.delimiter}${env.PATH}`;
+  const pushTo = (ref) =>
+    spawnSync("git", ["--git-dir", gitDir, "push", "origin", `HEAD:refs/heads/${ref}`], { cwd: elsewhere, env, encoding: "utf8" });
+  const remoteRef = (name) =>
+    spawnSync("git", ["--git-dir", remote, "rev-parse", "--verify", "-q", `refs/heads/${name}`], { env: cleanEnv(), encoding: "utf8" }).stdout.trim();
+  const before = remoteRef("main");
+  const r = pushTo("main");
+  assert.notEqual(r.status, 0, r.stderr);
+  assert.ok(r.stderr.includes(deny("main")), r.stderr);
+  assert.equal(remoteRef("main"), before);
+  const ok = pushTo("feature");
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.notEqual(remoteRef("feature"), "");
+  const other = newRepo();
+  writeProfile(other.root, PROFILE);
+  for (const [name, value] of [["other", other.root], ["relative", "work"]]) {
+    git(work, ["config", "--local", "milestone-guard.root", value]);
+    const p = pushTo(`release/${name}`);
+    assert.equal(p.status, 0, `${name}: ${p.stderr}`);
+    assert.notEqual(remoteRef(`release/${name}`), "", name);
+  }
 });
 
 test("pre-push fails closed with one line where a profile exists and stdin cannot be read", POSIX, () => {

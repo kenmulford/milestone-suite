@@ -126,9 +126,22 @@ function isTracked(dir, folder) {
   return r.error || r.status !== 0 || r.stdout !== "";
 }
 
+// A hook that git runs with --git-dir from another folder finds a repo with a separate git folder only through this key. A linked worktree is skipped: its git folder is not the common one, and the main checkout writes the key.
+function recordRoot(dir) {
+  const dirs = runGit(dir, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]);
+  if (dirs.error || dirs.status !== 0) return;
+  const [gitDir, commonDir] = dirs.stdout.split(/\r?\n/);
+  if (!gitDir || gitDir !== commonDir) return;
+  const top = runGit(dir, ["rev-parse", "--show-toplevel"]);
+  if (top.error || top.status !== 0) return;
+  const root = top.stdout.replace(/\r?\n$/, "");
+  if (root !== "") setConfig(dir, "milestone-guard.root", root);
+}
+
 function installGitHook({ dir, dataDir, version, say, platform }) {
   const inRepo = runGit(dir, ["rev-parse", "--git-dir"]);
   if (inRepo.error || inRepo.status !== 0) return;
+  recordRoot(dir);
   const entry = gitEntry(dataDir, platform);
   if (supportsConfigHooks(version)) {
     setConfig(dir, "hook.milestone-guard.event", "pre-push");
