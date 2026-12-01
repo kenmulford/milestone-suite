@@ -138,7 +138,3 @@ Every plugin records why it made a call by citing the spot in your code that jus
    ```
 
 Each plugin's README has the full walkthrough — every command, its prerequisites, and how to set it up.
-
-## Looking for a setting?
-
-The shared config (`.milestone-config/driver.json`, `feeder.json`, and `designer.json`) is written by more than one plugin — the bootstrapper writes some keys, and `milestone-driver` / `milestone-feeder` / `milestone-designer` each write a few of their own directly. If you can't remember which key does what or which plugin's docs to check, [docs/config-keys.md](docs/config-keys.md) lists every key in all three files and points you at its owning plugin's docs.
