@@ -1,0 +1,20 @@
+{
+  "allow": [
+    "Bash(gh pr merge * --squash --delete-branch --match-head-commit *)",
+    "Bash(gh issue close *)",
+    "Workflow(milestone-driver:triage-issues)",
+    "Workflow(milestone-driver:build)",
+    "Workflow(milestone-driver:review)",
+    "Workflow(milestone-driver:fix)",
+    "Workflow(milestone-feeder:breakdown)",
+    "Workflow(milestone-feeder:author)",
+    "Workflow(milestone-designer:wireframes)"
+  ],
+  "deny": [
+    "Bash(git push *--no-verify*)",
+    "Bash(git -C * push *--no-verify*)",
+    "PowerShell(git push *--no-verify*)",
+    "PowerShell(git -C * push *--no-verify*)",
+    "Bash(gh pr merge *--admin*)"
+  ]
+}

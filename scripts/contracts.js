@@ -15,6 +15,15 @@ const table = {
   'slug.js': ['milestone-designer', 'milestone-feeder'],
   'outside.js': ['milestone-driver', 'milestone-feeder'],
   'runtime-dir.js': ['milestone-driver', 'milestone-feeder', 'milestone-designer', 'milestone-coherence-reviewer'],
+  'coherence-result.json': ['milestone-driver', 'milestone-coherence-reviewer'],
+  'design-set.md': ['milestone-designer', 'milestone-feeder'],
+  'permission-rules.json': ['milestone-bootstrapper', 'milestone-driver'],
+  'standing-docs.json': [
+    'milestone-bootstrapper',
+    'milestone-driver',
+    'milestone-feeder',
+    'milestone-coherence-reviewer',
+  ],
 };
 
 function isPlugin(root, name) {
