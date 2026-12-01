@@ -8,6 +8,7 @@ Pin the color, type, spacing and radius scales and the rule for when each applie
 
 ## Component inventory
 List the canonical components and where each lives, so new UI reuses them.
+
 | Component | Location | Use for |
 |---|---|---|
 | [TBD] | [TBD] | [TBD] |

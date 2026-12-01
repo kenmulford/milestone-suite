@@ -7,6 +7,8 @@ One row per entry `plan` records. The first cell is a code span holding the sche
 - Ask `when shown`: the row enters the plan only when the repo, an answer in the user's message or a prior plan gives a value. Otherwise the key stays absent, because an absent key turns its feature off or takes its default.
 - Ask `never`: `plan` derives the row and does not ask about it.
 
+A Repo setup row the owner answered holds the evidence `answered`. An existing value its schema refuses (type, enum or range) is `[TBD]` naming what the schema accepts, because one refused `--set` writes none of the file's keys.
+
 ## driver.json
 
 | Entry | Ask | Evidence | Proposal |

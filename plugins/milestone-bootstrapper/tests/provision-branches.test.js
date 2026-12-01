@@ -630,11 +630,7 @@ test(
 
 for (const [name, url, host] of [
   ["an enterprise url", "https://ghe.example.com/o/r", "ghe.example.com"],
-  [
-    "a url with a port",
-    "https://ghe.example.com:8443/o/r",
-    "ghe.example.com:8443",
-  ],
+  ["a url with a port", "https://ghe.example.com:8443/o/r", "ghe.example.com"],
 ]) {
   test(
     `every gh api call ends with --hostname <host> for ${name}`,

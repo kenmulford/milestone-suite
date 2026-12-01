@@ -16,7 +16,7 @@ One block per heading of the 36 in `${CLAUDE_PLUGIN_ROOT}/contracts/standing-doc
 - The next line is `State: <state>`, then `Evidence: <text>`, then a blank line, then the block text.
 - A `captured` block holds the text to write. A `none` block with text is written into its heading, and a `none` block with no text is not written: it means the heading is already filled, because the writer never changes a filled block without a yes, and its evidence is the path that holds it. A heading that does not apply is `none` with the text `None` and its reason. A `[TBD]` block has no text, and its evidence is the question `apply` reports, with the proposal when there is one.
 - A `###` line that is not one of the 36 is part of the block text.
-- Block text holds no line that starts with `## ` outside a fence, and closes every fence and comment it opens, because the block would end early or swallow the next one. A heading quoted in block text is written `###`.
+- Block text holds no line that starts with `## `, in a fence or comment too, and outside a fence and a comment no `# ` line and no paragraph line underlined with `=` or `-`, because the writer refuses each. It closes every fence and comment it opens, because the block would end early or swallow the next one. A heading quoted in block text is written `###`, in a fence too.
 
 ## Tables
 
@@ -114,5 +114,5 @@ Evidence: What test runner and file naming does this repo use? Proposed: node --
 
 | Entry | State | Value | Evidence |
 | --- | --- | --- | --- |
-| .worktreeinclude | captured | [".env", ".env.local"] | gitignored env files, names only |
+| .worktreeinclude | captured | [".env", ".env.local"] | answered |
 ```

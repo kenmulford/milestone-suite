@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { createGhStub, skip } = require("../../../tests/helpers/gh.js");
 const { git } = require("../../../tests/helpers/repo.js");
@@ -14,6 +15,7 @@ const {
   ghReady,
   hostFromUrl,
   parseExactJson,
+  printed,
   readDriver,
   readText,
   resolveInside,
@@ -23,6 +25,11 @@ const {
 
 const NO_LINKS = { skip: process.platform === "win32" };
 const NO_MODES = { skip: process.platform === "win32" };
+const NO_NL = {
+  skip:
+    process.platform === "win32" &&
+    "a Windows folder name cannot hold a newline",
+};
 const VAR = "NoDefaultCurrentDirectoryInExePath";
 
 const makeDir = tempPool();
@@ -465,14 +472,14 @@ test("checkBranchName refuses a name with a lone surrogate as not well-formed Un
   checkBranchName("café", "key");
 });
 
-test("hostFromUrl returns the hostname, and host:port when the url has a port", () => {
+test("hostFromUrl returns the hostname alone, because gh refuses a port in --hostname", () => {
   assert.equal(
     hostFromUrl("https://ghe.example.com/o/r", "gh repo view"),
     "ghe.example.com",
   );
   assert.equal(
     hostFromUrl("https://ghe.example.com:8443/o/r", "gh repo view"),
-    "ghe.example.com:8443",
+    "ghe.example.com",
   );
   assert.equal(
     hostFromUrl("https://github.com:443/o/r", "gh repo view"),
@@ -620,7 +627,6 @@ test("parseExactJson returns the parsed value and refuses an integer literal out
     "-9007199254740993",
     '{"a":9007199254740993}',
     '{"a":{"b":[0,9007199254740993]}}',
-    "9007199254740992",
     "123456789012345678901234567890",
   ]) {
     assert.throws(
@@ -642,6 +648,7 @@ test("parseExactJson passes 1e3, 1.0, -0, the safe limits and a number inside a 
     "-0",
     "9007199254740991",
     "-9007199254740991",
+    "9007199254740992",
     '{"a":[1e3,1.0,-0]}',
     '"9007199254740993"',
     '{"a":"9007199254740993"}',
@@ -651,46 +658,172 @@ test("parseExactJson passes 1e3, 1.0, -0, the safe limits and a number inside a 
   assert.ok(Object.is(parseExactJson("-0", "f"), -0));
 });
 
-const SCRIPTS_DIR = path.join(__dirname, "..", "scripts");
-const scriptFiles = fs
-  .readdirSync(SCRIPTS_DIR)
-  .filter((n) => n.endsWith(".js") && n !== "consumer.js");
-
-test("no script prints an error message to stderr without oneLine", () => {
-  for (const name of scriptFiles) {
-    const lines = fs
-      .readFileSync(path.join(SCRIPTS_DIR, name), "utf8")
-      .split("\n");
-    lines.forEach((line, i) => {
-      assert.ok(
-        !/stderr\.write\(.*\$\{err\.message\}/.test(line),
-        `${name}:${i + 1} prints err.message as it stands`,
-      );
-    });
+test("parseExactJson compares exact decimals: what prints back as the same number passes", () => {
+  for (const text of [
+    "0.1",
+    "-0.0",
+    "0e5",
+    "1.5e300",
+    "5e-324",
+    "1E3",
+    "1e+3",
+    "10e-1",
+    "100e-2",
+    "0.5e1",
+    "123456789012345.6",
+    '{"a":[0.1,1.5e300,-0.0,0e5]}',
+  ]) {
+    assert.doesNotThrow(() => parseExactJson(text, "f.json"), text);
   }
 });
 
-test("every script that reads a contract word its failure `cannot read <file>: <reason>` through oneLine", () => {
-  const readers = scriptFiles.filter((n) =>
-    /contracts["']?,|RULES_FILE|LABELS_FILE|STANDING_DOCS|loadSchema/.test(
-      fs.readFileSync(path.join(SCRIPTS_DIR, n), "utf8"),
-    ),
-  );
-  assert.deepEqual(readers.sort(), [
-    "add-permission-rules.js",
-    "provision-labels.js",
-    "write-config.js",
-    "write-project-docs.js",
-  ]);
-  for (const name of readers) {
-    const source = fs.readFileSync(path.join(SCRIPTS_DIR, name), "utf8");
-    assert.match(
-      source,
-      /cannot read \$\{(?:RULES_FILE|STANDING_DOCS|file)\}: \$\{(?:oneLine\()?err\.message\)?\}/,
-      name,
+test("parseExactJson refuses a literal whose printed form is another number", () => {
+  for (const text of [
+    "0.1000000000000000055",
+    "9007199254740993e0",
+    "90071992547409930e-1",
+    "1e400",
+    "-1e400",
+    "1e-400",
+    "12345678901234567890.0",
+    '{"a":[1,{"b":0.1000000000000000055}]}',
+  ]) {
+    assert.throws(
+      () => parseExactJson(text, "f.json"),
+      (err) =>
+        err instanceof Failure &&
+        /^f\.json holds a number JavaScript cannot hold exactly: \S+$/.test(
+          err.message,
+        ),
+      text,
     );
   }
 });
+
+test("parseExactJson reads a literal with a long run of zeros inside it in linear time", () => {
+  const started = Date.now();
+  for (const text of [
+    `1${"0".repeat(200000)}1`,
+    `0.${"0".repeat(200000)}1`,
+    `1${"0".repeat(200000)}`,
+  ]) {
+    const outcome = (() => {
+      try {
+        parseExactJson(text, "f.json");
+        return "passed";
+      } catch (err) {
+        return err instanceof Failure ? "refused" : String(err);
+      }
+    })();
+    assert.equal(outcome, "refused");
+  }
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+});
+
+test("printed folds only white space that holds a line break, drops empty lines and ends each with one newline", () => {
+  assert.equal(printed("a  b\nc"), "a  b c\n");
+  assert.equal(printed("differs: A  B"), "differs: A  B\n");
+  assert.equal(printed("a \t b"), "a \t b\n");
+  assert.equal(printed(["a\nb", "", "  ", "c\r\nd"]), "a b\nc d\n");
+  assert.equal(printed("a \n \n b"), "a b\n");
+  for (const brk of [
+    "\r",
+    "\n",
+    "\v",
+    "\f",
+    String.fromCharCode(0x85),
+    String.fromCharCode(0x2028),
+    String.fromCharCode(0x2029),
+  ])
+    assert.equal(printed(`x${brk}y`), "x y\n", JSON.stringify(brk));
+  assert.equal(printed("  x  "), "x\n");
+  assert.equal(printed([]), "");
+  assert.equal(printed(""), "");
+  assert.equal(printed(["", " \n "]), "");
+  assert.equal(printed(["x"]), "x\n");
+});
+
+test(
+  "readDriver folds a path that holds a newline in its not UTF-8 refusal",
+  NO_NL,
+  () => {
+    const repo = path.join(temp("consumer-nl-"), "re\npo");
+    fs.mkdirSync(path.join(repo, ".milestone-config"), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, ".milestone-config", "driver.json"),
+      Buffer.from([0x7b, 0xff, 0x7d]),
+    );
+    assert.throws(
+      () => readDriver(repo),
+      (err) =>
+        err instanceof Failure &&
+        !/[\r\n]/.test(err.message) &&
+        err.message.endsWith("driver.json is not UTF-8"),
+    );
+  },
+);
+
+const SCRIPTS_DIR = path.join(__dirname, "..", "scripts");
+const nlRepo = () => path.join(temp("consumer-nl-"), "re\npo");
+const BAD_DRIVER = (repo) => {
+  fs.mkdirSync(path.join(repo, ".milestone-config"), { recursive: true });
+  fs.writeFileSync(path.join(repo, ".milestone-config", "driver.json"), "{");
+  return [];
+};
+
+for (const [script, lead, prepare] of [
+  ["add-permission-rules.js", [], () => []],
+  ["emit-ci-workflow.js", [], () => []],
+  ["provision-branches.js", [], () => []],
+  ["provision-labels.js", [], () => []],
+  ["provision-protection.js", [], () => []],
+  ["write-config.js", ["driver"], BAD_DRIVER],
+  ["write-project-docs.js", ["conventions"], () => []],
+]) {
+  test(
+    `${script} prints one stderr line when the repo folder name holds a newline`,
+    NO_NL,
+    () => {
+      const repo = nlRepo();
+      fs.mkdirSync(repo);
+      prepare(repo);
+      const target = prepare === BAD_DRIVER ? repo : path.join(repo, "absent");
+      const stub = createGhStub([]);
+      try {
+        const res = stub.run(
+          process.execPath,
+          [path.join(SCRIPTS_DIR, script), ...lead, "--repo", target],
+          { env: stub.env(), encoding: "utf8" },
+        );
+        assert.notEqual(res.status, 0, res.stdout);
+        const lines = res.stderr.split("\n");
+        assert.equal(lines.length, 2, JSON.stringify(res.stderr));
+        assert.equal(lines[1], "");
+        assert.ok(lines[0].includes("re po"), lines[0]);
+        assert.equal(res.stdout, "");
+      } finally {
+        stub.dispose();
+      }
+    },
+  );
+}
+
+test(
+  "write-config prints one stdout line for a repo folder whose name holds a newline",
+  NO_NL,
+  () => {
+    const repo = nlRepo();
+    fs.mkdirSync(repo);
+    const res = spawnSync(
+      process.execPath,
+      [path.join(SCRIPTS_DIR, "write-config.js"), "driver", "--repo", repo],
+      { encoding: "utf8" },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout.split("\n").length, 2, JSON.stringify(res.stdout));
+    assert.match(res.stdout, /^unchanged [^\n]*re po[^\n]*\n$/);
+  },
+);
 
 test("parseExactJson names the first unsafe number, and a syntax error is the parser's own", () => {
   assert.throws(

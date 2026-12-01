@@ -706,20 +706,132 @@ for (const [status, source] of [
         source,
       );
       const out = stub.run(process.execPath, [copy, "--repo", repo]);
-      assertOneFailure(out, /^🔴 .*emit-ci-workflow.*main/);
+      assertOneFailure(
+        out,
+        /^🔴 .*emit-ci-workflow.*main.*, so nothing was written to main$/,
+      );
       assert.equal(puts(stub).length, 0);
       assertSafe(stub);
     },
   );
 }
 
+test(
+  "a first read holding a field the PUT cannot carry names the branch in the refusal",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(t, mainTable({ current: { foo: 1 } }));
+    const out = run(stub, repo);
+    assertOneFailure(
+      out,
+      /^🔴 protection field foo is not one the PUT can carry, so nothing was written to main$/,
+    );
+    assert.equal(puts(stub).length, 0);
+    assertSafe(stub);
+  },
+);
+
+test(
+  "a read-back holding a field the PUT cannot carry says read-back and not that nothing was written",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(
+      t,
+      mainTable({ current: null, readBack: { foo: 1 } }),
+    );
+    const out = run(stub, repo);
+    assertOneFailure(
+      out,
+      /^🔴 read-back of main: protection field foo is not one the PUT can carry$/,
+    );
+    assert.ok(!out.stderr.includes("nothing was written"));
+    assert.equal(puts(stub).length, 1);
+  },
+);
+
+test(
+  "a second branch whose first read holds an unmappable field names that branch",
+  { skip },
+  (t) => {
+    const table = bothTable().map((row) =>
+      row.match && row.match[1] === pr("develop") && row.once
+        ? once(prot("develop", { foo: 1 }))
+        : row,
+    );
+    const { stub, repo } = setup(t, table, DRIVER_BOTH);
+    const out = run(stub, repo);
+    assertOneFailure(
+      out,
+      /^🔴 protection field foo is not one the PUT can carry, so nothing was written to develop$/,
+    );
+    assert.deepStrictEqual(
+      puts(stub).map((c) => c.argv[3]),
+      [pr("main")],
+    );
+  },
+);
+
+test("mapProtection's own message carries no claim about what was written", () => {
+  assert.throws(
+    () => mapProtection({ foo: 1 }),
+    (err) =>
+      err.message === "protection field foo is not one the PUT can carry",
+  );
+});
+
+test(
+  "the enforce_admins refusal names the branch it left alone",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(
+      t,
+      [
+        AUTH_OK,
+        VIEW_OK,
+        ADMIN_OK,
+        exists("develop"),
+        once(prot("develop", FLOOR(true))),
+        rulesRow("develop"),
+      ],
+      DRIVER_INT,
+    );
+    const out = run(stub, repo);
+    assertOneFailure(
+      out,
+      /^🔴 refusing to write develop: .*set integrationBranchProtection to none, nothing was written to develop$/,
+    );
+    assert.equal(puts(stub).length, 0);
+  },
+);
+
+for (const [slot, branchKey, answer, name] of [
+  ["protectedBranchProtection", "protectedBranch", "none", "main"],
+  ["integrationBranchProtection", "integrationBranch", "external", "develop"],
+]) {
+  for (const blank of ["   ", " \n \t "]) {
+    test(`a ${answer} answer with the ${branchKey} ${JSON.stringify(blank)} prints the key ${slot}`, () => {
+      const driver = {
+        protectedBranch: "main",
+        integrationBranch: "develop",
+        [branchKey]: blank,
+        [slot]: answer,
+      };
+      const repo = repoWith({ after() {} }, driver);
+      try {
+        const { entries } = readPlan(repo);
+        const entry = entries.find((e) => e.key === slot);
+        assert.equal(entry.name, slot);
+        assert.notEqual(name, entry.name);
+      } finally {
+        fs.rmSync(repo, { recursive: true, force: true });
+      }
+    });
+  }
+}
+
 for (const [name, url, host] of [
   ["an enterprise url", "https://ghe.example.com/o/r", "ghe.example.com"],
-  [
-    "a url with a port",
-    "https://ghe.example.com:8443/o/r",
-    "ghe.example.com:8443",
-  ],
+  ["a url with a port", "https://ghe.example.com:8443/o/r", "ghe.example.com"],
 ]) {
   test(
     `every gh api call of the apply run ends with --hostname <host> for ${name}`,

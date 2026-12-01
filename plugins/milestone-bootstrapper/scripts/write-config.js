@@ -7,6 +7,7 @@ const {
   isPlainObject,
   oneLine,
   parseExactJson,
+  printed,
   readText,
   resolveInside,
   writeFileAtomic,
@@ -30,7 +31,7 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === "--set" || arg === "--unset" || arg === "--repo") {
       const value = argv[++i];
-      if (value === undefined || value.startsWith("--")) {
+      if (value === undefined || value === "" || value.startsWith("--")) {
         throw bad(`${arg} needs a value`);
       }
       if (arg === "--set") opts.sets.push(value);
@@ -102,14 +103,18 @@ function parseEdits(opts, schema) {
       throw new Error(
         `value for key ${JSON.stringify(key)} is not of type ${spec.type}`,
       );
-    if (
-      typeof value === "number" &&
-      ((spec.min !== undefined && value < spec.min) ||
-        (spec.max !== undefined && value > spec.max))
-    ) {
-      throw new Error(
-        `value for key ${JSON.stringify(key)} is not between ${spec.min} and ${spec.max}`,
-      );
+    if (typeof value === "number") {
+      const below = spec.min !== undefined && value < spec.min;
+      const above = spec.max !== undefined && value > spec.max;
+      if (below || above) {
+        const both = spec.min !== undefined && spec.max !== undefined;
+        const range = both
+          ? `not between ${spec.min} and ${spec.max}`
+          : below
+            ? `below ${spec.min}`
+            : `above ${spec.max}`;
+        throw new Error(`value for key ${JSON.stringify(key)} is ${range}`);
+      }
     }
     if (Array.isArray(spec.enum) && !spec.enum.includes(value)) {
       throw new Error(
@@ -197,12 +202,12 @@ function run(argv, cwd = process.cwd()) {
       else setPath(working, edit.key, edit.value);
     }
     if (isDeepStrictEqual(original, working)) {
-      return { code: 0, out: `unchanged ${target}\n`, err: "" };
+      return { code: 0, out: printed(`unchanged ${target}`), err: "" };
     }
     writeFileAtomic(real, `${JSON.stringify(working, null, 2)}\n`);
-    return { code: 0, out: `wrote ${target}\n`, err: "" };
+    return { code: 0, out: printed(`wrote ${target}`), err: "" };
   } catch (err) {
-    return { code: 1, out: "", err: `write-config: ${oneLine(err.message)}\n` };
+    return { code: 1, out: "", err: printed(`write-config: ${err.message}`) };
   }
 }
 

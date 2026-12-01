@@ -41,11 +41,27 @@ const LOOP_RULES = [
     [
       "Exit 128 with `not a git repository` on stderr means the working directory is the root",
       "any other exit ends the run with its stderr line",
+      "and refuse a bad path as it does.",
+    ],
+  ],
+  [
+    "Ask",
+    [
+      "With no change in the diff, ask nothing, make 0 writes and go to the report, and print `No changes: every step matches the plan.`",
+      "unless a step or a branch was",
+      "`not read` or `skipped`, because then not every step was compared",
+    ],
+  ],
+  [
+    "Diff pass",
+    [
+      "A `labels: live-only not read` line of step 3 does not count as a step that was `not read`, because an all-`none` section has no change to compare",
     ],
   ],
   [
     "Probe `gh`",
     [
+      "A gated step whose gate applies and that has rows to preview and `gh` missing or signed out prints one line in place of its diff",
       "A gated step whose gate applies and that has rows to preview, in a repo with no git remote, prints `🔴 <step> skipped: the repo has no git remote; add one, then run update again` and makes no `gh` call",
       "`labels: live-only not read, the repo has no git remote`",
     ],
@@ -60,11 +76,23 @@ const LOOP_RULES = [
       "an absent doc is a seed whatever the states",
     ],
   ],
-  ["Write", ["in the map format and file naming of steps.md"]],
+  [
+    "Write",
+    [
+      "in the map format and file naming of steps.md",
+      "A step whose preview is no change runs nothing.",
+      "A step, or a branch of the protection step, whose preview is `not read` is not run, because the owner never saw what it would write",
+      "the branches step is not run when either of its names is `not read`, because `provision-branches.js` takes both from driver.json",
+      "protection then passes `--only` for the other branch when its row is `captured` and its preview was read, and otherwise does not run",
+    ],
+  ],
   [
     "Report",
     [
       "a missing git remote",
+      "a folder that is no git repository",
+      "a `not read` preview with its line",
+      "(step 4 of `apply` says when)",
       "a CI exit 4",
       "a protection `skipped, <reason>` line",
       "and so is the CLAUDE.md pointer answered no",
@@ -274,7 +302,7 @@ function checkSkill(text, steps) {
   for (const word of [
     "`No changes: every step matches the plan.`",
     "0 writes",
-    "asks nothing",
+    "ask nothing",
   ])
     if (!(live + ask).includes(word))
       add(`the no changes rule lacks "${word}"`);
@@ -811,7 +839,7 @@ const MUTATIONS = [
   ],
   [
     "asks after no changes",
-    replaceText("asks nothing", "asks once"),
+    replaceText("ask nothing, make", "ask once, make"),
     "no changes rule",
   ],
   [

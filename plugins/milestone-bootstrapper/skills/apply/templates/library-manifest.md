@@ -8,6 +8,7 @@ Pin the runtime and primary frameworks with their versions.
 
 ## Approved libraries (by purpose)
 Pin one approved library per purpose, so a redundant one is easy to spot.
+
 | Purpose | Library | Notes |
 |---|---|---|
 | [TBD] | [TBD] | [TBD] |

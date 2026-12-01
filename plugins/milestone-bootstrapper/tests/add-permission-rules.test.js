@@ -53,10 +53,10 @@ function newRepo() {
   return dir;
 }
 
-function run(args, { cwd = cwdDir, script = SCRIPT } = {}) {
+function run(args, { cwd = cwdDir, script = SCRIPT, env = {} } = {}) {
   const out = spawnSync(process.execPath, [script, ...args], {
     cwd,
-    env: scratchEnv(),
+    env: { ...scratchEnv(), ...env },
     encoding: "utf8",
   });
   return { status: out.status, stdout: out.stdout, stderr: out.stderr };
@@ -612,7 +612,12 @@ test("a line already in info/exclude that git still does not honor leaves it byt
         path.join(repo, ".gitignore"),
         `.claude/*${eol}!${LINE}${eol}`,
       );
-      assertAdded(run(["--repo", repo]), TOTAL);
+      const first = run(["--repo", repo]);
+      assert.equal(first.status, 0, first.stderr);
+      assert.equal(
+        first.stdout,
+        `permission rules added: ${TOTAL}\n${NOT_IGNORED_LINE}`,
+      );
       const once = fs.readFileSync(excludeOf(repo));
       assert.ok(once.toString("utf8").includes(LINE));
       fs.writeFileSync(
@@ -645,11 +650,90 @@ test("the exclude line is found in a CRLF info/exclude with the line first", () 
   assert.deepEqual(fs.readFileSync(excludeOf(repo)), before);
 });
 
-test("the first run still appends the line and prints no not ignored line", () => {
+test("the first run on a plain repo appends the line and prints no not ignored line", () => {
+  const repo = newRepo();
+  assertAdded(run(["--repo", repo]), TOTAL);
+  assert.equal(
+    fs
+      .readFileSync(excludeOf(repo), "utf8")
+      .split("\n")
+      .filter((l) => l === LINE).length,
+    1,
+  );
+});
+
+test("the first run on a repo whose later rule re-includes the file appends the line once and prints the not ignored line", () => {
   const repo = newRepo();
   fs.writeFileSync(path.join(repo, ".gitignore"), `.claude/*\n!${LINE}\n`);
-  assertAdded(run(["--repo", repo]), TOTAL);
+  const res = run(["--repo", repo]);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stderr, "");
+  assert.equal(
+    res.stdout,
+    `permission rules added: ${TOTAL}\n${NOT_IGNORED_LINE}`,
+  );
+  assert.equal(
+    fs
+      .readFileSync(excludeOf(repo), "utf8")
+      .split("\n")
+      .filter((l) => l === LINE).length,
+    1,
+  );
+  assert.ok(fs.existsSync(path.join(repo, SETTINGS)));
 });
+
+test("a line ending in a tab in info/exclude is not the line, so the line is appended and git ignores the file", () => {
+  const repo = newRepo();
+  fs.appendFileSync(excludeOf(repo), `${LINE}\t\n`);
+  assertAdded(run(["--repo", repo]), TOTAL);
+  const lines = fs.readFileSync(excludeOf(repo), "utf8").split("\n");
+  assert.equal(lines.filter((l) => l === LINE).length, 1);
+  assert.equal(lines.filter((l) => l === `${LINE}\t`).length, 1);
+  assert.equal(
+    gitOut(repo, ["check-ignore", "--no-index", SETTINGS]).trim(),
+    SETTINGS,
+  );
+});
+
+test(
+  "a second check-ignore that fails is one line, with the exclude line in and no settings file written",
+  { skip: process.platform === "win32" && "needs a POSIX sh stub" },
+  () => {
+    const repo = newRepo();
+    const bin = temp("apr-bin-");
+    const count = path.join(bin, "count");
+    // A PATH folder named shim or shims holds a wrapper that looks git up on PATH again, which would find this stub.
+    const realGit = scratchEnv()
+      .PATH.split(path.delimiter)
+      .filter((dir) => dir !== "" && !/shims?$/i.test(dir))
+      .map((dir) => path.join(dir, "git"))
+      .find((candidate) => fs.existsSync(candidate));
+    assert.ok(realGit, "a real git on PATH");
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      [
+        "#!/bin/sh",
+        'if [ "$1" = check-ignore ]; then',
+        `  n=$(cat '${count}' 2>/dev/null || echo 0)`,
+        "  n=$((n + 1))",
+        `  echo $n > '${count}'`,
+        '  if [ "$n" -ge 2 ]; then echo "fatal: second check broke" >&2; exit 128; fi',
+        "  exit 1",
+        "fi",
+        `exec '${realGit}' "$@"`,
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const res = run(["--repo", repo], {
+      env: { PATH: `${bin}${path.delimiter}${scratchEnv().PATH}` },
+    });
+    assertFailed(res, "git check-ignore failed");
+    assert.match(res.stderr, /second check broke/);
+    assert.ok(!fs.existsSync(path.join(repo, SETTINGS)));
+    assert.ok(fs.readFileSync(excludeOf(repo), "utf8").includes(LINE));
+  },
+);
 
 for (const [label, make] of [
   ["top level", (n) => `{"a": ${n}}`],

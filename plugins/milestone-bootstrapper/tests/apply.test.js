@@ -143,6 +143,7 @@ const LOOP_RULES = [
       'every command runs from the root (`git -C "<root>"`',
       "every path is relative to it",
       "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) first, a read that runs no command",
+      "refuse the path by the stop rule when the first is not inside the second",
     ],
   ],
   [
@@ -156,26 +157,31 @@ const LOOP_RULES = [
     "Probe `gh`",
     [
       'Run `git -C "<root>" remote`',
-      "Nothing printed means the repo has no git remote",
-      "so no `gh` call is made",
+      "Nothing printed, or a non-zero exit, means the repo has no git remote, so no `gh` call is made.",
+      'run `git -C "<root>" remote get-url origin`',
       "no `origin` (a remote under another name)",
       "On a non-zero exit run `gh repo view --json nameWithOwner` from the root",
       "its exit 0 also means usable",
-      "step 4 skips each gated step whose gate applies and that has a `captured` row",
     ],
   ],
   [
     "Run the steps",
     [
-      "all `none` or all `[TBD]` writes nothing, except docs",
-      "whatever the states",
+      "take the rows steps.md gives it, those of the plan section of the same name unless its Rows line lists others",
+      "A step with no `captured` row among those rows writes nothing, except docs, which runs as its section of steps.md says",
+      "The status of such a step is `unwritten` when every one is `[TBD]` and `unchanged` otherwise",
+      "A gated step whose gate applies and that has a `captured` row is `skipped` when `gh` is unusable or the repo has no git remote, and does not stop the run",
       "🔴 <step> skipped: the repo has no git remote; add one, then run this step again",
-      "whose gate applies and that has a `captured` row, in a repo with no git remote",
     ],
   ],
   [
     "Report",
     [
+      "the entry is `none` and holds no text, or step 4 gives it",
+      "`unwritten` is given by step 4",
+      "the `gh` lines, the no-remote lines, the paths outside the repo, the CI exit 4 lines and the unanswered questions",
+      "a path outside the repo, a folder that is no git repository",
+      "a CI exit that steps.md maps to skipped",
       "(a `none` docs block with text is written)",
       "`kept` means the owner answered no to the CLAUDE.md question",
       "for `gh` or a missing git remote",
@@ -348,7 +354,10 @@ const STEP_RULES = [
       "`/` is `%2F`, `+` is `%2B`, `#` is `%23` and `@` is `%40`",
       "except in `git/ref/heads/<branch>`, where `/` stays",
       'Every `gh api` call ends with `--hostname "<host>"`',
-      "with its port when the URL has one",
+      "that `gh repo view` prints without its port, because `gh` refuses a port there",
+      "and the other three are encoded",
+      "a failed read of one branch makes only that branch `not read` (`protection <branch>: not read, <first stderr line>`), because the other branch was read",
+      "a failure of the probe or of `gh repo view` still covers the step",
     ],
   ],
   [
@@ -359,7 +368,11 @@ const STEP_RULES = [
       "A rerun after exit 3 or 4 and the `--replace` run of `update` write their map to a new name in the same folder, `<doc>-2.json`, `<doc>-3.json`",
       "because the Write tool refuses to overwrite a file nobody read",
       "a `none` block that holds text is written the same way with state `none`",
-      "A `none` block with no text is not written",
+      "A `none` block with no text is not written and is left out",
+      "a folder made once for the run with `mktemp -d`",
+      "Exit 1: failed, the map or the arguments were bad, the edit would change the headings of the doc, or a block to be changed holds a line that could start a section.",
+      "Exit 2: failed, a write did not complete or the doc is not UTF-8.",
+      "In the `--replace` run of `update` a refusal that names a block holding such a line is no failed step: run the doc again without that heading, leave the block as it is and report the heading with the line, because only the owner can move that line.",
       "`not in the doc` and no change",
     ],
   ],
@@ -370,17 +383,25 @@ const STEP_RULES = [
       'git/ref/heads/<branch> --hostname "<host>"`',
       "`gh repo view --json nameWithOwner,url,defaultBranchRef`",
       "`refs/heads/<branch>`",
+      "A read counts as present only when its `ref` equals",
+      "A 404 is create.",
     ],
   ],
   [
     "CI",
     [
       "`skipped` when `integrationBranch`, `unitTestCmd` or `preflightCmd` is unset or `preflightCmd` is `github-ci`",
+      "3 when the file cannot stand for the required checks, and its reason is printed",
     ],
   ],
   [
     "protection",
     [
+      'provision-protection.js" [--only <protected|integration>] --repo "<root>"`',
+      "Equal branch names with only the protected row `captured` need no `gh`.",
+      "and no change with no `gh` call when only the protected row is `captured`",
+      'rules/branches/<branch> --paginate --hostname "<host>"',
+      'branches/<branch>/protection --hostname "<host>"',
       "`--only protected` or `--only integration` when exactly one of the two rows is `captured`",
       "no `--only` when both are",
       "With no `captured` row the command does not run.",
@@ -408,6 +429,9 @@ const STEP_RULES = [
     "permission rules",
     [
       "`not ignored: a later ignore rule re-includes .claude/settings.local.json`",
+      "when git still does not ignore the file with its line in `info/exclude`",
+      "In a folder that is no git repository the step asks nothing and is skipped with `permission rules skipped: the folder is not a git repository`, because `info/exclude` is where the settings file is kept out of commits.",
+      "and a folder that is no git repository prints `permission rules skipped: the folder is not a git repository`",
       "which the report prints as one line and which changes no status",
       "the exclude line is add only when a rule is missing",
       "`git rev-parse --git-path info/exclude`",
@@ -607,6 +631,7 @@ function checkSteps(text, ctx) {
     !branchRule.includes(
       "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) lists under Allowed characters",
     ) ||
+    !branchRule.includes("A branch name from `driver.json` or the plan with") ||
     !branchRule.includes("not read")
   )
     add("the intro lacks the branch name rule with its not read preview line");
@@ -1445,4 +1470,16 @@ test("the protection probe prints the gh line plan shows", () => {
     SOURCES.consumer.includes(AUTH_TAIL) &&
       PLAN_SKILL.includes(`🔴 protection probe ${AUTH_TAIL}`),
   );
+});
+
+test("steps.md states why docs always runs once and holds no port clause", () => {
+  const reason = "a fresh repo ends with all 36 headings";
+  assert.equal(STEPS.split(reason).length, 2, `${reason} is stated once`);
+  assert.ok(!STEPS.includes("with its port when the URL has one"));
+  assert.ok(!SKILL.includes("a fresh repo gets all six docs"));
+});
+
+test("the no-remote condition stands once in apply SKILL.md", () => {
+  const condition = "means the repo has no git remote";
+  assert.equal(SKILL.split(condition).length, 2);
 });

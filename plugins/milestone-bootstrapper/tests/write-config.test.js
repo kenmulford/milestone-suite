@@ -503,6 +503,10 @@ test("an unknown argument, a flag with no value and a missing kind each print on
     ["driver", "--repo"],
     ["driver", "--set", "--unset", "versioning"],
     ["driver", "--repo", "a", "--repo", "b"],
+    ["driver", "--repo", ""],
+    ["driver", "--repo", "--x"],
+    ["driver", "--set", ""],
+    ["driver", "--unset", ""],
     [],
     ["--set", "parallel=true"],
   ];
@@ -800,7 +804,7 @@ test("an integer key outside the min and max of its schema entry exits 1 naming 
       assert.equal(r.status, 1, bad);
       assert.match(
         r.stderr,
-        /value for key "maxParallelWorkers" is not between 1 and 8/,
+        /value for key "maxParallelWorkers" is not between 1 and 8$/m,
       );
       assertSameBytes(target, before);
     });
@@ -812,6 +816,49 @@ test("an integer key outside the min and max of its schema entry exits 1 naming 
       assert.equal(readJson(file(root)).maxParallelWorkers, Number(good));
     });
   }
+});
+
+test("an integer key with one bound names only that bound", () => {
+  const schema = JSON.stringify({
+    keys: {
+      low: { type: "integer", min: 3 },
+      high: { type: "integer", max: 5 },
+    },
+    retired: {},
+  });
+  for (const [flag, pattern] of [
+    ["low=2", /^write-config: value for key "low" is below 3\n$/],
+    ["high=6", /^write-config: value for key "high" is above 5\n$/],
+  ]) {
+    withRoot((root) => {
+      const copy = copyPlugin(path.join(root, "plugin"), "write-config.js", {
+        "driver.schema.json": schema,
+      });
+      const repo = path.join(root, "repo");
+      fs.mkdirSync(repo);
+      const r = spawnSync(process.execPath, [copy, "driver", "--set", flag], {
+        cwd: repo,
+        encoding: "utf8",
+      });
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, pattern);
+      assert.deepEqual(names(repo), []);
+    });
+  }
+  withRoot((root) => {
+    const copy = copyPlugin(path.join(root, "plugin"), "write-config.js", {
+      "driver.schema.json": schema,
+    });
+    const repo = path.join(root, "repo");
+    fs.mkdirSync(repo);
+    for (const flag of ["low=3", "high=5", "low=99", "high=-4"]) {
+      const r = spawnSync(process.execPath, [copy, "driver", "--set", flag], {
+        cwd: repo,
+        encoding: "utf8",
+      });
+      assert.equal(r.status, 0, `${flag}: ${r.stderr}`);
+    }
+  });
 });
 
 test("a schema copy that is unreadable or not UTF-8 reads as `cannot read <file>: <reason>` on one line", () => {
@@ -864,6 +911,32 @@ test(
       );
       assert.equal(r.code, 1);
       assert.equal(r.err.trimEnd().split("\n").length, 1);
+    });
+  },
+);
+
+test(
+  "wrote and unchanged print on one line even when the repo path holds a newline",
+  {
+    skip:
+      process.platform === "win32" &&
+      "a Windows folder name cannot hold a newline",
+  },
+  () => {
+    withRoot((root) => {
+      const repo = path.join(root, "re\npo");
+      fs.mkdirSync(repo);
+      const wrote = runInProcess(
+        ["driver", "--set", 'unitTestCmd="x"', "--repo", repo],
+        root,
+      );
+      assert.equal(wrote.code, 0, wrote.err);
+      assert.match(wrote.out, /^wrote [^\n]*re po[^\n]*driver\.json\n$/);
+      const same = runInProcess(
+        ["driver", "--set", 'unitTestCmd="x"', "--repo", repo],
+        root,
+      );
+      assert.match(same.out, /^unchanged [^\n]*re po[^\n]*driver\.json\n$/);
     });
   },
 );

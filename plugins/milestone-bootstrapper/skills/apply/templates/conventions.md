@@ -16,6 +16,7 @@ State where tests live, how they are named, and what a good test looks like here
 
 ## Canonical exemplars (mirror these)
 Pin the existing code to copy for each recurring kind of change.
+
 | For | Mirror | Notes |
 |---|---|---|
 | [TBD] | [TBD] | [TBD] |

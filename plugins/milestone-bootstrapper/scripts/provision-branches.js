@@ -10,6 +10,7 @@ const {
   hostFromUrl,
   isPlainObject,
   oneLine,
+  printed,
   readDriver,
 } = require("./consumer.js");
 
@@ -105,12 +106,14 @@ function readRef(cwd, { slug, host }, branch) {
   throw new Failure(error);
 }
 
+const out = (text) => process.stdout.write(printed(text));
+
 function main(argv) {
   try {
     const repo = parseArgs(argv);
     const names = readBranches(repo);
     if (!ghReady(repo)) {
-      process.stdout.write(`${authLine("branches")}\n`);
+      out(authLine("branches"));
       return;
     }
     const target = viewRepo(repo);
@@ -159,14 +162,14 @@ function main(argv) {
           `branch ${name} not created (${oneLine(r.stderr)}); created this run: ${created.join(", ") || "none"}`,
         );
       created.push(name);
-      process.stdout.write(`created branch ${name}\n`);
+      out(`created branch ${name}`);
     }
-    process.stdout.write(
-      `branches: ${created.length} created, ${names.length - created.length} present\n`,
+    out(
+      `branches: ${created.length} created, ${names.length - created.length} present`,
     );
   } catch (err) {
     if (!(err instanceof Failure)) throw err;
-    process.stderr.write(`🔴 ${oneLine(err.message)}\n`);
+    process.stderr.write(printed(`🔴 ${err.message}`));
     process.exitCode = 1;
   }
 }

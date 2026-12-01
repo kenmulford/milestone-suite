@@ -46,7 +46,7 @@ With no change to make, `update` asks nothing. Otherwise it asks one yes for the
 
 ## Without `gh`
 
-Labels, branches and protection with a `floor` answer need `gh`. With `gh` missing or signed out, the local steps still run and each remote step that has work prints one line naming `gh auth login`. `update` also prints one when it cannot read the labels to list. `plan` skips its protection probe, prints one line naming `gh auth login`, and still asks both protection answers.
+Labels, branches and protection with a `floor` answer need `gh`. With `gh` missing or signed out, the local steps still run and each remote step that has work prints one line naming `gh auth login`. `update` also prints one when it cannot read the labels to list. `plan` skips its protection probe, prints one line naming `gh auth login`, and still asks both protection answers. In a repo with no git remote each remote step prints one line saying so, and no `gh` call is made.
 
 ## Unattended runs
 

@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { readText: read } = require("../scripts/consumer.js");
+const { scan } = require("../scripts/write-project-docs.js");
 
 const PLUGIN = path.join(__dirname, "..");
 const PLAN_DIR = path.join(PLUGIN, "skills", "plan");
@@ -413,22 +414,16 @@ function checkPlan(text, { complete }) {
   if (lines[0] !== "# Bootstrap plan")
     problems.push("first line is not the title # Bootstrap plan");
 
-  const sections = [];
-  let current = null;
-  let fence = null;
-  for (const line of lines.slice(1)) {
-    if (/^### /.test(line)) fence = null;
-    const h2 = fence === null ? /^## (.+)$/.exec(line) : null;
-    fence = fenceStep(fence, line);
-    if (h2) {
-      current = { title: h2[1], lines: [] };
-      sections.push(current);
-    } else if (current === null) {
-      if (line !== "") problems.push(`text before the first section: ${line}`);
-    } else {
-      current.lines.push(line);
-    }
-  }
+  const { headings } = scan(lines);
+  const sections = headings.map((h) => ({
+    title: h.text,
+    lines: lines.slice(h.idx + 1, h.end),
+  }));
+  for (const line of lines.slice(
+    1,
+    headings.length ? headings[0].idx : undefined,
+  ))
+    if (line !== "") problems.push(`text before the first section: ${line}`);
   const titles = sections.map((s) => s.title);
   const wanted = complete
     ? SECTIONS
@@ -452,40 +447,20 @@ function checkPlan(text, { complete }) {
   return problems;
 }
 
-// The fence state after a line: the opening marker while inside a fence, else null.
-function fenceStep(fence, line) {
-  const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-  if (fence === null) return open ? open[1] : null;
-  const close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
-  return close && close[1][0] === fence[0] && close[1].length >= fence.length
-    ? null
-    : fence;
-}
-
 // Names the construct a block's text leaves open, `fence` or `comment`, else null.
 function openConstruct(lines) {
-  let fence = null;
-  let comment = false;
-  for (const line of lines) {
-    const before = fence;
-    fence = fenceStep(fence, line);
-    if (before !== null || fence !== null) continue;
-    for (let at = 0; at < line.length; ) {
-      const i = line.indexOf(comment ? "-->" : "<!--", at);
-      if (i === -1) break;
-      comment = !comment;
-      at = i + (comment ? 4 : 3);
-    }
-  }
-  if (fence !== null) return "fence";
-  return comment ? "comment" : null;
+  const { unclosedFence, unclosedComment } = scan(lines);
+  if (unclosedFence) return "fence";
+  return unclosedComment ? "comment" : null;
 }
 
 function checkDocs(lines, complete, problems) {
   const blocks = [];
-  for (const line of lines) {
+  const { marks } = scan(lines);
+  for (const [i, line] of lines.entries()) {
     const h3 = /^### (.+)$/.exec(line);
-    if (h3 && BLOCK_IDS.has(h3[1])) blocks.push({ id: h3[1], lines: [] });
+    if (h3 && BLOCK_IDS.has(h3[1]) && !marks[i].hidden)
+      blocks.push({ id: h3[1], lines: [] });
     else if (blocks.length === 0) {
       if (line !== "")
         problems.push(`docs text before the first block: ${line}`);
@@ -758,7 +733,7 @@ const PLAN_SKILL_RULES = [
   "Before anything is created or any question is asked, read the file at the plan path when it exists",
   "its first line (a BOM stripped) is not `# Bootstrap plan` and it holds no `## A. Project docs` heading",
   "`refused: <path> is not a bootstrap plan`",
-  "(`test -L` exits 0 and `test -e` exits 1)",
+  "(`test -L` exits 0 and `test -e` exits 1) is refused the same way",
   'when that real path is not inside `realpath "<root>"`',
   '`realpath ".milestone-config"` must print a path inside `realpath "<root>"`',
   "`refused: .milestone-config resolves outside the repo`",
@@ -773,7 +748,8 @@ const PLAN_SKILL_RULES = [
   '--probe --branch "<branch>" --repo "<root>"',
   "When no probe runs, run `gh auth status`, and on a non-zero exit `gh repo view --json nameWithOwner`",
   "only when both fail or `gh` is missing",
-  "A setup row that is `none` with the evidence `declined` counts as an answer too",
+  "A setup row whose evidence is `answered` or `declined` counts as an answer, because the next run would ask again",
+  "A `none` block with no text never counts, because it only says what the doc held then",
   "except the `gh` line of step 6 and the probe's `🔴 <reason>` line",
 ];
 const PLAN_SKILL_FORBIDDEN = [
@@ -782,9 +758,13 @@ const PLAN_SKILL_FORBIDDEN = [
   "steps 6 and 7",
   "a letter, a digit",
   "the remote has no default set",
+  "so `branches` is `[TBD]`",
+  "A setup row that is `none` with the evidence `declined` counts as an answer too",
 ];
 const ENTRIES_RULES = [
   "- Ask `always`: the human answers it; the stop rules",
+  "A Repo setup row the owner answered holds the evidence `answered`.",
+  "An existing value its schema refuses (type, enum or range) is `[TBD]` naming what the schema accepts, because one refused `--set` writes none of the file's keys.",
   "| `labels` | never | The nine labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` |",
   "| `branches` | never | The two answered branches |",
   "`captured` with an empty Value, or `none` with the evidence `declined` when the owner declines, because the step creates the missing ones and reads the live labels itself",
@@ -806,12 +786,14 @@ const TEMPLATE_RULES = [
   "a `none` block with no text is not written",
   "\n## Allowed characters\n",
   "A branch name, an old-plan name and a plan path hold only a letter, a digit, `.`, `_`, `/`, `-`, `+`, `#` or `@`",
-  "Block text holds no line that starts with `## ` outside a fence",
-  "closes every fence and comment it opens",
-  "A heading quoted in block text is written `###`",
+  "Block text holds no line that starts with `## `, in a fence or comment too",
+  "outside a fence and a comment no `# ` line and no paragraph line underlined with `=` or `-`, because the writer refuses each",
+  "It closes every fence and comment it opens",
+  "A heading quoted in block text is written `###`, in a fence too",
   "`declined` when the owner declined the entry",
   "| labels | captured |  | the step creates the missing labels |",
   "| branches | captured |  | the step creates the missing branches |",
+  '| .worktreeinclude | captured | [".env", ".env.local"] | answered |',
 ];
 const TEMPLATE_FORBIDDEN = [
   "2 of the 9 labels exist",
@@ -899,6 +881,17 @@ test("a docs block holds no ## line outside a fence and closes every fence and c
   assert.deepEqual(problems(["```", "## Quoted", "```"]), []);
   assert.deepEqual(problems(["### Quoted"]), []);
   assert.deepEqual(problems(["<!-- note -->", "text"]), []);
+  assert.deepEqual(problems(["```", "### Quoted", "## Quoted", "```"]), []);
+  assert.deepEqual(problems(["Write `<!--` to open a comment.", "text"]), []);
+  assert.deepEqual(
+    problems([
+      "<!--",
+      "### conventions.md#Test patterns",
+      "State: captured",
+      "-->",
+    ]),
+    [],
+  );
   assert.ok(
     problems(["## Quoted"]).some((p) => p.includes("unknown section Quoted")),
   );
@@ -926,6 +919,7 @@ const README_RULES = [
   "whether the tests share one database or device",
   "`parallel: false`",
   "whether to write a `.worktreeinclude`",
+  "still asks both protection answers. In a repo with no git remote each remote step prints one line saying so, and no `gh` call is made.",
 ];
 const CHANGELOG_RULES = [
   "the shared-database question and the `.worktreeinclude` offer",

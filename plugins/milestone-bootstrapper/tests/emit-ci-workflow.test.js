@@ -519,6 +519,16 @@ const READS = [
     ["develop", "main"],
   ],
   [
+    "flow list closed at the key's own column",
+    "on:\n  pull_request:\n    branches: [\n      main\n    ]\n",
+    ["main"],
+  ],
+  [
+    "flow list closed at the key's own column with a following key",
+    "on:\n  pull_request:\n    branches: [\n      develop,\n      main\n    ]\n    types: [opened]\n",
+    ["develop", "main"],
+  ],
+  [
     "flow list with a quoted comma and bracket",
     "on:\n  pull_request:\n    branches: ['a, b]', c]\n",
     ["a, b]", "c"],
@@ -875,7 +885,7 @@ test("a command, branch name or stackVersionFile with a control character exits 
     ["preflightCmd", "a\rb"],
     ["integrationBranch", "dev\telop"],
     ["protectedBranch", "ma\u0000in"],
-    ["unitTestCmd", "a b"],
+    ["unitTestCmd", `a${String.fromCharCode(0x2028)}b`],
     ["unitTestCmd", "a\u0085b"],
     ["stackVersionFile", ".nvmrc\n"],
   ];
@@ -1090,10 +1100,11 @@ test("an unescaped + in a branches item names no branch, and an escaped one does
     assert.equal(res.code, 3, name);
     assert.ok(res.stdout.includes("release+1"), name);
   }
+  // A double-quoted YAML scalar holds only the escapes of the spec, so `\+` there is no escape and a parser refuses the file; `\\+` is a backslash and a plus.
   for (const [name, items] of Object.entries({
     single: "'release\\+1'",
     plain: "release\\+1",
-    double: '"release\\+1"',
+    double: '"release\\\\+1"',
   })) {
     const dir = scratch(null, {
       ".github/workflows/ci.yml": frame({ on: onFlow(items) }),
@@ -1128,7 +1139,8 @@ test("a hand-written or older item holds no backslash and reads as it stands", (
     "it's",
   ]);
   assert.deepEqual(read("'a\\+b', 'c\\d', 'e\\\\*'"), ["a+b", "c\\d", "e\\*"]);
-  assert.deepEqual(read('"a\\+b"'), ["a+b"]);
+  assert.deepEqual(read('"a\\\\+b"'), ["a+b"]);
+  assert.deepEqual(read('"a\\\\\\\\b", "q\\"r"'), ["a\\\\b", 'q"r']);
 });
 
 function jobsWith(unit, preflight = "preflight") {
@@ -1203,7 +1215,7 @@ test("a ! pattern in the pull_request branches reads as not generated, from ever
     assert.match(res.stdout, /!/, name);
   }
   const escaped = frame({
-    on: "on:\n  pull_request:\n    branches: [develop, 'feature\\!x', \"a\\!b\", 'release!1']\n",
+    on: "on:\n  pull_request:\n    branches: [develop, 'feature\\!x', \"a\\\\!b\", 'release!1']\n",
   });
   assert.equal(checked(escaped).generated, true);
 });
@@ -1341,5 +1353,471 @@ test(
     const res = emit(dir);
     assert.equal(res.code, 2);
     assert.equal((res.stdout + res.stderr).trimEnd().split("\n").length, 1);
+  },
+);
+
+test("a folder that is no git repo uses the package-lock.json on disk", () => {
+  const dir = scratch(
+    { ...BASE, stack: "node" },
+    { "package-lock.json": "{}\n" },
+  );
+  assert.equal(emit(dir).code, 0);
+  assert.ok(readCi(dir).includes("run: npm ci"));
+  assert.ok(!readCi(dir).includes("npm install"));
+});
+
+const checkJobs = (jobs, on = ON_OK) => checked(frame({ on, jobs }));
+const unitJob = (body) =>
+  `jobs:\n  unit-tests:\n${body}  preflight:\n    name: preflight\n`;
+
+test("a required job with a strategy, uses or if key of its own, or a value on its key's line, reads as not generated with its reason", () => {
+  const rows = [
+    [
+      "strategy",
+      unitJob("    strategy:\n      matrix:\n        node: [20]\n"),
+      "the job unit-tests has the key strategy",
+    ],
+    [
+      "uses",
+      unitJob("    uses: ./.github/workflows/x.yml\n"),
+      "the job unit-tests has the key uses",
+    ],
+    [
+      "if",
+      unitJob("    if: github.event_name == 'push'\n"),
+      "the job unit-tests has the key if",
+    ],
+    [
+      "a quoted key",
+      unitJob('    "if": true\n'),
+      "the job unit-tests has the key if",
+    ],
+    [
+      "needs",
+      unitJob(
+        "    name: unit-tests\n    needs: [a, b]\n    env:\n      A: 1\n",
+      ),
+      "the job unit-tests has the key needs",
+    ],
+    [
+      "needs on preflight",
+      "jobs:\n  unit-tests:\n  preflight:\n    needs: unit-tests\n",
+      "the job preflight has the key needs",
+    ],
+    [
+      "a value on the key's line",
+      "jobs:\n  unit-tests: {name: Tests}\n  preflight:\n    name: preflight\n",
+      "the job unit-tests has a value on its key's line",
+    ],
+    [
+      "a value on the preflight key's line",
+      "jobs:\n  unit-tests:\n    name: unit-tests\n  preflight: &p\n    name: preflight\n",
+      "the job preflight has a value on its key's line",
+    ],
+    [
+      "preflight strategy",
+      "jobs:\n  unit-tests:\n  preflight:\n    strategy: {matrix: {os: [a]}}\n",
+      "the job preflight has the key strategy",
+    ],
+  ];
+  for (const [label, jobs, reason] of rows) {
+    const got = checkJobs(jobs);
+    assert.equal(got.generated, false, label);
+    assert.ok(got.refused.includes(reason), `${label}: ${got.refused}`);
+    const dir = scratch(null, {
+      ".github/workflows/ci.yml": frame({ on: ON_OK, jobs }),
+    });
+    const res = checkLine(dir, "develop");
+    assert.equal(res.code, 3, label);
+    assert.ok(res.stdout.includes(reason), `${label}: ${res.stdout}`);
+    assert.equal(lineCount(res.stdout), 1, label);
+  }
+});
+
+test("a step's if and uses sit deeper and are never read, and a block list at the key's indent is read", () => {
+  const steps = [
+    "    steps:\n      - uses: actions/checkout@v7\n        if: always()\n      - name: x\n        uses: ./y\n",
+    "    steps:\n    - uses: actions/checkout@v7\n      if: always()\n",
+    "    runs-on: ubuntu-latest\n    steps:\n    - name: x\n      run: echo hi\n",
+    "    name: unit-tests\n    env:\n      A: 1\n",
+  ];
+  for (const body of steps) {
+    const got = checkJobs(unitJob(body));
+    assert.deepEqual(got.refused, [], body);
+    assert.equal(got.generated, true, body);
+  }
+});
+
+test("a flow list or mapping closed at its key's own column is read, and a bracket closing nothing is not", () => {
+  for (const body of [
+    "    runs-on: [\n      self-hosted\n    ]\n    name: unit-tests\n",
+    "    runs-on: [\n      self-hosted\n    ]\n",
+    "    env: {\n      A: 1\n    }\n    name: unit-tests\n",
+    "    name: unit-tests\n    runs-on: [\n      a,\n      b\n    ]\n    env: {\n      A: 1\n    }\n",
+  ]) {
+    const got = checkJobs(unitJob(body));
+    assert.deepEqual(got.refused, [], body);
+    assert.equal(got.generated, true, body);
+  }
+  for (const [body, text] of [
+    ["    runs-on: x\n    ]\n", "]"],
+    ["    runs-on: [a]\n    ]\n", "]"],
+    ["    runs-on:\n    }\n", "}"],
+    ["    runs-on: [\n      a\n    ]\n    ]\n", "]"],
+  ]) {
+    const got = checkJobs(unitJob(body));
+    assert.equal(got.generated, false, body);
+    assert.ok(
+      got.refused.includes(
+        `the job unit-tests holds ${text}, which cannot be read`,
+      ),
+      `${body}: ${got.refused}`,
+    );
+  }
+});
+
+test("a closer line with text after it is no end, and a line below a key that opened no flow adds no depth", () => {
+  for (const [body, text] of [
+    ["    runs-on: [\n      self-hosted\n    ] if: false\n", "] if: false"],
+    ["    env: {\n      A: 1\n    } x: y\n", "} x: y"],
+    ["    runs-on: [\n      a\n    ]#x\n", "]#x"],
+    ["    runs-on: [\n      [a],\n    ]\n    ]\n", "]"],
+    ["    runs-on: ubuntu\n      [\n    ]\n", "]"],
+    ["    steps:\n      - run: echo [\n    ]\n", "]"],
+    ["    env:\n      A: {\n    }\n", "}"],
+  ]) {
+    const got = checkJobs(unitJob(body));
+    assert.equal(got.generated, false, body);
+    assert.ok(
+      got.refused.includes(
+        `the job unit-tests holds ${text}, which cannot be read`,
+      ),
+      `${body}: ${got.refused}`,
+    );
+  }
+  for (const body of [
+    "    runs-on: [\n      a\n    ]]\n",
+    "    runs-on: [\n      a\n    ] # done\n",
+    "    runs-on: [\n      a\n    ],\n",
+    "    runs-on: [\n      [a],\n      [b]\n    ]\n",
+  ]) {
+    const got = checkJobs(unitJob(body));
+    assert.deepEqual(got.refused, [], body);
+  }
+  const on =
+    "on:\n  pull_request:\n    branches: [\n      main\n    ] if: false\n";
+  assert.equal(checked(frame({ on })).generated, false);
+});
+
+test("a job child line the reader cannot parse reads as not generated and the line is named", () => {
+  const rows = [
+    ["a ? key", unitJob("    ? if\n    : true\n"), "? if"],
+    ["a merge key", unitJob("    <<: *defaults\n"), "<<: *defaults"],
+    [
+      "a dedent short of the first child",
+      unitJob("      name: unit-tests\n    runs-on: x\n"),
+      "runs-on: x",
+    ],
+    [
+      "a deeper line under name",
+      unitJob("    name: unit-tests\n      more\n"),
+      "more",
+    ],
+    [
+      "a dash line under a key with a value",
+      unitJob("    runs-on: x\n    - y\n"),
+      "- y",
+    ],
+  ];
+  for (const [label, jobs, text] of rows) {
+    const got = checkJobs(jobs);
+    assert.equal(got.generated, false, label);
+    assert.ok(
+      got.refused.includes(
+        `the job unit-tests holds ${text}, which cannot be read`,
+      ),
+      `${label}: ${got.refused}`,
+    );
+  }
+});
+
+const onWith = (branches, extra = "") =>
+  `on:\n  pull_request:\n${branches}${extra}`;
+const flow = (items) => `    branches: ${items}\n`;
+const block = (lines) => `    branches:\n${lines}`;
+
+test("pull_request content the reader cannot parse reads as not generated, and its reason is the exit 3 line", () => {
+  const rows = [
+    [
+      "a plain item starting with &",
+      onWith(flow("[&a develop]")),
+      "pull_request holds &a develop, which cannot be read",
+    ],
+    [
+      "a plain item starting with *",
+      onWith(block("      - *x\n")),
+      "pull_request holds *x, which cannot be read",
+    ],
+    [
+      "a plain item starting with a backtick",
+      onWith(flow("[`x]")),
+      "pull_request holds `x, which cannot be read",
+    ],
+    [
+      "a plain item with a colon and a space",
+      onWith(block("      - a: b\n")),
+      "pull_request holds a: b, which cannot be read",
+    ],
+    [
+      "a plain item ending in a colon",
+      onWith(block("      - a:\n")),
+      "pull_request holds a:, which cannot be read",
+    ],
+    [
+      "a double-quoted item with an escape of YAML's other than \\\\ and \\\"",
+      onWith(flow('["a\\tb"]')),
+      'pull_request holds "a\\tb", which cannot be read',
+    ],
+    [
+      "a double-quoted glob escape",
+      onWith(flow('["release\\+1"]')),
+      'pull_request holds "release\\+1", which cannot be read',
+    ],
+    [
+      "a block item with no text",
+      onWith(block("      -\n      - develop\n")),
+      "pull_request has a branches entry with no text",
+    ],
+    [
+      "a flow item with no text between commas",
+      onWith(flow("[develop, , main]")),
+      "pull_request has a branches entry with no text",
+    ],
+    [
+      "a flow item with no text before the first comma",
+      onWith(flow("[, develop]")),
+      "pull_request has a branches entry with no text",
+    ],
+    [
+      "a branches value that is not a list",
+      onWith(flow("develop")),
+      "pull_request holds branches: develop, which cannot be read",
+    ],
+    [
+      "a branches alias",
+      onWith(flow("*main")),
+      "pull_request holds branches: *main, which cannot be read",
+    ],
+    [
+      "text after the closing bracket",
+      onWith(flow("[develop] main")),
+      "pull_request holds branches: [develop] main, which cannot be read",
+    ],
+    [
+      "text after a quoted item",
+      onWith(flow("['develop' main]")),
+      "pull_request holds branches: ['develop' main], which cannot be read",
+    ],
+    [
+      "an unclosed list",
+      onWith(flow("[develop, main"), "    types: [opened]\n"),
+      "pull_request holds branches: [develop, main, which cannot be read",
+    ],
+    [
+      "an unclosed quote",
+      onWith(flow("['develop, main]")),
+      "pull_request holds branches: ['develop, main], which cannot be read",
+    ],
+    [
+      "a deeper line that is no item",
+      onWith(block("      - develop\n        more\n")),
+      "pull_request holds more, which cannot be read",
+    ],
+    [
+      "an uneven item",
+      onWith(block("      - develop\n    - main\n")),
+      "pull_request holds - main, which cannot be read",
+    ],
+    [
+      "a ? key",
+      onWith(flow("[develop]"), "    ? paths\n    : [x]\n"),
+      "pull_request holds ? paths, which cannot be read",
+    ],
+    [
+      "a merge key",
+      onWith(flow("[develop]"), "    <<: *x\n"),
+      "pull_request holds <<: *x, which cannot be read",
+    ],
+    [
+      "a dash line under a key with a value",
+      onWith(flow("[develop]"), "    - x\n"),
+      "pull_request holds - x, which cannot be read",
+    ],
+  ];
+  for (const [label, on, reason] of rows) {
+    const text = frame({ on });
+    const got = checked(text);
+    assert.equal(got.generated, false, label);
+    assert.ok(got.refused.includes(reason), `${label}: ${got.refused}`);
+    const dir = scratch(null, { ".github/workflows/ci.yml": text });
+    const res = checkLine(dir, "develop");
+    assert.equal(res.code, 3, label);
+    assert.ok(res.stdout.includes(reason), `${label}: ${res.stdout}`);
+    assert.equal(lineCount(res.stdout), 1, label);
+  }
+});
+
+test("an item the reader cannot read names no branch", () => {
+  const read = (on) => scanWorkflow(frame({ on })).branches;
+  assert.deepEqual(read(onWith(flow("[&a develop, main]"))), ["main"]);
+  assert.deepEqual(read(onWith(block("      - *x\n      - main\n"))), ["main"]);
+  assert.deepEqual(read(onWith(flow('["a\\tb", main]'))), ["main"]);
+});
+
+test("every form the emitter and the older generator write, and the plain forms of a hand-written file, stay readable", () => {
+  const ok = [
+    flow("[develop, main]"),
+    flow("['develop', 'main']"),
+    flow('["develop", "main"]'),
+    flow("[develop, main,]"),
+    flow("[]"),
+    flow("[ ]"),
+    flow("[develop,\n      main]"),
+    flow("['a, b]', c] # kept"),
+    flow("['it''s']"),
+    flow("['feature\\+x', 'a\\!b']"),
+    flow('["a\\\\+b", "q\\"r", "back\\\\\\\\slash"]'),
+    flow("[feature/x, release-1.0, v1.*, '**', 'a b']"),
+    block("      - develop\n      - 'main' # kept\n"),
+    block('    - develop\n    - "main"\n'),
+    block("      - develop\n    paths: [a]\n"),
+    block(""),
+    "    branches:\n",
+  ];
+  for (const branches of ok) {
+    const got = scanWorkflow(frame({ on: onWith(branches) }));
+    assert.deepEqual(got.unreadable, [], branches);
+  }
+  assert.deepEqual(scanWorkflow(frame({ on: ON_OK })).jobReasons, []);
+});
+
+test("the older generator's files and every stack's emitted file give no job or pull_request reason", () => {
+  assert.deepEqual(scanWorkflow(OLD_GENERATED).jobReasons, []);
+  assert.deepEqual(scanWorkflow(OLD_GENERATED).unreadable, []);
+  for (const stack of [
+    "node",
+    "python",
+    "dotnet",
+    "maui",
+    "rust",
+    "plugin",
+    "none",
+  ]) {
+    const { text } = emitted({ ...BASE, stack, stackVersionFile: ".v" });
+    const got = scanWorkflow(text);
+    assert.deepEqual(got.jobReasons, [], stack);
+    assert.deepEqual(got.unreadable, [], stack);
+  }
+});
+
+const NO_NL = {
+  skip:
+    process.platform === "win32" &&
+    "a Windows folder name cannot hold a newline",
+};
+const nlFolder = () => path.join(temp("emit-nl-"), "re\npo");
+
+function nlScratch(driver, files = {}) {
+  const repo = nlFolder();
+  fs.mkdirSync(path.join(repo, ".milestone-config"), { recursive: true });
+  fs.writeFileSync(
+    path.join(repo, ".milestone-config", "driver.json"),
+    typeof driver === "string" ? driver : JSON.stringify(driver, null, 2),
+  );
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(repo, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+  }
+  return repo;
+}
+
+const oneLineOf = (text) => {
+  assert.equal(text.split("\n").length, 2, JSON.stringify(text));
+  assert.ok(text.includes("re po"), text);
+};
+
+test(
+  "a driver.json that cannot be read prints one stderr line when the repo path holds a newline",
+  NO_NL,
+  () => {
+    const repo = nlFolder();
+    fs.mkdirSync(repo);
+    const res = run(["--repo", repo]);
+    assert.equal(res.code, 1);
+    oneLineOf(res.stderr);
+  },
+);
+
+test(
+  "a control character in a driver key prints one stderr line when the repo path holds a newline",
+  NO_NL,
+  () => {
+    const repo = nlScratch({ ...BASE, unitTestCmd: "npm\ntest" });
+    const res = run(["--repo", repo]);
+    assert.equal(res.code, 1);
+    oneLineOf(res.stderr);
+  },
+);
+
+test(
+  "each unset key prints its own stderr line when the repo path holds a newline",
+  NO_NL,
+  () => {
+    const repo = nlScratch({ protectedBranch: "main" });
+    const res = run(["--repo", repo]);
+    assert.equal(res.code, 4);
+    const lines = res.stderr.split("\n");
+    assert.equal(lines.length, 4, JSON.stringify(res.stderr));
+    assert.equal(lines[3], "");
+    for (const line of lines.slice(0, 3)) {
+      assert.ok(line.startsWith("\u{1F534} "), line);
+      assert.ok(line.includes("re po"), line);
+    }
+  },
+);
+
+test(
+  "a written, matching and differing ci.yml each print one line when the repo path holds a newline",
+  NO_NL,
+  () => {
+    const repo = nlScratch(BASE);
+    const wrote = run(["--repo", repo]);
+    assert.equal(wrote.code, 0, wrote.stderr);
+    oneLineOf(wrote.stdout);
+    const again = run(["--repo", repo]);
+    assert.equal(again.code, 0);
+    oneLineOf(again.stdout);
+    fs.appendFileSync(
+      path.join(repo, ".github", "workflows", "ci.yml"),
+      "# x\n",
+    );
+    const differs = run(["--repo", repo]);
+    assert.equal(differs.code, 3);
+    oneLineOf(differs.stderr);
+    const check = run(["--check", "--branch", "develop", "--repo", repo]);
+    oneLineOf(check.stdout);
+  },
+);
+
+test(
+  "a repo path that holds a newline prints one line for --check with no file",
+  NO_NL,
+  () => {
+    const repo = nlFolder();
+    fs.mkdirSync(repo);
+    const res = run(["--check", "--branch", "develop", "--repo", repo]);
+    assert.equal(res.code, 3);
+    oneLineOf(res.stdout);
   },
 );

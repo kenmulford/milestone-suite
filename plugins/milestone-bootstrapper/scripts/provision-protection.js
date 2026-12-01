@@ -15,6 +15,7 @@ const {
   isFolder,
   isPlainObject,
   oneLine,
+  printed,
   readDriver,
   start,
 } = require("./consumer.js");
@@ -52,14 +53,12 @@ const DROPPED = new Set([
 ]);
 
 const isUrlKey = (key) => key.endsWith("url");
-const out = (text) => process.stdout.write(`${text}\n`);
+const out = (text) => process.stdout.write(printed(text));
 
 // ---- the pure mapping: GET body in, PUT body or a Failure naming the field out ----
 
 function bad(where) {
-  return new Failure(
-    `protection field ${where} is not one the PUT can carry, so nothing was written`,
-  );
+  return new Failure(`protection field ${where} is not one the PUT can carry`);
 }
 
 function allow(value, names, where) {
@@ -340,13 +339,8 @@ function readPlan(repo, only) {
     const answer = driver[slot.key];
     const name = driver[slot.branchKey];
     if (answer !== "floor") {
-      return {
-        ...slot,
-        answer,
-        name: oneLine(
-          typeof name === "string" && name !== "" ? name : slot.key,
-        ),
-      };
+      const folded = typeof name === "string" ? oneLine(name) : "";
+      return { ...slot, answer, name: folded !== "" ? folded : slot.key };
     }
     if (typeof name !== "string" || name.trim() === "")
       throw new Failure(
@@ -437,7 +431,7 @@ function emitCheckStatus(repo, branch) {
   const { status } = start(process.execPath, args, { cwd: repo });
   if (status !== 0 && status !== 3)
     throw new Failure(
-      `emit-ci-workflow.js --check for ${branch} ${status === null ? "did not finish" : `exited ${status}`}, so nothing was written`,
+      `emit-ci-workflow.js --check for ${branch} ${status === null ? "did not finish" : `exited ${status}`}, so nothing was written to ${branch}`,
     );
   return status;
 }
@@ -516,14 +510,22 @@ function applyBranch(repo, session, entry) {
     return;
   }
 
-  const base = current === null ? null : mapProtection(current);
+  let base = null;
+  if (current !== null) {
+    try {
+      base = mapProtection(current);
+    } catch (err) {
+      if (!(err instanceof Failure)) throw err;
+      throw new Failure(`${err.message}, so nothing was written to ${branch}`);
+    }
+  }
   if (
     entry.kind === "integration" &&
     base !== null &&
     base.enforce_admins === true
   )
     throw new Failure(
-      `refusing to write ${branch}: it holds enforce_admins true, which deadlocks the driver on the integration branch; clear it by hand or set ${entry.key} to none, nothing was written`,
+      `refusing to write ${branch}: it holds enforce_admins true, which deadlocks the driver on the integration branch; clear it by hand or set ${entry.key} to none, nothing was written to ${branch}`,
     );
   const addChecks = emitCheckStatus(repo, branch) === 0;
   const target = applyFloor(base, {
@@ -627,7 +629,7 @@ function main(argv) {
     else apply(opts.repo, opts.only);
   } catch (err) {
     if (!(err instanceof Failure)) throw err;
-    process.stderr.write(`🔴 ${oneLine(err.message)}\n`);
+    process.stderr.write(printed(`🔴 ${err.message}`));
     process.exitCode = 1;
   }
 }

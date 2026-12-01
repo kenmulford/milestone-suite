@@ -6,6 +6,7 @@ const {
   Failure,
   foldText,
   oneLine,
+  printed,
   readDriver,
   readText,
   resolveInside,
@@ -134,24 +135,30 @@ function readSingle(s, i) {
   let out = "";
   for (let j = i + 1; j < s.length; j++) {
     if (s[j] === "'") {
-      if (s[j + 1] !== "'") return { value: out, end: j + 1 };
+      if (s[j + 1] !== "'") return { value: out, end: j + 1, closed: true };
       out += "'";
       j++;
     } else out += s[j];
   }
-  return { value: out, end: s.length };
+  return { value: out, end: s.length, closed: false };
 }
 
+// The reader decodes only \\ and \", so any other escape sets `bad`: the value would differ from what a YAML parser reads, and a glob character after a backslash is no YAML escape at all.
 function readDouble(s, i) {
   let out = "";
+  let bad = false;
   for (let j = i + 1; j < s.length; j++) {
-    if (s[j] === '"') return { value: out, end: j + 1 };
+    if (s[j] === '"') return { value: out, end: j + 1, closed: true, bad };
     if (s[j] === "\\" && j + 1 < s.length) {
       j++;
-      out += s[j] === '"' || s[j] === "\\" ? s[j] : `\\${s[j]}`;
+      if (s[j] === '"' || s[j] === "\\") out += s[j];
+      else {
+        bad = true;
+        out += `\\${s[j]}`;
+      }
     } else out += s[j];
   }
-  return { value: out, end: s.length };
+  return { value: out, end: s.length, closed: false, bad };
 }
 
 function parseScalar(v) {
@@ -160,31 +167,53 @@ function parseScalar(v) {
   return v;
 }
 
-// Reads flow-list items up to the closing bracket; closed is false when the text ends first.
+// A plain item may not start with an indicator the reader would have to interpret, hold `: ` or end in a colon.
+const readPlain = (text) =>
+  /^[&*{[|>%@`]/.test(text) || /:(?:[ \t]|$)/.test(text) ? null : text;
+
+// The value of one block item's text, or null when the reader cannot read it.
+function readItem(text) {
+  if (text[0] !== "'" && text[0] !== '"') return readPlain(text);
+  const r = text[0] === "'" ? readSingle(text, 0) : readDouble(text, 0);
+  return r.closed && !r.bad && text.slice(r.end).trim() === "" ? r.value : null;
+}
+
+// Reads the items of a flow list from the text after its `[`. An item is { text, value }, value null when it cannot be read and text "" when nothing stands before a comma. closed is false when the text ends first, after is the text beyond the `]`, and malformed is set when text follows a quoted item.
 function readFlow(s) {
   const items = [];
+  let malformed = false;
   let i = 0;
   const skipSpace = () => {
     while (i < s.length && /\s/.test(s[i])) i++;
   };
   for (;;) {
     skipSpace();
-    if (i >= s.length) return { items, closed: false };
-    if (s[i] === "]") return { items, closed: true };
+    if (i >= s.length) return { items, closed: false, after: "", malformed };
+    if (s[i] === "]") {
+      return { items, closed: true, after: s.slice(i + 1).trim(), malformed };
+    }
+    if (s[i] === ",") {
+      items.push({ text: "", value: null });
+      i++;
+      continue;
+    }
     if (s[i] === "'" || s[i] === '"') {
       const r = s[i] === "'" ? readSingle(s, i) : readDouble(s, i);
-      items.push(r.value);
+      items.push({
+        text: s.slice(i, r.end),
+        value: r.closed && !r.bad ? r.value : null,
+      });
       i = r.end;
+      skipSpace();
+      if (i < s.length && s[i] !== "," && s[i] !== "]") malformed = true;
+      while (i < s.length && s[i] !== "," && s[i] !== "]") i++;
     } else {
       let j = i;
       while (j < s.length && s[j] !== "," && s[j] !== "]") j++;
-      const v = s.slice(i, j).trim();
-      if (v !== "") items.push(v);
+      const text = s.slice(i, j).trim();
+      items.push({ text, value: readPlain(text) });
       i = j;
     }
-    skipSpace();
-    if (s[i] === "]") return { items, closed: true };
-    while (i < s.length && s[i] !== "," && s[i] !== "]") i++;
     if (s[i] === ",") i++;
   }
 }
@@ -210,35 +239,119 @@ function childKey(entries, i, name) {
   return at < 0 ? -1 : i + 1 + at;
 }
 
-function pullRequestBranches(entries) {
+const KEY_LINE = /^(["']?)[A-Za-z_][\w-]*\1[ \t]*:(?:[ \t]|$)/;
+const DASH_LINE = /^-(?:[ \t]+(.*))?$/;
+
+// The bracket depth after text, quoted spans skipped.
+function flowDepth(text, depth) {
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "'" || c === '"') {
+      i = (c === "'" ? readSingle(text, i) : readDouble(text, i)).end - 1;
+    } else if (c === "[" || c === "{") {
+      depth++;
+    } else if (c === "]" || c === "}") {
+      depth = Math.max(0, depth - 1);
+    }
+  }
+  return depth;
+}
+
+// A line that only closes: `]` or `}` then more of them, commas, white space and at most a ` #` comment.
+const CLOSER_LINE = /^[\]}][\]},\s]*(?:\s#.*)?$/;
+
+// The text of each line directly under entries[at] that no reader parses: a dedent short of the first child, a line that is no key, no `-` item of a key above it with no value and no closer line that ends the flow list or mapping the key above opened, and a line deeper than a `name` that holds a value. A deeper line under any other key is that key's own content and is read only where a reader looks; it adds bracket depth only under a key whose value starts with `[` or `{`.
+function strayChildren(entries, at) {
+  const { list, indent } = children(entries, at);
+  const stray = [];
+  let above = { open: false, scalar: false, flow: false, depth: 0 };
+  for (const e of list) {
+    if (e.indent < indent) {
+      stray.push(e.text);
+    } else if (e.indent > indent) {
+      if (above.scalar) stray.push(e.text);
+      else if (above.flow) above.depth = flowDepth(e.text, above.depth);
+    } else if (
+      above.depth > 0 &&
+      CLOSER_LINE.test(e.text) &&
+      flowDepth(e.text.replace(/\s#.*$/, ""), above.depth) === 0
+    ) {
+      above.depth = 0;
+    } else {
+      const key = KEY_LINE.exec(e.text);
+      if (key) {
+        const value = e.text.slice(key[0].length).trim();
+        above = {
+          open: value === "",
+          scalar: value !== "" && matchKey(e, "name") !== null,
+          flow: /^[[{]/.test(value),
+          depth: /^[[{]/.test(value) ? flowDepth(value, 0) : 0,
+        };
+      } else if (!(DASH_LINE.test(e.text) && above.open)) {
+        stray.push(e.text);
+      }
+    }
+  }
+  return stray;
+}
+
+// The branch items the reader can read under a block-form pull_request, and one problem per thing it cannot read. An item it cannot read names no branch.
+function readPullRequest(entries) {
+  const none = { items: [], problems: [] };
   const on = topLevel(entries, "on");
-  if (on < 0) return [];
+  if (on < 0) return none;
   const prAt = childKey(entries, on, "pull_request");
-  if (prAt < 0 || matchKey(entries[prAt], "pull_request") !== "") return [];
+  if (prAt < 0 || matchKey(entries[prAt], "pull_request") !== "") return none;
+  const items = [];
+  const problems = [];
+  const unreadable = (text) =>
+    problems.push(`pull_request holds ${text}, which cannot be read`);
+  const noText = () =>
+    problems.push("pull_request has a branches entry with no text");
+  for (const text of strayChildren(entries, prAt)) unreadable(text);
   const at = childKey(entries, prAt, "branches");
-  if (at < 0) return [];
-  const rest = matchKey(entries[at], "branches");
+  if (at < 0) return { items, problems };
+  const entry = entries[at];
+  const rest = matchKey(entry, "branches");
+  const take = (text, value) => {
+    if (text === "") noText();
+    else if (value === null) unreadable(text);
+    else items.push(value);
+  };
   if (rest.startsWith("[")) {
     let s = rest.slice(1);
     let k = at + 1;
     let r = readFlow(s);
-    while (!r.closed && k < entries.length) {
+    while (
+      !r.closed &&
+      k < entries.length &&
+      (entries[k].indent > entry.indent ||
+        (entries[k].indent === entry.indent && entries[k].text.startsWith("]")))
+    ) {
       s += ` ${entries[k++].text}`;
       r = readFlow(s);
     }
-    return r.closed ? r.items : [];
+    if (!r.closed || r.after !== "" || r.malformed) unreadable(entry.text);
+    else for (const item of r.items) take(item.text, item.value);
+  } else if (rest !== "") {
+    unreadable(entry.text);
+  } else {
+    let itemIndent = null;
+    for (let k = at + 1; k < entries.length; k++) {
+      const e = entries[k];
+      const dash = DASH_LINE.exec(e.text);
+      if (e.indent < entry.indent || (e.indent === entry.indent && !dash))
+        break;
+      if (itemIndent === null && dash) itemIndent = e.indent;
+      if (!dash || e.indent !== itemIndent) {
+        unreadable(e.text);
+        continue;
+      }
+      const text = (dash[1] ?? "").trim();
+      take(text, text === "" ? null : readItem(text));
+    }
   }
-  if (rest !== "") return [];
-  const items = [];
-  for (let k = at + 1; k < entries.length; k++) {
-    const e = entries[k];
-    if (e.indent < entries[at].indent) break;
-    const m = /^-(?:[ \t]+(.*))?$/.exec(e.text);
-    if (!m) break;
-    const v = (m[1] || "").trim();
-    if (v !== "") items.push(parseScalar(v));
-  }
-  return items;
+  return { items, problems };
 }
 
 function jobKeys(entries) {
@@ -274,9 +387,33 @@ function renamedJobs(entries) {
   return renamed;
 }
 
+// A required job whose own keys or key line the reader cannot judge: a strategy, uses or if key changes the name GitHub reports or skips the job, a needs key skips it when the needed job fails and a skipped job passes the required check, and a value on the key's line hides its keys.
+function jobReasons(entries) {
+  const jobs = topLevel(entries, "jobs");
+  if (jobs < 0) return [];
+  const reasons = [];
+  for (const job of [UNIT_TESTS, PREFLIGHT]) {
+    const at = childKey(entries, jobs, job);
+    if (at < 0) continue;
+    if (matchKey(entries[at], job) !== "") {
+      reasons.push(`the job ${job} has a value on its key's line`);
+      continue;
+    }
+    for (const key of ["strategy", "uses", "if", "needs"]) {
+      if (childKey(entries, at, key) >= 0) {
+        reasons.push(`the job ${job} has the key ${key}`);
+      }
+    }
+    for (const text of strayChildren(entries, at)) {
+      reasons.push(`the job ${job} holds ${text}, which cannot be read`);
+    }
+  }
+  return reasons;
+}
+
 function scanWorkflow(text) {
   const { entries, comments } = significant(text);
-  const raw = pullRequestBranches(entries);
+  const { items: raw, problems } = readPullRequest(entries);
   return {
     marker: comments.some((c) => c.includes(MARKER_TEXT)),
     jobs: jobKeys(entries),
@@ -288,6 +425,8 @@ function scanWorkflow(text) {
     negated: raw.some((item) => item.startsWith("!")),
     filters: pullRequestFilters(entries),
     renamed: renamedJobs(entries),
+    jobReasons: jobReasons(entries),
+    unreadable: problems,
   };
 }
 
@@ -305,8 +444,10 @@ function checkWorkflow(text, branch) {
     ...scan.renamed.map(
       (r) => `the job ${r.job} has the name "${r.name}", not ${r.job}`,
     ),
+    ...scan.jobReasons,
     ...scan.filters.map((key) => `pull_request has a ${key} filter`),
     ...(scan.negated ? ["the pull_request branches hold a ! pattern"] : []),
+    ...scan.unreadable,
   ];
   return {
     generated: missing.length === 0 && refused.length === 0,
@@ -455,7 +596,11 @@ function setString(v) {
 }
 
 function run(argv, cwd) {
-  const result = (code, stdout = "", stderr = "") => ({ code, stdout, stderr });
+  const result = (code, stdout = "", stderr = "") => ({
+    code,
+    stdout: printed(stdout),
+    stderr: printed(stderr),
+  });
   const opts = parseArgs(argv);
   if (opts.error) return result(1, "", `${opts.error}\n`);
 
@@ -528,7 +673,7 @@ function run(argv, cwd) {
       );
     }
   }
-  if (unset.length) return result(4, "", `${unset.join("\n")}\n`);
+  if (unset.length) return result(4, "", unset);
 
   const content = buildWorkflow({
     integrationBranch: d.integrationBranch,

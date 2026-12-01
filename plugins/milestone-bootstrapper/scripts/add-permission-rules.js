@@ -11,6 +11,7 @@ const {
   lstatOrNull,
   oneLine,
   parseExactJson,
+  printed,
   readText,
   resolveInside,
   start,
@@ -144,7 +145,7 @@ function mergeRules(original, rules) {
   return { merged, added };
 }
 
-// The compare ignores CRLF and trailing spaces, as git does, and never changes a byte of the file.
+// The compare ignores CRLF and trailing spaces and nothing else, because git strips trailing spaces only; it never changes a byte of the file.
 function hasExcludeLine(file) {
   let text;
   try {
@@ -155,23 +156,25 @@ function hasExcludeLine(file) {
   }
   return foldText(text)
     .split("\n")
-    .some((line) => line.trimEnd() === SETTINGS_PATH);
+    .some((line) => line.replace(/ +$/, "") === SETTINGS_PATH);
 }
 
-// Returns the exclude file to append to and whether it already holds the line, or null when git already ignores the settings file.
-function excludeTarget(repo) {
-  // --no-index: a tracked file otherwise reads as not ignored, and the line would be added on every run.
+// --no-index: a tracked file otherwise reads as not ignored, and the line would be added on every run.
+function isIgnored(repo) {
   const check = git(repo, ["check-ignore", "-q", "--no-index", SETTINGS_PATH]);
-  if (check.status === 0) return null;
+  if (check.status === 0) return true;
   if (check.status !== 1) {
     fail(`git check-ignore failed: ${firstLine(check.stderr)}`);
   }
+  return false;
+}
+
+function excludeFile(repo) {
   const where = git(repo, ["rev-parse", "--git-path", "info/exclude"]);
   if (where.status !== 0) {
     fail(`git rev-parse --git-path failed: ${firstLine(where.stderr)}`);
   }
-  const file = path.resolve(repo, where.stdout.replace(/\r?\n$/, ""));
-  return { file, present: hasExcludeLine(file) };
+  return path.resolve(repo, where.stdout.replace(/\r?\n$/, ""));
 }
 
 function appendExcludeLine(file) {
@@ -193,13 +196,17 @@ function addPermissionRules(repoArg) {
   const repo = resolveRepo(repoArg);
   const { target, original } = readSettings(repo);
   const { merged, added } = mergeRules(original, rules);
-  const exclude = excludeTarget(repo);
-  if (exclude !== null && !exclude.present) appendExcludeLine(exclude.file);
+  let reincluded = false;
+  if (!isIgnored(repo)) {
+    const file = excludeFile(repo);
+    if (!hasExcludeLine(file)) appendExcludeLine(file);
+    // The line is in and git still does not ignore the file: a later rule re-includes it, and another copy of the line would change nothing.
+    reincluded = !isIgnored(repo);
+  }
   if (!isDeepStrictEqual(merged, original)) {
     writeFileAtomic(target, `${JSON.stringify(merged, null, 2)}\n`);
   }
-  // The line is already there and git still does not ignore the file, so another copy would change nothing.
-  return { added, reincluded: exclude !== null && exclude.present };
+  return { added, reincluded };
 }
 
 function parseArgs(argv) {
@@ -227,20 +234,22 @@ function parseArgs(argv) {
 function main(argv) {
   const args = parseArgs(argv);
   if (args === null) {
-    process.stderr.write(`${USAGE}\n`);
+    process.stderr.write(printed(USAGE));
     process.exitCode = 2;
     return;
   }
   try {
     const { added, reincluded } = addPermissionRules(args.repo);
-    process.stdout.write(`permission rules added: ${added}\n`);
-    if (reincluded) {
-      process.stdout.write(
-        `not ignored: a later ignore rule re-includes ${SETTINGS_PATH}\n`,
-      );
-    }
+    process.stdout.write(
+      printed([
+        `permission rules added: ${added}`,
+        ...(reincluded
+          ? [`not ignored: a later ignore rule re-includes ${SETTINGS_PATH}`]
+          : []),
+      ]),
+    );
   } catch (err) {
-    process.stderr.write(`${oneLine(err.message)}\n`);
+    process.stderr.write(printed(err.message));
     process.exitCode = 1;
   }
 }

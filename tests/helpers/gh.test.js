@@ -227,6 +227,52 @@ test(
   },
 );
 
+for (const host of [
+  "ghe.example.com:8443",
+  "a b",
+  "",
+  "h_t",
+  "ghe/x",
+  "$(id)",
+]) {
+  test(
+    `a --hostname of ${JSON.stringify(host)} exits 1 naming it, is logged and spends no row`,
+    { skip },
+    () => {
+      const stub = createGhStub([{ match: ["api"], stdout: "ok", once: true }]);
+      try {
+        const out = runGh(stub, ["api", "x", "--hostname", host]);
+        assert.equal(out.status, 1);
+        assert.equal(out.stdout, "");
+        assert.equal(out.stderr, `gh stub: invalid hostname ${host}\n`);
+        assert.deepEqual(stub.argv(), [["api", "x", "--hostname", host]]);
+        const next = runGh(stub, ["api", "x", "--hostname", "github.com"]);
+        assert.equal(next.stdout, "ok");
+        assert.equal(next.status, 0);
+      } finally {
+        stub.dispose();
+      }
+    },
+  );
+}
+
+test(
+  "a --hostname that is letters, digits, dots and hyphens reaches the table",
+  { skip },
+  () => {
+    const stub = createGhStub([{ match: ["api"], stdout: "ok" }]);
+    try {
+      for (const host of ["github.com", "ghe-1.example.com", "10.0.0.1"]) {
+        const out = runGh(stub, ["api", "x", "--hostname", host]);
+        assert.equal(out.stdout, "ok", host);
+        assert.equal(out.status, 0, host);
+      }
+    } finally {
+      stub.dispose();
+    }
+  },
+);
+
 test(
   "env(base) layers the stub on a repo env and keeps its other variables",
   { skip },

@@ -8,6 +8,7 @@ const {
   ghReady,
   isFolder,
   oneLine,
+  printed,
   readText,
 } = require("./consumer.js");
 
@@ -76,13 +77,15 @@ function listPresent(cwd) {
   return new Set(list.map((l) => l.name.toLowerCase()));
 }
 
+const out = (text) => process.stdout.write(printed(text));
+
 function main(argv) {
   try {
     const repo = parseArgs(argv);
     const labels = readLabels(LABELS_FILE);
     if (!isFolder(repo)) throw new Failure(`--repo ${repo} is not a folder`);
     if (!ghReady(repo)) {
-      process.stdout.write(`${authLine("labels")}\n`);
+      out(authLine("labels"));
       return;
     }
     const present = listPresent(repo);
@@ -110,14 +113,12 @@ function main(argv) {
           `label ${label.name} not created (${oneLine(r.stderr)}); created this run: ${created.join(", ") || "none"}`,
         );
       created.push(label.name);
-      process.stdout.write(`created label ${label.name}\n`);
+      out(`created label ${label.name}`);
     }
-    process.stdout.write(
-      `labels: ${created.length} created, ${existing} present\n`,
-    );
+    out(`labels: ${created.length} created, ${existing} present`);
   } catch (err) {
     if (!(err instanceof Failure)) throw err;
-    process.stderr.write(`🔴 ${oneLine(err.message)}\n`);
+    process.stderr.write(printed(`🔴 ${err.message}`));
     process.exitCode = 1;
   }
 }

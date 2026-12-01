@@ -21,12 +21,10 @@ const DOCS = Object.keys(CONTRACT).map((d) => d.replace(/\.md$/, ""));
 
 const temp = tempPool();
 
-const lined = (lines) => lines.map((line) => `${line}\n`).join("");
-
 // The tests call the exported run in process; the spawned test below proves the exit code of each outcome through the script's main.
 function run(args, cwd) {
   const r = require(SCRIPT).run(args, cwd || process.cwd());
-  return { code: r.code, out: lined(r.stdout), err: lined(r.stderr) };
+  return { code: r.code, out: r.stdout, err: r.stderr };
 }
 
 function runSpawned(args, cwd) {
@@ -140,6 +138,71 @@ test("scan reports an unclosed fence or comment", () => {
   assert.equal(scan(["```", "x", "```"]).unclosedFence, false);
   assert.equal(scan(["<!-- x"]).unclosedComment, true);
   assert.equal(scan(["<!-- x -->"]).unclosedComment, false);
+});
+
+const headingTexts = (s) => scan(s.split("\n")).headings.map((h) => h.text);
+
+test("scan reads a fence opened on a list item's line, or indented inside an item, with its closer", () => {
+  const cases = [
+    ["## A\n- ```js\n  a\n  ```\n\n## B\nlead", ["A", "B"]],
+    ["## A\n- ```js\n  ## X\n  ```\n## B", ["A", "B"]],
+    ["## A\n1. ```\n   ## X\n   ```\n## B", ["A", "B"]],
+    ["## A\n* ~~~\n  ## X\n  ~~~\n## B", ["A", "B"]],
+    ["## A\n- - ```\n    ## X\n    ```\n## B", ["A", "B"]],
+    ["## A\n- 1. ```\n     ## X\n     ```\n## B", ["A", "B"]],
+    ["## A\n-\n  ```\n  ## X\n  ```\n## B", ["A", "B"]],
+    ["## A\n- item\n    ```\n    <!--\n    ```\n\n## B\nlead", ["A", "B"]],
+    ["## A\n- item\n  ```\n  ## X\n  ```\n## B", ["A", "B"]],
+    // A closer may be indented up to three columns past the item's content.
+    ["## A\n- ```\n  ## X\n     ```\n## B", ["A", "B"]],
+    // A line indented less than the item ends its fence, so an unclosed one holds no later heading.
+    ["## A\n- ```\n  x\n## B", ["A", "B"]],
+    // A blank line ends no item and no fence.
+    ["## A\n- ```\n  a\n\n  ## X\n  ```\n## B", ["A", "B"]],
+    // A tab reads as a stop of four columns.
+    ["## A\n-\t```\n\t## X\n\t```\n## B", ["A", "B"]],
+    // Four spaces at top level is an indented code block, never a fence.
+    ["## A\n    ```\n## B\n    ```\n## C", ["A", "B", "C"]],
+    ["## A\n-     ```\n## B", ["A", "B"]],
+    // A lazy line pops the item, so the fence below is a top-level one.
+    ["## A\n- a\nb\n```\n## X\n```\n## B", ["A", "B"]],
+    ["<!-->\n## A", ["A"]],
+    ["<!--->\n## A", ["A"]],
+  ];
+  for (const [text, want] of cases) {
+    assert.deepEqual(headingTexts(text), want, JSON.stringify(text));
+  }
+  assert.equal(scan(["- ```", "  x"]).unclosedFence, true);
+  assert.equal(scan(["- ```", "x"]).unclosedFence, false);
+});
+
+test("scan returns one mark per line: hidden inside a fence or a comment, starts on a construct's first line", () => {
+  const marks = (...lines) =>
+    scan(lines).marks.map(
+      (m) => `${m.hidden ? "h" : "-"}${m.starts ? "s" : "-"}`,
+    );
+  assert.deepEqual(marks("- ```js", "  a", "", "  ```", ""), [
+    "hs",
+    "h-",
+    "h-",
+    "h-",
+    "--",
+  ]);
+  assert.deepEqual(marks("<!-- a", "b", "-->", "<!-- c -->", "d"), [
+    "-s",
+    "h-",
+    "h-",
+    "--",
+    "--",
+  ]);
+  assert.deepEqual(marks("- a", "1) b", "plain", "```", "```"), [
+    "-s",
+    "-s",
+    "--",
+    "hs",
+    "h-",
+  ]);
+  assert.deepEqual(marks("## A <!--", "x", "-->"), ["-s", "h-", "h-"]);
 });
 
 test("each doc is seeded from its template, tokens.json too, and all 36 headings land", () => {
@@ -299,11 +362,11 @@ test("a partly filled block counts as filled", () => {
   assert.equal(f.read("conventions"), text);
 });
 
-test("a table with only a header and a separator counts as unfilled", () => {
+test("a table with only a placeholder header and a separator counts as unfilled", () => {
   const f = fx();
   f.write(
     "conventions",
-    "## A\nlead\n| h1 | h2 |\n| :-- | --: |\n\n## B\nlead\n> [TBD]\n",
+    "## A\nlead\n| [TBD] | [TBD] |\n| :-- | --: |\n\n## B\nlead\n> [TBD]\n",
   );
   assert.equal(f.run("conventions", { A: cap("x") }).code, 0);
   assert.equal(f.read("conventions"), "## A\nlead\nx\n\n## B\nlead\n> [TBD]\n");
@@ -311,6 +374,78 @@ test("a table with only a header and a separator counts as unfilled", () => {
   // A header-looking line above a separator that has another column count is prose.
   f.write("conventions", "## A\nlead\nsome prose |\n|---|---|\n");
   assert.equal(f.run("conventions", { A: cap("x") }).code, 4);
+});
+
+test("a table whose header row holds an answer is filled, and its separator row proves nothing alone", () => {
+  for (const block of [
+    "| Runtime | Node 22 |\n|---|---|",
+    "dayjs | luxon\n:-:|:-:\n[TBD] | [TBD]",
+    "[TBD]\n| dayjs | yes |\n|---|---|",
+    "a | b\n---|---\n[TBD] | [TBD]",
+    "| For | Mirror |\n|---|---|\n| [TBD] | [TBD] |",
+    "| h1 | h2 |\n| :-- | --: |",
+  ]) {
+    for (const eol of ["\n", "\r\n"]) {
+      const f = fx();
+      const text = `## A${eol}lead${eol}${block.replaceAll("\n", eol)}${eol}`;
+      f.write("conventions", text);
+      const r = f.run("conventions", { A: cap("x") });
+      assert.equal(r.code, 4, `${block}: ${r.err}`);
+      assert.equal(fs.readFileSync(f.doc("conventions"), "utf8"), text);
+    }
+  }
+});
+
+// A formatter realigns a table's columns, so the header is compared by its cells.
+const realign = (text) =>
+  text
+    .split("\n")
+    .map((line) =>
+      /^\|.*\|$/.test(line)
+        ? `|  ${line
+            .slice(1, -1)
+            .split("|")
+            .map((c) => c.trim())
+            .join("   |   ")}  |`
+        : line,
+    )
+    .join("\n");
+
+test("every template's table, realigned by spaces, stays unfilled with [TBD] rows", () => {
+  let tables = 0;
+  for (const doc of DOCS) {
+    const text = realign(tpl(doc));
+    if (text === tpl(doc)) continue;
+    tables++;
+    const f = fx();
+    f.write(doc, text);
+    const headings = scan(text.split("\n")).headings.map((h) => h.text);
+    const r = f.run(
+      doc,
+      Object.fromEntries(headings.map((h) => [h, cap("mine")])),
+    );
+    assert.equal(r.code, 0, `${doc}: ${r.err}`);
+    for (const section of sections(f.read(doc)).filter((s) =>
+      s.startsWith("## "),
+    ))
+      assert.ok(!section.includes("[TBD]"), `${doc}: ${section}`);
+  }
+  assert.ok(tables >= 4, `${tables} docs held a table`);
+});
+
+test("the old template's header over [TBD] rows under Canonical exemplars is unfilled", () => {
+  const f = fx();
+  const heading = "Canonical exemplars (mirror these)";
+  f.write(
+    "conventions",
+    `## ${heading}\n${leadIn("conventions", heading)}\n| For… | Mirror | Notes |\n|---|---|---|\n| [TBD] (e.g. a new list page) | [TBD] (e.g. path (anchor) or path:line) | [TBD] |\n| [TBD] | [TBD] | [TBD] |\n`,
+  );
+  const r = f.run("conventions", { [heading]: cap("x") });
+  assert.equal(r.code, 0, r.err);
+  assert.equal(
+    f.read("conventions"),
+    `## ${heading}\n${leadIn("conventions", heading)}\nx\n`,
+  );
 });
 
 const leadIn = (doc, heading) => {
@@ -579,17 +714,13 @@ test("a map or an entry of the wrong shape, and bad content, exit 1 and write no
   }
 });
 
-test("content with a fenced or commented heading line is accepted", () => {
-  const f = fx();
-  const r = f.run("conventions", {
-    Naming: cap("a\n```\n## B\n```\n<!-- ## C -->"),
-  });
-  assert.equal(r.code, 0, r.err);
-  assert.equal(
-    f.run("conventions", { Naming: cap("a\n```\n## B\n```\n<!-- ## C -->") })
-      .code,
-    0,
-  );
+test("content with a fenced or commented heading line is refused, because the --replace refusal names it", () => {
+  for (const content of ["a\n```\n## B\n```", "a\n<!--\n## C\n-->"]) {
+    const f = fx();
+    const r = f.run("conventions", { Naming: cap(content) });
+    assert.equal(r.code, 1, r.err);
+    assert.deepEqual(fs.readdirSync(f.repo), []);
+  }
 });
 
 test("a map heading of __proto__ is an unmatched heading", () => {
@@ -863,12 +994,42 @@ for (const [label, first] of [
   });
 }
 
-test("a first line that opens and closes a comment stays a possible lead-in", () => {
+test("a first line that opens and closes a comment starts with < and is the first line of the block", () => {
   const f = fx();
   f.write("conventions", `## A\n<!-- note -->\nanswer\n${TAIL}`);
   assert.equal(f.run("conventions", { A: cap("x") }).code, 4);
   assert.equal(f.run("conventions", { A: cap("x") }, ["--replace"]).code, 0);
-  assert.equal(f.read("conventions"), `## A\n<!-- note -->\nx\n${TAIL}`);
+  assert.equal(f.read("conventions"), `## A\nx\n${TAIL}`);
+});
+
+test("a first line that is a quote, a table or html up to three spaces in, or sits above a separator row, is no lead-in", () => {
+  const inputs = [
+    " > q\n > r",
+    "   > q",
+    " | a | b |\n | - | - |\n | 1 | 2 |",
+    "a | b\n---|---\n1 | 2",
+    "<details>\nold\n</details>",
+    "  <div>old</div>",
+  ];
+  for (const input of inputs) {
+    const text = `## A\n${input}\n${TAIL}`;
+    const f = fx();
+    f.write("conventions", text);
+    const r = f.run("conventions", { A: cap("x") });
+    assert.equal(r.code, 4, `${input}: ${r.err}`);
+    assert.equal(f.read("conventions"), text);
+    const r2 = f.run("conventions", { A: cap("x") }, ["--replace"]);
+    assert.equal(r2.code, 0, `${input}: ${r2.err}`);
+    assert.equal(f.read("conventions"), `## A\nx\n${TAIL}`, input);
+  }
+});
+
+test("a first line indented four spaces is a lead-in, since it is code or prose and not a construct", () => {
+  const f = fx();
+  f.write("conventions", `## A\n    > q\nanswer\n${TAIL}`);
+  assert.equal(f.run("conventions", { A: cap("x") }).code, 4);
+  assert.equal(f.run("conventions", { A: cap("x") }, ["--replace"]).code, 0);
+  assert.equal(f.read("conventions"), `## A\n    > q\nx\n${TAIL}`);
 });
 
 test("a result whose headings differ from the doc's exits 1 naming the first changed heading and writes nothing", () => {
@@ -901,22 +1062,62 @@ for (const [label, tail] of [
   });
 }
 
-// A placeholder line is a template line, a line starting [TBD after its list or quote mark, or a table row of [TBD cells.
+// A placeholder line is a template line, or after its list and quote marks one [TBD...] with only punctuation or an example after it, or a row whose every non-empty cell is one.
 const FILLED = [
   "| dates | dayjs | [TBD] |",
   "- **Empty:** show X, rest [TBD]",
   "> a quote with text",
   "- **Empty:** [TBD]",
   "| [TBD] | real |",
+  "- [TBD] pick one",
+  "[TBD",
+  "[TBD] *",
+  "[TBD] /",
+  "[TBD] -",
+  "[TBD] 🙂",
+  "[TBD](url)",
+  '[TBD], e.g. "x" we use y',
+  '[TBD], e.g. "x',
+  "[TBD] (e.g. a) dayjs",
+  "[TBD] (e.g. a",
+  "[TBD], e.g. x. We use y",
+  "[TBD] | [TBD]",
+  "[TBD: yarn | npm] | [TBD]",
+  "[TBD] we use camelCase",
+  "- [TBD] answer: camelCase",
+  "| [TBD] dayjs |",
+  "| [TBD | real value | [x] |",
+  "| [TBD, see | dayjs] |",
+  "| [TBD] | [TBD] | x |",
+  "[TBD] [TBD]",
+  "[TBD], e.g. dayjs",
+  "> [TBD], e.g. npm | yarn",
+  "[TBD: yarn | npm]",
+  "[TBD: we use camelCase]",
+  "[TBD resolved: use dayjs]",
+  "[TBDs are tracked]",
+  '[TBD], e.g.  "x" we use y',
+  "> [TBD], e.g. “PascalCase” we use y",
+  "[TBD], e.g. x.<br>We use y",
 ];
 const UNFILLED = [
   '> [TBD], e.g. "x"',
+  '[TBD], e.g.   "x".',
+  "> [TBD path].",
+  '> [TBD], e.g. "a; b."',
   "| [TBD] (e.g. a) | [TBD] (e.g. b) | [TBD] |",
   "| [TBD] | [TBD path] | [TBD] |",
-  "- [TBD] pick one",
+  "| [TBD] | [TBD path] | [TBD] (e.g. path (anchor) or path:line) |  |",
   "1. [TBD]",
+  "> - [TBD].",
   "> - [TBD]",
   "| [TBD] |  | [TBD] |",
+  "[TBD]",
+  "[TBD].",
+  "[TBD] ...",
+  "[TBD] (e.g. dates)",
+  "[TBD] (e.g. path (anchor) or path:line)",
+  '> [TBD], where proposals go (e.g. "an issue labeled `x`").',
 ];
 
 test("a block holding a line with real text beside a [TBD] is filled and needs --replace", () => {
@@ -947,24 +1148,48 @@ test("a block of placeholder lines is unfilled and is replaced without --replace
   }
 });
 
-test("a table row with no leading pipe is judged by its cells, and a [TBD] holding a pipe inside its brackets is one placeholder", () => {
-  for (const [line, code] of [
-    ["[TBD] | dayjs", 4],
-    ["dayjs | [TBD]", 4],
-    ["[TBD] | [TBD]", 0],
-    ["[TBD: yarn | npm]", 0],
-    ["[TBD: yarn | npm] | [TBD]", 0],
-    ["[TBD: yarn | npm] | real", 4],
+test("outside a table a line with pipes is prose, and inside one every row is judged by its cells", () => {
+  for (const [lines, code] of [
+    [["[TBD] | dayjs"], 4],
+    [["dayjs | [TBD]"], 4],
+    [["[TBD] | [TBD]"], 4],
+    [["[TBD: yarn | npm]"], 4],
+    [["[TBD: yarn | npm] | [TBD]"], 4],
+    [["[TBD: yarn | npm] | real"], 4],
+    [["> [TBD], e.g. npm | yarn"], 4],
+    [["[TBD] | [TBD]", "---|---", "[TBD] | [TBD]"], 0],
+    [["[TBD] | [TBD]", "---|---", "[TBD: yarn | npm]"], 4],
+    [["[TBD] | [TBD]", "---|---", "[TBD] | dayjs"], 4],
+    // Inside a table a second delimiter row is an ordinary row, which no placeholder text matches.
+    [["[TBD] | [TBD]", "---|---", "[TBD] | [TBD]", "---|---"], 4],
+    // A blank line ends the table, so the row below it is prose.
+    [["[TBD] | [TBD]", "---|---", "", "[TBD] | [TBD]"], 4],
+    [["[TBD] | [TBD]", "---|---", "", "[TBD]"], 0],
+    // A line that starts with a pipe is a row wherever it stands.
+    [["| [TBD] | [TBD] |"], 0],
+    [["   | [TBD] | real |"], 4],
   ]) {
     const f = fx();
-    f.write("conventions", `## A\nlead\n${line}\n`);
+    const text = `## A\nlead\n${lines.join("\n")}\n`;
+    f.write("conventions", text);
     const r = f.run("conventions", { A: cap("x") });
-    assert.equal(r.code, code, `${line}: ${r.err}`);
-    if (code === 4) {
-      assert.equal(f.read("conventions"), `## A\nlead\n${line}\n`);
-    } else {
-      assert.equal(f.read("conventions"), "## A\nlead\nx\n");
-    }
+    assert.equal(r.code, code, `${lines.join(" / ")}: ${r.err}`);
+    assert.equal(f.read("conventions"), code === 4 ? text : "## A\nlead\nx\n");
+  }
+});
+
+test("a header row above a delimiter row with another cell count, or a hidden or list-item line, starts no table", () => {
+  for (const block of [
+    "some prose |\n|---|---|\n| [TBD] | [TBD] |",
+    "- a | b\n---|---\n| [TBD] | [TBD] |",
+    "    a | b\n---|---",
+  ]) {
+    const f = fx();
+    const text = `## A\nlead\n${block}\n`;
+    f.write("conventions", text);
+    const r = f.run("conventions", { A: cap("x") });
+    assert.equal(r.code, 4, `${block}: ${r.err}`);
+    assert.equal(f.read("conventions"), text);
   }
 });
 
@@ -1127,4 +1352,784 @@ test("a lone CR in content folds to LF, and a lone CR in the doc keeps its bytes
   const h = fx();
   assert.equal(h.run("conventions", { Naming: cap("a\r## B\rc") }).code, 1);
   assert.deepEqual(fs.readdirSync(h.repo), []);
+});
+
+test("a fence opened on a list item's line keeps the sections after it, with --replace", () => {
+  const f = fx();
+  f.write(
+    "conventions",
+    "## Naming\n- ```js\n  a\n  ```\n\n## B\nlead\nvaluable\n",
+  );
+  assert.equal(f.run("conventions", { Naming: cap("x") }).code, 4);
+  const r = f.run("conventions", { Naming: cap("x") }, ["--replace"]);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(f.read("conventions"), "## Naming\nx\n\n## B\nlead\nvaluable\n");
+  assert.equal(f.run("conventions", { B: cap("y") }, ["--replace"]).code, 0);
+  assert.equal(f.read("conventions"), "## Naming\nx\n\n## B\nlead\ny\n");
+
+  const g = fx();
+  g.write(
+    "conventions",
+    "## Naming\n- a\n    ```\n    <!--\n    ```\n\n## B\nlead\nvaluable\n",
+  );
+  const r2 = g.run("conventions", { Naming: cap("x") }, ["--replace"]);
+  assert.equal(r2.code, 0, r2.err);
+  assert.equal(g.read("conventions"), "## Naming\nx\n\n## B\nlead\nvaluable\n");
+});
+
+test("--replace refuses a block that holds a line which could start a section, and writes nothing", () => {
+  const rows = [
+    ["a fenced heading", "```\n## Fenced\n```", "## Fenced"],
+    ["a commented heading", "<!--\n## Hidden\n-->", "## Hidden"],
+    ["a heading the fence swallows", "```\nopen", "## B"],
+    [
+      "a heading indented three spaces",
+      "old\n   ## Indented\nold",
+      "## Indented",
+    ],
+    ["a bare ##", "old\n##\nold", "##"],
+    ["a ## then a tab", "old\n##\tx\nold", "## x"],
+    ["a heading after a lone CR", "old\rkeep\r## B", "old keep ## B"],
+  ];
+  for (const [label, block, shown] of rows) {
+    const text = `## A\nlead\n${block}\n\n## B\nlead\nvaluable\n`;
+    const f = fx();
+    f.write("conventions", text);
+    const stamp = new Date(2020, 0, 1);
+    fs.utimesSync(f.doc("conventions"), stamp, stamp);
+    const plain = f.run("conventions", { A: cap("x") });
+    assert.equal(plain.code, 4, `${label}: ${plain.err}`);
+    const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
+    assert.equal(r.code, 1, `${label}: ${r.err}`);
+    assert.equal(
+      r.err,
+      `the block of "A" holds the line "${shown}", which could start a section, so nothing was written\n`,
+      label,
+    );
+    assert.equal(f.read("conventions"), text, label);
+    assert.equal(fs.statSync(f.doc("conventions")).mtimeMs, stamp.getTime());
+    assert.deepEqual(fs.readdirSync(f.project), ["conventions.md"]);
+  }
+});
+
+test("--replace refuses a # heading or an underlined heading outside a fence and a comment, and writes nothing", () => {
+  const rows = [
+    ["a # heading", "old\n\n# Appendix\nkeep", "# Appendix"],
+    ["a # heading with no text", "old\n#\nkeep", "#"],
+    [
+      "a setext heading with dashes",
+      "old\nMigrations\n----------\nkeep",
+      "----------",
+    ],
+    [
+      "a setext heading with equals",
+      "old\nMigrations\n==========\nkeep",
+      "==========",
+    ],
+    ["a one-dash underline", "old\nMigrations\n-\nkeep", "-"],
+  ];
+  for (const [label, block, shown] of rows) {
+    const text = `## A\nlead\n${block}\n\n## B\nlead\nvaluable\n`;
+    const f = fx();
+    f.write("conventions", text);
+    const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
+    assert.equal(r.code, 1, `${label}: ${r.err}`);
+    assert.equal(
+      r.err,
+      `the block of "A" holds the line "${shown}", which could start a section, so nothing was written\n`,
+      label,
+    );
+    assert.equal(f.read("conventions"), text, label);
+  }
+});
+
+test("--replace allows a # line in a fence or comment, a thematic break below a blank line, and a list item over dashes", () => {
+  for (const block of [
+    "```sh\n# install\nnpm i\n```",
+    "<!--\n# note\n-->",
+    "old\n\n---",
+    "old\n\n***\nold",
+    "- a\n---",
+    "old\n    # code",
+    "old\n#hashtag",
+  ]) {
+    const f = fx();
+    f.write("conventions", `## A\nlead\n${block}\n\n## B\nlead\nvaluable\n`);
+    const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
+    assert.equal(r.code, 0, `${block}: ${r.err}`);
+    assert.equal(
+      f.read("conventions"),
+      "## A\nlead\nx\n\n## B\nlead\nvaluable\n",
+    );
+  }
+});
+
+test("an underline counts only below a top-level paragraph line", () => {
+  for (const [label, block] of [
+    ["an open list item", "- a\n---"],
+    ["a numbered item", "1. a\n---"],
+    ["a wrapped item line", "- a\n  b\n---"],
+    ["a lazy item line", "- a\nb\n---"],
+    ["a lazy item line under equals", "- a\nb\n==="],
+    ["equals below an item", "- a\n==="],
+    ["a quote line", "> q\n---"],
+    ["a quote line under equals", "> q\n==="],
+    ["a lazy quote line", "> q\nlazy\n---"],
+    ["a table row", "| a | b |\n|---|---|\n| c | d |\n---"],
+    ["a delimiter row", "| a | b |\n|---|---|\n---"],
+    ["a table with no outer pipes", "a | b\n--|--\nc | d\n---"],
+    ["an html block line", "<div>\nx\n---"],
+    ["an html block opener", "<div>\n---"],
+    ["an indented code line", "old\n\n    code\n---"],
+    ["an indented code line under equals", "old\n\n    code\n==="],
+    ["an ATX heading", "### h\n---"],
+    ["a blank line", "old\n\n---"],
+    ["a blank line under equals", "old\n\n==="],
+  ]) {
+    const f = fx();
+    f.write("conventions", `## A\nlead\n${block}\n\n## B\nlead\nvaluable\n`);
+    const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
+    assert.equal(r.code, 0, `${label}: ${r.err}`);
+    assert.equal(
+      f.read("conventions"),
+      "## A\nlead\nx\n\n## B\nlead\nvaluable\n",
+      label,
+    );
+  }
+});
+
+test("an underline below a top-level paragraph line is refused, wrapped or indented or after a list ended", () => {
+  for (const [label, block, shown] of [
+    ["text and dashes", "text\n---", "---"],
+    ["text and equals", "text\n===", "==="],
+    ["a two-line paragraph", "a\nb\n---", "---"],
+    ["an indented continuation", "text\n    more\n---", "---"],
+    ["text after a list ended", "- a\n\ntext\n---", "---"],
+    ["text after a quote ended", "> q\n\ntext\n---", "---"],
+    ["text then a tag", "text\n<b>\n---", "---"],
+    ["text after a heading", "### h\ntext\n===", "==="],
+    ["text after a fence", "```\nx\n```\ntext\n---", "---"],
+    ["equals then dashes", "\n===\n---", "---"],
+  ]) {
+    const text = `## A\nlead\n${block}\n\n## B\nlead\nvaluable\n`;
+    const f = fx();
+    f.write("conventions", text);
+    const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
+    assert.equal(r.code, 1, `${label}: ${r.err}`);
+    assert.equal(
+      r.err,
+      `the block of "A" holds the line "${shown}", which could start a section, so nothing was written\n`,
+      label,
+    );
+    assert.equal(f.read("conventions"), text, label);
+  }
+});
+
+test("content the --replace refusal names is refused, with the guard's wording and nothing written", () => {
+  for (const [label, content, shown] of [
+    ["a # heading", "# Types", "# Types"],
+    ["a # heading below text", "text\n\n# Types", "# Types"],
+    ["dashes below text", "text\n---", "---"],
+    ["equals below text", "text\n===", "==="],
+    ["dashes as the first line", "---", "---"],
+    ["equals as the first line", "===", "==="],
+    ["a fenced heading", "a\n```\n## B\n```", "## B"],
+    ["a commented heading", "a\n<!--\n## C\n-->", "## C"],
+  ]) {
+    const f = fx();
+    const r = f.run("conventions", { Naming: cap(content) });
+    assert.equal(r.code, 1, `${label}: ${r.err}`);
+    assert.equal(
+      r.err,
+      `the block of "Naming" holds the line "${shown}", which could start a section, so nothing was written\n`,
+      label,
+    );
+    assert.deepEqual(fs.readdirSync(f.repo), [], label);
+  }
+});
+
+test("content the guard allows is written, and a later --replace of it exits 0", () => {
+  for (const content of [
+    "```sh\n# install\n```",
+    "<!--\n# note\n-->",
+    "text\n\n---",
+    "- a\n---",
+    "> q\n---",
+    "old\n#hashtag",
+  ]) {
+    const f = fx();
+    assert.equal(
+      f.run("conventions", { Naming: cap(content) }).code,
+      0,
+      content,
+    );
+    const r = f.run("conventions", { Naming: cap("y") }, ["--replace"]);
+    assert.equal(r.code, 0, `${content}: ${r.err}`);
+    assert.match(f.read("conventions"), /## Naming\n[^\n]*\n\n?y\n/);
+  }
+});
+
+test("every template has a blank line above each table, and each seeded doc fills with the lead-in kept", () => {
+  let tables = 0;
+  for (const doc of DOCS) {
+    const lines = tpl(doc).split("\n");
+    lines.forEach((line, i) => {
+      if (/^\|/.test(line) && !/^\|/.test(lines[i - 1])) {
+        tables++;
+        assert.equal(lines[i - 1], "", `${doc}: line ${i + 1}`);
+      }
+    });
+    const f = fx();
+    assert.equal(f.run(doc).code, 0);
+    const headings = scan(lines).headings.map((h) => h.text);
+    const map = Object.fromEntries(headings.map((h) => [h, cap("mine")]));
+    const r = f.run(doc, map);
+    assert.equal(r.code, 0, `${doc}: ${r.err}`);
+    for (const h of headings) {
+      const section = sections(f.read(doc)).find((s) =>
+        s.startsWith(`## ${h}\n`),
+      );
+      assert.equal(section.split("\n")[1], leadIn(doc, h), `${doc}: ${h}`);
+      assert.ok(!section.includes("[TBD]"), `${doc}: ${h}`);
+    }
+  }
+  assert.ok(tables >= 10, `${tables} tables`);
+});
+
+test("scan reads a thematic break as no list item, so a fence after it is a top-level fence", () => {
+  for (const rule of [
+    "* * *",
+    "- - -",
+    "_ _ _",
+    "-  -  -",
+    "***",
+    " * * * ",
+    "- - - -",
+  ]) {
+    const lines =
+      `## Naming\nlead\n${rule}\n  \`\`\`\n## X\ncode\n  \`\`\`\n\n## B\nx\n`.split(
+        "\n",
+      );
+    assert.deepEqual(
+      scan(lines).headings.map((h) => h.text),
+      ["Naming", "B"],
+      rule,
+    );
+  }
+  // A marker with text is still an item whose fence keeps its sections.
+  const item = "## A\n- x\n  ```\n  ## X\n  ```\n## B\n".split("\n");
+  assert.deepEqual(
+    scan(item).headings.map((h) => h.text),
+    ["A", "B"],
+  );
+});
+
+test("scan ends an empty list item at a blank line, so a fence after it is a top-level fence", () => {
+  for (const marker of ["-", "*", "1."]) {
+    const lines =
+      `## A\n${marker}\n\n  \`\`\`\n## X\n  \`\`\`\n## B\nx\n`.split("\n");
+    assert.deepEqual(
+      scan(lines).headings.map((h) => h.text),
+      ["A", "B"],
+      marker,
+    );
+  }
+  // With no blank line the item still holds the fence.
+  const held = "## A\n-\n  ```\n  ## X\n  ```\n## B\n".split("\n");
+  assert.deepEqual(
+    scan(held).headings.map((h) => h.text),
+    ["A", "B"],
+  );
+});
+
+test("a heading row with two spaces prints both spaces in the differs and unmatched lines", () => {
+  const f = fx();
+  f.write("conventions", "## A  B\nlead\nvaluable\n");
+  const differs = f.run("conventions", { "A  B": cap("x") });
+  assert.equal(differs.code, 4);
+  assert.equal(differs.err, "differs: A  B\n");
+  const unmatched = f.run("conventions", { "A B": cap("x") });
+  assert.equal(unmatched.code, 3);
+  assert.equal(unmatched.err, "unmatched heading: A B\n");
+  const both = f.run("conventions", { "A  B": cap("x"), "C  D": cap("y") });
+  assert.equal(both.code, 3);
+  assert.equal(both.err, "unmatched heading: C  D\n");
+  const left = f.run("conventions", { "A  B": { state: "tbd" } });
+  assert.equal(left.code, 0, left.err);
+  assert.equal(
+    left.out,
+    "unchanged .project/conventions.md\nleft [TBD]: A  B\n",
+  );
+});
+
+// Every [TBD line of the six old templates that sits in a block, copied as a literal because no test reads refs/old. The design-system "- **Empty:** [TBD]" lines are unfilled only under their own heading and are covered by the seeded-doc test.
+const OLD_TEMPLATE_LINES = [
+  "| [TBD] (e.g. `ConnectionStrings:DefaultConnection`) | [TBD] (e.g. gitignored `appsettings.Development.json`) | [TBD] (e.g. SQL Server connection string) | [TBD] (e.g. local, prod) | [TBD] (e.g. yes) |",
+  "| [TBD] (e.g. `Jwt:Key` · `Jwt:Issuer` · `Jwt:Audience`) | [TBD] (e.g. App Service config / gitignored dev config) | [TBD] (e.g. symmetric key (secret) · issuer URL · audience id) | [TBD] (e.g. all) | [TBD] (e.g. yes) |",
+  "| [TBD] (e.g. `Stripe:SecretKey`) | [TBD] (e.g. secrets manager) | [TBD] (e.g. bearer token) | [TBD] (e.g. prod) | [TBD] (e.g. yes) |",
+  "| [TBD] (e.g. `SendGrid:FromEmail`) | [TBD] (e.g. appsettings) | [TBD] (e.g. email address) | [TBD] (e.g. all) | [TBD] (e.g. yes) |",
+  "| [TBD] (e.g. `Cors:AllowedOrigins`) | [TBD] (e.g. appsettings per env) | [TBD] (e.g. list of origin URLs (`https://www.example.com`, …)) | [TBD] (e.g. all) | [TBD] (e.g. yes) |",
+  "| [TBD] (e.g. `apiUrl`) | [TBD] (e.g. Cloudflare Pages env var) | [TBD] (e.g. https URL) | [TBD] (e.g. per env) | [TBD] (e.g. yes) |",
+  "| [TBD] (e.g. `publishDir`) | [TBD] (e.g. CI config) | [TBD] (e.g. path (`./dist`)) | [TBD] (e.g. all) | [TBD] (e.g. no) |",
+  '> [TBD], e.g. "PascalCase types; `*ViewModel` suffix; tests mirror the unit name + `Tests`; branches `issue/<n>-<slug>`."',
+  '> [TBD], e.g. "One feature = a folder under `Features/` with View, ViewModel, and Tests colocated."',
+  "> [TBD]",
+  "| [TBD] (e.g. a new list page) | [TBD] (e.g. path (anchor) or path:line) | [TBD] |",
+  "| [TBD] (e.g. a service call) | [TBD] (e.g. path (anchor) or path:line) | [TBD] |",
+  '> [TBD], e.g. "SemVer; version in `pyproject.toml`; minor bump per feature milestone."',
+  '> [TBD], e.g. "Layered MVVM client; optimize for testability and offline-first reliability over raw throughput."',
+  '> [TBD], e.g. "View → ViewModel → Service → Repository. Views never touch Repositories. No layer reaches around its neighbor."',
+  '> [TBD], e.g. "1) correctness, 2) maintainability, 3) performance. Non-goal: premature generalization (inline before abstracting)."',
+  '> [TBD], e.g. "Schema/migration changes; public API or contract changes; auth & payment paths; adding an external dependency."',
+  '> [TBD], e.g. "Unit-test all logic; one E2E per user-visible flow; a bug fix starts with a failing test."',
+  '> [TBD], e.g. "Brand primary for primary actions only; never for body text. Spacing on a 4px rhythm."',
+  "| [TBD] | [TBD path] | [TBD] |",
+  '> [TBD], e.g. "WCAG 2.2 AA; visible focus on all interactive elements; min 44px touch targets."',
+  '> [TBD], e.g. "prod + staging on managed hosting; an ephemeral CI test env; local via docker-compose."',
+  '> [TBD], e.g. "Postgres; separate prod/staging/test databases; tests use a per-worker DB (parallel_tests `TEST_ENV_NUMBER` suffix)."',
+  '> [TBD], e.g. "Cloudflare Workers + Pages (prod); Vercel preview deploy per PR."',
+  '> [TBD], e.g. ".NET 10 MAUI + Community Toolkit; iOS 26.5 / Android API 36."',
+  "| [TBD] (e.g. dates) | [TBD] | [TBD] |",
+  "| [TBD] (e.g. HTTP) | [TBD] | [TBD] |",
+  "| [TBD] (e.g. DI) | [TBD] | [TBD] |",
+  '> [TBD], where proposals go (e.g. "open an issue labeled `needs decision`").',
+];
+
+test("every [TBD line of the six old templates is a placeholder wherever it stands", () => {
+  for (const line of OLD_TEMPLATE_LINES) {
+    const f = fx();
+    f.write("conventions", `## A\nlead\n${line}\n`);
+    const r = f.run("conventions", { A: cap("x") });
+    assert.equal(r.code, 0, `${line}: ${r.err}`);
+    assert.equal(f.read("conventions"), "## A\nlead\nx\n");
+  }
+});
+
+test("a --repo or --map value that is empty, and a --repo value that starts with --, is a usage error", () => {
+  const f = fx();
+  const map = f.map({});
+  const bad = [
+    ["conventions", "--repo", ""],
+    ["conventions", "--repo", "--replace"],
+    ["conventions", "--repo", "--map", map],
+    ["conventions", "--map", "", "--repo", f.repo],
+  ];
+  // The cwd is the repo folder, so an accepted empty --repo would seed a doc there and not in the working tree of the run.
+  for (const args of bad) {
+    const r = run(args, f.repo);
+    assert.equal(r.code, 1, `${args.join(" ")}: ${r.err}`);
+    assert.match(r.err, /needs a value/);
+  }
+  assert.deepEqual(fs.readdirSync(f.repo), []);
+});
+
+test(
+  "every stderr line is one line when the repo folder, a heading or a plugin path holds a newline",
+  {
+    skip:
+      process.platform === "win32" &&
+      "a Windows folder name cannot hold a newline",
+  },
+  () => {
+    const parent = temp("pd-nl-");
+    const folder = path.join(parent, "has\nnewline");
+    fs.mkdirSync(folder);
+    const f = fx();
+    const cases = [
+      [["conventions", "--repo", path.join(parent, "no\nsuch")], 1],
+      [
+        [
+          "conventions",
+          "--repo",
+          folder,
+          "--map",
+          f.map({ "No\nsuch": cap("x") }),
+        ],
+        3,
+      ],
+      [["conventions", "--repo", folder, "--map", f.map({ "A\nB": null })], 1],
+      [
+        [
+          "conventions",
+          "--repo",
+          folder,
+          "--map",
+          f.map('{"A\\nB": {"state": "maybe"}}'),
+        ],
+        1,
+      ],
+    ];
+    for (const [args, code] of cases) {
+      for (const result of [runSpawned(args), run(args)]) {
+        assert.equal(result.code, code, result.err);
+        assert.equal(result.err.trimEnd().split("\n").length, 1, result.err);
+        assert.equal(result.out, "");
+      }
+    }
+    fs.writeFileSync(path.join(folder, ".project"), "a file");
+    for (const result of [
+      runSpawned(["conventions", "--repo", folder]),
+      run(["conventions", "--repo", folder]),
+    ]) {
+      assert.equal(result.code, 2, result.err);
+      assert.equal(result.err.trimEnd().split("\n").length, 1, result.err);
+    }
+
+    const plugin = path.join(temp("pd-plugin-"), "has\nnewline");
+    const copy = copyPlugin(plugin, "write-project-docs.js", {
+      "standing-docs.json": "[]",
+    });
+    const spawned = spawnSync(process.execPath, [copy, "conventions"], {
+      cwd: temp("pd-repo-"),
+      encoding: "utf8",
+    });
+    assert.equal(spawned.status, 1, spawned.stderr);
+    assert.equal(
+      spawned.stderr.trimEnd().split("\n").length,
+      1,
+      spawned.stderr,
+    );
+  },
+);
+
+const TABLE = "| a | b |\n|---|---|\n| 1 | 2 |";
+
+for (const [label, block, shown] of [
+  ["a one-line comment", "<!-- note -->\nTitle\n===", "==="],
+  ["a comment ended by its marker", "<!--\nnote\n-->\nTitle\n---", "---"],
+  ["a processing instruction", "<?x?>\nTitle\n---", "---"],
+  ["a pre closed on its line", "<pre>a</pre>\nTitle\n===", "==="],
+  ["a declaration", "<!X y>\nTitle\n---", "---"],
+  ["a CDATA section", "<![CDATA[x]]>\nTitle\n===", "==="],
+  ["a table then a heading", `${TABLE}\n### Sub\nTitle\n===`, "==="],
+  ["a table then a fence", `${TABLE}\n\`\`\`\nx\n\`\`\`\nTitle\n===`, "==="],
+  ["a table then a thematic break", `${TABLE}\n***\nTitle\n===`, "==="],
+  ["a table then a comment", `${TABLE}\n<!-- c -->\nTitle\n---`, "---"],
+  ["a table then a quote heading", `${TABLE}\n> # q\nTitle\n===`, "==="],
+  ["a table then an item heading", `${TABLE}\n- # q\nTitle\n---`, "---"],
+  ["a heading in a quote", "> # H\nTitle\n===", "==="],
+  ["a heading in an item", "- # H\nTitle\n---", "---"],
+  ["an empty item", "old\n\n-\nTitle\n===", "==="],
+  ["a thematic break in a quote", "> ---\nTitle\n===", "==="],
+  ["a fence in a quote", "> ```\nTitle\n===", "==="],
+  ["a delimiter row in a quote", "> | a |\n> |---|\nTitle\n===", "==="],
+  ["a lone tag in an item", "- <span>\nTitle\n===", "==="],
+  ["a thematic break indented four columns", "text\n    ***\n===", "==="],
+]) {
+  test(`--replace refuses an underline below ${label}`, () => {
+    const text = `## A\nlead\n${block}\n\n## B\nlead\nvaluable\n`;
+    const f = fx();
+    f.write("conventions", text);
+    const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
+    assert.equal(r.code, 1, r.err);
+    assert.equal(
+      r.err,
+      `the block of "A" holds the line "${shown}", which could start a section, so nothing was written\n`,
+    );
+    assert.equal(f.read("conventions"), text);
+  });
+}
+
+for (const [label, block, shown] of [
+  [
+    "a table in a quote",
+    "> | a | b |\n> |---|---|\n> | 1 | 2 |\nTitle\n---\nx",
+    "---",
+  ],
+  [
+    "a table in an item",
+    "- | a | b |\n  |---|---|\n  | 1 | 2 |\nTitle\n---\nx",
+    "---",
+  ],
+  [
+    "a table in a second item paragraph",
+    "- a\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |\nTitle\n---\nx",
+    "---",
+  ],
+  ["an item heading", "- a\n  ===\nTitle\n---\nx", "---"],
+  ["a quote heading", "> Title\n> ===\nMore\n---\nx", "---"],
+  ["a tag with a space and a comma", "old\n\n<your name, here>\n---\nx", "---"],
+  ["a tag with a bad attribute name", "old\n\n<b 1x=y>\n---\nx", "---"],
+  [
+    "a tag with an unquoted value holding a quote",
+    'old\n\n<b a=x"y>\n---\nx',
+    "---",
+  ],
+  [
+    "a list item line inside an html block",
+    "<div>\n- a\n\n  Title\n  ---\nx",
+    "---",
+  ],
+]) {
+  test(`--replace refuses an underline below ${label}`, () => {
+    const text = `## A\nlead\n${block}\n\n## B\nlead\nvaluable\n`;
+    const f = fx();
+    f.write("conventions", text);
+    const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
+    assert.equal(r.code, 1, r.err);
+    assert.equal(
+      r.err,
+      `the block of "A" holds the line "${shown}", which could start a section, so nothing was written\n`,
+    );
+    assert.equal(f.read("conventions"), text);
+  });
+}
+
+for (const [label, block] of [
+  ["a bare tag", "old\n\n<b>\n---\nx"],
+  ["a tag with a quoted attribute", 'old\n\n<span class="a">\n---\nx'],
+  ["a self-closing tag", "old\n\n<br />\n---\nx"],
+  ["a tag with an unquoted value", "old\n\n<a href=x data-y>\n---\nx"],
+  ["a lazy quote line", "> Title\nMore\n---\nx"],
+]) {
+  test(`--replace allows an underline below ${label}`, () => {
+    const f = fx();
+    f.write("conventions", `## A\nlead\n${block}\n\n## B\nlead\nvaluable\n`);
+    const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
+    assert.equal(r.code, 0, r.err);
+  });
+}
+
+test("a list item line inside an html block does not change which line is the lead-in after a heading in it", () => {
+  const f = fx();
+  f.write("conventions", "<div>\n## A\n- a\nx\n\n## B\nlead\nvaluable\n");
+  const r = f.run("conventions", { A: cap("y") }, ["--replace"]);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(
+    f.read("conventions"),
+    "<div>\n## A\ny\n\n## B\nlead\nvaluable\n",
+  );
+});
+
+test("--replace allows an underline below a type 6 html block that follows a table", () => {
+  const f = fx();
+  f.write(
+    "conventions",
+    `## A\nlead\n${TABLE}\n<div>\nTitle\n===\n\n## B\nlead\nvaluable\n`,
+  );
+  const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
+  assert.equal(r.code, 0, r.err);
+});
+
+// Documents of lines from a small alphabet. The oracle names only the certain case: a text line at column 0 directly below a blank line, a heading or the start, outside an html block, with `---` or `===` below it. A block holding one is refused on --replace; nothing is asserted about any other document.
+test("a certain underlined paragraph line is refused on --replace, over 2400 seeded documents", () => {
+  const rand = seededRandom(20261202);
+  const int = (n) => Math.floor(rand() * n);
+  const pick = (list) => list[int(list.length)];
+  const f = fx();
+  let certain = 0;
+  let accepted = 0;
+  for (let n = 0; n < 2400; n++) {
+    const lines = [{ text: "", role: "blank" }];
+    for (let p = 2 + int(7); p > 0; p--) {
+      const piece = pick([
+        () => [{ text: `word ${p}`, role: "text" }],
+        () => [{ text: "- item", role: "other" }],
+        () => [{ text: "  wrapped", role: "other" }],
+        () => [{ text: "> q", role: "other" }],
+        () => TABLE.split("\n").map((text) => ({ text, role: "other" })),
+        () => [{ text: "<!-- c -->", role: "html" }],
+        () => ["<!--", "note", "-->"].map((text) => ({ text, role: "html" })),
+        () => [{ text: pick(["<div>", "<span>", "</p>"]), role: "html" }],
+        () => ["```", "code", "```"].map((text) => ({ text, role: "other" })),
+        () => [{ text: "### h", role: "heading" }],
+        () => [{ text: "", role: "blank" }],
+        () => [{ text: pick(["---", "==="]), role: "underline" }],
+        () => [
+          { text: `word ${p}`, role: "text" },
+          { text: pick(["---", "==="]), role: "underline" },
+        ],
+        () => [
+          { text: "", role: "blank" },
+          { text: `word ${p}`, role: "text" },
+          { text: pick(["---", "==="]), role: "underline" },
+        ],
+      ]);
+      lines.push(...piece());
+    }
+    let html = false;
+    let hasCertain = false;
+    lines.forEach((line, i) => {
+      if (line.role === "blank") html = false;
+      if (line.role === "html") html = true;
+      line.html = html;
+      const text = lines[i - 1];
+      const above = lines[i - 2];
+      if (
+        line.role === "underline" &&
+        text?.role === "text" &&
+        !text.html &&
+        (above === undefined ||
+          above.role === "blank" ||
+          above.role === "heading")
+      )
+        hasCertain = true;
+    });
+    const doc = `## A\nlead\n${lines.map((l) => l.text).join("\n")}\n\n## B\nlead\nvaluable\n`;
+    f.write("conventions", doc);
+    const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
+    if (hasCertain) {
+      certain++;
+      assert.equal(r.code, 1, `case ${n}: ${JSON.stringify(doc)}`);
+      assert.match(r.err, /which could start a section/, `case ${n}`);
+      assert.equal(f.read("conventions"), doc, `case ${n}`);
+    } else if (r.code === 0) {
+      accepted++;
+    }
+  }
+  assert.ok(certain >= 200, `certain ${certain}`);
+  assert.ok(accepted >= 200, `accepted ${accepted}`);
+});
+
+const PROPERTY_SEED = 20261201;
+const PROPERTY_CASES = 250;
+
+function seededRandom(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// A doc of `## S<n>` sections, each holding pieces that hide, quote, indent or nest further `## H<n>` lines.
+function randomDoc(rand) {
+  const int = (n) => Math.floor(rand() * n);
+  const pick = (list) => list[int(list.length)];
+  const spaces = () => " ".repeat(int(6));
+  let hash = 0;
+  let own = 0;
+  const heading = () => `## H${hash++}`;
+  const fence = () => pick(["```", "~~~", "````", "~~~~", "`````"]);
+  const pieces = [
+    () => [
+      `${spaces()}${fence()}${pick(["", "js", " x"])}`,
+      heading(),
+      "code",
+      pick([`${spaces()}${fence()}`, "", "plain"]),
+    ],
+    () => [
+      `${pick(["- ", "1. ", "* ", "- - ", "-  ", "10) "])}${pick(["```", "~~~"])}js`,
+      `${spaces()}${heading()}`,
+      `${spaces()}${pick(["```", "~~~", "x"])}`,
+    ],
+    () => [
+      "- item",
+      `${spaces()}${fence()}`,
+      `${spaces()}<!--`,
+      `${spaces()}${heading()}`,
+      `${spaces()}${fence()}`,
+    ],
+    () => [
+      pick(["<!-- note", "<!--", "text <!-- x", "<!-- a --> <!-- b"]),
+      heading(),
+      pick(["-->", "", "x -->", "<!-- again"]),
+    ],
+    () => [
+      pick(["<!-->", "<!--->", "<!-- one -->", "see `<!--` and ``a`<!--` b``"]),
+    ],
+    () =>
+      pick([
+        ["a | b", "---|---", "1 | 2"],
+        ["| a | b |", "|---|---|", "| 1 | 2 |"],
+        ["| [TBD] | [TBD] |"],
+        ["a | b", ":-|-:"],
+      ]),
+    () => ["> quote", `> ${heading()}`, "> [TBD]"],
+    () => ["<details>", "old", "</details>"],
+    () => [""],
+    () =>
+      pick([
+        ["Title", "-----"],
+        ["Title", "====="],
+        ["- a", "---"],
+      ]),
+    () => [pick(["[TBD]", "> [TBD]", "- [TBD]", '[TBD], e.g. "x"', "note"])],
+    () => [`${spaces()}${heading()}`],
+    () => [`${spaces()}${pick(["##", "##\tx", "###"])}`],
+    () => [`${spaces()}# P${own++}`],
+    () => [`T${own++}`, pick(["-----", "=====", "-", "=", "  ---", "== =="])],
+    () => ["", `${spaces()}# P${own++}`, `T${own++}`, pick(["---", "==="])],
+  ];
+  const lines = [];
+  const add = (count) => {
+    for (let i = 0; i < count; i++) lines.push(...pick(pieces)());
+  };
+  add(int(2));
+  for (let s = 0, n = 1 + int(4); s < n; s++) {
+    lines.push(`## S${s}`);
+    add(1 + int(4));
+  }
+  let text = "";
+  lines.forEach((line, i) => {
+    const last = i === lines.length - 1;
+    text +=
+      line + (last ? pick(["\n", "", "\r\n"]) : pick(["\n", "\n", "\r\n"]));
+  });
+  return text;
+}
+
+test("a one-heading map changes no byte outside its block, and a refusal changes none", () => {
+  const rand = seededRandom(PROPERTY_SEED);
+  const f = fx();
+  let rewritten = 0;
+  let refused = 0;
+  for (let n = 0; n < PROPERTY_CASES; n++) {
+    const text = randomDoc(rand);
+    const lines = text.replace(/\r\n/g, "\n").split("\n");
+    const scanned = scan(lines);
+    const found = scanned.headings;
+    if (found.length === 0) continue;
+    const target = found[Math.floor(rand() * found.length)];
+    const nextRaw = lines.findIndex(
+      (line, i) => i > target.idx && line.startsWith("## "),
+    );
+    for (const extra of [[], ["--replace"]]) {
+      const label = `case ${n} ${extra.join("")}: ${JSON.stringify(text)}`;
+      f.write("conventions", text);
+      const before = fs.readFileSync(f.doc("conventions"));
+      const r = f.run("conventions", { [target.text]: cap("NEW") }, extra);
+      const after = fs.readFileSync(f.doc("conventions"));
+      if (r.code !== 0) {
+        assert.ok(after.equals(before), label);
+        refused++;
+        continue;
+      }
+      const got = after.toString("utf8").replace(/\r\n/g, "\n");
+      if (!after.equals(before)) rewritten++;
+      assert.deepEqual(
+        got.split("\n").filter((l) => l.startsWith("## ")),
+        lines.filter((l) => l.startsWith("## ")),
+        label,
+      );
+      // A # heading or a title underlined outside a fence and a comment starts a section of its own, so a rewrite that succeeded left it where it stood. A title under a table row, a quote or an item is a row or a lazy continuation of it, so only a title with a blank line or a heading above it counts.
+      const gotLines = got.split("\n");
+      lines.forEach((line, i) => {
+        if (
+          /^ {0,3}# P\d+$/.test(line) ||
+          (/^T\d+$/.test(line) &&
+            /^ {0,3}(?:=+|-+)\s*$/.test(lines[i + 1] ?? "") &&
+            (i === 0 ||
+              lines[i - 1].trim() === "" ||
+              lines[i - 1].startsWith("## ")))
+        ) {
+          if (!scanned.marks[i].hidden)
+            assert.ok(gotLines.includes(line), `${label}: lost ${line}`);
+        }
+      });
+      const head = lines.slice(0, target.idx + 1).join("\n");
+      assert.ok(got === head || got.startsWith(`${head}\n`), label);
+      if (nextRaw >= 0) {
+        const tail = lines.slice(nextRaw).join("\n");
+        const gotTail = tail.endsWith("\n") ? got : got.replace(/\n$/, "");
+        assert.ok(gotTail.endsWith(`\n${tail}`), label);
+      }
+    }
+  }
+  // Both outcomes must be reached often, or the property proves nothing.
+  assert.ok(rewritten >= PROPERTY_CASES / 10, `rewritten ${rewritten}`);
+  assert.ok(refused >= PROPERTY_CASES / 10, `refused ${refused}`);
 });

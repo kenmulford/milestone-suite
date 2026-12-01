@@ -26,6 +26,24 @@ class Failure extends Error {}
 
 const oneLine = (text) => String(text).replace(/\s+/g, " ").trim();
 
+// One line or many. A run of white space that holds a line break folds to one space and the ends are trimmed, so a path or name holding a line break stays one line while two spaces inside a name print as typed; an empty line is dropped. The pieces are cut at the breaks and trimmed one by one, because a pattern for "white space around a break" backtracks over a long run of spaces.
+const LINE_BREAKS = new RegExp(
+  `[\\r\\n\\v\\f${String.fromCharCode(0x85, 0x2028, 0x2029)}]+`,
+);
+const foldBreaks = (text) =>
+  String(text)
+    .split(LINE_BREAKS)
+    .map((piece) => piece.trim())
+    .filter((piece) => piece !== "")
+    .join(" ");
+const printed = (lines) =>
+  [lines]
+    .flat()
+    .map(foldBreaks)
+    .filter((line) => line !== "")
+    .map((line) => `${line}\n`)
+    .join("");
+
 const isPlainObject = (value) =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -49,7 +67,8 @@ function lstatOrNull(p) {
 
 // A consumer read strips one leading BOM and folds CRLF.
 function foldText(text) {
-  return text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+  const BOM = String.fromCharCode(0xfeff);
+  return (text.startsWith(BOM) ? text.slice(1) : text).replace(/\r\n/g, "\n");
 }
 
 // A file decoded with U+FFFD would be written back changed, so bytes that are not UTF-8 are refused.
@@ -67,15 +86,29 @@ function readText(file) {
   }
 }
 
-// A script that rewrites a JSON file prints every number again, and an integer literal outside the safe range prints as another number, so it is refused. A syntax error is the parser's own; `who` names the file or the flag value in the refusal.
+// The exact value of a JSON number literal as `<sign><digits>e<exponent>` with no leading or trailing zeros in the digits, "0" for any zero, or null when the text is no number literal.
+function decimal(literal) {
+  const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(literal);
+  if (m === null) return null;
+  const [, sign, whole, fraction = "", exponent = "0"] = m;
+  const digits = `${whole}${fraction}`.replace(/^0+/, "");
+  if (digits === "") return "0";
+  // Counted from the end: a pattern for trailing zeros is quadratic on a long run of zeros inside the digits.
+  let end = digits.length;
+  while (digits[end - 1] === "0") end -= 1;
+  const power =
+    BigInt(exponent) - BigInt(fraction.length) + BigInt(digits.length - end);
+  return `${sign}${digits.slice(0, end)}e${power}`;
+}
+
+// A script that rewrites a JSON file prints every number again, and a literal whose printed form is another number (an integer past the safe range, `1e400`, `0.1000000000000000055`) is refused. A syntax error is the parser's own; `who` names the file or the flag value in the refusal.
 function parseExactJson(text, who) {
   let unsafe = null;
   const value = JSON.parse(text, (key, val, context) => {
     if (
       unsafe === null &&
       typeof val === "number" &&
-      /^-?\d+$/.test(context.source) &&
-      !Number.isSafeInteger(val)
+      decimal(context.source) !== decimal(JSON.stringify(val))
     ) {
       unsafe = context.source;
     }
@@ -210,7 +243,7 @@ function readDriver(repo) {
   } catch (err) {
     throw new Failure(
       err.code === "ENOTUTF8"
-        ? err.message
+        ? oneLine(err.message)
         : `${file} could not be read: ${oneLine(err.message)}`,
     );
   }
@@ -259,7 +292,7 @@ function gh(args, cwd, input) {
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
-// The host of a `gh api` call, from the url `gh repo view` prints: host:port when the url has a port.
+// The host of a `gh api` call, from the url `gh repo view` prints: the hostname without a port, because gh refuses a port in --hostname.
 function hostFromUrl(url, call) {
   let parsed = null;
   try {
@@ -269,7 +302,7 @@ function hostFromUrl(url, call) {
   }
   if (parsed === null || parsed.hostname === "")
     throw new Failure(`${call} did not print a usable url`);
-  return parsed.port === "" ? parsed.hostname : parsed.host;
+  return parsed.hostname;
 }
 
 // `gh api` otherwise goes to the default host, whatever host the repo is on.
@@ -306,6 +339,7 @@ const authLine = (what) =>
 module.exports = {
   Failure,
   oneLine,
+  printed,
   isPlainObject,
   isFolder,
   lstatOrNull,
