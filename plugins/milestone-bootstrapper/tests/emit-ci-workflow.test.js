@@ -1821,3 +1821,72 @@ test(
     oneLineOf(res.stdout);
   },
 );
+
+test("a key standing twice under on, jobs, a required job, pull_request or branches reads as not generated with its reason", () => {
+  const generated = emitted(BASE).text;
+  const ON_BRANCH = "on:\n  pull_request:\n    branches: [develop]\n";
+  const JOBS = "jobs:\n  unit-tests:\n  preflight:\n";
+  const rows = [
+    [
+      "a second preflight job with if: false",
+      generated + "\n  preflight:\n    runs-on: ubuntu-latest\n    if: false\n",
+      "the key preflight stands twice under jobs",
+    ],
+    [
+      "a second unit-tests job",
+      generated + "\n  unit-tests:\n    runs-on: ubuntu-latest\n",
+      "the key unit-tests stands twice under jobs",
+    ],
+    [
+      "a second quoted preflight job",
+      frame({ on: ON_BRANCH, jobs: `${JOBS}  "preflight":\n    if: false\n` }),
+      "the key preflight stands twice under jobs",
+    ],
+    [
+      "a second jobs key",
+      frame({ on: ON_BRANCH, jobs: `${JOBS}jobs:\n  other:\n` }),
+      "the key jobs stands twice at the top level",
+    ],
+    [
+      "a second on key",
+      frame({ on: `${ON_BRANCH}on:\n  push:\n`, jobs: JOBS }),
+      "the key on stands twice at the top level",
+    ],
+    [
+      "a second pull_request key",
+      frame({
+        on: `${ON_BRANCH}  pull_request:\n    branches: [other]\n`,
+        jobs: JOBS,
+      }),
+      "the key pull_request stands twice under on",
+    ],
+    [
+      "a second branches key",
+      frame({
+        on: `${ON_BRANCH}    branches: [other]\n`,
+        jobs: JOBS,
+      }),
+      "the key branches stands twice under pull_request",
+    ],
+  ];
+  for (const [label, text, reason] of rows) {
+    const got = checked(text);
+    assert.equal(got.generated, false, label);
+    assert.ok(got.refused.includes(reason), `${label}: ${got.refused}`);
+    const dir = scratch(null, { ".github/workflows/ci.yml": text });
+    const res = checkLine(dir, "develop");
+    assert.equal(res.code, 3, label);
+    assert.ok(res.stdout.includes(reason), `${label}: ${res.stdout}`);
+    assert.equal(lineCount(res.stdout), 1, label);
+  }
+});
+
+test("the same key under two different parents is not a repeat", () => {
+  const on =
+    "on:\n  push:\n    branches: [main]\n  pull_request:\n    branches: [develop]\n";
+  const jobs =
+    "jobs:\n  unit-tests:\n    name: unit-tests\n    steps:\n      - name: a\n      - name: b\n  preflight:\n    name: preflight\n    steps:\n      - name: a\n";
+  const got = checked(frame({ on, jobs }));
+  assert.deepEqual(got.refused, []);
+  assert.equal(got.generated, true);
+});

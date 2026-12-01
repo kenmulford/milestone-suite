@@ -1469,16 +1469,12 @@ test("an underline counts only below a top-level paragraph line", () => {
     ["an open list item", "- a\n---"],
     ["a numbered item", "1. a\n---"],
     ["a wrapped item line", "- a\n  b\n---"],
-    ["a lazy item line", "- a\nb\n---"],
-    ["a lazy item line under equals", "- a\nb\n==="],
     ["equals below an item", "- a\n==="],
     ["a quote line", "> q\n---"],
     ["a quote line under equals", "> q\n==="],
-    ["a lazy quote line", "> q\nlazy\n---"],
     ["a table row", "| a | b |\n|---|---|\n| c | d |\n---"],
     ["a delimiter row", "| a | b |\n|---|---|\n---"],
     ["a table with no outer pipes", "a | b\n--|--\nc | d\n---"],
-    ["an html block line", "<div>\nx\n---"],
     ["an html block opener", "<div>\n---"],
     ["an indented code line", "old\n\n    code\n---"],
     ["an indented code line under equals", "old\n\n    code\n==="],
@@ -1525,7 +1521,7 @@ test("an underline below a top-level paragraph line is refused, wrapped or inden
   }
 });
 
-test("content the --replace refusal names is refused, with the guard's wording and nothing written", () => {
+test("content the --replace refusal names is refused, with the content wording and nothing written", () => {
   for (const [label, content, shown] of [
     ["a # heading", "# Types", "# Types"],
     ["a # heading below text", "text\n\n# Types", "# Types"],
@@ -1541,7 +1537,7 @@ test("content the --replace refusal names is refused, with the guard's wording a
     assert.equal(r.code, 1, `${label}: ${r.err}`);
     assert.equal(
       r.err,
-      `the block of "Naming" holds the line "${shown}", which could start a section, so nothing was written\n`,
+      `content for "Naming" holds the line "${shown}", which could start a section, so nothing was written\n`,
       label,
     );
     assert.deepEqual(fs.readdirSync(f.repo), [], label);
@@ -1846,7 +1842,7 @@ for (const [label, block, shown] of [
     "- a\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |\nTitle\n---\nx",
     "---",
   ],
-  ["an item heading", "- a\n  ===\nTitle\n---\nx", "---"],
+  ["an item heading", "- a\n  ===\nTitle\n---\nx", "==="],
   ["a quote heading", "> Title\n> ===\nMore\n---\nx", "---"],
   ["a tag with a space and a comma", "old\n\n<your name, here>\n---\nx", "---"],
   ["a tag with a bad attribute name", "old\n\n<b 1x=y>\n---\nx", "---"],
@@ -1875,21 +1871,6 @@ for (const [label, block, shown] of [
   });
 }
 
-for (const [label, block] of [
-  ["a bare tag", "old\n\n<b>\n---\nx"],
-  ["a tag with a quoted attribute", 'old\n\n<span class="a">\n---\nx'],
-  ["a self-closing tag", "old\n\n<br />\n---\nx"],
-  ["a tag with an unquoted value", "old\n\n<a href=x data-y>\n---\nx"],
-  ["a lazy quote line", "> Title\nMore\n---\nx"],
-]) {
-  test(`--replace allows an underline below ${label}`, () => {
-    const f = fx();
-    f.write("conventions", `## A\nlead\n${block}\n\n## B\nlead\nvaluable\n`);
-    const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
-    assert.equal(r.code, 0, r.err);
-  });
-}
-
 test("a list item line inside an html block does not change which line is the lead-in after a heading in it", () => {
   const f = fx();
   f.write("conventions", "<div>\n## A\n- a\nx\n\n## B\nlead\nvaluable\n");
@@ -1901,14 +1882,170 @@ test("a list item line inside an html block does not change which line is the le
   );
 });
 
-test("--replace allows an underline below a type 6 html block that follows a table", () => {
+// J1: an underline is no heading only below a kind of line that can never be a top-level paragraph line.
+const FENCE = "```";
+for (const [label, block, shown] of [
+  ["a numbered item after text", "Next:\n2. foo\n---\nbody", "---"],
+  ["an empty bullet after text", "Next:\n*\n---\nbody", "---"],
+  [
+    "a fence that opened in an html block",
+    `<div>\n${FENCE}\n</div>\n\nTitle\n===\nmore\n\n<div>\n${FENCE}\n</div>`,
+    "===",
+  ],
+  ["a comment that opened mid-line", "Next <!-- a\nb --> x\n---\nbody", "---"],
+  ["an item with indented code", "-     code\nTitle\n---\nbody", "---"],
+  ["a quote with indented code", ">     code\nTitle\n---\nbody", "---"],
+  ["a lazy item line", "- a\nb\n---", "---"],
+  ["a lazy item line under equals", "- a\nb\n===", "==="],
+  ["a lazy quote line", "> q\nlazy\n---", "---"],
+  ["the second paragraph of an item", "- a\n\n  b\n---", "---"],
+  ["an indented underline under an item", "- a\n  b\n  ---", "---"],
+  ["an html block line", "<div>\nx\n---", "---"],
+  ["a tag alone", "old\n\n<b>\n---\nx", "---"],
+  ["a tag with a quoted attribute", 'old\n\n<span class="a">\n---\nx', "---"],
+  ["a self-closing tag", "old\n\n<br />\n---\nx", "---"],
+  ["a tag with an unquoted value", "old\n\n<a href=x data-y>\n---\nx", "---"],
+  ["a type 6 block after a table", `${TABLE}\n<div>\nTitle\n===`, "==="],
+]) {
+  test(`J1: --replace refuses an underline below ${label}`, () => {
+    const text = `## A\nlead\n${block}\n\n## B\nlead\nvaluable\n`;
+    const f = fx();
+    f.write("conventions", text);
+    const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
+    assert.equal(r.code, 1, r.err);
+    assert.equal(
+      r.err,
+      `the block of "A" holds the line "${shown}", which could start a section, so nothing was written\n`,
+    );
+    assert.equal(f.read("conventions"), text);
+  });
+}
+
+for (const [label, block] of [
+  ["a blank line", "old\n\n---\nx"],
+  ["a one-line item", "- a\n---\nx"],
+  ["a wrapped item", "- a\n  b\n---\nx"],
+  ["a numbered list", "1. a\n2. b\n---\nx"],
+  ["a quote", "> q\n---\nx"],
+  ["a table", `${TABLE}\n---\nx`],
+  ["a closing details tag", "</details>\n---\nx"],
+  ["a one-line comment", "<!-- end -->\n---\nx"],
+  ["a fence closer", `${FENCE}\ncode\n${FENCE}\n---\nx`],
+  ["an ATX heading", "### h\n---\nx"],
+  ["indented code", "old\n\n    code\n---\nx"],
+  ["a thematic break", "***\n---\nx"],
+  ["a closed multi-line comment", "<!--\nnote\n-->\n---\nx"],
+]) {
+  test(`J1: --replace allows an underline below ${label}`, () => {
+    const f = fx();
+    f.write("conventions", `## A\nlead\n${block}\n\n## B\nlead\nvaluable\n`);
+    const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
+    assert.equal(r.code, 0, r.err);
+  });
+}
+
+// J1 corrections.
+const NBSP = String.fromCharCode(160);
+for (const [label, block, shown] of [
+  [
+    "a thematic break of stars taken for an item",
+    "* * *\n  Title\n---\nx",
+    "---",
+  ],
+  [
+    "a thematic break of dashes taken for an item",
+    "- - -\n  Title\n---\nx",
+    "---",
+  ],
+  [
+    "a line below an item hidden by a fence",
+    `${FENCE}\n- a\n  ${FENCE}\n  Title\n---\nx`,
+    "---",
+  ],
+  [
+    "a line below an item hidden by a comment",
+    "<!--\n- a\n  -->\n  Title\n---\nx",
+    "---",
+  ],
+  [
+    "a fence that opened in a pre block",
+    `<pre>\n\n${FENCE}\n</pre>\n\nTitle\n===\nmore\n\n<pre>\n${FENCE}\n</pre>`,
+    "===",
+  ],
+  [
+    "a comment that opened in a script block",
+    "<script>\n\n<!--\n</script>\n\nTitle\n===\nmore",
+    "===",
+  ],
+  [
+    "a table row indented as code",
+    "a | b\n--|--\n    code\nTitle\n---\nx",
+    "---",
+  ],
+  [
+    "a delimiter row indented as code",
+    "a | b\n    --|--\nTitle\n---\nx",
+    "---",
+  ],
+  [
+    "a thematic break followed by a no-break space",
+    `---${NBSP}\n---\nx`,
+    "---",
+  ],
+]) {
+  test(`J1: --replace refuses an underline below ${label}`, () => {
+    const text = `## A\nlead\n${block}\n\n## B\nlead\nvaluable\n`;
+    const f = fx();
+    f.write("conventions", text);
+    const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
+    assert.equal(r.code, 1, r.err);
+    assert.equal(
+      r.err,
+      `the block of "A" holds the line "${shown}", which could start a section, so nothing was written\n`,
+    );
+    assert.equal(f.read("conventions"), text);
+  });
+}
+
+for (const [label, content] of [
+  [
+    "a line of text and an inline tag",
+    `<b>Note</b> run:\n${FENCE}sh\n# install\n${FENCE}`,
+  ],
+  ["an autolink", `<https://x.y>\n${FENCE}sh\n# install\n${FENCE}`],
+  ["an email autolink", `<a@b.c>\n${FENCE}sh\n# install\n${FENCE}`],
+]) {
+  test(`J1: content with a fence below ${label} is written and replaced as a block`, () => {
+    const f = fx();
+    assert.equal(f.run("conventions", { Naming: cap(content) }).code, 0);
+    const r = f.run("conventions", { Naming: cap("y") }, ["--replace"]);
+    assert.equal(r.code, 0, r.err);
+    assert.match(f.read("conventions"), /## Naming\n[^\n]*\n\n?y\n/);
+  });
+}
+
+for (const tag of ["<div>", "<shared>"]) {
+  test(`J1: content with a fence below a lone ${tag} stays refused`, () => {
+    const f = fx();
+    const r = f.run("conventions", {
+      Naming: cap(`${tag}\n${FENCE}sh\n# install\n${FENCE}`),
+    });
+    assert.equal(r.code, 1, r.err);
+    assert.equal(
+      r.err,
+      `content for "Naming" holds the line "# install", which could start a section, so nothing was written\n`,
+    );
+  });
+}
+
+test("J1: a long chain of numbered items is judged at once and refused", () => {
+  const body = `Next:\n${"2. b\n   x\n   2. a\n      y\n".repeat(200)}---`;
   const f = fx();
-  f.write(
-    "conventions",
-    `## A\nlead\n${TABLE}\n<div>\nTitle\n===\n\n## B\nlead\nvaluable\n`,
-  );
+  f.write("conventions", `## A\nlead\n${body}\n\n## B\nlead\nvaluable\n`);
+  const t = Date.now();
   const r = f.run("conventions", { A: cap("x") }, ["--replace"]);
-  assert.equal(r.code, 0, r.err);
+  assert.ok(Date.now() - t < 2000, `${Date.now() - t} ms`);
+  assert.equal(r.code, 1, r.err);
 });
 
 // Documents of lines from a small alphabet. The oracle names only the certain case: a text line at column 0 directly below a blank line, a heading or the start, outside an html block, with `---` or `===` below it. A block holding one is refused on --replace; nothing is asserted about any other document.
@@ -1932,6 +2069,20 @@ test("a certain underlined paragraph line is refused on --replace, over 2400 see
         () => ["<!--", "note", "-->"].map((text) => ({ text, role: "html" })),
         () => [{ text: pick(["<div>", "<span>", "</p>"]), role: "html" }],
         () => ["```", "code", "```"].map((text) => ({ text, role: "other" })),
+        () => [
+          {
+            text: pick(["2. foo", "1. a", "*", "-     code", ">     code"]),
+            role: "other",
+          },
+        ],
+        () =>
+          ["Next <!-- a", "b --> x"].map((text) => ({ text, role: "other" })),
+        () => [
+          { text: "<div>", role: "html" },
+          { text: "```", role: "other" },
+          { text: "</div>", role: "other" },
+          { text: "```", role: "other" },
+        ],
         () => [{ text: "### h", role: "heading" }],
         () => [{ text: "", role: "blank" }],
         () => [{ text: pick(["---", "==="]), role: "underline" }],

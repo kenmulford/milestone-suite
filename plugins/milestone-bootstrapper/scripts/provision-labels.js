@@ -61,6 +61,8 @@ function listPresent(cwd) {
   const r = gh(["label", "list", "--json", "name", "--limit", "1000"], cwd);
   if (r.status !== 0)
     throw new Failure(`gh label list failed: ${oneLine(r.stderr)}`);
+  // gh prints nothing, not [], for a repo with no label.
+  if (r.stdout.trim() === "") return new Set();
   let list;
   try {
     list = JSON.parse(r.stdout);

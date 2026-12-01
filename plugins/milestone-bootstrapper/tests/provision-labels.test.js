@@ -22,9 +22,10 @@ const LABELS = JSON.parse(
 const AUTH_OK = { match: ["auth", "status"] };
 const VIEW_JSON = ["repo", "view", "--json", "nameWithOwner"];
 const CREATE_OK = { match: ["label", "create"] };
+// gh prints nothing, not [], for a repo with no label.
 const listRow = (names) => ({
   match: ["label", "list"],
-  stdout: JSON.stringify(names.map((name) => ({ name }))),
+  stdout: names.length ? JSON.stringify(names.map((name) => ({ name }))) : "",
 });
 
 function setup(t, table) {
@@ -104,6 +105,30 @@ test(
     assertCreateOnly(stub);
   },
 );
+
+for (const [name, stdout] of [
+  ["nothing", ""],
+  ["only a newline", "\n"],
+  ["an empty array", "[]\n"],
+]) {
+  test(
+    `gh label list exiting 0 and printing ${name} is an empty set: 9 creates, exit 0`,
+    { skip },
+    (t) => {
+      const { stub, repo } = setup(t, [
+        AUTH_OK,
+        { match: ["label", "list"], stdout },
+        CREATE_OK,
+      ]);
+      const out = run(stub, ["--repo", repo]);
+      assert.equal(out.status, 0, out.stderr);
+      assert.deepEqual(creates(stub), LABELS.map(createArgv));
+      assert.match(out.stdout, /^labels: 9 created, 0 present$/m);
+      assert.equal(out.stderr, "");
+      assertCreateOnly(stub);
+    },
+  );
+}
 
 test("a second run after the first makes 0 writes", { skip }, (t) => {
   const first = setup(t, [AUTH_OK, listRow([]), CREATE_OK]);

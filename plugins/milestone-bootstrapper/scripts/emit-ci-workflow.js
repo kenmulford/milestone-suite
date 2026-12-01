@@ -411,6 +411,36 @@ function jobReasons(entries) {
   return reasons;
 }
 
+// A key standing twice under one parent is invalid to GitHub, whatever its two values are.
+function duplicateKeys(entries) {
+  const reasons = [];
+  const twice = (list, indent, name, where) => {
+    const same = list.filter(
+      (e) => e.indent === indent && matchKey(e, name) !== null,
+    );
+    if (same.length > 1) {
+      reasons.push(`the key ${name} stands twice ${where}`);
+    }
+  };
+  for (const name of ["on", "jobs"]) {
+    twice(entries, 0, name, "at the top level");
+  }
+  const under = (parent, names, where) => {
+    if (parent < 0) return;
+    const { list, indent } = children(entries, parent);
+    for (const name of names) twice(list, indent, name, `under ${where}`);
+  };
+  const on = topLevel(entries, "on");
+  under(on, ["pull_request"], "on");
+  under(
+    on < 0 ? -1 : childKey(entries, on, "pull_request"),
+    ["branches"],
+    "pull_request",
+  );
+  under(topLevel(entries, "jobs"), [UNIT_TESTS, PREFLIGHT], "jobs");
+  return reasons;
+}
+
 function scanWorkflow(text) {
   const { entries, comments } = significant(text);
   const { items: raw, problems } = readPullRequest(entries);
@@ -426,6 +456,7 @@ function scanWorkflow(text) {
     filters: pullRequestFilters(entries),
     renamed: renamedJobs(entries),
     jobReasons: jobReasons(entries),
+    duplicates: duplicateKeys(entries),
     unreadable: problems,
   };
 }
@@ -445,6 +476,7 @@ function checkWorkflow(text, branch) {
       (r) => `the job ${r.job} has the name "${r.name}", not ${r.job}`,
     ),
     ...scan.jobReasons,
+    ...scan.duplicates,
     ...scan.filters.map((key) => `pull_request has a ${key} filter`),
     ...(scan.negated ? ["the pull_request branches hold a ! pattern"] : []),
     ...scan.unreadable,

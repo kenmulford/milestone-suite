@@ -458,6 +458,8 @@ function checkDocs(lines, complete, problems) {
   const blocks = [];
   const { marks } = scan(lines);
   for (const [i, line] of lines.entries()) {
+    if (marks[i].hidden && /^ {0,3}##(?:[ \t\r]|$)/.test(line))
+      problems.push(`docs hold the line "${line}" inside a fence or comment`);
     const h3 = /^### (.+)$/.exec(line);
     if (h3 && BLOCK_IDS.has(h3[1]) && !marks[i].hidden)
       blocks.push({ id: h3[1], lines: [] });
@@ -786,8 +788,10 @@ const TEMPLATE_RULES = [
   "a `none` block with no text is not written",
   "\n## Allowed characters\n",
   "A branch name, an old-plan name and a plan path hold only a letter, a digit, `.`, `_`, `/`, `-`, `+`, `#` or `@`",
-  "Block text holds no line that starts with `## `, in a fence or comment too",
-  "outside a fence and a comment no `# ` line and no paragraph line underlined with `=` or `-`, because the writer refuses each",
+  "Block text holds no line that is `##` or starts with `## ` after at most three spaces, in a fence or comment too",
+  "Outside a fence and a comment it holds no `# ` line, no line of only `=` or `-` directly below a text line, and no such line first, because the writer reads a lead-in line above the text",
+  "A fence below an HTML line starts after a blank line and a comment starts its line, because the writer reads the lines of any other one as plain text.",
+  "The writer refuses each, because a replace would delete that section",
   "It closes every fence and comment it opens",
   "A heading quoted in block text is written `###`, in a fence too",
   "`declined` when the owner declined the entry",
@@ -862,7 +866,7 @@ for (const [name, text, must, forbid] of RULE_SETS) {
   }
 }
 
-test("a docs block holds no ## line outside a fence and closes every fence and comment", () => {
+test("a docs block holds no ## line, in a fence or comment too, and closes every fence and comment", () => {
   const plan = (text) =>
     [
       "# Bootstrap plan",
@@ -878,10 +882,17 @@ test("a docs block holds no ## line outside a fence and closes every fence and c
     ].join("\n");
   const problems = (text) => checkPlan(plan(text), { complete: false });
   assert.deepEqual(problems(["Every identifier is camelCase."]), []);
-  assert.deepEqual(problems(["```", "## Quoted", "```"]), []);
+  const inside = (text) =>
+    problems(text).filter((p) => p.includes("inside a fence or comment"));
+  assert.deepEqual(inside(["```", "## Quoted", "```"]), [
+    'docs hold the line "## Quoted" inside a fence or comment',
+  ]);
+  assert.equal(inside(["<!--", "   ##", "-->"]).length, 1);
+  assert.equal(inside(["```", "    ## Quoted", "```"]).length, 0);
   assert.deepEqual(problems(["### Quoted"]), []);
   assert.deepEqual(problems(["<!-- note -->", "text"]), []);
-  assert.deepEqual(problems(["```", "### Quoted", "## Quoted", "```"]), []);
+  assert.deepEqual(problems(["```", "### Quoted", "```"]), []);
+  assert.equal(inside(["```", "### Quoted", "## Quoted", "```"]).length, 1);
   assert.deepEqual(problems(["Write `<!--` to open a comment.", "text"]), []);
   assert.deepEqual(
     problems([
@@ -919,7 +930,7 @@ const README_RULES = [
   "whether the tests share one database or device",
   "`parallel: false`",
   "whether to write a `.worktreeinclude`",
-  "still asks both protection answers. In a repo with no git remote each remote step prints one line saying so, and no `gh` call is made.",
+  "still asks both protection answers. In a repo with no git remote, `apply` and `update` print one line saying so for each remote step that has work and make no `gh` call.",
 ];
 const CHANGELOG_RULES = [
   "the shared-database question and the `.worktreeinclude` offer",

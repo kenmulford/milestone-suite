@@ -138,70 +138,48 @@ const closesFence = (text, indent, fence) => {
 // A line of three or more `*`, `-` or `_` with only spaces between them.
 const THEMATIC_BREAK = /^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 
-// HTML block starts, as CommonMark types them. Types 1 to 5 end on the line that holds their end marker, so a start sets no state; a start of type 6, or a tag alone on its line (type 7, which starts a block only where no paragraph is open), lasts to the next blank line.
-const HTML_RAW =
-  /^ {0,3}(?:<(?:pre|script|style|textarea)(?:[\s>]|$)|<!--|<\?|<![A-Za-z]|<!\[CDATA\[)/i;
+// The type 6 html block tags of CommonMark: a line that starts with one never continues a paragraph.
 const HTML_BLOCK =
   /^ {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[\s>]|\/>|$)/i;
-// An open or closing tag whose attributes are valid: a name, and an optional value in quotes or with no quote, space, `=`, `<`, `>` or backtick. Any other `<...>` line is text.
-const HTML_LONE_TAG =
-  /^ {0,3}<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][\w.:-]*(?:[ \t]*=[ \t]*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>[ \t]*$/;
-// The text of a container line after its quote and list marks.
-function innerOf(line) {
-  let text = line;
-  for (;;) {
-    const next = text.replace(
-      /^[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$))[ \t]?/,
-      "",
-    );
-    if (next === text) return text.trim();
-    text = next;
-  }
-}
-
-// Whether a quote or list line leaves a paragraph open for a lazy continuation: its text is plain, not a heading, an underline, a thematic break, a fence, a table row or an html start. A doubtful line leaves none, so the line below it counts as a paragraph line.
-function opensParagraph(line) {
-  const inner = innerOf(line);
-  return (
-    inner !== "" &&
-    !inner.includes("|") &&
-    !/^(?:=+|-+)$/.test(inner) &&
-    !ATX_LINE.test(inner) &&
-    !THEMATIC_BREAK.test(inner) &&
-    fenceOpener(inner) === null &&
-    !isDelimiterRow(inner) &&
-    !HTML_RAW.test(inner) &&
-    !HTML_BLOCK.test(inner) &&
-    !HTML_LONE_TAG.test(inner)
-  );
-}
+// A line that is one tag and nothing else starts an html block of type 7, which an autolink such as `<https://x.y>` or `<a@b.c>` does not.
+const LONE_TAG =
+  /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$/;
+// An html block of type 3, 4 or 5, which lasts to the next blank line like type 6 and 7.
+const HTML_DECLARATION = /^ {0,3}<[?!](?!--)/;
+// An html block of type 1 lasts to the line holding its closer, blank lines included.
+const RAW_START = /^ {0,3}<(pre|script|style|textarea)(?=[\s>]|$)/i;
+const startsHtml = (line) =>
+  HTML_BLOCK.test(line) || LONE_TAG.test(line) || HTML_DECLARATION.test(line);
 
 const H1_LINE = /^ {0,3}#(?:[ \t]|$)/;
 const ATX_LINE = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
 
-// One scanner for the doc and for checking `content`: a heading is a line starting `## ` outside fenced code and an HTML comment. `items` holds the content column of each open list item, so a fence opened on an item's line, or indented inside one, is a fence and its closer may be indented as far. A thematic break is tested before the list markers and opens no item, and an empty item ends at a blank line, because a list item begins with at most one blank line. marks[i] says whether line i is hidden (fenced or commented), whether it starts a construct (a list item, a fence, a comment left open) and whether it is a top-level paragraph line, the only line an underline below it would turn into a heading. A line of a list item or a quote, a lazy continuation of either, a table row, an HTML block line, an indented code line after a blank line and a heading are none; a line that could be either counts as a paragraph line, because a false refusal costs a retry and a miss deletes a section.
+// One scanner for the doc and for checking `content`: a heading is a line starting `## ` outside fenced code and an HTML comment. `items` holds the content column of each open list item, so a fence opened on an item's line, or indented inside one, is a fence and its closer may be indented as far. A thematic break is tested before the list markers and opens no item, and an empty item ends at a blank line, because a list item begins with at most one blank line. marks[i] says whether line i is hidden (fenced or commented), whether it starts a construct (a list item, a fence, a comment left open) and whether a reader may disagree about its hiding: `loose` is set on a line hidden by a fence that opened while an html block was open, or by a comment that opened anywhere but at the first non-space character of its line.
 function scan(lines) {
   const headings = [];
   const marks = lines.map(() => ({
     hidden: false,
     starts: false,
-    para: false,
+    loose: false,
   }));
   const items = [];
   let fence = null;
   let comment = false;
+  let commentLoose = false;
   let empty = null;
-  let prev = "none";
-  let inTable = false;
   let html = false;
+  let raw = null;
   lines.forEach((line, i) => {
     const mark = marks[i];
+    const inRaw = raw !== null;
+    if (inRaw && raw.test(line)) raw = null;
     if (comment) {
       mark.hidden = true;
-      prev = "none";
-      inTable = false;
+      mark.loose = commentLoose;
       comment = commentAfter(line, true);
+      // A comment that closes on this line and opens again opens mid-line.
+      if (comment && line.includes("-->")) commentLoose = true;
       return;
     }
     if (isBlank(line)) {
@@ -212,8 +190,7 @@ function scan(lines) {
       )
         items.pop();
       mark.hidden = fence !== null;
-      prev = "none";
-      inTable = false;
+      mark.loose = fence !== null && fence.loose;
       html = false;
       return;
     }
@@ -222,8 +199,7 @@ function scan(lines) {
     if (fence) {
       if (indent >= fence.offset) {
         mark.hidden = true;
-        prev = "none";
-        inTable = false;
+        mark.loose = fence.loose;
         if (closesFence(line.slice(lead.idx), indent, fence)) fence = null;
         return;
       }
@@ -232,9 +208,7 @@ function scan(lines) {
     while (items.length > 0 && items[items.length - 1] > indent) items.pop();
     let { idx, col } = lead;
     let rel = indent - (items[items.length - 1] ?? 0);
-    // Inside an html block a list marker is text; the scan's own headings still end the block.
-    if (line.startsWith("## ")) html = false;
-    while (rel <= 3 && !html) {
+    while (rel <= 3) {
       const rest = line.slice(idx);
       if (THEMATIC_BREAK.test(rest)) break;
       const marker = LIST_MARKER.exec(rest);
@@ -258,46 +232,34 @@ function scan(lines) {
     if (rel <= 3) {
       const opener = fenceOpener(line.slice(idx));
       if (opener) {
-        fence = { ...opener, offset: items[items.length - 1] ?? 0 };
+        fence = {
+          ...opener,
+          offset: items[items.length - 1] ?? 0,
+          loose: html || inRaw,
+        };
         mark.hidden = true;
+        mark.loose = html || inRaw;
         mark.starts = true;
-        prev = "none";
-        inTable = false;
         return;
       }
     }
     if (line.startsWith("## "))
       headings.push({ idx: i, text: line.slice(3).trim() });
+    if (startsHtml(line)) html = true;
+    const rawStart = RAW_START.exec(line);
+    if (rawStart !== null && !inRaw) {
+      const closer = new RegExp(`</${rawStart[1]}>`, "i");
+      if (!closer.test(line)) raw = closer;
+    }
     comment = commentAfter(line, false);
-    if (comment) mark.starts = true;
-
-    // A table goes on only through a line that is a row, so every other line ends it.
-    const rowOfTable = inTable;
-    inTable = false;
-    const equals = /^ {0,3}=+[ \t]*$/.test(line);
-    let kind = "top";
-    if (html) kind = "none";
-    else if (/^ {0,3}>/.test(line) || items.length > 0) kind = "container";
-    else if (ATX_LINE.test(line)) kind = "none";
-    else if (UNDERLINE.test(line))
-      kind = prev === "top" ? "none" : equals ? "top" : "none";
-    else if (indent <= 3 && THEMATIC_BREAK.test(line.trim())) kind = "none";
-    else if (HTML_RAW.test(line)) kind = "none";
-    else if (
-      HTML_BLOCK.test(line) ||
-      (prev !== "top" && HTML_LONE_TAG.test(line))
-    ) {
-      kind = "none";
-      html = true;
-    } else if (rowOfTable || startsTable(lines, marks, i)) {
-      kind = "none";
-      inTable = true;
-    } else if (indent >= 4 && prev === "none") kind = "none";
-    else if (prev === "container") kind = "container";
-    // `===` below an item or a quote is a lazy continuation of it.
-    if (equals && prev === "container" && kind === "top") kind = "container";
-    mark.para = kind === "top";
-    prev = kind === "container" && !opensParagraph(line) ? "none" : kind;
+    if (comment) {
+      mark.starts = true;
+      // The open comment began at the line's first character only when the first marker is that one and no `-->` follows it.
+      const first = line.indexOf("<!--");
+      commentLoose =
+        inRaw ||
+        !(/^ {0,3}<!--/.test(line) && line.indexOf("-->", first + 2) < 0);
+    }
   });
   headings.forEach((h, i) => {
     h.end = i + 1 < headings.length ? headings[i + 1].idx : lines.length;
@@ -488,20 +450,123 @@ function changedHeading(before, after) {
 // A lone CR ends a line for a reader, so a heading may follow one.
 const COULD_START_SECTION = /(?:^|\r) {0,3}##(?:[ \t\r]|$)/;
 
-// The first line of the cut that could start a section: one a reader might take for a `## ` heading, or, outside a fence and a comment, a `# ` heading or an underline below a top-level paragraph line in the cut or the lead-in. A thematic break below a blank line, a list item, a quote, a table, an HTML block, indented code or a heading is no underline.
+const BLANK_LINE = /^[ \t]*$/;
+const QUOTE_LINE = /^ {0,3}>/;
+const ITEM_LINE = /^ {0,3}(?:[-*+]|(\d{1,9})[.)]) {1,4}(?=\S)/;
+const BLOCK_TAG_START = /^ {0,3}<!--/;
+
+// Only spaces and tabs are stripped, because a no-break space makes the line text.
+const isThematic = (line) =>
+  indentOf(line) <= 3 &&
+  THEMATIC_BREAK.test(line.replace(/^[ \t]+|[ \t]+$/g, ""));
+const startsBlockTag = (line) =>
+  BLOCK_TAG_START.test(line) || HTML_BLOCK.test(line);
+
+// The list item a line starts, as the column its text stands at and its number, or null. A thematic break starts none.
+function itemOf(line) {
+  const m = ITEM_LINE.exec(line);
+  return m === null || isThematic(line)
+    ? null
+    : { column: m[0].length, number: m[1] };
+}
+
+// A number other than 1 cannot interrupt a paragraph, so it starts an item only below a line that is none or a run of such numbers over one.
+function startsItem(lines, marks, j, item, memo) {
+  const later = (it) =>
+    it !== null && it.number !== undefined && it.number !== "1";
+  if (!later(item)) return true;
+  let m = j - 1;
+  while (m >= 0 && later(itemOf(lines[m]))) m--;
+  return neverParagraph(lines, marks, m, true, memo);
+}
+
+// A line that ends a table above it.
+const endsTable = (line, mark) =>
+  mark.hidden ||
+  mark.starts ||
+  ATX_LINE.test(line) ||
+  QUOTE_LINE.test(line) ||
+  isThematic(line) ||
+  startsBlockTag(line);
+
+// Walks up over non-blank lines to a table's header row, through lines of no other kind, none indented four columns or more, which a reader takes for code, and none indented less than the header, which a reader takes for a line outside the table.
+function isTableRow(lines, marks, k) {
+  let least = Infinity;
+  let deep = false;
+  for (let j = k; j >= 0 && !BLANK_LINE.test(lines[j]); j--) {
+    deep ||= indentOf(lines[j]) >= 4;
+    if (startsTable(lines, marks, j))
+      return !deep && least >= indentOf(lines[j]);
+    if (endsTable(lines[j], marks[j])) return false;
+    least = Math.min(least, indentOf(lines[j]));
+  }
+  return false;
+}
+
+// Walks up over lines indented four columns or more to a blank line.
+function isIndentedCode(lines, k) {
+  for (let j = k; ; j--) {
+    if (j < 0 || BLANK_LINE.test(lines[j])) return j < k;
+    if (indentOf(lines[j]) < 4) return false;
+  }
+}
+
+// The line is an item's own line or a line wrapped under it: walks up over non-blank lines indented at least to the item's text column, to the line that starts the item.
+function inItem(lines, marks, k, memo) {
+  let least = Infinity;
+  for (let j = k; j >= 0 && !BLANK_LINE.test(lines[j]); j--) {
+    if (marks[j].hidden) return false;
+    const item = itemOf(lines[j]);
+    if (
+      item !== null &&
+      least >= item.column &&
+      startsItem(lines, marks, j, item, memo)
+    )
+      return true;
+    least = Math.min(least, indentOf(lines[j]));
+  }
+  return false;
+}
+
+// Whether line k can never be a top-level paragraph line, so an underline below it is no heading. The kinds are a blank line or the doc's start, a heading, a quote, a thematic break, a line the scan is sure is fenced or commented, a comment or a type 6 block tag at its start, a table row, indented code and, when the underline stands at column 0, an item or a line wrapped under one. Every other line, a lazy continuation included, may be a paragraph line, because a needless refusal costs a retry and a miss deletes a section.
+// `memo` holds one answer per line and `flush`, because the walks call each other and would otherwise repeat each other's work.
+function neverParagraph(lines, marks, k, flush, memo) {
+  if (k < 0) return true;
+  const key = k * 2 + (flush ? 1 : 0);
+  if (!memo.has(key)) {
+    const line = lines[k];
+    memo.set(
+      key,
+      BLANK_LINE.test(line) ||
+        (marks[k].hidden && !marks[k].loose) ||
+        ATX_LINE.test(line) ||
+        QUOTE_LINE.test(line) ||
+        isThematic(line) ||
+        startsBlockTag(line) ||
+        isIndentedCode(lines, k) ||
+        isTableRow(lines, marks, k) ||
+        (flush && inItem(lines, marks, k, memo)),
+    );
+  }
+  return memo.get(key);
+}
+
+// The first line of the cut that could start a section: one a reader might take for a `## ` heading, or, outside a fence and a comment the scan is sure of, a `# ` heading or an underline below a line that may be a top-level paragraph line.
 function sectionStart(lines, marks, edit) {
+  const memo = new Map();
   for (let i = edit.start; i < edit.end; i++) {
     const line = lines[i];
     if (COULD_START_SECTION.test(line)) return line;
-    if (marks[i].hidden) continue;
+    if (marks[i].hidden && !marks[i].loose) continue;
     if (H1_LINE.test(line)) return line;
-    if (UNDERLINE.test(line) && i > 0 && marks[i - 1].para) return line;
+    if (
+      UNDERLINE.test(line) &&
+      !neverParagraph(lines, marks, i - 1, !/^[ \t]/.test(line), memo)
+    )
+      return line;
   }
   return undefined;
 }
-
-const sectionMessage = (name, line) =>
-  `the block of "${name}" holds the line "${oneLine(line)}", which could start a section, so nothing was written`;
 
 function trimBlank(lines) {
   let a = 0;
@@ -597,7 +662,11 @@ function readMap(file) {
       start: 1,
       end: lines.length,
     });
-    if (risky !== undefined) throw new Exit(1, [sectionMessage(name, risky)]);
+    if (risky !== undefined) {
+      throw new Exit(1, [
+        `content for "${name}" holds the line "${oneLine(risky)}", which could start a section, so nothing was written`,
+      ]);
+    }
     return { name, state: entry.state, content };
   });
 }
@@ -700,7 +769,11 @@ function plan(argv, cwd) {
   // A reader that disagrees with the scan about a fence or a comment would see a section start inside the cut, and the cut would delete it. A `# ` heading or an underlined one outside a fence and a comment starts a section of its own, and the cut would delete that too.
   for (const e of edits) {
     const risky = sectionStart(lines, marks, e);
-    if (risky !== undefined) throw new Exit(1, [sectionMessage(e.name, risky)]);
+    if (risky !== undefined) {
+      throw new Exit(1, [
+        `the block of "${e.name}" holds the line "${oneLine(risky)}", which could start a section, so nothing was written`,
+      ]);
+    }
   }
 
   // Edits are disjoint, so applying them from the bottom keeps the earlier indexes valid.

@@ -74,6 +74,7 @@ const LOOP_RULES = [
       "except in docs, which always runs as steps.md says",
       "a `none` block that holds text is a fill",
       "an absent doc is a seed whatever the states",
+      "With the configs preview `not read`, print `skipped` for branches, CI and protection in place of their diff, because step 7 does not run them.",
     ],
   ],
   [
@@ -84,6 +85,9 @@ const LOOP_RULES = [
       "A step, or a branch of the protection step, whose preview is `not read` is not run, because the owner never saw what it would write",
       "the branches step is not run when either of its names is `not read`, because `provision-branches.js` takes both from driver.json",
       "protection then passes `--only` for the other branch when its row is `captured` and its preview was read, and otherwise does not run",
+      "a protection branch shown as `create with the branches step` is `not read` when the branches step is not run, because that branch is never made",
+      "When the configs preview is `not read`, branches, CI and protection are not run either, because they read `driver.json`",
+      "the report gives each `skipped` with that reason",
     ],
   ],
   [

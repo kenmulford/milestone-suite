@@ -372,11 +372,18 @@ const STEP_RULES = [
       "a folder made once for the run with `mktemp -d`",
       "Exit 1: failed, the map or the arguments were bad, the edit would change the headings of the doc, or a block to be changed holds a line that could start a section.",
       "Exit 2: failed, a write did not complete or the doc is not UTF-8.",
-      "In the `--replace` run of `update` a refusal that names a block holding such a line is no failed step: run the doc again without that heading, leave the block as it is and report the heading with the line, because only the owner can move that line.",
+      'In the `--replace` run of `update` a refusal worded `the block of "<name>" holds the line "<line>"` is no failed step: run the doc again without that heading, leave the block as it is and report the heading with the line, because only the owner can move that line.',
+      'A refusal worded `content for "<name>" holds the line "<line>"` is a failed step, because the plan\'s text is at fault and the owner corrects the plan.',
       "`not in the doc` and no change",
     ],
   ],
   ["configs", ["is proposed unset and is not listed live-only"]],
+  [
+    "labels",
+    [
+      "No output of the command means no label, because `gh` prints nothing for a repo with no label.",
+    ],
+  ],
   [
     "branches",
     [
@@ -690,6 +697,7 @@ function checkSteps(text, ctx) {
     intro,
     docs,
     configs,
+    labels: (body.get("labels") || []).join("\n"),
     branches: (body.get("branches") || []).join("\n"),
     CI: ci,
     protection,

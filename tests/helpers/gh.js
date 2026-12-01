@@ -24,14 +24,15 @@ if (at >= 0 && argv[at + 1] === '-') {
 fs.appendFileSync(path.join(__dirname, 'calls.log'), JSON.stringify({ argv, stdin }) + '\\n');
 const stateFile = path.join(__dirname, 'once.json');
 const spent = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : [];
-const hostAt = argv.indexOf('--hostname');
-const badHost = hostAt >= 0 && !/^[A-Za-z0-9.-]+$/.test(argv[hostAt + 1] ?? '');
+const hostAt = argv.findIndex((a) => a === '--hostname' || a.startsWith('--hostname='));
+const host = hostAt < 0 ? '' : argv[hostAt] === '--hostname' ? argv[hostAt + 1] ?? '' : argv[hostAt].slice('--hostname='.length);
+const badHost = hostAt >= 0 && !/^[A-Za-z0-9.-]+$/.test(host);
 const index = badHost ? -1 : table.findIndex(
   (r, i) => r.match.length <= argv.length && r.match.every((a, j) => a === argv[j]) && !(r.once && spent.includes(i)),
 );
 const row = table[index];
 if (badHost) {
-  process.stderr.write('gh stub: invalid hostname ' + (argv[hostAt + 1] ?? '') + '\\n');
+  process.stderr.write('gh stub: invalid hostname ' + host + '\\n');
   process.exitCode = 1;
 } else if (!row) {
   process.stderr.write('gh stub: no table row matches argv ' + JSON.stringify(argv) + '\\n');
