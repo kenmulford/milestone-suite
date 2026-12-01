@@ -80,14 +80,22 @@ function runLine(line, values, { cwd, env, globs = [], gh, pluginRoot } = {}) {
 }
 
 // A part is a file beside the SKILL.md that holds the body of one loop step; its text joins the end of that step.
+// The step must link the part by its plugin-root path, because a part the SKILL.md never names is never read.
 function withParts(raw, dir, parts) {
   let out = raw;
+  const where = `${path.basename(path.dirname(dir))}/${path.basename(dir)}`;
   for (const [step, file] of Object.entries(parts)) {
     const head = new RegExp(`^\\d+\\. \\*\\*${step}\\.\\*\\*`, "m").exec(out);
     assert.ok(head, `step ${step} for part ${file}`);
     const from = head.index + head[0].length;
     const next = out.slice(from).search(/^\d+\. \*\*/m);
     const end = next < 0 ? out.length : from + next;
+    assert.ok(
+      out
+        .slice(head.index, end)
+        .includes(`(\${CLAUDE_PLUGIN_ROOT}/${where}/${file})`),
+      `step ${step} links ${file}`,
+    );
     const part = fs.readFileSync(path.join(dir, file), "utf8").trimEnd();
     const tail = out.slice(end);
     out = `${out.slice(0, end).trimEnd()}\n\n${part}\n${tail ? `\n${tail}` : ""}`;

@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
+const { spawnSync } = require("node:child_process");
 
 const { cleanEnv, git, repoPool } = require("../../../tests/helpers/repo.js");
 const { stubPool, skip: ghSkip } = require("../../../tests/helpers/gh.js");
@@ -64,7 +65,7 @@ test("the remote line prints the remotes, so a repo with none prints nothing", (
 });
 
 test(
-  "the already-filed line reads open issues titled Coherence and prints each url with its body",
+  "the already-filed line reads every state and keeps the open issues and the ones closed as not planned, titled Coherence, and prints each url with its body",
   skipGh,
   () => {
     const text = L.filed();
@@ -81,17 +82,74 @@ test(
       [
         "api",
         "--paginate",
-        "repos/{owner}/{repo}/issues?state=open&per_page=100",
+        "repos/{owner}/{repo}/issues?state=all&per_page=100",
         "--jq",
-        '.[] | select(.pull_request == null and (.title | startswith("Coherence: "))) | {html_url, body}',
+        '.[] | select(.pull_request == null and (.state == "open" or .state_reason == "not_planned") and (.title | startswith("Coherence: "))) | {html_url, body}',
       ],
     ]);
+    assert.ok(
+      stepText("Route").includes(
+        "A closed one is listed only when it was closed as not planned, because a person declined it.",
+      ),
+    );
     assert.match(
       ran.stdout,
       /"html_url":"https:\/\/example\.test\/o\/r\/issues\/4"/,
     );
   },
 );
+
+const jqMissing = spawnSync("jq", ["--version"]).error
+  ? "jq is not installed"
+  : false;
+
+test(
+  "the already-filed filter keeps an open issue, a reopened one and one closed as not planned, and drops a completed or duplicate one, a pull request and another title",
+  { skip: jqMissing },
+  () => {
+    const argv = skill.tokenize(L.filed());
+    const expr = argv[argv.indexOf("--jq") + 1];
+    const row = (name, extra) => ({
+      html_url: `https://x.test/o/r/issues/${name}`,
+      body: "- s at a.js: x",
+      title: "Coherence: s",
+      pull_request: null,
+      ...extra,
+    });
+    const rows = [
+      row("open", { state: "open", state_reason: null }),
+      row("reopened", { state: "open", state_reason: "reopened" }),
+      row("not-planned", { state: "closed", state_reason: "not_planned" }),
+      row("completed", { state: "closed", state_reason: "completed" }),
+      row("duplicate", { state: "closed", state_reason: "duplicate" }),
+      row("pull", { state: "open", pull_request: { url: "u" } }),
+      row("other", { state: "open", title: "Other: s" }),
+    ];
+    const out = spawnSync("jq", ["-c", expr], {
+      input: JSON.stringify(rows),
+      encoding: "utf8",
+    });
+    assert.equal(out.status, 0, out.stderr);
+    assert.deepEqual(
+      out.stdout
+        .replaceAll("\r\n", "\n")
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l).html_url.split("/").pop()),
+      ["open", "reopened", "not-planned"],
+    );
+  },
+);
+
+test("the Route step names its issue contract by its plugin-root path", () => {
+  assert.ok(
+    skillLines(SKILL_FILE)
+      .stepText("Route")
+      .includes(
+        "`<issue contract>`, which is `${CLAUDE_PLUGIN_ROOT}/contracts/issue-body.json`",
+      ),
+  );
+});
 
 test(
   "a failing already-filed line exits nonzero with a first stderr line the step reports",

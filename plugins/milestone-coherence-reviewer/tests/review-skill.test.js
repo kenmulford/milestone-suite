@@ -6,7 +6,12 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { parseFrontmatter } = require("../../../scripts/frontmatter.js");
-const { git, commitFile, repoPool } = require("../../../tests/helpers/repo.js");
+const {
+  cleanEnv,
+  git,
+  commitFile,
+  repoPool,
+} = require("../../../tests/helpers/repo.js");
 const { stubPool, skip: ghSkip } = require("../../../tests/helpers/gh.js");
 const { skillLines } = require("../../../tests/helpers/skill-lines.js");
 const { tempPool } = require("../../../tests/helpers/temp.js");
@@ -150,6 +155,12 @@ test("the frontmatter holds the three keys, and the description names a coherenc
   assert.equal(data["argument-hint"], "[branch | #pr | range | app [pattern]]");
   assert.match(data.description, /\bcoherence\b/);
   assert.match(data.description, /\bfit\b/);
+  assert.ok(data.description.includes("coherence or fit review"));
+  assert.ok(
+    data.description.includes(
+      "hands the findings back, files them as issues and opens and merges one convention pull request.",
+    ),
+  );
   assert.doesNotMatch(data.description, /bugs|correctness|bug review/i);
   assert.ok(!data.description.includes("\n"));
 });
@@ -496,8 +507,9 @@ test("emptiness exits 0 for an empty range and for an app scope that matches no 
   );
 });
 
-test("the log line lists the bodies of the commits that carry a trailer, from the scope base, so a narrowed run keeps the earlier decisions", () => {
+test("the log line lists the bodies of the commits that carry a trailer, from the scope base, so a narrowed run keeps the earlier decisions, whatever grep.patternType and log.showSignature hold", () => {
   const repo = fixture();
+  repo.git(["config", "grep.patternType", "fixed"]);
   const msg = (body) => ["commit", "--allow-empty", "-m", body];
   repo.git(msg("one\n\nUse a queue because a loop drops jobs.\n\nIssue: #9"));
   const recorded = repo.git(["rev-parse", "HEAD"]).trim();
@@ -520,7 +532,18 @@ test("the log line lists the bodies of the commits that carry a trailer, from th
     ),
   );
   assert.ok(L.log().includes('"<scope base>..<head>"'));
-  assert.ok(L.log().includes('--grep="^Issue: #[0-9]"'));
+  assert.ok(
+    L.log().includes(
+      '--format=%B --no-show-signature --basic-regexp --grep="^Issue: #[0-9]"',
+    ),
+  );
+  assert.ok(
+    skill
+      .stepText("Earlier write-ups and decided items")
+      .includes(
+        "The line names its pattern type and drops signatures, because a user's `grep.patternType` can empty it and `log.showSignature` adds text.",
+      ),
+  );
   assert.ok(
     skill
       .stepText("Earlier write-ups and decided items")
@@ -623,11 +646,6 @@ test("a resolve line whose output is not hex, or that exits 128, does not resolv
       "A ref resolves with the first line below, then with the second when the first does not resolve, and the name that resolved is the name used afterwards. A line resolves when it exits 0 and prints a sha that matches the pattern below, so an output outside the pattern and an exit of 128 do not resolve, because `^feature` and `^a..HEAD` print a rev-list word or fail and fit no form. The pattern is stated once, below the lines.",
     ),
   );
-  assert.equal(
-    step.split("exits 1 with no output").length - 1,
-    0,
-    "the second line runs on any line that does not resolve, not only on exit 1",
-  );
   assert.ok(
     skill
       .stepText("Unit and lookup")
@@ -667,6 +685,69 @@ test("the diff lines carry core.quotePath=false, so a path that is not ASCII is 
     { globs: ["src/**"] },
   );
   assert.ok(names.split("\n").includes(name), names);
+});
+
+test(
+  "a configured textconv or submodule log does not replace the change: the four diff lines keep the text, and quiet exits 1 under both",
+  {
+    skip:
+      process.platform === "win32" &&
+      "the textconv command is a POSIX shell line",
+  },
+  () => {
+    for (const line of [L.quiet(), L.write(), L.appQuiet(), L.appWrite()])
+      assert.ok(
+        line.includes("--no-ext-diff --no-textconv --submodule=short"),
+        line,
+      );
+    assert.ok(
+      skill
+        .stepText("Diff file")
+        .includes(
+          "`--no-color` keeps the file plain text, `--no-textconv` and `--submodule=short` keep the change where a configured textconv or submodule log replaces it,",
+        ),
+    );
+    const repo = fixture();
+    fs.mkdirSync(path.join(repo.root, ".git", "info"), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo.root, ".git", "info", "attributes"),
+      "*.js diff=same\n",
+    );
+    repo.git(["config", "diff.same.textconv", "echo same #"]);
+    const first = commitFile(repo, "src/t.js", "one\n");
+    commitFile(repo, "src/t.js", "two\n");
+    const range = `${first}..HEAD`;
+    const written = plainDiff(repo, range);
+    assert.match(written, /^-one$/m);
+    assert.match(written, /^\+two$/m);
+    const tree = sh(repo, L.emptyTree()).stdout.trim();
+    const names = diffFile(
+      repo,
+      APP(),
+      { "empty tree": tree },
+      { globs: ["src/**"] },
+    );
+    assert.ok(names.split("\n").includes("src/t.js"), names);
+
+    repo.git(["config", "diff.submodule", "log"]);
+    repo.git(["update-index", "--add", "--cacheinfo", `160000,${first},sub`]);
+    repo.git(["commit", "-m", "add a gitlink"]);
+    const link = plainDiff(repo, "HEAD~1..HEAD");
+    assert.match(link, /^\+Subproject commit [0-9a-f]{40}$/m);
+  },
+);
+
+test("a HEAD with no commit does not resolve: the resolve line exits 1 and prints nothing, which is why the step names its own reason", () => {
+  const dir = tmp("review-no-commit-");
+  git(dir, ["init", "--initial-branch=main"]);
+  const out = runLine(
+    L.ref(),
+    { root: dir, ref: "HEAD" },
+    { cwd: dir, env: cleanEnv() },
+  );
+  assert.equal(out.status, 1);
+  assert.equal(out.stdout, "");
+  assert.equal(out.stderr, "");
 });
 
 test("app with no sourceGlobs entry left stops with the nothing-to-review line, and an empty entry is ignored", () => {
@@ -833,6 +914,8 @@ test("the clauses that decide a stop, an exit, a form or a list stand in their o
     "the separator is `...` when the text holds one and `..` otherwise, and text with more than one separator fits no form",
     "Exit 1 or 128 reviews the full scope, because 128 means the clone holds no such commit. Any other exit stops with the failed-command line.",
     "After a compaction, read this file and the file of the step in progress again before the next command",
+    "In what the Read tool returns, `${CLAUDE_PLUGIN_ROOT}` is the folder two levels above this skill's base directory, because the Read tool substitutes no variable and the shell does not hold it.",
+    "A `HEAD` that does not resolve stops with the failed-command line and the reason `HEAD has no commit`, because that line prints no stderr.",
     "`state` is `OPEN`, `CLOSED` or `MERGED`, and any other value stops",
     "A merge commit still missing, or one with no parent, stops with the pull request line.",
     "It exits 0 when the checked-out commit contains `<sha>` and 1 when it does not, and any other exit stops with the failed-command line.",
@@ -892,7 +975,7 @@ test("the milestone number is the captured digits without leading zeros, in the 
 test("the body text rule is one stop rule that the Route and Propose steps use", () => {
   const text = skillText();
   const rule =
-    "- Agent text that enters an issue or pull request body is made inert, because GitHub would notify a person or link and close an issue: in the Summary and Acceptance lines of an issue and in the heading, rule and sites lines of a proposal body, an `@` before a letter or digit and a `#` before a digit carry `<!-- -->` behind them, and a citation that holds an `@` is in backticks.";
+    "- Agent text that enters an issue or pull request body is made inert, because GitHub would notify a person or link and close an issue: in the Summary and Acceptance lines of an issue and in the heading, rule and sites lines of a proposal body, an `@` before a letter or digit, a `#` before a digit and the `:` of a `://` carry `<!-- -->` behind them outside a code span, because GitHub shows the marks as text inside one, and a citation that holds an `@`, a `#` before a digit or a `://` is in backticks.";
   assert.equal(text.split(rule).length - 1, 1);
   assert.ok(text.indexOf(rule) < text.indexOf("## Loop"));
   for (const step of ["Route", "Propose"])

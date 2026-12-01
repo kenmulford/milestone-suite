@@ -25,30 +25,32 @@ Run the bullets in order, except Failure, Restore and Restore failure, which app
 
   `git -C "<root>" ls-remote --exit-code --heads origin "refs/heads/chore/propose-<unit>"`
 
-  `gh pr list --head "chore/propose-<unit>" --base "<integrationBranch>" --state open --json url,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].url // empty'`
-- Cut with the line below, which makes the branch and checks it out in one command, and refuses to overwrite an ignored file of the working tree that the base tracks and to leave a paused merge, because either would destroy local work. A failed cut opens nothing and undoes nothing, because the branch is made and checked out in one command. Then append each surviving entry to `.project/conventions.md` with the Edit tool, matching the shape of its existing entries: `## <heading>`, a blank line, `> <rule>`, a blank line and the `<exemplar>`, with every field folded to one line, a blank line between entries and the file's final newline kept. The `## ` and `> ` marks are the only markup this step adds, because a field with markup could open a section of its own.
+  `gh pr list --head "chore/propose-<unit>" --state open --json url,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].url // empty'`
+- Cut with the line below, which makes the branch and checks it out in one command, and refuses to overwrite an ignored file of the working tree that the base tracks and to leave a paused merge, because either would destroy local work. A cut that exits nonzero runs the branch line of the Unit and lookup step: when it prints `chore/propose-<unit>`, the Failure bullet applies with the reason `the cut exited nonzero after it switched`, and any other output opens nothing and undoes nothing, because a hook can fail after git switched. After the cut, an entry whose exemplar does not resolve in the checkout, read as the Conventions bullet reads it, is skipped as `- Not opened: <heading>: the exemplar is not on <proposal base>`, because a merged rule must name a file that is there. With none left, the Failure bullet's lines run. Then append each surviving entry to `.project/conventions.md` with the Edit tool, matching the shape of its existing entries: `## <heading>`, a blank line, `> <rule>`, a blank line and the `<exemplar>`, with every field folded to one line, a blank line between entries and the file's final newline kept. The `## ` and `> ` marks are the only markup this step adds, because a field with markup could open a section of its own.
 
   `git -C "<root>" switch --no-overwrite-ignore --no-track -c "chore/propose-<unit>" "<proposal base>"`
-- Commit. The status line above must print exactly ` M .project/conventions.md`. Then run the stage, commit and list lines below in order, where the list must print exactly `.project/conventions.md`, because the pull request changes that file only. A list that prints anything else keeps the commit, pushes nothing and lists each entry as not opened with that reason. The last line prints `<proposal sha>`, taken before the restore.
+- Commit. The first line below must print exactly ` M .project/conventions.md`, without the untracked files, because a file the feature branch ignores is untracked on the base. Then run the stage, commit and list lines in order, where the list must print exactly `.project/conventions.md`, because the pull request changes that file only. A list that prints anything else keeps the commit, pushes nothing and lists each entry as not opened with that reason. The last line prints `<proposal sha>`, taken before the restore.
 
-  `git -C "<root>" add .project/conventions.md`
+  `git -C "<root>" status --porcelain --untracked-files=no`
+
+  `git -C "<root>" add -u -- .project/conventions.md`
 
   `git -C "<root>" commit -m "docs: propose conventions from <unit>"`
 
   `git -C "<root>" diff --name-only "<proposal base>" "chore/propose-<unit>"`
 
   `git -C "<root>" rev-parse "chore/propose-<unit>^{commit}"`
-- **Failure.** A failure after the cut, up to the commit, undoes only this run's own edit with the first line below, then restores the starting branch and deletes the empty branch this run made with the second, because a branch with no commit would block the next run. A commit that worked is never undone.
+- **Failure.** A failure after the cut, up to the commit, undoes only this run's own edit with the first line below, then restores the starting branch and deletes the empty branch this run made with the second, because a branch with no commit would block the next run. A commit that worked is never undone. A first line that exits nonzero counts as failed only when the status line of the Commit bullet still prints something, because a hook can fail after git restored the file. A failed one adds the line of the Restore failure bullet and runs no other line of this bullet.
 
   `git -C "<root>" restore --staged --worktree -- .project/conventions.md`
 
   `git -C "<root>" branch -D "chore/propose-<unit>"`
-- **Restore.** The starting branch is restored with the first line below, or the second for a detached start, right after the create whether it worked or not, and on every path whose cut line worked and ends before the create (no remote and a wrong list included).
+- **Restore.** The starting branch is restored with the first line below, or the second for a detached start, right after the create whether it worked or not, and on every path that left `chore/propose-<unit>` checked out and ends before the create (no remote and a wrong list included).
 
   `git -C "<root>" switch "<start>"`
 
   `git -C "<root>" checkout --detach "<start sha>"`
-- **Restore failure.** A restore that exits nonzero runs no push, create, checks or merge after it, because `gh pr merge --delete-branch` on the checked-out branch would move the checkout. It adds the line below as one line under `## Filing`, and a pull request already created is also left open with the open line above.
+- **Restore failure.** A restore that exits nonzero counts as failed only when the branch line still prints `chore/propose-<unit>`, for the reason in the Cut bullet. A failed restore runs no delete, push, create, checks or merge after it, because `gh pr merge --delete-branch` on the checked-out branch would move the checkout. It adds the line below as one line under `## Filing`, and a pull request already created is also left open with the open line above.
 
   `🔴 <root> is still on chore/propose-<unit>: <reason>; check out the starting branch.`
 - With no remote, each entry is `- Not opened: <heading>: no remote`, and the local branch and its commit stay.
@@ -60,7 +62,7 @@ Run the bullets in order, except Failure, Restore and Restore failure, which app
 - **Checks.** Run the line below with the Bash tool's timeout at 600000 ms. Exit 0, or a nonzero exit whose output says `no required checks reported` or `no checks reported`, goes on to the merge. A failed check leaves the pull request open with the reason `a required check failed`, a timeout with the reason `required checks did not finish in 10 minutes`, and any other exit with its first stderr line.
 
   `gh pr checks "<proposal n>" --watch --required`
-- **Merge.** Before every merge line, run the first line below, and while it prints `UNKNOWN` run it again, at most five more times. Still `UNKNOWN`, or a failed read, counts as a denied merge, because `gh` sends a merge with no block of its own while GitHub has not computed the state. Then run the second line. No `--auto` and no `--admin`, because the required checks decide and not this skill.
+- **Merge.** Before every merge line, run the first line below, and while it prints `UNKNOWN` run it again, at most five more times. Still `UNKNOWN`, or a failed read, counts as a denied merge, because `gh` sends a merge with no block of its own while GitHub has not computed the state. The reason for `UNKNOWN` is `GitHub has not computed the merge state`. Then run the second line. No `--auto` and no `--admin`, because the required checks decide and not this skill.
 
   `gh pr view "<proposal n>" --json mergeStateStatus --jq .mergeStateStatus`
 

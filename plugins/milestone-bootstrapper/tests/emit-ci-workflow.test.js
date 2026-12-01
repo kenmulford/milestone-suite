@@ -1414,6 +1414,17 @@ test("a job's continue-on-error: false is no reason and every other value is, an
   );
 });
 
+test("a job's strategy, uses, if or needs key is a reason with the value false too, because only continue-on-error: false is none", () => {
+  for (const key of ["strategy", "uses", "if", "needs"]) {
+    const got = checkJobs(unitJob(`    ${key}: false\n`));
+    assert.equal(got.generated, false, key);
+    assert.ok(
+      got.refused.includes(`the job unit-tests has the key ${key}`),
+      `${key}: ${got.refused}`,
+    );
+  }
+});
+
 test("a required job with a strategy, uses, if, needs or continue-on-error key of its own, or a value on its key's line, reads as not generated with its reason", () => {
   const rows = [
     [

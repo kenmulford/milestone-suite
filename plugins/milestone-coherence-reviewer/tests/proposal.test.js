@@ -55,6 +55,11 @@ const L = {
     line((s) => s === 'git -C "<root>" rev-parse HEAD', "start sha"),
   status: () =>
     line((s) => s === 'git -C "<root>" status --porcelain', "status"),
+  tracked: () =>
+    line(
+      (s) => s === 'git -C "<root>" status --porcelain --untracked-files=no',
+      "tracked status",
+    ),
   fetch: () => line((s) => s.includes("fetch origin"), "fetch"),
   show: () => line((s) => s.startsWith('git -C "<root>" show "'), "show"),
   showRef: () => line((s) => s.includes("show-ref"), "show-ref"),
@@ -95,13 +100,14 @@ const skipGh = { skip: ghSkip };
 const skipHook = {
   skip:
     ghSkip ||
-    (process.platform === "win32" && "the pre-commit hook is a POSIX script"),
+    (process.platform === "win32" && "a git hook here is a POSIX script"),
 };
 const URL = "https://example.test/o/r/pull/7";
 const GH_TABLE = [
   { match: ["pr", "list"], stdout: "" },
   { match: ["pr", "create"], stdout: `${URL}\n` },
   { match: ["pr", "checks"], stdout: "" },
+  { match: ["pr", "view"], stdout: "CLEAN\n" },
   { match: ["pr", "merge"], stdout: "" },
 ];
 const CONVENTIONS =
@@ -109,7 +115,7 @@ const CONVENTIONS =
 const ENTRY = {
   heading: "Workers return an ok object",
   rule: "A worker returns an ok object and never throws.",
-  exemplar: "src/workers/email.js",
+  exemplar: "src/workers/email.js (sendEmail)",
 };
 
 // A repo whose main holds .project/conventions.md and whose starting branch is feature/x, one commit ahead of it.
@@ -291,7 +297,8 @@ test("the step states its ends, its failures and its checks in their own words",
     "Every entry skipped cuts nothing and goes to the Last bullet",
     "An entry whose exemplar does not resolve as a `path (anchor)` citation of the Check the return step is skipped as `- Not opened: <heading>: the exemplar is not a file reference`",
     "A failure after the cut, up to the commit, undoes only this run's own edit",
-    "A failed cut opens nothing and undoes nothing, because the branch is made and checked out in one command",
+    "A cut that exits nonzero runs the branch line of the Unit and lookup step: when it prints `chore/propose-<unit>`, the Failure bullet applies with the reason `the cut exited nonzero after it switched`, and any other output opens nothing and undoes nothing, because a hook can fail after git switched.",
+    "After the cut, an entry whose exemplar does not resolve in the checkout, read as the Conventions bullet reads it, is skipped as `- Not opened: <heading>: the exemplar is not on <proposal base>`, because a merged rule must name a file that is there. With none left, the Failure bullet's lines run.",
     "unless the `gh pr list` failed, because a failed list does not show that no pull request is open",
     "A printed URL that does not match the pattern is a failed create with the reason `the printed URL is not a pull request URL`",
     "or a failed read, counts as a denied merge, because `gh` sends a merge with no block of its own while GitHub has not computed the state",
@@ -301,7 +308,9 @@ test("the step states its ends, its failures and its checks in their own words",
     "An open pull request already there is the open line above, once",
     "`- Not opened: <heading>: the exemplar is not a file reference`",
     "A list that prints anything else keeps the commit, pushes nothing and lists each entry as not opened with that reason",
-    "A restore that exits nonzero runs no push, create, checks or merge after it",
+    "A restore that exits nonzero counts as failed only when the branch line still prints `chore/propose-<unit>`, for the reason in the Cut bullet. A failed restore runs no delete, push, create, checks or merge after it",
+    "A first line that exits nonzero counts as failed only when the status line of the Commit bullet still prints something, because a hook can fail after git restored the file. A failed one adds the line of the Restore failure bullet and runs no other line of this bullet.",
+    "The first line below must print exactly ` M .project/conventions.md`, without the untracked files, because a file the feature branch ignores is untracked on the base.",
     "a pull request already created is also left open with the open line",
     "A merge that exits nonzero is not yet a denied merge",
     "`MERGED` counts as merged",
@@ -313,7 +322,8 @@ test("the step states its ends, its failures and its checks in their own words",
     "each entry is `- Not opened: <heading>: no remote`, and the local branch and its commit stay",
     "A failed push or create leaves the local commit",
     "`.txt`",
-    "right after the create whether it worked or not, and on every path whose cut line worked and ends before the create (no remote and a wrong list included)",
+    "right after the create whether it worked or not, and on every path that left `chore/propose-<unit>` checked out and ends before the create (no remote and a wrong list included)",
+    "The reason for `UNKNOWN` is `GitHub has not computed the merge state`.",
     "with the Bash tool's timeout at 600000 ms",
     "`no required checks reported`",
     "`no checks reported`",
@@ -351,7 +361,7 @@ test("the open line, the stuck line and the no-pull-request line are the only ne
 
 test("only the root, the unit, the branches, the folder, the shas and the number enter a command of the step", () => {
   const spans = spansOf(stepText("Propose")).filter((s) => !s.startsWith("🔴"));
-  assert.equal(spans.length, 22);
+  assert.equal(spans.length, 23);
   for (const span of spans) {
     for (const [, name] of span.matchAll(/<([^<>]+)>/g)) {
       assert.ok(
@@ -447,8 +457,6 @@ test(
       "list",
       "--head",
       "chore/propose-feature-x",
-      "--base",
-      "main",
       "--state",
       "open",
       "--json",
@@ -559,7 +567,7 @@ test(
     const startSha = head(c);
     const p = playToAppend(c);
     assert.equal(
-      ok(run(c, L.status()), "status"),
+      ok(run(c, L.tracked()), "tracked status"),
       " M .project/conventions.md\n",
     );
     ok(run(c, L.add()), "add");
@@ -579,6 +587,10 @@ test(
     const n = new RegExp(L.prPattern()).exec(url)[3];
     restore(c, p);
     ok(run(c, L.checks(), { "proposal n": n }), "checks");
+    assert.equal(
+      ok(run(c, L.mergeState(), { "proposal n": n }), "merge state"),
+      "CLEAN\n",
+    );
     ok(
       run(c, L.merge(), { "proposal n": n, "proposal sha": proposalSha }),
       "merge",
@@ -613,7 +625,7 @@ test(
     );
     assert.deepEqual(
       c.gh.argv().map((a) => a.slice(0, 2).join(" ")),
-      ["pr list", "pr create", "pr checks", "pr merge"],
+      ["pr list", "pr create", "pr checks", "pr view", "pr merge"],
     );
   },
 );
@@ -650,7 +662,7 @@ test(
     });
     const p = playToAppend(c);
     assert.equal(
-      ok(run(c, L.status()), "status"),
+      ok(run(c, L.tracked()), "tracked status"),
       " M .project/conventions.md\n",
     );
     ok(run(c, L.add()), "add");
@@ -823,7 +835,6 @@ test("the no-pull-request line prints unless the list failed, so it prints with 
       "unless the `gh pr list` failed, because a failed list does not show that no pull request is open, and because the branch opens nothing on later runs until a human acts",
     ),
   );
-  assert.ok(!step.includes("only when the `gh pr list` ran without a failure"));
   assert.ok(
     step.includes(
       "or the branch this run leaves after no remote, a wrong list, a failed push or a failed create",
@@ -836,7 +847,7 @@ const jqMissing = spawnSync("jq", ["--version"]).error
   : false;
 
 test(
-  "the pull request list is limited to the integration branch and drops a fork's pull request",
+  "the pull request list names no base and drops a fork's pull request, and reads the same through a jq that writes CRLF",
   { skip: jqMissing },
   () => {
     const argv = skill.tokenize(L.prList());
@@ -846,11 +857,12 @@ test(
         "`--head` matches a fork's branch of that name, so a pull request from a fork is dropped",
       ),
     );
+    assert.ok(!argv.includes("--base"));
     const read = (rows) =>
       spawnSync("jq", ["-r", expr], {
         input: JSON.stringify(rows),
         encoding: "utf8",
-      }).stdout;
+      }).stdout.replaceAll("\r\n", "\n");
     assert.equal(
       read([
         { url: "https://x.test/f/r/pull/1", isCrossRepository: true },
@@ -904,6 +916,58 @@ test(
   },
 );
 
-test("the exemplar pattern is gone from the step", () => {
-  assert.ok(!stepText("Propose").includes("does not match the pattern below"));
-});
+test(
+  "a cut that exits nonzero after it switched is read through the branch line, and the Failure lines end on the starting branch with no proposal branch",
+  skipHook,
+  () => {
+    const c = scenario();
+    const startSha = head(c);
+    const start = ok(run(c, L.branch()), "branch").trim();
+    assert.equal(start, "feature/x");
+    const hook = path.join(c.root, ".git", "hooks", "post-checkout");
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, "#!/bin/sh\nexit 2\n", { mode: 0o755 });
+
+    assert.equal(run(c, L.cut(), { "proposal base": "main" }).status, 1);
+    assert.equal(
+      ok(run(c, L.branch()), "branch").trim(),
+      "chore/propose-feature-x",
+    );
+    assert.notEqual(run(c, L.restoreFile()).status, 0);
+    assert.equal(ok(run(c, L.tracked()), "tracked status"), "");
+    assert.notEqual(run(c, L.restoreStart(), { start }).status, 0);
+    assert.equal(ok(run(c, L.branch()), "branch").trim(), "feature/x");
+    ok(run(c, L.deleteBranch()), "delete branch");
+    assert.equal(run(c, L.showRef()).status, 1);
+    assert.equal(head(c), startSha);
+    assert.equal(c.repo.git(["status", "--porcelain"]), "");
+  },
+);
+
+test(
+  "a file the feature branch ignores is untracked on the base, so the tracked status line leaves it out and the stage line adds a tracked file that an ignore rule covers",
+  skipGh,
+  () => {
+    const c = scenario();
+    commitFile(c.repo, ".gitignore", "build/\n");
+    fs.mkdirSync(path.join(c.root, "build"));
+    fs.writeFileSync(path.join(c.root, "build", "o.txt"), "o\n");
+    const exclude = path.join(c.root, ".git", "info", "exclude");
+    fs.mkdirSync(path.dirname(exclude), { recursive: true });
+    fs.appendFileSync(exclude, ".project/\n");
+
+    playToAppend(c);
+    assert.match(ok(run(c, L.status()), "status"), /^\?\? build\/$/m);
+    assert.equal(
+      ok(run(c, L.tracked()), "tracked status"),
+      " M .project/conventions.md\n",
+    );
+    const plain = spawnSync(
+      "git",
+      ["-C", c.root, "add", ".project/conventions.md"],
+      { env: c.env, encoding: "utf8" },
+    );
+    assert.equal(plain.status, 1, "a plain add refuses an ignored file");
+    ok(run(c, L.add()), "add");
+  },
+);

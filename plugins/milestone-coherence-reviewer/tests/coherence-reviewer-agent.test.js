@@ -165,12 +165,17 @@ test("an earlier write-up is returned again only when its Reviewed line is the s
   const t = text();
   assert.ok(
     t.includes(
-      "Earlier write-ups are advisory and never a fourth source. When `Range` is `<a>..<b>` and a write-up's `Reviewed:` line is `<a>`, each of its findings and proposals that still holds is returned again, because the run replaces that write-up. An earlier finding of any other write-up is not returned again, because it belongs to another change.",
+      "Earlier write-ups are advisory and never a fourth source. When `Range` is `<a>..<b>` and a write-up's `Reviewed:` line is `<a>` and its `Scope:` line is `change` or absent, each of its findings and proposals that still holds is returned again, because the run replaces that write-up and a scope `app` run writes the same `Reviewed:` line. Any other write-up adds no finding of its own, because it belongs to another change or is replaced by this full review, and a finding this review makes is returned whether or not a write-up already holds it.",
     ),
   );
   assert.ok(
-    !t.includes(
-      "An earlier finding that still holds is returned again, because the caller decides",
+    t.includes(
+      "- Read the diff file to its last line with `offset` and `limit`, because the Read tool returns 2,000 lines, and name an unread part in `sources`.",
+    ),
+  );
+  assert.ok(
+    t.includes(
+      "`exemplar` is one site as `path (anchor)`, one that the diff does not add when such a site exists, because the rule is merged before the change is,",
     ),
   );
   assert.equal(
@@ -190,7 +195,6 @@ test("a diff path of file names alone is scope app, with no hunk and no diff hea
       "When the diff path holds only file names, one per line, with no `diff --git` line and no hunks, the scope is `app`, because a rename, a mode change or a binary file also has no hunk.",
     ),
   );
-  assert.ok(!text().includes("holds file names and no hunks"));
 });
 
 test("a brief with no diff path returns the single plain line", () => {

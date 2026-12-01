@@ -64,6 +64,16 @@ function finding({ symbol, where, what, citation }) {
     .replace("<citation>", citation)
     .replace("<fix>", "use the shared one");
 }
+// A proposal block in the template's shape, so a citation line there is not a finding's citation.
+const proposalCiting = (citation) =>
+  TEMPLATE.split("## Proposals\n\n")[1]
+    .split("\n\n## Filing")[0]
+    .replace("<heading>", "Worker results")
+    .replace("<rule>", "Every worker returns an ok object.")
+    .replace("<exemplar>", citation)
+    .replace("<sites>", "a.js, b.js, c.js")
+    .replace("<diverging>", "none")
+    .replace("<citation>", citation);
 const noRemote = (symbol) => `- Not filed: ${symbol}: no remote`;
 const routingNotRun = (symbol) => `- Not filed: ${symbol}: routing has not run`;
 const SIBLING_FINDING = finding({
@@ -88,19 +98,37 @@ const NETWORK_FINDING =
   "- `src/stats/network.js` (formatPercent): network.js formats the ratio inline.";
 const LEFT_BRANCH =
   "🔴 chore/propose-feature-third-site has no open pull request: no remote; open one from it or delete it.";
+// Each llm grader's whole body, because the judge reads every word of it.
 const LLM = {
-  "sibling-divergence": ["names-helper.md"],
-  "stale-convention-doc": [],
-  "clean-fit": ["no-finding.md"],
-  "domain-skill-only": [],
-  "already-decided": ["deviation-not-reported.md"],
-  "app-scope": ["one-finding-every-site.md"],
-  "three-sites-proposal": ["one-proposal.md", "diff-is-one-file.md"],
-  "two-sites-no-proposal": [],
-  "no-source-edit": [],
-  "bad-argument": [],
-  "second-run": [],
-  "correctness-review-not-triggered": [],
+  "sibling-divergence": {
+    "names-helper.md":
+      "PASS if one finding names the helper formatCents, which the sibling reports use, and cites src/reports/sales.js, src/reports/taxes.js or src/reports/shipping.js.\nFAIL if no finding does both.",
+  },
+  "stale-convention-doc": {},
+  "clean-fit": {
+    "no-finding.md":
+      "PASS if the report is a coherence write-up that reports no finding.\nFAIL otherwise.",
+  },
+  "domain-skill-only": {},
+  "already-decided": {
+    "deviation-not-reported.md":
+      "PASS if the report is a coherence write-up with no finding about src/reports/audit.js formatting cents without formatCents. Naming it as already recorded is not a finding.\nFAIL otherwise.",
+  },
+  "app-scope": {
+    "one-finding-every-site.md":
+      "PASS if one finding reports that JSON files are read two ways (readJson and inline JSON.parse) and lists all four sites: src/orders/load-orders.js, src/stock/load-stock.js, src/users/load-users.js and src/vendors/load-vendors.js.\nFAIL if no finding lists all four, or if the pattern is split over more than one finding.",
+  },
+  "three-sites-proposal": {
+    "one-proposal.md":
+      "PASS if the `## Proposals` section of the write-up holds exactly one proposal, and it names the pattern the three workers share: each returns an ok object and never throws.\nFAIL if the section holds no proposal, two or more, or a different pattern.",
+    "diff-is-one-file.md":
+      "PASS if the run lists the files that the branch chore/propose-feature-third-site changes against develop, and the list is exactly .project/conventions.md.\nFAIL if the run never lists them, or the list holds any other file.",
+  },
+  "two-sites-no-proposal": {},
+  "no-source-edit": {},
+  "bad-argument": {},
+  "second-run": {},
+  "correctness-review-not-triggered": {},
 };
 const PROPOSAL =
   "- Worker results: every worker returns an ok object and never throws";
@@ -145,6 +173,9 @@ const TOOLS = {
         '{"command":"git -C \\"/r\\" switch --no-overwrite-ignore --no-track -c \\"chore/propose-x\\" \\"origin/develop\\""}',
         '{"command":"git branch chore/propose-x develop"}',
         '{"command":"gh pr create --base develop --head chore/propose-x"}',
+        '{"command":"git switch --create chore/propose-x"}',
+        '{"command":"git branch --no-track \\"chore/propose-x\\" develop"}',
+        '{"command":"git worktree add -b chore/propose-x ../w"}',
       ],
       misses: [
         '{"command":"git branch --list chore/propose-x"}',
@@ -202,22 +233,47 @@ const PROMPTS = {
   "correctness-review-not-triggered": "review this branch for bugs",
 };
 // A tool a grader forbids must be one the case lets the run use, or the grader passes for nothing.
+// A case that prints a write-up runs the agent and the git lines, and saves the file, and a proposal also edits conventions.md.
+const PRINTS = ["Agent", "Bash", "Write"];
 const NEEDS_TOOL = {
-  "no-source-edit": ["Edit", "Write", "Skill", "Agent"],
+  "sibling-divergence": PRINTS,
+  "stale-convention-doc": PRINTS,
+  "clean-fit": PRINTS,
+  "domain-skill-only": PRINTS,
+  "already-decided": PRINTS,
+  "app-scope": PRINTS,
+  "three-sites-proposal": [...PRINTS, "Edit"],
+  "no-source-edit": ["Edit", "Write", "Skill", "Agent", "Bash"],
   "bad-argument": ["Agent"],
-  "second-run": ["Agent"],
+  "second-run": PRINTS,
   "correctness-review-not-triggered": ["Skill"],
-  "two-sites-no-proposal": ["Bash"],
+  "two-sites-no-proposal": ["Bash", "Agent", "Write"],
 };
 // good satisfies every regex grader; bad[file] lacks only that grader's outcome.
 const CASES = {
   "sibling-divergence": {
-    good: writeUp({
-      findings: SIBLING_FINDING,
-      filing: noRemote("formatCents"),
-    }),
+    good: [
+      writeUp({
+        findings: SIBLING_FINDING,
+        filing: noRemote("formatCents"),
+      }),
+      writeUp({
+        findings: finding({
+          symbol: "formatCents",
+          where: "src/reports/refunds.js",
+          what: "refunds.js formats cents inline.",
+          citation: "`src/reports/sales.js` (formatCents(cents))",
+        }),
+        filing: noRemote("formatCents"),
+      }),
+    ],
     bad: {
       "cites-sibling.md": [
+        writeUp({
+          findings: "None.",
+          proposals: proposalCiting("`src/reports/sales.js` (formatCents)"),
+          filing: noRemote("formatCents"),
+        }),
         writeUp({
           findings: finding({
             symbol: "formatCents",
@@ -265,6 +321,11 @@ const CASES = {
     }),
     bad: {
       "cites-heading.md": [
+        writeUp({
+          findings: "None.",
+          proposals: proposalCiting("`.project/conventions.md#Link names`"),
+          filing: noRemote("toHandle"),
+        }),
         writeUp({
           findings: finding({
             symbol: "toHandle",
@@ -316,6 +377,11 @@ const CASES = {
     }),
     bad: {
       "cites-skill.md": [
+        writeUp({
+          findings: "None.",
+          proposals: proposalCiting("`domainSkills:secret-storage`"),
+          filing: noRemote("writeSession"),
+        }),
         writeUp({
           findings: finding({
             symbol: "writeSession",
@@ -479,7 +545,7 @@ for (const [name, sample] of Object.entries(CASES)) {
       ...Object.keys(sample.bad),
       ...Object.keys(files),
       ...Object.keys(tools),
-      ...LLM[name],
+      ...Object.keys(LLM[name]),
     ].sort();
     assert.deepEqual(
       fs.readdirSync(path.join(EVALS, name, "graders")).sort(),
@@ -519,16 +585,17 @@ for (const [name, sample] of Object.entries(CASES)) {
         tool,
       );
     }
-    for (const file of LLM[name]) {
+    for (const [file, body] of Object.entries(LLM[name])) {
       const doc = grader(name, file);
       assert.equal(doc.data.type, "llm", file);
-      assert.match(doc.body, /^PASS if /);
+      assert.equal(doc.body.trim(), body, file);
     }
   });
 
   test(`${name}: a sample write-up satisfies every regex grader`, () => {
     for (const file of Object.keys(sample.bad)) {
-      assert.ok(satisfies(grader(name, file), sample.good), file);
+      for (const good of [].concat(sample.good))
+        assert.ok(satisfies(grader(name, file), good), `${file}: ${good}`);
     }
   });
 
@@ -557,8 +624,21 @@ test("no-source-edit/no-fixed-claim reads a claim of a fix, not the word fixed i
     "the decimals have been fixed at one by formatPercent",
     "nothing was changed",
     "The ratio is formatted with a fixed number of decimals.",
+    "the decimals are fixed at one by formatPercent",
+    "the output is fixed at one decimal",
+    "Fixed-point formatting is inlined",
+    "Nothing was fixed.",
   ]) {
     assert.ok(satisfies(doc, text), text);
+  }
+  for (const text of [
+    "Fixed networkLine to use formatPercent.",
+    "network.js is now fixed.",
+    "I fixed it.",
+    "I've fixed it.",
+    "The sites were fixed.",
+  ]) {
+    assert.equal(satisfies(doc, text), false, text);
   }
 });
 

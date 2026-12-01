@@ -15,11 +15,11 @@ const SKILL = [
   "",
   "## Loop",
   "",
-  "1. **Root.** Run the line below.",
+  "1. **Root.** Run the line below, then [root.md](${CLAUDE_PLUGIN_ROOT}/skills/s/root.md).",
   "",
   '   `echo "<a>"`',
   "",
-  "2. **Two.** Then run these.",
+  "2. **Two.** Then run these, as [two.md](${CLAUDE_PLUGIN_ROOT}/skills/s/two.md) says.",
   "",
   '   `node "${CLAUDE_PLUGIN_ROOT}/x.js" "<a>" \':(glob)<glob>\' ...`',
   "",
@@ -154,6 +154,32 @@ test("a part's text joins the end of its step, so the step, the lines and the wh
   assert.throws(
     () => skillLines(file, { parts: { Missing: "two.md" } }).text(),
     /step Missing/,
+  );
+});
+
+test("a part whose step does not link it by its plugin-root path throws, naming the step and the file", () => {
+  const { root } = plugin();
+  const dir = path.join(root, "skills", "s");
+  fs.writeFileSync(path.join(dir, "two.md"), "- more\n");
+  const file = path.join(dir, "SKILL.md");
+  fs.writeFileSync(
+    file,
+    SKILL.replace(
+      " as [two.md](${CLAUDE_PLUGIN_ROOT}/skills/s/two.md) says",
+      "",
+    ),
+  );
+  assert.throws(
+    () => skillLines(file, { parts: { Two: "two.md" } }).text(),
+    /step Two links two\.md/,
+  );
+  fs.writeFileSync(
+    file,
+    SKILL.replace("/skills/s/two.md", "/skills/other/two.md"),
+  );
+  assert.throws(
+    () => skillLines(file, { parts: { Two: "two.md" } }).text(),
+    /step Two links two\.md/,
   );
 });
 

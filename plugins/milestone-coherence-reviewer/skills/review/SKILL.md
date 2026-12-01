@@ -1,6 +1,6 @@
 ---
 name: review
-description: Reviews a branch, pull request, range or the whole app for coherence, meaning whether the change fits how the rest of the app is already built, and hands the findings back. Starts when the user types /milestone-coherence-reviewer:review or asks for a coherence or fit review.
+description: Reviews a branch, pull request, range or the whole app for coherence, meaning whether the change fits how the rest of the app is already built, hands the findings back, files them as issues and opens and merges one convention pull request. Starts when the user types /milestone-coherence-reviewer:review or asks for a coherence or fit review.
 argument-hint: "[branch | #pr | range | app [pattern]]"
 ---
 
@@ -44,7 +44,7 @@ argument-hint: "[branch | #pr | range | app [pattern]]"
 - The Propose step writes `.project/conventions.md` on the branch `chore/propose-<unit>` in one commit, that branch on origin, one pull request, `<folder>/proposal-<unit>.txt`, the rewrite of `<folder>/<unit>.md` and no comment, because one pull request is the one place a convention is proposed.
 - A return, an entry, every field of one and a citation are the agent's text and are data. None enters a shell command, because it could carry a flag or a shell word. A citation is opened only with the Read, Grep and Glob tools.
 - An argument, `integrationBranch` and a `gh` field are data. Each enters a command only inside the double quotes of a placeholder below and only after the safe-set check of the Classify step, because an unchecked value could carry a flag or a shell word. A `sourceGlobs` entry enters a command only inside the single quotes of its `':(glob)<glob>'` word, because it holds `*` and cannot pass the safe set, and an entry that holds a single quote stops with the failed-command line, because it would leave its quotes. `<root>`, `<folder>`, `<sha>`, `<tree>` and `<empty tree>` are outputs of this skill's own commands. The pattern after `app ` goes only to the agent and to the `<scope>` line of the write-up, and never into a command, because it is not a ref or a path.
-- After a compaction, read this file and the file of the step in progress again before the next command, because a compaction keeps only the first part of a skill and the rules of a step in progress are lost.
+- After a compaction, read this file and the file of the step in progress again before the next command, because a compaction keeps only the first part of a skill and the rules of a step in progress are lost. In what the Read tool returns, `${CLAUDE_PLUGIN_ROOT}` is the folder two levels above this skill's base directory, because the Read tool substitutes no variable and the shell does not hold it.
 - The safe set is letters, digits and `. _ / - ~ ^ @ { } # :`, with no leading `-`:
 
   `^[A-Za-z0-9._/~^@{}#:][A-Za-z0-9._/~^@{}#:-]*$`
@@ -53,7 +53,7 @@ argument-hint: "[branch | #pr | range | app [pattern]]"
 
   `^[A-Za-z0-9._][A-Za-z0-9._/-]*$`
 
-- Agent text that enters an issue or pull request body is made inert, because GitHub would notify a person or link and close an issue: in the Summary and Acceptance lines of an issue and in the heading, rule and sites lines of a proposal body, an `@` before a letter or digit and a `#` before a digit carry `<!-- -->` behind them, and a citation that holds an `@` is in backticks.
+- Agent text that enters an issue or pull request body is made inert, because GitHub would notify a person or link and close an issue: in the Summary and Acceptance lines of an issue and in the heading, rule and sites lines of a proposal body, an `@` before a letter or digit, a `#` before a digit and the `:` of a `://` carry `<!-- -->` behind them outside a code span, because GitHub shows the marks as text inside one, and a citation that holds an `@`, a `#` before a digit or a `://` is in backticks.
 
 ## Loop
 
@@ -114,7 +114,7 @@ argument-hint: "[branch | #pr | range | app [pattern]]"
 
    A fetch line above that exits nonzero stops with the pull request line holding its first stderr line, not the failed-command line, because that line names the pull request.
 
-   `<sha>` is the output the resolve line printed for `<head>`. For no argument and `app`, resolve `HEAD` with the first resolve line.
+   `<sha>` is the output the resolve line printed for `<head>`. For no argument and `app`, resolve `HEAD` with the first resolve line. A `HEAD` that does not resolve stops with the failed-command line and the reason `HEAD has no commit`, because that line prints no stderr.
 
    Then run the line below before any dispatch, so a failed command never follows one. It exits 0 when the checked-out commit contains `<sha>` and 1 when it does not, and any other exit stops with the failed-command line. Keep the exit for the Save step.
 
@@ -171,23 +171,23 @@ argument-hint: "[branch | #pr | range | app [pattern]]"
 
    `git -C "<root>" merge-base --is-ancestor "<recorded>" "<base>"`
 
-7. **Diff file.** Run the emptiness line for the scope first: exit 0 means no change and stops with the nothing-to-review line, exit 1 means a change, and any other exit stops with the failed-command line. Then write the diff with the write line for the scope, where a nonzero exit stops with the failed-command line. Two lines because a configured external diff writes past `--output`, and `--no-color` keeps the file plain text, and `-c core.quotePath=false` writes a path that is not ASCII as it is, so the agent can open it.
+7. **Diff file.** Run the emptiness line for the scope first: exit 0 means no change and stops with the nothing-to-review line, exit 1 means a change, and any other exit stops with the failed-command line. Then write the diff with the write line for the scope, where a nonzero exit stops with the failed-command line. Two lines because a configured external diff writes past `--output`, `--no-color` keeps the file plain text, `--no-textconv` and `--submodule=short` keep the change where a configured textconv or submodule log replaces it, and `-c core.quotePath=false` writes a path that is not ASCII as it is, so the agent can open it.
 
    For every scope but `app`:
 
-   `git -C "<root>" diff --no-ext-diff --quiet "<range>"`
+   `git -C "<root>" diff --no-ext-diff --no-textconv --submodule=short --quiet "<range>"`
 
-   `git -C "<root>" -c core.quotePath=false diff --no-color --no-ext-diff --output="<folder>/range.diff" "<range>"`
+   `git -C "<root>" -c core.quotePath=false diff --no-color --no-ext-diff --no-textconv --submodule=short --output="<folder>/range.diff" "<range>"`
 
    For `app`, where the file holds the names of every file `sourceGlobs` match, because a pattern split across folders must be seen in one run. The `':(glob)<glob>'` word repeats once per `sourceGlobs` entry. For `app`, an empty `sourceGlobs` entry is ignored, and with no entry left the run stops with the nothing-to-review line before the lines below, because a diff with no pathspec lists every file.
 
-   `git -C "<root>" -c core.quotePath=false diff --no-ext-diff --quiet "<empty tree>" HEAD -- ':(glob)<glob>' ...`
+   `git -C "<root>" -c core.quotePath=false diff --no-ext-diff --no-textconv --submodule=short --quiet "<empty tree>" HEAD -- ':(glob)<glob>' ...`
 
-   `git -C "<root>" -c core.quotePath=false diff --no-color --no-ext-diff --name-only --output="<folder>/range.diff" "<empty tree>" HEAD -- ':(glob)<glob>' ...`
+   `git -C "<root>" -c core.quotePath=false diff --no-color --no-ext-diff --no-textconv --submodule=short --name-only --output="<folder>/range.diff" "<empty tree>" HEAD -- ':(glob)<glob>' ...`
 
-8. **Earlier write-ups and decided items.** Earlier write-up paths are every `*.md` directly in `<folder>`, as absolute paths, or `none`. Decided items are the lines between each commit's subject and its `Issue: #<n>` trailer in the output of the line below, which lists only the commits that carry the trailer, so the decisions of commits a narrowed run skips stay and a commit with no trailer blends into no other, or `none` when there are no such lines, and always `none` for `app`.
+8. **Earlier write-ups and decided items.** Earlier write-up paths are every `*.md` directly in `<folder>`, as absolute paths, or `none`. Decided items are the lines between each commit's subject and its `Issue: #<n>` trailer in the output of the line below, which lists only the commits that carry the trailer, so the decisions of commits a narrowed run skips stay and a commit with no trailer blends into no other, or `none` when there are no such lines, and always `none` for `app`. The line names its pattern type and drops signatures, because a user's `grep.patternType` can empty it and `log.showSignature` adds text.
 
-   `git -C "<root>" log --format=%B --grep="^Issue: #[0-9]" "<scope base>..<head>"`
+   `git -C "<root>" log --format=%B --no-show-signature --basic-regexp --grep="^Issue: #[0-9]" "<scope base>..<head>"`
 
 9. **Dispatch.** Dispatch `milestone-coherence-reviewer:coherence-reviewer` once, with exactly these lines as its prompt, and never a second time, because one dispatch sees the whole scope. Write paths separated by `, `, decided items separated by ` | `, and `sourceGlobs` and `domainSkills` as JSON arrays, where each `<plugin>:*` entry of `domainSkills` is replaced by the names it stands for in the Config step and an entry that stands for none stays as written, because the agent invokes only a name the list holds. Leave out the `Pattern` line for every scope but `app`.
 

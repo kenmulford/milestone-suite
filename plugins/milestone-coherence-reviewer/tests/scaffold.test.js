@@ -86,6 +86,22 @@ for (const [name, branch] of CASES) {
   );
 }
 
+for (const [name, needle, count] of [
+  ["sibling-divergence", "formatCents", 4],
+  ["clean-fit", "formatCents", 5],
+  ["app-scope", "JSON.parse", 3],
+]) {
+  test(
+    `${name}: ${count} tracked files hold ${needle}, the siblings and the change`,
+    { skip: NO_BASH },
+    () => {
+      const { cwd, out } = scaffolded(name);
+      assert.equal(out.status, 0, out.stderr);
+      assert.equal(lines(git(cwd, ["grep", "-l", needle])).length, count);
+    },
+  );
+}
+
 test(
   "domain-skill-only: the skill is a tracked file, there is no .project/ and driver.json names it",
   { skip: NO_BASH },
