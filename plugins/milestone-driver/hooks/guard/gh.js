@@ -1,7 +1,7 @@
 "use strict";
 
 const { spawnSync } = require("node:child_process");
-const { readProfile, isDenied, denyText, runGit, showBranch } = require("./profile.js");
+const { readProfile, isDenied, denyText, unjudgedText, runGit, trimEol } = require("./profile.js");
 
 const CANARY = "--milestone-guard";
 const UNKNOWN_BASE = "unknown base";
@@ -240,13 +240,12 @@ function lookup(ctx, args) {
   return m === null ? null : m[1];
 }
 
-const oneLine = (text) => text.replace(/\r?\n$/, "");
 const ghRepoEnv = (ctx) => (ctx.env.GH_REPO ? ctx.env.GH_REPO : null);
 
 function originParts(ctx) {
   if (ctx.origin === undefined) {
     const r = runGit(ctx.cwd, ["remote", "get-url", "origin"]);
-    ctx.origin = !r.error && r.status === 0 ? repoParts(oneLine(r.stdout)) : null;
+    ctx.origin = !r.error && r.status === 0 ? repoParts(trimEol(r.stdout)) : null;
   }
   return ctx.origin;
 }
@@ -254,7 +253,7 @@ function originParts(ctx) {
 function currentBranch(ctx) {
   if (ctx.branch === undefined) {
     const r = runGit(ctx.cwd, ["rev-parse", "--abbrev-ref", "HEAD"]);
-    const name = !r.error && r.status === 0 ? oneLine(r.stdout) : "";
+    const name = !r.error && r.status === 0 ? trimEol(r.stdout) : "";
     ctx.branch = name === "" || name === "HEAD" ? null : name;
   }
   return ctx.branch;
@@ -328,7 +327,7 @@ function mergeBase(ctx, action, call) {
   const r = runGit(ctx.cwd, ["config", "--get", `branch.${head}.gh-merge-base`]);
   if (!r.error && r.status === 1) return null;
   if (r.error || r.status !== 0) throw new Refusal(action, UNKNOWN_BASE);
-  return oneLine(r.stdout);
+  return trimEol(r.stdout);
 }
 
 const PR_URL = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+/i;
@@ -538,8 +537,7 @@ function refuse(ctx, err) {
     }
   }
   if (profile === null) return 0;
-  const tail = profile ? ` Agents stop at the integration branch '${showBranch(profile.integrationBranch)}'; anything past it is a human step.` : "";
-  process.stderr.write(`milestone-driver: the gh call is blocked because it could not be judged.${tail}\n`);
+  process.stderr.write(`${unjudgedText("the gh call is blocked because it", profile)}\n`);
   return 1;
 }
 

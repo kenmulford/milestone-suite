@@ -307,6 +307,36 @@ test("fetch does not prune, so the only ref of a commit stays", T, () => {
   assert.equal(S.sha(w, "refs/remotes/origin/gone-upstream"), tip);
 });
 
+test("a commit made on the run branch while begin lists the branches that hold commits is not lost by the recut", POSIX, () => {
+  const w = world();
+  w.git("branch", BASE, "HEAD");
+  S.advanceOrigin(w);
+  // The listing runs first and prints what it saw; the commit lands after it and before the run branch's sha is read.
+  const make = [
+    'case "$*" in *--no-merged=refs/remotes/origin/main*)',
+    '  OUT=$(mktemp)',
+    '  "$REAL" "$@" > "$OUT"',
+    `  T=$("$REAL" rev-parse refs/heads/${BASE}^{tree})`,
+    `  C=$("$REAL" commit-tree "$T" -p refs/heads/${BASE} -m late)`,
+    `  "$REAL" update-ref refs/heads/${BASE} "$C"`,
+    '  cat "$OUT"',
+    "  exit 0;;",
+    "esac",
+  ].join("\n");
+  const shim = S.shimGit("late-commit", "for-each-ref", { before: make });
+  assert.equal(ok(w, {}, undefined, { shim }).action, "attached");
+  assert.equal(w.git("log", "-1", "--format=%s", `refs/heads/${BASE}`).trim(), "late");
+});
+
+test("a run branch that holds a commit is kept when the file system reads its name in another letter case", T, (t) => {
+  const w = world();
+  const variant = `${BASE[0].toUpperCase()}${BASE.slice(1)}`;
+  const tip = S.plantLocal(w, variant, ["work"], "refs/heads/main");
+  if (!S.exists(w, `refs/heads/${BASE}`)) return t.skip("the file system does not fold case");
+  assert.equal(ok(w).action, "attached");
+  assert.equal(S.sha(w, `refs/heads/${BASE}`), tip);
+});
+
 test("the run branch is made with the expected old value, so a branch that appeared meanwhile stops the call", POSIX, () => {
   const w = world();
   fs.writeFileSync(w.file("local.txt"), "x\n");

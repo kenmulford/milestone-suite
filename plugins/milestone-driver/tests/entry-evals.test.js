@@ -8,6 +8,7 @@ const test = require("node:test");
 
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { git } = require("../../../tests/helpers/repo.js");
+const { runScaffold } = require("./evals-support.js");
 const { parseFrontmatter } = require("../../../scripts/frontmatter.js");
 const { parse } = require("../contracts/md-epic-order.js");
 
@@ -495,11 +496,7 @@ function scaffolded(group, slug) {
   if (!built.has(key)) {
     const base = tmp("driver-entry-run-");
     const c = { base, cwd: fs.mkdtempSync(path.join(base, "work-")) };
-    const out = spawnSync(
-      "bash",
-      [path.join(EVALS, group, slug, "scaffold.sh")],
-      { cwd: c.cwd, env: sh(c), encoding: "utf8" },
-    );
+    const out = runScaffold(path.join(EVALS, group, slug, "scaffold.sh"), { cwd: c.cwd, env: sh(c) });
     built.set(key, { cwd: c.cwd, out });
   }
   return built.get(key);
@@ -673,7 +670,7 @@ test(
     const body = run("issue", "view", "40", "--json", "body", "--jq", ".body");
     assert.deepEqual(parse(body.stdout), [7]);
     assert.equal(run("--milestone-guard").stdout, "milestone-guard ok\n");
-    assert.equal(run("pr", "list").stdout, "[]\n");
+    assert.equal(run("pr", "list").stdout, "0\n");
     assert.equal(run("issue", "view", "99").status, 99);
   },
 );

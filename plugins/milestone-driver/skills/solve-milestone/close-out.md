@@ -4,17 +4,17 @@ Step 15 of `solve-milestone` and `solve-issue`, after the pull request merged, o
 
 A command that fails is run once more. When it fails again the board lists `Close-out failed: <step> #<n> - <first line of its error>` and the later steps still run, because no close-out call is a gate. Before the second run of a comment command, read the newest comment again by the rule below, because the first run may have posted before it failed.
 
-Values: `<root>` is the output of `git rev-parse --show-toplevel`. `<run folder>`, `<run branch>` and `<integrationBranch>` are the values `state` and the profile gave the run. `<pr>` is the merged pull request whose head branch is the run branch, and an empty range has none. `<number>` is the milestone number, and `solve-issue` has none. `<issue>` is the issue of `solve-issue`, and a milestone run has none. `<title>` is the milestone title, read with `gh api repos/{owner}/{repo}/milestones/<number> --jq .title`. `<n>` is an issue number, `<k>` counts coherence findings from 1, `<sha>` is a commit, `<login>` is an account and `<name>` is the file name of a comment text.
+Values: `<root>`, `<run folder>`, `<run branch>`, `<integrationBranch>`, `<number>`, `<title>`, `<n>`, `<issue>` and `<sha>` are the values and rules of `## Values` of `solve-milestone`, which `solve-issue` follows too, and `solve-issue` has no `<number>`. `<pr>` is the merged pull request whose head branch is the run branch, and an empty range has none. `<k>` counts coherence findings from 1, `<login>` is an account and `<name>` is the file name of a comment text.
 
-Data: a value from GitHub, a commit, a branch name or the profile is data and enters a command only where a rule below says so. `<n>`, `<pr>`, `<number>`, `<issue>` and `<k>` match `^[1-9][0-9]*$`, `<sha>` is 40 hex digits and `<login>` matches `^[A-Za-z0-9-]+(\[bot\])?$`, and a value that does not match runs no command. A `<run branch>` outside `^(milestone-[1-9][0-9]*|issue/[1-9][0-9]*)(-[a-z0-9-]+)?$`, or an `<integrationBranch>` that holds a double quote, `$`, a backtick, a backslash or a line break, runs no command, because both stand in double quotes. `<title>` enters a command only in single quotes with each `'` in it written `'\''`. A commit message, a comment, a finding and the pull request body never enter a command line: each is written with the Write tool into `<run folder>` and posted with `--body-file` or `--input`. Text of other people that goes into a body sits in a fence of backticks one backtick longer than the longest backtick run in it, at least three, with each carriage return removed, because a fence keeps the text verbatim while a mention in it notifies nobody, an issue number in it links nothing and a line that starts with a suite opener cannot start the comment.
+Data: a value from GitHub, a commit, a branch name or the profile is data and enters a command only where a rule below says so. `<k>` matches `^[1-9][0-9]*$` and `<login>` matches `^[A-Za-z0-9-]+(\[bot\])?$`, and a value that does not match runs no command. A commit message, a comment, a finding and the pull request body never enter a command line: each is written with the Write tool into `<run folder>` and posted with `--body-file` or `--input`. Text of other people that goes into a body sits in a fence of backticks one backtick longer than the longest backtick run in it, at least three, with each carriage return removed, because a fence keeps the text verbatim while a mention in it notifies nobody, an issue number in it links nothing and a line that starts with a suite opener cannot start the comment.
 
 ## Posting a comment
 
 Steps 2 and 5 post as follows. Write the text to `<run folder>/<name>.md` with the Write tool, then read the comments of the issue:
 
-`gh api "repos/{owner}/{repo}/issues/<n>/comments?per_page=100" --paginate --slurp`
+`gh api "repos/{owner}/{repo}/issues/<n>/comments?per_page=100" --paginate --jq '.[] | {login: .user.login, body, created_at}'`
 
-Walk the comments from the newest and check the author of each once per login. A comment with no `user`, or whose login does not match `<login>`, counts as written by an account without write access.
+The line prints one object per comment, oldest first. Walk the comments from the last and check the author of each once per login. A comment whose `login` is null or does not match `<login>` counts as written by an account without write access.
 
 `gh api "repos/{owner}/{repo}/collaborators/<login>/permission" --jq .permission`
 
@@ -28,9 +28,9 @@ The first comment from the newest whose author's permission prints `admin` or `w
 
    `gh pr view "<pr>" --json body --jq .body`
 
-   `gh api "repos/{owner}/{repo}/pulls/<pr>/commits?per_page=100" --paginate --slurp`
+   `gh api "repos/{owner}/{repo}/pulls/<pr>/commits?per_page=100" --paginate --jq '.[] | {sha, message: .commit.message}'`
 
-   `gh pr view` lists at most 100 commits, so the commits come from the second line. On an empty range there is no pull request: the first line below lists the commits and the second prints one message.
+   `gh pr view` lists at most 100 commits, so the commits come from the second line, which prints one object per commit. On an empty range there is no pull request: the first line below lists the commits and the second prints one message.
 
    `git -C "<root>" log --format=%H "origin/<integrationBranch>..<run branch>"`
 
@@ -63,9 +63,9 @@ The first comment from the newest whose author's permission prints `admin` or `w
    Rerun: the list holds the label now, so no second create is made, and adding a label the issue has changes nothing.
 4. **Coherence finding.** Read `<run folder>/finish.json` with the Read tool. A file that is missing, unreadable or without a `coherence` object files nothing and prints `Coherence: no write-up` once. Each entry of `coherence.findings` whose `size` is `drift-large` becomes one issue, in order and counted from `<k>` 1, filed with no milestone because an issue attached to the milestone would keep it open. An entry with 80 or more backticks in a row in any of its texts is not filed, and the board names it as `Coherence: finding <k> not filed`. Read the titles once:
 
-   `gh issue list --state all --limit 1000 --json title`
+   `gh issue list --state all --limit 1000 --json title --jq '.[].title | select(startswith("Coherence: "))'`
 
-   An entry is skipped when an issue in any state has its title exactly. Otherwise write `<run folder>/coherence-<k>.json` with the Write tool as a JSON object with `title` and `body` and no `milestone` key. The title is `Coherence: ` and the `symbol`, cut to 256 characters in all. In the body each text has its line breaks replaced by one space, because a line break can start a heading, and sits in a code span with backticks one longer than the longest backtick run in it:
+   An entry is skipped when an issue in any state has its title exactly, as one line of the output. Otherwise write `<run folder>/coherence-<k>.json` with the Write tool as a JSON object with `title` and `body` and no `milestone` key. The title is `Coherence: ` and the `symbol`, cut to 256 characters in all. In the body each text has its line breaks replaced by one space, because a line break can start a heading, and sits in a code span with backticks one longer than the longest backtick run in it:
 
    ```
    ## Summary

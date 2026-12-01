@@ -1,8 +1,8 @@
 "use strict";
 
-const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
-const { readProfile, isDenied, denyText } = require("./profile.js");
+const { readProfile, isDenied, denyText, unjudgedText } = require("./profile.js");
+const { isObject, readInput, denyPreTool } = require("./input.js");
 
 const TOOL = /^mcp__.*[Gg]it[Hh]ub.*__(create_pull_request|update_pull_request|merge_pull_request|push_files|create_or_update_file|delete_file)$/;
 const NAME = /^[A-Za-z0-9_.-]+$/;
@@ -13,18 +13,7 @@ const UNKNOWN_BRANCH = "unknown branch";
 const GH_TIMEOUT_MS = 20000;
 const EXIT_BLOCK = 2;
 
-const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const present = (v) => v !== undefined && v !== null;
-
-function readInput() {
-  try {
-    if (process.stdin.isTTY) return null;
-    const parsed = JSON.parse(fs.readFileSync(0, "utf8"));
-    return isObject(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
 
 function validRepo(owner, repo) {
   const ok = (s) =>
@@ -104,12 +93,7 @@ function judge(action, input, profile) {
 }
 
 function block(profile) {
-  const tail = profile
-    ? ` Agents stop at the integration branch '${profile.integrationBranch}'; anything past it is a human step.`
-    : "";
-  process.stderr.write(
-    `milestone-driver: the GitHub call is blocked because it could not be judged.${tail}\n`,
-  );
+  process.stderr.write(`${unjudgedText("the GitHub call is blocked because it", profile)}\n`);
   return EXIT_BLOCK;
 }
 
@@ -120,11 +104,12 @@ function main(args, env = process.env) {
   // The payload cwd's own profile decides where it has one, and CLAUDE_PROJECT_DIR's where it has none, so a session that moved to a folder without a profile stays guarded.
   const dirs = [payloadDir, env.CLAUDE_PROJECT_DIR].filter((d) => typeof d === "string" && d !== "");
   if (dirs.length === 0) dirs.push(process.cwd());
+  const folders = [...new Set(dirs)];
   const name = input && typeof input.tool_name === "string" ? input.tool_name : null;
   if (name !== null && !TOOL.test(name)) return 0;
   let profile = null;
   try {
-    for (const dir of dirs) {
+    for (const dir of folders) {
       profile = readProfile(dir);
       if (profile !== null) break;
     }
@@ -133,15 +118,7 @@ function main(args, env = process.env) {
     const toolInput = isObject(input.tool_input) ? input.tool_input : {};
     const verdict = judge(TOOL.exec(name)[1], toolInput, profile);
     if (verdict === null) return 0;
-    process.stdout.write(
-      `${JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "PreToolUse",
-          permissionDecision: "deny",
-          permissionDecisionReason: denyText(verdict.action, verdict.branch, profile),
-        },
-      })}\n`,
-    );
+    denyPreTool(denyText(verdict.action, verdict.branch, profile));
     return 0;
   } catch {
     return block(profile);

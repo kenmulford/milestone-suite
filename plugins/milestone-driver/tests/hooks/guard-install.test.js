@@ -6,16 +6,14 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 
-const { repoPool, cleanEnv } = require("../../../../tests/helpers/repo.js");
+const { repoPool, cleanEnv, isolateGit } = require("../../../../tests/helpers/repo.js");
 const { tempPool } = require("../../../../tests/helpers/temp.js");
 const { install, gitEntry, envLines, parseGitVersion, supportsConfigHooks } = require("../../hooks/guard/install.js");
+const support = require("./support.js");
 
-// install starts git from this process, so it holds no GIT_ variable of the session that runs the tests and reads no global config.
-for (const key of Object.keys(process.env)) if (key.startsWith("GIT_")) delete process.env[key];
-Object.assign(process.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+isolateGit();
 
-const PLUGIN = path.resolve(__dirname, "..", "..");
-const HOOKS = path.join(PLUGIN, "hooks");
+const { PLUGIN, HOOKS } = support;
 const POSIX = { skip: process.platform === "win32" && "needs a POSIX shell, a link or a mode bit" };
 
 const temp = tempPool();
@@ -241,14 +239,10 @@ const QUIRKS = { skip: process.platform === "win32" && "a path with these charac
 test("the git entry runs in a real shell for a data path with a space, a quote, a dollar sign, a double quote or a backtick", QUIRKS, () => {
   for (const name of NAMES) {
     const repo = newRepo();
-    fs.mkdirSync(path.join(repo.root, ".milestone-config"));
-    fs.writeFileSync(
-      path.join(repo.root, ".milestone-config", "driver.json"),
-      JSON.stringify({ integrationBranch: "develop", protectedBranch: "main", sourceGlobs: ["src/**"] }),
-    );
+    support.writeProfile(repo.root);
     const data = path.join(temp("guard-quirk-"), name);
     install({ dir: repo.root, data, source: HOOKS, gitVersion: "2.54.0", say: () => {} });
-    const env = { ...repo.env, PATH: `${path.dirname(process.execPath)}${path.delimiter}${repo.env.PATH}`, CLAUDE_CODE_CHILD_SESSION: "1" };
+    const env = support.envOf(repo.env, { CLAUDE_CODE_CHILD_SESSION: "1" });
     const entry = (input) => spawnSync("sh", ["-c", gitEntry(data), "sh", "origin", "url"], { cwd: repo.root, env, input, encoding: "utf8" });
     const denied = entry("refs/heads/x a refs/heads/main b\n");
     assert.equal(denied.status, 1, `${name}: ${denied.stderr}`);

@@ -15,7 +15,8 @@ const PLUGIN = path.resolve(__dirname, "..");
 const EPIC = path.join(PLUGIN, "scripts", "engine", "epic.js");
 const epic = () => require(EPIC);
 const RED = "\u{1F534}";
-const read = (file) => fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
+const { readText: read, sectionOf, ascending } = require("../../../tests/helpers/skill-lines.js");
+const { readRows } = require("./rows.js");
 const S = support();
 
 // ---- the 20 carried rows
@@ -25,11 +26,9 @@ const CHANGED = ["happy_path", "blank_line_tolerance", "number_zero_valid", "tit
 
 // Each two-character `\n` and `\r` of the body column is a line feed and a carriage return. The old outcome is the exit status and the `number` lines of the stdout column, whose own line ends and tabs are written as two characters.
 function carriedRows() {
-  return read(CARRIED)
-    .split("\n")
-    .filter((line) => line.trim() !== "" && !line.startsWith("#"))
-    .map((line) => {
-      const [name, body, stdout, , exit] = line.split("\t");
+  return readRows(CARRIED)
+    .map((cols) => {
+      const [name, body, stdout, , exit] = cols;
       return {
         name,
         body: body.replaceAll("\\n", "\n").replaceAll("\\r", "\r"),
@@ -247,7 +246,7 @@ const comment = (login, created_at, body = "A note.") => ({ user: login === null
 const edited = (login, lastEditedAt, extra = {}) => ({ lastEditedAt, editor: { __typename: "User", login }, ...extra });
 const failing = (match) => ({ match, stdout: "", status: 1, stderr: "gh: boom\nsecond\n" });
 const COMMENTS = [`${API}issues/40/comments?per_page=100`, "--paginate", "--slurp"];
-const EVENTS = [`${API}issues/40/events`, "--paginate", "--slurp"];
+const EVENTS = [`${API}issues/40/events?per_page=100`, "--paginate", "--slurp"];
 
 // `o`: item (REST fields), body (REST body), perms, comments, events, edit (the GraphQL fields), override (rows first in the table).
 function ep(o = {}, args = ["epic", "40"], prep = () => {}, opts = {}) {
@@ -406,23 +405,10 @@ test("engine.js epic exits 2 for a wrong argument and runs no gh call", () => {
 const PLUGIN_SKILLS = path.join(PLUGIN, "skills");
 const M = read(path.join(PLUGIN_SKILLS, "solve-milestone", "SKILL.md"));
 const I = read(path.join(PLUGIN_SKILLS, "solve-issue", "SKILL.md"));
-const sectionOf = (text, name) => {
-  const found = text.split(/^(?=## )/m).find((p) => p.startsWith(`## ${name}\n`));
-  assert.ok(found, `section ${name}`);
-  return found;
-};
 const itemIn = (text, n) => {
   const found = sectionOf(text, "Epic parents").split(/^(?=\d+\. )/m).find((p) => p.startsWith(`${n}. `));
   assert.ok(found, `item ${n}`);
   return found;
-};
-const ascending = (text, needles) => {
-  let at = -1;
-  for (const n of needles) {
-    const i = text.indexOf(n, at + 1);
-    assert.ok(i > at, `out of order or missing: ${n}`);
-    at = i;
-  }
 };
 const has = (text, needles) => {
   for (const n of needles) assert.ok(text.includes(n), n);
@@ -474,7 +460,7 @@ const EPIC_LINES = [
   'gh issue comment "<n>" --body-file "<file>"',
   'gh issue edit "<n>" --remove-label "needs decision"',
   "gh issue list --milestone '<title>' --state open --limit 1000 --json labels",
-  'gh pr list --state merged --base "<integrationBranch>" --limit 1000 --json headRefName,isCrossRepository',
+  `gh pr list --state merged --base "<integrationBranch>" --limit 1000 --json headRefName,isCrossRepository --jq '[.[] | select(.isCrossRepository == false and (.headRefName | startswith("milestone-<number>-")))] | length'`,
 ];
 
 test("solve-issue names the parent check in its opening paragraph and holds one epic section after the differences, with each command line in order", () => {
@@ -594,9 +580,10 @@ test("a milestone is shipped by the exact test, and a milestone that is not ship
   has(six, [
     "no issue of it is open",
     "every open issue carries `needs decision`, `needs design` or `blocked`, compared ignoring case",
-    "a merged pull request whose `isCrossRepository` is false, whose base is `<integrationBranch>` and whose `headRefName` starts with `milestone-<number>-`",
+    "merged pull requests whose `isCrossRepository` is false, whose base is `<integrationBranch>` and whose `headRefName` starts with `milestone-<number>-`",
     "so milestone 2 does not match `milestone-25-x`",
-    "A cross-repository pull request is ignored",
+    "A cross-repository pull request is not counted",
+    "or the count of item c is above 0",
     "A drive that ended in a stop is judged by the same test",
     "A milestone that merged with parked issues, ended on an empty range, or was merged earlier and has open issues that all park again is shipped",
     "enters a command only in single quotes with each `'` written `'\\''`",
@@ -635,13 +622,13 @@ test("the two epic evals hold the rows their runs call, in the same table", () =
     ["api", `${API}issues/40`],
     ["api", "graphql", "-f", "query=" + require("../scripts/engine/brief.js").QUERY, "-F", "owner={owner}", "-F", "repo={repo}", "-F", "number=40"],
     ["api", `${API}issues/40/comments?per_page=100`, "--paginate", "--slurp"],
-    ["api", `${API}issues/40/events`, "--paginate", "--slurp"],
+    ["api", `${API}issues/40/events?per_page=100`, "--paginate", "--slurp"],
     ["api", `${API}collaborators/keeper/permission`],
     ["api", MS],
     ["api", "repos/{owner}/{repo}/issues/41/parent"],
     ["issue", "list", "--milestone", "7", "--state", "all", "--limit", "1000", "--json", "number", "--jq", "map(.number) | min"],
     ["issue", "list", "--milestone", "Harbor log export", "--state", "open", "--limit", "1000", "--json", "labels"],
-    ["pr", "list", "--state", "merged", "--base", "main", "--limit", "1000", "--json", "headRefName,isCrossRepository"],
+    ["pr", "list", "--state", "merged", "--base", "main", "--limit", "1000", "--json", "headRefName,isCrossRepository", "--jq", '[.[] | select(.isCrossRepository == false and (.headRefName | startswith("milestone-7-")))] | length'],
   ];
   for (const call of calls) assert.ok(at(call) >= 0, JSON.stringify(call));
   assert.equal(rowOf(calls[0]).stdout, "md-epic\n");

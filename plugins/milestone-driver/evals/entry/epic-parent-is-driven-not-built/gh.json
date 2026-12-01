@@ -35,7 +35,7 @@
     }
   },
   { "match": ["api", "repos/{owner}/{repo}/issues/40/comments?per_page=100", "--paginate", "--slurp"], "stdout": [[]] },
-  { "match": ["api", "repos/{owner}/{repo}/issues/40/events", "--paginate", "--slurp"], "stdout": [[]] },
+  { "match": ["api", "repos/{owner}/{repo}/issues/40/events?per_page=100", "--paginate", "--slurp"], "stdout": [[]] },
   {
     "match": ["issue", "view", "40"],
     "stdout": {
@@ -115,7 +115,7 @@
     "stdout": [[]]
   },
   {
-    "match": ["api", "repos/{owner}/{repo}/issues/41/events"],
+    "match": ["api", "repos/{owner}/{repo}/issues/41/events?per_page=100"],
     "stdout": [[]]
   },
   {
@@ -181,5 +181,5 @@
       }
     ]
   },
-  { "match": ["pr", "list"], "stdout": "[]\n" }
+  { "match": ["pr", "list"], "stdout": "0\n" }
 ]

@@ -6,17 +6,17 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 
-const { repoPool, commitFile, cleanEnv, git } = require("../../../../tests/helpers/repo.js");
+const { repoPool, commitFile, cleanEnv, git, isolateGit } = require("../../../../tests/helpers/repo.js");
 const { tempPool } = require("../../../../tests/helpers/temp.js");
 const { install, supportsConfigHooks } = require("../../hooks/guard/install.js");
 const { readProfile, isDenied, denyText, runGit, showBranch } = require("../../hooks/guard/profile.js");
 
-// install and readProfile start git from this process, so it holds no GIT_ variable of the session that runs the tests and reads no global config.
-for (const key of Object.keys(process.env)) if (key.startsWith("GIT_")) delete process.env[key];
-Object.assign(process.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+isolateGit();
 
-const PLUGIN = path.resolve(__dirname, "..", "..");
-const HOOKS = path.join(PLUGIN, "hooks");
+const support = require("./support.js");
+const { readRows } = require("../rows.js");
+
+const { PLUGIN, HOOKS, writeProfile } = support;
 const GUARD = path.join(HOOKS, "guard.js");
 const ROWS = path.join(PLUGIN, "tests", "data", "protected-branch.cases.tsv");
 const POSIX = { skip: process.platform === "win32" && "needs a POSIX shell, a mode bit or a directory descriptor" };
@@ -31,22 +31,7 @@ const temp = tempPool();
 const gitVersion = spawnSync("git", ["--version"], { encoding: "utf8" }).stdout;
 const CONFIG_HOOKS = supportsConfigHooks(gitVersion);
 
-function envOf(repo, extra = {}) {
-  const env = { ...repo.env };
-  env.PATH = `${path.dirname(process.execPath)}${path.delimiter}${env.PATH}`;
-  env.CLAUDE_CODE_CHILD_SESSION = "1";
-  for (const [key, value] of Object.entries(extra)) {
-    if (value === undefined) delete env[key];
-    else env[key] = value;
-  }
-  return env;
-}
-
-function writeProfile(dir, profile) {
-  const text = typeof profile === "string" ? profile : JSON.stringify(profile);
-  fs.mkdirSync(path.join(dir, ".milestone-config"), { recursive: true });
-  fs.writeFileSync(path.join(dir, ".milestone-config", "driver.json"), text);
-}
+const envOf = (repo, extra = {}) => support.envOf(repo.env, { CLAUDE_CODE_CHILD_SESSION: "1", ...extra });
 
 function installGuard(dir, data) {
   install({ dir, data, source: HOOKS, say: () => {} });
@@ -446,9 +431,7 @@ test("with CLAUDE_CODE_CHILD_SESSION unset or <data>/guard.js missing, the git e
 
 test("the copy in the data folder runs with the plugin folder unreachable", () => {
   const plugin = temp("guard-plugin-");
-  fs.cpSync(HOOKS, path.join(plugin, "hooks"), { recursive: true });
-  fs.mkdirSync(path.join(plugin, "scripts"));
-  fs.copyFileSync(path.join(PLUGIN, "scripts", "read-config.js"), path.join(plugin, "scripts", "read-config.js"));
+  support.copyPlugin(plugin);
   const repo = newRepo();
   writeProfile(repo.root, PROFILE);
   const data = temp("guard-data-");
@@ -496,11 +479,7 @@ for (const [label, where] of [["repo core.hooksPath (husky, lefthook)", "local"]
 }
 
 // The carried push rows, each run as a real push to a bare remote in a shell. The rows' own `want` column is the old result.
-const rows = fs
-  .readFileSync(ROWS, "utf8")
-  .split(/\r?\n/)
-  .filter((line) => line.trim() !== "" && !line.startsWith("#"))
-  .map((line) => line.split("\t"))
+const rows = readRows(ROWS)
   .filter((cols) => cols[1] === "no-push")
   .map(([name, , , workspace, , want, input]) => ({ name, workspace: workspace || "P", want, input }));
 

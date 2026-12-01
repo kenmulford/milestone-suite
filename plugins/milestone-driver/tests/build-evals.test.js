@@ -8,6 +8,7 @@ const { spawnSync } = require("node:child_process");
 
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { git } = require("../../../tests/helpers/repo.js");
+const { readText, walk, listOf, graderDoc, runScaffold } = require("./evals-support.js");
 const {
   parseFrontmatter,
   parseYaml,
@@ -118,18 +119,6 @@ const CASES = {
   },
 };
 
-const readText = (p) => fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
-
-function walk(dir, base = dir) {
-  const found = [];
-  if (!fs.existsSync(dir)) return found;
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) found.push(...walk(full, base));
-    else found.push(path.relative(base, full).split(path.sep).join("/"));
-  }
-  return found.sort();
-}
 
 // The files of the run as the scaffold leaves them: base/, then project/, then change/.
 function seedFs(name) {
@@ -144,13 +133,8 @@ function seedFs(name) {
   return out;
 }
 
-function grader(name, file) {
-  const doc = parseFrontmatter(
-    readText(path.join(EVALS, name, "graders", `${file}.md`)),
-  );
-  assert.deepEqual(doc.errors, [], `${name}/${file}`);
-  return doc;
-}
+const grader = (name, file) =>
+  graderDoc(path.join(EVALS, name, "graders", `${file}.md`), `${name}/${file}`);
 
 // The documented rule of each non-llm type (https://code.claude.com/docs/en/plugin-evals, Grader types).
 // A sample is { transcript: [{ tool, input }], files, last_message, fs }; input_match runs on JSON.stringify(input) and takes no flags.
@@ -434,9 +418,6 @@ const BEHAVIOR = {
   },
 };
 
-const listOf = (v) =>
-  Array.isArray(v) ? v : String(v).replace(/^\[|\]$/g, "").split(/\s*,\s*/);
-
 function bodyOf(text) {
   const m = text.match(/^---\n[\s\S]*?\n---\n([\s\S]*)$/);
   assert.ok(m, "no frontmatter");
@@ -543,10 +524,9 @@ for (const [name, c] of Object.entries(CASES)) {
       const base = makeTemp("build-scaffold-");
       const cwd = fs.mkdtempSync(path.join(base, "run-"));
       const home = fs.mkdtempSync(path.join(base, "home-"));
-      const out = spawnSync("bash", [path.join(dir, "scaffold.sh")], {
+      const out = runScaffold(path.join(dir, "scaffold.sh"), {
         cwd,
         env: { PATH: process.env.PATH, HOME: home, TMPDIR: base, TERM: "dumb" },
-        encoding: "utf8",
       });
       assert.equal(out.status, 0, out.stderr);
       assert.equal(git(cwd, ["remote"]).trim(), "");

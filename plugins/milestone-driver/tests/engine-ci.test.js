@@ -842,10 +842,11 @@ test("the profile is read once, before the poll: a change during the poll does n
   assert.equal(flipped.out.basis, "gate");
 });
 
-test("ci.js and gate.js name the github-ci value with the same bytes", () => {
+test("the github-ci value is defined once, in engine/state.js, and ci.js and gate.js read it from there", () => {
   const named = (file) => /const DEFER_TO_CI = "([^"]*)";/.exec(fs.readFileSync(file, "utf8"))?.[1];
-  assert.equal(named(CI), "github-ci");
-  assert.equal(named(path.join(PLUGIN, "scripts", "gate.js")), named(CI));
+  assert.equal(named(path.join(PLUGIN, "scripts", "engine", "state.js")), "github-ci");
+  assert.equal(named(CI), undefined);
+  assert.equal(named(path.join(PLUGIN, "scripts", "gate.js")), undefined);
 });
 
 test("the intervals and limits are 30 seconds, 90 seconds and 60 minutes, and sleep waits and returns at once with nothing to await", () => {

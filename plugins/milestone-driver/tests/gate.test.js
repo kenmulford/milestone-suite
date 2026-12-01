@@ -6,12 +6,12 @@ const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const { test } = require("node:test");
 
-const { repoPool } = require("../../../tests/helpers/repo.js");
+const { repoPool, isolateGit } = require("../../../tests/helpers/repo.js");
 const { tempPool } = require("../../../tests/helpers/temp.js");
+const { support } = require("./engine/support.js");
 
-// In-process calls start git from this process, so it holds no GIT_ variable of the session that runs the tests and reads no global config.
-for (const key of Object.keys(process.env)) if (key.startsWith("GIT_")) delete process.env[key];
-Object.assign(process.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+isolateGit();
+const { shimGit } = support();
 
 const GATE = path.resolve(__dirname, "..", "scripts", "gate.js");
 const { execute } = require(GATE);
@@ -244,6 +244,16 @@ test("an untracked file does not make the tree dirty", () => {
   ok(gate(w));
 });
 
+test("an untracked file a unit command writes inside a submodule does not make the tree dirty", () => {
+  const w = world();
+  const inner = newRepo();
+  w.git("-c", "protocol.file.allow=always", "submodule", "add", inner.root, "sub");
+  w.git("commit", "-m", "add the submodule");
+  profile(w, { unitTestCmd: cmd(w, "write", w.file(path.join("sub", "artifact.txt")), "built\n") });
+  ok(gate(w));
+  assert.ok(fs.existsSync(w.file(path.join("sub", "artifact.txt"))));
+});
+
 test("HEAD is judged by its full ref, so a tag with the run branch's name does not refuse it", () => {
   const w = world();
   w.git("tag", RUN);
@@ -252,20 +262,8 @@ test("HEAD is judged by its full ref, so a tag with the run branch's name does n
 
 test("a failed git call is a refusal", POSIX, () => {
   const w = world();
-  const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
   for (const sub of ["status", "symbolic-ref"]) {
-    const dir = temp("gate-git-shim-");
-    // Apple's /usr/bin/git finds the real git through PATH, so the shim's own folder leaves PATH first.
-    const body = [
-      "#!/bin/sh",
-      'SELF=$(dirname "$0")',
-      "PATH=$(printf '%s' \"$PATH\" | tr ':' '\\n' | grep -vxF \"$SELF\" | paste -sd: -)",
-      "export PATH",
-      `for a in "$@"; do if [ "$a" = '${sub}' ]; then exit 128; fi; done`,
-      `exec '${real}' "$@"`,
-      "",
-    ].join("\n");
-    fs.writeFileSync(path.join(dir, "git"), body, { mode: 0o755 });
+    const dir = shimGit("git", sub, { before: "exit 128" });
     refused(gate(w, [], { PATH: `${dir}${path.delimiter}${w.repo.env.PATH}` }), 2, /./);
     untouched(w);
     lockGone(w);

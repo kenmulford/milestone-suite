@@ -6,6 +6,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { tempPool } = require("../../../tests/helpers/temp.js");
+const { rowsOf } = require("./rows.js");
 
 const PLUGIN = path.resolve(__dirname, "..");
 
@@ -23,13 +24,6 @@ const PROCESS_CHECK = [
 ];
 
 const tmp = tempPool();
-
-// A row is any line that is neither blank nor a `#` header line. A row holding the two characters `\n` is one line.
-function rowsOf(text) {
-  return text
-    .split(/\r?\n/)
-    .filter((line) => line.trim() !== "" && !line.startsWith("#"));
-}
 
 // A row with a `tool` value is an mcp row, one without a tool and gated `no-push` is a push row, and one without a tool and gated `no-pr-to-protected` is a gh row.
 function kindOf(row) {

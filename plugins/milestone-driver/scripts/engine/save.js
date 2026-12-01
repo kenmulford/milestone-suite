@@ -1,17 +1,24 @@
 "use strict";
 
-const fs = require("node:fs");
-
 const { runGit } = require("../../hooks/guard/profile.js");
 const { readConfig } = require("../read-config.js");
+const { oneLine } = require("../shared/text.js");
 const { ProbeError, git, verifyRef, branchRef, runFolderOf, readRunFile, RUN_BRANCH } = require("./state.js");
 
 const LIST = "untracked.json";
 const SAVED = "refs/milestone-saved/";
 // The heads another run can hold: issue/*, and milestone-<number> with or without a slug.
 const BUILDER_HEAD = /^(?:issue\/.+|milestone-[1-9]\d*(?:-.*)?)$/;
+// What a person can leave half done in this checkout, by the git-dir entry that says so. begin and ready stop on the first one found.
+const UNFINISHED = [
+  ["MERGE_HEAD", "merge"],
+  ["rebase-merge", "rebase"],
+  ["rebase-apply", "rebase"],
+  ["CHERRY_PICK_HEAD", "cherry-pick"],
+  ["REVERT_HEAD", "revert"],
+  ["sequencer", "cherry-pick or revert"],
+];
 
-const oneLine = (text) => String(text).replace(/[\p{Cc}\u{2028}\u{2029}]+/gu, " ").trim().slice(0, 300);
 const lines = (text) => text.split(/\r?\n/);
 
 // A git call whose exit code the caller reads itself.
@@ -36,14 +43,6 @@ function trackedChanges(repo) {
 function untrackedFiles(repo) {
   return git(repo, ["ls-files", "-z", "--others", "--exclude-standard"], "git ls-files").split("\0").filter((name) => name !== "");
 }
-
-const lstatOrNull = (p) => {
-  try {
-    return fs.lstatSync(p);
-  } catch {
-    return null;
-  }
-};
 
 // True when a commit of origin..HEAD that the run branch lacks is held by another run's head, local or of origin: HEAD is then above that run, not this one. Two rev-list calls, with the heads over stdin so no list is cut by a command line.
 function aboveAnotherRun(repo, run, originRef, tipRef) {
@@ -154,4 +153,4 @@ function run(args) {
   }
 }
 
-module.exports = { run, saveRun, LIST, BUILDER_HEAD, oneLine, tryGit, must, trackedChanges, untrackedFiles, lstatOrNull };
+module.exports = { run, saveRun, LIST, BUILDER_HEAD, UNFINISHED, tryGit, trackedChanges, untrackedFiles };

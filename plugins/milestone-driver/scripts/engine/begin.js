@@ -3,19 +3,18 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { runGit } = require("../../hooks/guard/profile.js");
 const { readConfig } = require("../read-config.js");
-const { runtimeDir } = require("../../contracts/runtime-dir.js");
-const { ProbeError, git, verifyRef, resolveTarget, loadIssues, runBranchName, hasOpenPullRequest, ghJson, commitMessages, trailerIssues, readRunLog, runFolderOf } = require("./state.js");
-const { saveRun, LIST, BUILDER_HEAD, oneLine, tryGit, trackedChanges, untrackedFiles, lstatOrNull } = require("./save.js");
+const { oneLine, isObject } = require("../shared/text.js");
+const { lstatOrNull } = require("../shared/files.js");
+const { folderName, ensureRunFolder } = require("../shared/run-folder.js");
+const { ProbeError, git, verifyRef, resolveTarget, loadIssues, runBranchName, hasOpenPullRequest, ghJson, commitMessages, trailerIssues, issuesOf, readRunLog, runFolderOf } = require("./state.js");
+const { saveRun, LIST, BUILDER_HEAD, UNFINISHED, tryGit, trackedChanges, untrackedFiles } = require("./save.js");
 
 const EXCLUDE_LINE = ".claude/worktrees/";
 const PR_LIMIT = 1000;
 const ISSUE_HEAD = /^issue\/([1-9]\d*)(?:-.*)?$/;
-// Operations that leave a marker in the git folder while they wait for the person.
-const UNFINISHED = [["MERGE_HEAD", "merge"], ["rebase-merge", "rebase"], ["rebase-apply", "rebase"], ["CHERRY_PICK_HEAD", "cherry-pick"], ["REVERT_HEAD", "revert"], ["sequencer", "cherry-pick or revert"]];
 
-const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+// What git printed when a call failed, as one line.
 const firstLine = (r) => oneLine((r.error ? r.error.message : (r.stderr || "").split(/\r?\n/)[0]) || `exit ${r.status}`);
 
 function unfinishedOperation(repo) {
@@ -88,10 +87,15 @@ function openPullRequests(repo, config) {
   return rows.filter((p) => !p.isCrossRepository);
 }
 
+// Refs whose tip holds a commit that origin's integration branch does not: one listing in place of a rev-list per ref.
+function aheadRefs(repo, origin) {
+  return new Set(git(repo, ["for-each-ref", `--no-merged=${origin}`, "--format=%(refname)", "refs/heads/", "refs/remotes/origin/"], "git for-each-ref").split("\n").filter((r) => r !== ""));
+}
+
 // The stop line when another head or pull request builds an issue of the list; null when none does.
-function otherBuilder(repo, config, runBranch, list) {
+function otherBuilder(repo, config, runBranch, list, origin) {
   const inList = new Set(list);
-  const origin = `refs/remotes/origin/${config.integrationBranch}`;
+  const ahead = aheadRefs(repo, origin);
   const merged = mergedHeads(repo, config);
   const heads = [];
   for (const row of git(repo, ["for-each-ref", "--format=%(refname)", "refs/heads/", "refs/remotes/origin/"], "git for-each-ref").split("\n")) {
@@ -100,11 +104,9 @@ function otherBuilder(repo, config, runBranch, list) {
   }
   for (const { name, ref } of heads) {
     const m = ISSUE_HEAD.exec(name);
-    const holdsCommit = Number(git(repo, ["rev-list", "--count", `${origin}..${ref}`, "--"], "git rev-list").trim()) > 0;
+    const holdsCommit = ahead.has(ref);
     if (m !== null && inList.has(Number(m[1])) && holdsCommit) return `${name} already holds a commit for #${m[1]}, so two builders would build it`;
-    for (const message of readRunLog(repo, config, ref)) {
-      for (const n of trailerIssues(message)) if (inList.has(n)) return `${name} holds a commit with the trailer of #${n}, so two builders would build it`;
-    }
+    for (const n of issuesOf(readRunLog(repo, config, ref))) if (inList.has(n)) return `${name} holds a commit with the trailer of #${n}, so two builders would build it`;
   }
   for (const pr of openPullRequests(repo, config)) {
     const name = pr.headRefName;
@@ -157,21 +159,6 @@ function writeBeside(file, text) {
   }
 }
 
-// Made under runtimeDir, which refuses a folder with a tracked file or a link in it.
-function makeRunFolder(repo, run) {
-  let driver;
-  try {
-    driver = runtimeDir("driver", repo);
-  } catch (err) {
-    throw new ProbeError("run folder", err.message);
-  }
-  const folder = path.join(driver, run.replaceAll("/", "-"));
-  const st = lstatOrNull(folder);
-  if (st === null) fs.mkdirSync(folder);
-  else if (st.isSymbolicLink() || !st.isDirectory()) throw new ProbeError("run folder", `${oneLine(folder)} is not a plain folder`);
-  return folder;
-}
-
 function updateRef(repo, ref, next, expected, run) {
   const r = tryGit(repo, ["update-ref", ref, next, expected]);
   if (r.error || r.status !== 0) throw new ProbeError("git update-ref", `${oneLine(run)} changed while begin ran (${firstLine(r)})`);
@@ -208,7 +195,7 @@ function begin(repo, config, args) {
   const target = args.issue !== undefined ? { issue: args.issue } : { milestone: args.milestone };
   const t = resolveTarget(repo, target);
   const list = loadIssues(repo, t).filter((i) => i.state === "open").map((i) => i.number);
-  const runBranch = runBranchName(repo, config, target);
+  const runBranch = runBranchName(repo, config, target, t);
   const integ = config.integrationBranch;
   const origin = `refs/remotes/origin/${integ}`;
 
@@ -226,18 +213,19 @@ function begin(repo, config, args) {
   const originSha = verifyRef(repo, origin);
   if (originSha === null) return { stop: `${origin} is missing after the fetch` };
 
-  const other = otherBuilder(repo, config, runBranch, list);
+  const other = otherBuilder(repo, config, runBranch, list, origin);
   if (other !== null) return { stop: other };
   const problem = excludeProblem(repo);
   if (problem !== null) return { stop: problem };
 
-  const ahead = (ref) => Number(git(repo, ["rev-list", "--count", `${origin}..${ref}`, "--"], "git rev-list").trim()) > 0;
   const local = verifyRef(repo, `refs/heads/${runBranch}`);
   const remote = verifyRef(repo, `refs/remotes/origin/${runBranch}`);
-  const recutCandidate = local !== null && local !== originSha && !ahead(`refs/heads/${runBranch}`) && !(remote !== null && ahead(`refs/remotes/origin/${runBranch}`));
+  // Judged from the shas just read, not from a name list: a ref's name can differ in letter case from the one verifyRef resolved, and a commit can land between a listing and the read.
+  const holdsCommit = (sha) => Number(git(repo, ["rev-list", "--count", `${originSha}..${sha}`, "--"], "git rev-list").trim()) > 0;
+  const recutCandidate = local !== null && local !== originSha && !holdsCommit(local) && !(remote !== null && holdsCommit(remote));
   const hasPr = recutCandidate && hasOpenPullRequest(repo, config, runBranch);
 
-  const folder = makeRunFolder(repo, runBranch);
+  const folder = ensureRunFolder(repo, folderName(runBranch), (message) => new ProbeError("run folder", message));
   writeBeside(path.join(folder, LIST), `${JSON.stringify(present)}\n`);
 
   switchTo(repo, integ);

@@ -223,6 +223,20 @@ test("an unfinished merge of a person stops, with MERGE_HEAD alone and with unme
   assert.match(r2.stop, /unmerged|unfinished merge/);
 });
 
+test("an unfinished cherry-pick or revert sequence stops before the canaries, the fetch and any merge", () => {
+  const w = setup();
+  settled(w);
+  fs.mkdirSync(path.join(w.root, ".git", "sequencer"));
+  let canaries = 0;
+  const rec = recorder();
+  const r = go(w, { rec, canaries: () => (canaries++, null) });
+  assert.equal(r.action, "stop");
+  assert.match(r.stop, /unfinished cherry-pick or revert is in progress \(sequencer\)/);
+  assert.equal(canaries, 0);
+  assert.equal(rec.git("fetch").length, 0);
+  assert.equal(rec.git("merge").length, 0);
+});
+
 test("a failed canary stops with its line before the fetch and any merge", () => {
   const w = setup();
   settled(w);

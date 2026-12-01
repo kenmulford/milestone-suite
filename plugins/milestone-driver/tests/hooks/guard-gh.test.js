@@ -6,24 +6,22 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 
-const { repoPool } = require("../../../../tests/helpers/repo.js");
+const { repoPool, isolateGit } = require("../../../../tests/helpers/repo.js");
 const { tempPool } = require("../../../../tests/helpers/temp.js");
 const { stubPool } = require("../../../../tests/helpers/gh.js");
 const { install } = require("../../hooks/guard/install.js");
 const { runGit } = require("../../hooks/guard/profile.js");
+const support = require("./support.js");
+const { readRows } = require("../rows.js");
 
-// The guard starts git from this process, so it holds no GIT_ variable of the session that runs the tests and reads no global config.
-for (const key of Object.keys(process.env)) if (key.startsWith("GIT_")) delete process.env[key];
-Object.assign(process.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+isolateGit();
 
 // Loaded on first use, so a missing gh.js fails the tests that need it and not the whole file.
 const gh = () => require("../../hooks/guard/gh.js");
 
-const PLUGIN = path.resolve(__dirname, "..", "..");
-const HOOKS = path.join(PLUGIN, "hooks");
+const { PLUGIN, HOOKS, PROFILE } = support;
 const ROWS = path.join(PLUGIN, "tests", "data", "protected-branch.cases.tsv");
 const POSIX = { skip: process.platform === "win32" && "needs the POSIX sh shim and a POSIX stub gh" };
-const PROFILE = { integrationBranch: "develop", protectedBranch: "main", sourceGlobs: ["src/**"] };
 const UB = "unknown base";
 const UK = "unknown branch";
 
@@ -34,29 +32,13 @@ const newStub = stubPool();
 const deny = (action, branch, integ = "develop") =>
   `milestone-driver: ${action} into '${branch}' is blocked. Agents stop at the integration branch '${integ}'; anything past it is a human step.`;
 
-function baseEnv(repo, extra = {}) {
-  const env = { ...repo.env };
-  delete env.GH_REPO;
-  delete env.GH_HOST;
-  env.PATH = `${path.dirname(process.execPath)}${path.delimiter}${env.PATH}`;
-  for (const [key, value] of Object.entries(extra)) {
-    if (value === undefined) delete env[key];
-    else env[key] = value;
-  }
-  return env;
-}
+const baseEnv = (repo, extra = {}) => support.envOf(repo.env, { GH_REPO: undefined, GH_HOST: undefined, ...extra });
 
 // A repo whose origin names o/r, with the profile and a copy of hooks/ (guard.js, guard/, shim/gh) in a data folder whose name holds a space.
 function world(profile = PROFILE) {
   const repo = newRepo();
   repo.git(["remote", "set-url", "origin", "https://github.com/o/r.git"]);
-  if (profile !== null) {
-    fs.mkdirSync(path.join(repo.root, ".milestone-config"), { recursive: true });
-    fs.writeFileSync(
-      path.join(repo.root, ".milestone-config", "driver.json"),
-      typeof profile === "string" ? profile : JSON.stringify(profile),
-    );
-  }
+  if (profile !== null) support.writeProfile(repo.root, profile);
   const data = temp("gh data ");
   install({ dir: repo.root, data, source: HOOKS, say: () => {} });
   return { repo, data, guard: path.join(data, "guard.js"), shim: path.join(data, "shim", "gh") };
@@ -975,11 +957,8 @@ test("hooks/shim/gh is sh, holds no policy, and is mode 100755 in the git index"
 
 test("session writes the PATH export, the unalias and the gh function once, in that order, and nothing without a profile", POSIX, () => {
   const plugin = temp("gh-session-plugin-");
-  fs.cpSync(HOOKS, path.join(plugin, "hooks"), { recursive: true });
-  fs.mkdirSync(path.join(plugin, "scripts"));
-  fs.copyFileSync(path.join(PLUGIN, "scripts", "read-config.js"), path.join(plugin, "scripts", "read-config.js"));
-  const entry = JSON.parse(fs.readFileSync(path.join(HOOKS, "hooks.json"), "utf8")).hooks.SessionStart[0].hooks[0];
-  const args = entry.args.map((a) => a.replace("${CLAUDE_PLUGIN_ROOT}", plugin));
+  support.copyPlugin(plugin);
+  const { entry, args } = support.hookCommand("SessionStart", undefined, plugin);
   const session = (repo, data, envFile) =>
     spawnSync(entry.command, args, {
       cwd: temp("gh-session-cwd-"),
@@ -1091,9 +1070,8 @@ function stubTable(spec) {
 
 function ghRows() {
   const rows = [];
-  for (const line of fs.readFileSync(ROWS, "utf8").split(/\r?\n/)) {
-    if (line.trim() === "" || line.startsWith("#")) continue;
-    const [name, gate, tool, workspace, ghSpec, want, input] = line.split("\t");
+  for (const cols of readRows(ROWS)) {
+    const [name, gate, tool, workspace, ghSpec, want, input] = cols;
     if (tool === "" && gate === "no-pr-to-protected") rows.push({ name, workspace, ghSpec, want, input: input.replace(/\\n/g, "\n") });
   }
   return rows;

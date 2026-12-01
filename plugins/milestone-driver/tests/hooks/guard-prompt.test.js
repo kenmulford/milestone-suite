@@ -9,9 +9,9 @@ const test = require("node:test");
 const { repoPool, cleanEnv } = require("../../../../tests/helpers/repo.js");
 const { tempPool } = require("../../../../tests/helpers/temp.js");
 
-const PLUGIN = path.resolve(__dirname, "..", "..");
-const HOOKS = path.join(PLUGIN, "hooks");
-const PROFILE = { integrationBranch: "develop", protectedBranch: "main", sourceGlobs: ["src/**"] };
+const support = require("./support.js");
+
+const { PLUGIN, HOOKS, PROFILE, writeProfile } = support;
 const REASON = (tool) =>
   `milestone-driver: '${tool}' is denied because this run is unattended and a permission prompt cannot be answered.`;
 const DENY = (tool) =>
@@ -24,22 +24,9 @@ const temp = tempPool();
 const newRepo = repoPool();
 
 // The PermissionRequest entry exactly as hooks.json holds it, with the one variable Claude Code fills in.
-function promptCommand(pluginRoot = PLUGIN) {
-  const file = JSON.parse(fs.readFileSync(path.join(HOOKS, "hooks.json"), "utf8"));
-  const entry = file.hooks.PermissionRequest[0].hooks[0];
-  return { command: entry.command, args: entry.args.map((a) => a.replace("${CLAUDE_PLUGIN_ROOT}", pluginRoot)) };
-}
+const promptCommand = (pluginRoot = PLUGIN) => support.hookCommand("PermissionRequest", undefined, pluginRoot);
 
-function envOf(repo) {
-  const env = { ...repo.env };
-  env.PATH = `${path.dirname(process.execPath)}${path.delimiter}${env.PATH}`;
-  return env;
-}
-
-function writeProfile(dir, profile = PROFILE) {
-  fs.mkdirSync(path.join(dir, ".milestone-config"), { recursive: true });
-  fs.writeFileSync(path.join(dir, ".milestone-config", "driver.json"), JSON.stringify(profile));
-}
+const envOf = (repo) => support.envOf(repo.env);
 
 // `stdin` is the raw text sent, so a case can send what is not JSON.
 function prompt(repo, stdin, { pluginRoot } = {}) {
@@ -116,7 +103,7 @@ test("a throw from readProfile prints nothing, and the same input is denied wher
   assert.equal(withInput(repo, input).stdout, DENY("Bash"));
   // A plugin folder with hooks/ and no read-config.js makes readProfile throw.
   const plugin = temp("guard-prompt-plugin-");
-  fs.cpSync(HOOKS, path.join(plugin, "hooks"), { recursive: true });
+  support.copyPlugin(plugin, { readConfig: false });
   assertSilent(withInput(repo, input, { pluginRoot: plugin }), "readProfile throws");
 });
 

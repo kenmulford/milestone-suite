@@ -10,9 +10,9 @@ const { repoPool, cleanEnv } = require("../../../../tests/helpers/repo.js");
 const { tempPool } = require("../../../../tests/helpers/temp.js");
 const { gitEntry, supportsConfigHooks } = require("../../hooks/guard/install.js");
 
-const PLUGIN = path.resolve(__dirname, "..", "..");
-const HOOKS = path.join(PLUGIN, "hooks");
-const PROFILE = { integrationBranch: "develop", protectedBranch: "main", sourceGlobs: ["src/**"] };
+const support = require("./support.js");
+
+const { PLUGIN, HOOKS, PROFILE, writeProfile } = support;
 const PREFIX = "milestone-driver: ";
 const RULES = [
   `${PREFIX}Source files are written only by the milestone-driver:implementer agent.`,
@@ -26,30 +26,13 @@ const gitVersion = spawnSync("git", ["--version"], { encoding: "utf8" }).stdout;
 const CONFIG_HOOKS = supportsConfigHooks(gitVersion);
 
 // The SessionStart entry exactly as hooks.json holds it, with the one variable Claude Code fills in.
-function sessionCommand(pluginRoot = PLUGIN) {
-  const file = JSON.parse(fs.readFileSync(path.join(HOOKS, "hooks.json"), "utf8"));
-  const entry = file.hooks.SessionStart[0].hooks[0];
-  return { command: entry.command, args: entry.args.map((a) => a.replace("${CLAUDE_PLUGIN_ROOT}", pluginRoot)) };
-}
+const sessionCommand = (pluginRoot = PLUGIN) => support.hookCommand("SessionStart", undefined, pluginRoot);
 
-function envOf(repo, extra = {}) {
-  const env = { ...repo.env };
-  env.PATH = `${path.dirname(process.execPath)}${path.delimiter}${env.PATH}`;
-  for (const [key, value] of Object.entries(extra)) {
-    if (value === undefined) delete env[key];
-    else env[key] = value;
-  }
-  return env;
-}
+const envOf = (repo, extra = {}) => support.envOf(repo.env, extra);
 
 function session(repo, { input = { cwd: repo.root }, env, pluginRoot } = {}) {
   const { command, args } = sessionCommand(pluginRoot);
   return spawnSync(command, args, { cwd: temp("guard-session-cwd-"), env, input: JSON.stringify(input), encoding: "utf8" });
-}
-
-function writeProfile(dir, text) {
-  fs.mkdirSync(path.join(dir, ".milestone-config"), { recursive: true });
-  fs.writeFileSync(path.join(dir, ".milestone-config", "driver.json"), text);
 }
 
 const localConfig = (dir, key) =>
@@ -63,12 +46,10 @@ function lockFile(repo, content) {
 // A plugin folder that holds hooks/ with a gh shim, as the folder will once the shim exists.
 function pluginWithShim() {
   const root = temp("guard-session-plugin-");
-  fs.cpSync(HOOKS, path.join(root, "hooks"), { recursive: true });
+  support.copyPlugin(root);
   fs.mkdirSync(path.join(root, "hooks", "shim"), { recursive: true });
   fs.writeFileSync(path.join(root, "hooks", "shim", "gh"), "#!/bin/sh\n");
   fs.chmodSync(path.join(root, "hooks", "shim", "gh"), 0o755);
-  fs.mkdirSync(path.join(root, "scripts"));
-  fs.copyFileSync(path.join(PLUGIN, "scripts", "read-config.js"), path.join(root, "scripts", "read-config.js"));
   return root;
 }
 

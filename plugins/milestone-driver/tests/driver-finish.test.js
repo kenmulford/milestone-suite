@@ -886,8 +886,20 @@ test("update: a merge- answer is skipped after its shape check and not counted, 
   stops(s, [{ id: "merge-2", state: "fixed" }, { id: "review-9", state: "fixed" }], [], /review-9/);
 });
 
-test("update: a finding of finish.json whose id starts with gate- or merge- is a stop, never skipped silently", () => {
-  for (const id of ["gate-unit", "merge-1", "gate-", "merge-x"]) {
+test("update: a ci- answer is skipped after its shape check and not counted, like a gate- or merge- one", () => {
+  const s = scenario();
+  putFinish(s, FILE([FIND("review-1"), FIND("review-2")]));
+  const r = update(s, [{ id: "review-1", state: "fixed" }, { id: "ci-12", state: "open" }, { id: "ci-12", state: "fixed" }], []);
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(r.json.answered, 1);
+  assert.deepEqual(JSON.parse(finishText(s)).findings, [FIND("review-1", { state: "fixed" }), FIND("review-2")]);
+  stops(s, [{ id: "ci-12", state: "done" }], [], /unknown state/);
+  stops(s, [{ id: "ci-12" }], [], /unknown state/);
+  stops(s, [{ id: "xci-12", state: "fixed" }], [], /which finish.json does not hold/);
+});
+
+test("update: a finding of finish.json whose id starts with gate-, merge- or ci- is a stop, never skipped silently", () => {
+  for (const id of ["gate-unit", "merge-1", "gate-", "merge-x", "ci-12", "ci-"]) {
     const s = scenario();
     putFinish(s, FILE([FIND("review-1"), FIND(id)]));
     put(s, STAMPED(s.unit, "a".repeat(40), "b".repeat(40), "\n"));

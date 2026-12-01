@@ -3,10 +3,8 @@
 const path = require("node:path");
 
 const { readConfig } = require("../read-config.js");
-const { ProbeError, ghJson, git, readRunFile, runFolderOf, verifyRef, RUN_BRANCH } = require("./state.js");
-
-// The preflightCmd value that leaves the decision to the pull request's own CI; gate.js names the same bytes and a test compares them.
-const DEFER_TO_CI = "github-ci";
+const { oneLine, isObject } = require("../shared/text.js");
+const { ProbeError, API, DEFER_TO_CI, ghJson, git, readRunFile, runFolderOf, verifyRef, RUN_BRANCH } = require("./state.js");
 
 const INTERVAL_MS = 30000;
 const NO_CHECK_MS = 90000;
@@ -17,12 +15,7 @@ const PASSING = new Set(["success", "neutral", "skipped"]);
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const RED = "\u{1F534}";
 
-const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-
 // Check names and the head are text from GitHub: a line break would end the JSON line's field, and a leading red circle would make a name look like a line that needs a human.
-function oneLine(text) {
-  return String(text).replace(/[\p{Cc}\u{2028}\u{2029}]+/gu, " ").trim().slice(0, 300);
-}
 const printable = (text) => oneLine(text).replace(/^\u{1F534}+/u, "(red circle)");
 
 // The wait is synchronous because engine.js does not await a command.
@@ -69,6 +62,16 @@ function stateOf(run) {
   return typeof run.conclusion === "string" && PASSING.has(run.conclusion) ? "pass" : "fail";
 }
 
+// {value} of a call that worked, null for a failed call, which is no verdict yet.
+function attempt(read) {
+  try {
+    return { value: read() };
+  } catch (err) {
+    if (err instanceof ProbeError) return null;
+    throw err;
+  }
+}
+
 function verdict(o) {
   const { result, pr, sha, head, checks, basis, line } = o;
   const out = { result, pr, sha, head: head === null ? null : printable(head), checks };
@@ -107,36 +110,22 @@ function watch({ pr, sha, gh, sleep: wait, now, gate, first = null, defer = fals
 
   // null: no verdict yet, either a failed call, a check still pending or no check run before the no-check limit.
   function poll(polls, elapsed) {
-    try {
-      if (polls === 1 && first !== null) head = first.headRefOid;
-      else head = gh(["pr", "view", String(pr), "--json", "headRefName,headRefOid"], validView, `gh pr view ${pr}`).headRefOid;
-    } catch (err) {
-      if (err instanceof ProbeError) return null;
-      throw err;
-    }
+    const viewed = attempt(() => (polls === 1 && first !== null ? first : gh(["pr", "view", String(pr), "--json", "headRefName,headRefOid"], validView, `gh pr view ${pr}`)));
+    if (viewed === null) return null;
+    head = viewed.value.headRefOid;
     if (head !== sha) {
       const line = `${RED} Pull request #${pr} head is ${printable(head)}, not ${sha}, the commit ready passed. Not merged; the next run merges it into the run branch before it pushes.`;
       return done("moved", { line });
     }
     // The suites are read before the runs: a job that needs another has no run until it starts, and a suite that completes between the two reads would otherwise hide a run that is not in the list.
-    let suitePages;
-    try {
-      suitePages = gh(["api", `repos/{owner}/{repo}/commits/${sha}/check-suites?per_page=100`, "--paginate", "--slurp"], validSuites, `gh api commits/${sha}/check-suites`);
-    } catch (err) {
-      if (err instanceof ProbeError) return null;
-      throw err;
-    }
-    const suiteList = suitePages.flatMap((p) => p.check_suites);
+    const suites = attempt(() => gh(["api", `${API}commits/${sha}/check-suites?per_page=100`, "--paginate", "--slurp"], validSuites, `gh api commits/${sha}/check-suites`));
+    if (suites === null) return null;
+    const suiteList = suites.value.flatMap((p) => p.check_suites);
     waiting = suiteList.filter(suiteWaits).map((s) => suiteEntry(s, "pending"));
     failing = suiteList.filter(suiteFails).map((s) => suiteEntry(s, "fail"));
-    let pages;
-    try {
-      pages = gh(["api", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`, "--paginate", "--slurp"], validRuns, `gh api commits/${sha}/check-runs`);
-    } catch (err) {
-      if (err instanceof ProbeError) return null;
-      throw err;
-    }
-    checks = pages.flatMap((p) => p.check_runs).map((r) => ({ name: printable(r.name), state: stateOf(r) }));
+    const runs = attempt(() => gh(["api", `${API}commits/${sha}/check-runs?per_page=100`, "--paginate", "--slurp"], validRuns, `gh api commits/${sha}/check-runs`));
+    if (runs === null) return null;
+    checks = runs.value.flatMap((p) => p.check_runs).map((r) => ({ name: printable(r.name), state: stateOf(r) }));
     if (checks.length === 0 && waiting.length === 0 && failing.length === 0) {
       if (elapsed < NO_CHECK_MS) return null;
       // The profile named the pull request's own CI as the decider, so a passing local gate is not read.

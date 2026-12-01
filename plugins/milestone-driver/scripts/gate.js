@@ -5,10 +5,15 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 
-const { runGit } = require("../hooks/guard/profile.js");
+const { gitEnv } = require("../hooks/guard/profile.js");
 const { readConfig } = require("./read-config.js");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
-const { RUN_BRANCH, readRunFile, readRunLog, trailerIssues, verifyRef } = require("./engine/state.js");
+const { RUN_BRANCH, GATE_NAMES, GATE_STATUS, DEFER_TO_CI, readRunFile, readRunLog, issuesOf, verifyRef } = require("./engine/state.js");
+const { runGit } = require("../hooks/guard/profile.js");
+const { oneLine, isObject } = require("./shared/text.js");
+const { NOFOLLOW, lstatOrNull } = require("./shared/files.js");
+const { folderName } = require("./shared/run-folder.js");
+const { resolveRepo: topFolder } = require("./shared/cli.js");
 
 const EXIT_FAIL = 1;
 const EXIT_REFUSED = 2;
@@ -16,30 +21,15 @@ const EXIT_PROFILE = 3;
 // The main session's call has a timeout of 7200000 ms, so the wait for a live holder has none of its own.
 const POLL_MS = 1000;
 const KILL_GRACE_MS = 2000;
-const DEFER_TO_CI = "github-ci";
-const NAMES = ["unit", "preflight", "e2e"];
+const NAMES = GATE_NAMES;
 const COMMAND_KEY = { unit: "unitTestCmd", preflight: "preflightCmd", e2e: "e2eTestCmd" };
-const STATUS = ["pass", "fail", "n/a"];
+const STATUS = GATE_STATUS;
 const FLAGS = ["run", "repo"];
 const TREE = /^[0-9a-f]{40,64}$/;
-// gitEnv of hooks/guard/profile.js is not exported: the same four variables.
-const GIT_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_LITERAL_PATHSPECS"];
-// Windows has no O_NOFOLLOW; there the lstat before each open is the only check.
-const NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
 
 class Refusal extends Error {}
 
-const oneLine = (text) => String(text).replace(/[\p{Cc}\u{2028}\u{2029}]+/gu, " ").trim().slice(0, 300);
-const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function lstatOrNull(file) {
-  try {
-    return fs.lstatSync(file);
-  } catch {
-    return null;
-  }
-}
 
 function readText(file) {
   const fd = fs.openSync(file, fs.constants.O_RDONLY | NOFOLLOW);
@@ -72,27 +62,11 @@ function parseFlags(argv) {
   return flags;
 }
 
-// The top folder of a work tree, as engine.js requires; its own check is not exported.
+// The top folder of a work tree, as engine.js requires, with the folder the command runs in as the default.
 function resolveRepo(value) {
   const given = value ?? process.cwd();
   if (given === "") throw new Refusal("--repo needs a folder");
-  let real;
-  try {
-    real = fs.realpathSync.native(path.resolve(given));
-  } catch {
-    throw new Refusal(`--repo ${oneLine(given)} does not exist`);
-  }
-  const top = runGit(real, ["rev-parse", "--show-toplevel"]);
-  let topReal = null;
-  if (!top.error && top.status === 0) {
-    try {
-      topReal = fs.realpathSync.native(top.stdout.replace(/\r?\n$/, ""));
-    } catch {
-      topReal = null;
-    }
-  }
-  if (topReal !== real) throw new Refusal(`--repo ${oneLine(given)} is not the top folder of a git work tree`);
-  return real;
+  return topFolder(given, Refusal);
 }
 
 // ---- refusals
@@ -123,9 +97,7 @@ function foldedIssues(repo, config, run) {
   if (verifyRef(repo, `refs/remotes/origin/${config.integrationBranch}`) === null) {
     throw new Refusal(`origin/${config.integrationBranch} does not exist: fetch it first`);
   }
-  const found = new Set();
-  for (const message of readRunLog(repo, config, `refs/heads/${run}`)) for (const n of trailerIssues(message)) found.add(n);
-  return [...found].sort((a, b) => a - b);
+  return [...issuesOf(readRunLog(repo, config, `refs/heads/${run}`))].sort((a, b) => a - b);
 }
 
 // The first Labels line above `## Body`, so a body that holds a Labels line changes nothing. brief.js writes `Labels:` with no space for an issue with no label, and that one is readable and not ui. A file that is missing, is no regular file, cannot be read or has no such line counts as ui, because skipping e2e on a guess would pass a suite that never ran.
@@ -250,10 +222,7 @@ function releaseLock(st) {
 // ---- running a gate
 
 function commandEnv(base, extra) {
-  const fold = (key) => (process.platform === "win32" ? key.toUpperCase() : key);
-  const dropped = new Set(GIT_VARS.map(fold));
-  const env = {};
-  for (const [key, value] of Object.entries(base)) if (!dropped.has(fold(key))) env[key] = value;
+  const env = gitEnv({}, base);
   for (const [key, value] of Object.entries(extra)) {
     if (key !== "__proto__" && ["string", "number", "boolean"].includes(typeof value)) env[key] = String(value);
   }
@@ -391,7 +360,8 @@ async function gateCall(argv, opts, st) {
   if (run === undefined) throw new Refusal("--run <branch> is required");
   if (!RUN_BRANCH.test(run)) throw new Refusal(`--run ${oneLine(run)} is not a run branch name`);
   const repo = resolveRepo(flags.repo);
-  const config = readConfig(repo);
+  // Read here so a profile that cannot be read ends the call (exit 3) before any file; the reading under the lock is the one that decides.
+  readConfig(repo);
 
   judge(repo, run);
   let driver;
@@ -400,7 +370,7 @@ async function gateCall(argv, opts, st) {
   } catch (err) {
     throw new Refusal(`run folder: ${oneLine(err.message)}`);
   }
-  const folder = path.join(driver, run.replaceAll("/", "-"));
+  const folder = path.join(driver, folderName(run));
   ensureFolder(folder);
 
   await takeLock(path.join(folder, "gate.lock"), st, opts);
@@ -481,6 +451,6 @@ async function main(argv, options) {
   process.exitCode = status;
 }
 
-module.exports = { main, execute, POLL_MS };
+module.exports = { main, execute };
 
 if (require.main === module) main(process.argv.slice(2));

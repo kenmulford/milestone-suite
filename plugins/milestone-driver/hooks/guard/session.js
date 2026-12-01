@@ -2,25 +2,15 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { readProfile, runGit, showBranch } = require("./profile.js");
+const { readProfile, runGit, boundaryText, trimEol } = require("./profile.js");
+const { isObject, readInput } = require("./input.js");
 const { install } = require("./install.js");
 
 const PREFIX = "milestone-driver: ";
 const LOCK = "milestone-driver.lock";
 const SAFE_BRANCH = /^[^\s'"`\\\x00-\x1f\x7f]+$/u;
 
-const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const stripBom = (text) => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
-
-function readInput() {
-  try {
-    if (process.stdin.isTTY) return {};
-    const parsed = JSON.parse(fs.readFileSync(0, "utf8"));
-    return isObject(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
 
 // The cwd field of the hook's stdin, then CLAUDE_PROJECT_DIR, as the old session hook did.
 function projectDir(input, env) {
@@ -35,7 +25,7 @@ function heldBranch(dir, env) {
   if (!pid) return null;
   const common = runGit(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   if (common.error || common.status !== 0) return null;
-  const file = path.join(common.stdout.replace(/\r?\n$/, ""), LOCK);
+  const file = path.join(trimEol(common.stdout), LOCK);
   try {
     if (!fs.lstatSync(file).isFile()) return null;
     const lock = JSON.parse(stripBom(fs.readFileSync(file, "utf8")));
@@ -51,7 +41,7 @@ function heldBranch(dir, env) {
 }
 
 function run(env, lines) {
-  const dir = projectDir(readInput(), env);
+  const dir = projectDir(readInput() ?? {}, env);
   const profile = readProfile(dir);
   if (profile === null) return;
   install({
@@ -63,7 +53,7 @@ function run(env, lines) {
   });
   lines.push(
     `${PREFIX}Source files are written only by the milestone-driver:implementer agent.`,
-    `${PREFIX}Agents stop at the integration branch '${showBranch(profile.integrationBranch)}'; anything past it is a human step.`,
+    `${PREFIX}${boundaryText(profile)}`,
   );
   const branch = heldBranch(dir, env);
   if (branch !== null)

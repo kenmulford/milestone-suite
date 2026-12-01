@@ -5,12 +5,13 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const { readConfig } = require("../read-config.js");
+const { oneLine, firstLine } = require("../shared/text.js");
+const { HEX, start, must, verify } = require("../shared/git.js");
 const { ProbeError, trailerIssues } = require("./state.js");
 const { saveRun } = require("./save.js");
 
 // --fix, --redesign and --halt are flags with no value.
 const BOOLEAN = ["fix", "redesign", "halt"];
-const END_MODES = BOOLEAN;
 // 3 implementer dispatches and 1 planner dispatch per milestone end (Ken, 2026-11-23).
 const FIX_CAP = 3;
 const REDESIGN_CAP = 1;
@@ -24,53 +25,18 @@ const ATTEMPTS = 10;
 const RUN_BRANCH = /^(?:milestone-.+|issue\/.+)$/s;
 // Control characters and whitespace, git's own forbidden characters, `..`, `@{` and a leading `-`: a name with one never reaches a git call.
 const UNSAFE_NAME = /[\u0000- \u007f~^:?*[\\]|\.\.|@\{|^-/;
-// gitEnv of hooks/guard/profile.js is not exported, so the same four variables are dropped here: a hook's or a shell's repo variables would point git elsewhere.
-const DROPPED = ["GIT_INDEX_FILE", "GIT_LITERAL_PATHSPECS", "GIT_DIR", "GIT_WORK_TREE"];
 // Explicit classes, not \s: the message is held as latin1 bytes, where \s matches the byte A0 inside a UTF-8 character.
 const BLANK = /^[ \t\r]*$/;
 const KEY_VALUE = /^[A-Za-z][A-Za-z0-9-]*:[ \t]+[^ \t\r]/;
-const HEX = /^[0-9a-f]{40,64}$/;
 
-const oneLine = (text) => String(text).replace(/[\p{Cc}\u{2028}\u{2029}]+/gu, " ").trim().slice(0, 300);
-const text = (v) => (Buffer.isBuffer(v) ? v.toString("utf8") : typeof v === "string" ? v : "");
-const firstLine = (s) => s.split(/\r?\n/).find((l) => l.trim() !== "") ?? "";
-
-function gitEnv(extra) {
-  const key = (k) => (process.platform === "win32" ? k.toUpperCase() : k);
-  const dropped = new Set(DROPPED.map(key));
-  const env = {};
-  for (const [k, v] of Object.entries(process.env)) if (!dropped.has(key(k))) env[k] = v;
-  env.GIT_OPTIONAL_LOCKS = "0";
-  return Object.assign(env, extra);
-}
-
-// The injected runner replaces spawnSync and nothing else: the same cwd, environment and limits reach it.
-function start(ctx, args, { input, env } = {}) {
-  process.env.NoDefaultCurrentDirectoryInExePath = "1";
-  const r = ctx.spawn("git", args, { cwd: ctx.repo, env: gitEnv(env), input, maxBuffer: Infinity, windowsHide: true });
-  if (r.error) throw new ProbeError(`git ${args.find((a) => !a.startsWith("-") && !a.includes("=")) ?? ""}`.trim(), r.error.message);
-  return { status: r.status, bytes: r.stdout, out: text(r.stdout), err: text(r.stderr) };
-}
-
-function must(ctx, args, probe, o) {
-  const r = start(ctx, args, o);
-  if (r.status !== 0) throw new ProbeError(probe, firstLine(r.err) || `exit ${r.status}`);
-  return r;
-}
-
-// The sha a full ref names as a commit, or null when it names none.
-function verify(ctx, ref) {
-  const r = start(ctx, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
-  if (r.status !== 0 && r.status !== 1) throw new ProbeError(`git rev-parse ${ref}`, firstLine(r.err) || `exit ${r.status}`);
-  return r.status === 0 ? r.out.trim() : null;
-}
-
-// The ref that moves must be the ref that was read: the pattern also matches refs below it, and rev-parse resolves a letter-case variant on a case-folding volume, so only the row whose name equals `ref` byte for byte counts.
+// The ref that moves must be the ref that was read: the pattern also matches refs below it, and rev-parse resolves a letter-case variant on a case-folding volume, so only the row whose name equals `ref` byte for byte counts. The object name is read in the same call, so no second probe names the tip.
 function branchRow(ctx, ref) {
-  const listed = must(ctx, ["for-each-ref", "--format=%(refname)%00%(symref)", ref], "git for-each-ref").out;
+  const listed = must(ctx, ["for-each-ref", "--format=%(refname)%00%(symref)%00%(objectname)", ref], "git for-each-ref").out;
   for (const row of listed.split("\n")) {
-    const [name, symref = ""] = row.split("\0");
-    if (name === ref) return { symref };
+    const [name, symref = "", sha = ""] = row.split("\0");
+    if (name !== ref) continue;
+    if (symref === "" && !HEX.test(sha)) throw new ProbeError("git for-each-ref", "no sha on its output");
+    return { symref, sha };
   }
   return null;
 }
@@ -147,10 +113,15 @@ function noopCommit(ctx, range, issue) {
 }
 
 function buildCommit(ctx, tip, head, tree, issue) {
-  const meta = must(ctx, ["-c", "log.showSignature=false", "log", "-1", "-z", "--format=%an%x00%ae%x00%ad", "--date=raw", "--encoding=UTF-8", head, "--"], "git log").out.split("\0");
-  if (meta.length < 3 || meta[0] === "" && meta[1] === "") throw new ProbeError("git log", "the author of HEAD could not be read");
-  const raw = must(ctx, ["-c", "log.showSignature=false", "log", "-1", "-z", "--format=%B", "--encoding=UTF-8", head, "--"], "git log");
-  const message = (Buffer.isBuffer(raw.bytes) ? raw.bytes.toString("latin1") : raw.out).replace(/\0$/, "");
+  // The author and the date come first and the message after the third NUL, which the message itself never holds.
+  const log = must(ctx, ["-c", "log.showSignature=false", "log", "-1", "-z", "--format=%an%x00%ae%x00%ad%x00%B", "--date=raw", "--encoding=UTF-8", head, "--"], "git log");
+  const bytes = Buffer.isBuffer(log.bytes) ? log.bytes : Buffer.from(log.out, "utf8");
+  let end = -1;
+  for (let i = 0; i < 3 && (i === 0 || end !== -1); i++) end = bytes.indexOf(0, end + 1);
+  if (end === -1) throw new ProbeError("git log", "the author of HEAD could not be read");
+  const meta = bytes.subarray(0, end).toString("utf8").split("\0");
+  if (meta.length < 3 || (meta[0] === "" && meta[1] === "")) throw new ProbeError("git log", "the author of HEAD could not be read");
+  const message = bytes.subarray(end + 1).toString("latin1").replace(/\0$/, "");
   // i18n.commitEncoding is forced to UTF-8 because the message is written as UTF-8 whatever the user's setting is; --no-gpg-sign because commit.gpgSign would start a signing program.
   const made = must(
     ctx,
@@ -177,8 +148,7 @@ function fold(options) {
       const row = branchRow(ctx, ref);
       if (row === null) return refuse(`branch ${branch} does not exist`);
       if (row.symref !== "") return refuse(`branch ${branch} is a symbolic ref`);
-      const tip = verify(ctx, ref);
-      if (tip === null) return refuse(`branch ${branch} does not exist`);
+      const tip = row.sha;
       if (checkedOut(ctx, ref)) return refuse(`branch ${branch} is checked out in a worktree`);
       config ??= readConfig(repo);
       const origin = `refs/remotes/origin/${config.integrationBranch}`;
@@ -269,8 +239,7 @@ function endFold(options) {
       const row = branchRow(ctx, ref);
       if (row === null) return { stop: `branch ${branch} does not exist` };
       if (row.symref !== "") return { stop: `branch ${branch} is a symbolic ref` };
-      const tip = verify(ctx, ref);
-      if (tip === null) return { stop: `branch ${branch} does not exist` };
+      const tip = row.sha;
       const origin = verify(ctx, integration);
       if (origin === null) return { stop: `origin/${config.integrationBranch} is missing; fetch it first` };
       return { tip, ...windowOf(ctx, origin, tip) };
@@ -318,10 +287,10 @@ function endFold(options) {
 }
 
 function usageProblem(args) {
-  for (const key of Object.keys(args)) if (!["_", "repo", "run", "issue", "items", ...END_MODES].includes(key)) return `unknown flag --${key}`;
+  for (const key of Object.keys(args)) if (!["_", "repo", "run", "issue", "items", ...BOOLEAN].includes(key)) return `unknown flag --${key}`;
   if (Array.isArray(args._) && args._.length > 0) return `unexpected argument ${oneLine(args._[0])}`;
   if (typeof args.run !== "string" || args.run === "") return "--run <branch> is required";
-  const modes = END_MODES.filter((m) => Object.hasOwn(args, m));
+  const modes = BOOLEAN.filter((m) => Object.hasOwn(args, m));
   if (modes.length > 1) return "give one of --fix, --redesign and --halt";
   if (modes.length === 1) {
     const [mode] = modes;
@@ -339,11 +308,9 @@ function usageProblem(args) {
 function run(args) {
   const problem = usageProblem(args);
   if (problem !== null) return { error: problem };
-  const mode = END_MODES.find((m) => args[m] === true);
-  if (mode !== undefined) {
-    return endFold({ repo: args.repo, branch: args.run, mode, items: mode === "halt" ? itemsOf(args.items) : null, git: childProcess.spawnSync });
-  }
-  return fold({ repo: args.repo, branch: args.run, issue: Number(args.issue), git: childProcess.spawnSync });
+  const mode = BOOLEAN.find((m) => args[m] === true);
+  if (mode !== undefined) return endFold({ repo: args.repo, branch: args.run, mode, items: mode === "halt" ? itemsOf(args.items) : null });
+  return fold({ repo: args.repo, branch: args.run, issue: Number(args.issue) });
 }
 
 module.exports = { run, fold, endFold, foldedMessage, ATTEMPTS, BOOLEAN };

@@ -15,10 +15,10 @@ const { matchesGlob } = require("../hooks/guard/glob.js");
 const { readConfig } = require("./read-config.js");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
 const { RUN_BRANCH, runFolderOf } = require("./engine/state.js");
+const { oneLine, isObject, stripBom } = require("./shared/text.js");
+const { readPlain: readFile, plainFolder } = require("./shared/files.js");
+const { EXIT_PROFILE, UsageError, StopError, statusOf, resolveRepo, parseFlags } = require("./shared/cli.js");
 
-const EXIT_STOP = 1;
-const EXIT_USAGE = 2;
-const EXIT_PROFILE = 3;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const REVIEW_SEVERITIES = ["important", "pre_existing", "nit"];
 const SIZES = ["drift-large", "drift-medium", "drift-small", "drift-trivial"];
@@ -33,45 +33,11 @@ const STATES = ["open", "fixed"];
 const FINISH_KEYS = ["commit", "tree", "round", "findings", "coherence", "notices"];
 const FINDING_KEYS = ["id", "source", "severity", "where", "text", "mustFix", "state"];
 
-class UsageError extends Error {}
-class StopError extends Error {}
-
-const oneLine = (text) => String(text).replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim().slice(0, 300);
 // One line wherever the layout is a line, because a line break in agent text could open a heading or a Reviewed: line of its own.
 const fold = (text) => String(text).replace(/[\s\p{Cc}\u2028\u2029]+/gu, " ").trim();
-const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const isText = (v) => typeof v === "string" && fold(v) !== "";
 
 // ---- arguments
-
-function parseFlags(rest, names) {
-  const flags = {};
-  for (let i = 0; i < rest.length; i++) {
-    const arg = rest[i];
-    const eq = arg.indexOf("=");
-    const name = arg.startsWith("--") ? arg.slice(2, eq === -1 ? undefined : eq) : "";
-    if (!names.includes(name)) throw new UsageError(`unknown argument ${oneLine(arg)}`);
-    if (Object.hasOwn(flags, name)) throw new UsageError(`--${name} given twice`);
-    if (eq !== -1) flags[name] = arg.slice(eq + 1);
-    else if (i + 1 < rest.length && !rest[i + 1].startsWith("--")) flags[name] = rest[++i];
-    else throw new UsageError(`--${name} needs a value`);
-  }
-  return flags;
-}
-
-function resolveRepo(value) {
-  if (typeof value !== "string" || value === "") throw new UsageError("--repo <dir> is required");
-  let real;
-  try {
-    real = fs.realpathSync.native(path.resolve(value));
-  } catch {
-    throw new UsageError(`--repo ${oneLine(value)} does not exist`);
-  }
-  const top = runGit(real, ["rev-parse", "--show-toplevel"]);
-  const topReal = top.error || top.status !== 0 ? null : fs.realpathSync.native(top.stdout.replace(/\r?\n$/, ""));
-  if (topReal !== real) throw new UsageError(`--repo ${oneLine(value)} is not the top folder of a git work tree`);
-  return real;
-}
 
 function runOf(flags) {
   if (typeof flags.run !== "string" || !RUN_BRANCH.test(flags.run)) throw new UsageError("--run must be a run branch name");
@@ -87,42 +53,8 @@ function unitOf(run) {
 
 // ---- files
 
-// The file is never followed when it is a link, and a missing file is null.
-function readPlain(file, what, Fail) {
-  let st;
-  try {
-    st = fs.lstatSync(file);
-  } catch (err) {
-    if (err.code === "ENOENT") return null;
-    throw new Fail(`${what} cannot be read: ${oneLine(err.message)}`);
-  }
-  if (!st.isFile()) throw new Fail(`${what} is not a regular file`);
-  try {
-    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
-    try {
-      return fs.readFileSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch (err) {
-    throw new Fail(`${what} cannot be read: ${oneLine(err.message)}`);
-  }
-}
-
-function plainFolder(repo, folder) {
-  let at = repo;
-  for (const part of path.relative(repo, folder).split(path.sep)) {
-    at = path.join(at, part);
-    let st;
-    try {
-      st = fs.lstatSync(at);
-    } catch {
-      return false;
-    }
-    if (st.isSymbolicLink() || !st.isDirectory()) return false;
-  }
-  return true;
-}
+// The bytes of a regular file, never followed when it is a link; a missing file is null.
+const readPlain = (file, what, Fail) => readFile(file, what, Fail)?.bytes ?? null;
 
 // Each file is written beside its target and renamed over it, so a link at the target is replaced and never written through.
 function stage(file, data) {
@@ -366,8 +298,7 @@ function writeCommand(repo, flags) {
   if (bytes === null) throw new UsageError("--result does not exist");
   let value;
   try {
-    const text = bytes.toString("utf8");
-    value = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    value = JSON.parse(stripBom(bytes.toString("utf8")));
   } catch {
     throw new UsageError("--result is not JSON");
   }
@@ -427,16 +358,15 @@ function inputFile(flags, name) {
   if (typeof flags[name] !== "string" || flags[name] === "") throw new UsageError(`--${name} <file> is required`);
   const bytes = readPlain(path.resolve(flags[name]), `--${name}`, StopError);
   if (bytes === null) throw new StopError(`--${name} does not exist`);
-  const text = bytes.toString("utf8");
   try {
-    return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    return JSON.parse(stripBom(bytes.toString("utf8")));
   } catch {
     throw new StopError(`--${name} is not JSON`);
   }
 }
 
-// A gate answer names no finding because gates.json holds the gates, and a merge answer names none because a merge conflict of `ready` enters the fix list as merge-<k>, so each is skipped after its shape is checked. checkFinish refuses a finding with such an id, so a skipped answer never hides a real one.
-const LIST_ONLY_ID = /^(?:gate|merge)-/;
+// A gate answer names no finding because gates.json holds the gates, a merge answer names none because a merge conflict of `ready` enters the fix list as merge-<k>, and a ci answer names none because red checks enter the fix list as ci-<pr>, so each is skipped after its shape is checked. checkFinish refuses a finding with such an id, so a skipped answer never hides a real one.
+const LIST_ONLY_ID = /^(?:gate|merge|ci)-/;
 
 function checkAnswers(list) {
   if (!Array.isArray(list)) throw new StopError("--answers must hold a JSON array");
@@ -476,7 +406,7 @@ function checkFinish(value) {
   value.findings.forEach((f, i) => {
     const text = ["id", "source", "severity", "where", "text"];
     if (!shape(f, FINDING_KEYS) || !text.every((k) => typeof f[k] === "string") || typeof f.mustFix !== "boolean" || !STATES.includes(f.state)) bad(`findings[${i}]`);
-    if (LIST_ONLY_ID.test(f.id)) bad(`findings[${i}] has an id with the reserved prefix gate- or merge-`);
+    if (LIST_ONLY_ID.test(f.id)) bad(`findings[${i}] has an id with the reserved prefix gate-, merge- or ci-`);
     if (ids.has(f.id)) bad(`findings[${i}] repeats an id`);
     ids.add(f.id);
   });
@@ -555,10 +485,7 @@ function execute(argv) {
     else if (err && err.exitCode === EXIT_PROFILE) return { status: EXIT_PROFILE, stdout: "", stderr: `${err.message}\n` };
     else result = { stop: `finish failed: ${oneLine(err && err.message)}` };
   }
-  let status = 0;
-  if (Object.hasOwn(result, "error")) status = EXIT_USAGE;
-  else if (Object.hasOwn(result, "stop")) status = EXIT_STOP;
-  return { status, stdout: `${JSON.stringify(result)}\n`, stderr: "" };
+  return { status: statusOf(result), stdout: `${JSON.stringify(result)}\n`, stderr: "" };
 }
 
 function main(argv) {
@@ -568,6 +495,6 @@ function main(argv) {
   process.exitCode = status;
 }
 
-module.exports = { main, execute, headerPath };
+module.exports = { main, execute };
 
 if (require.main === module) main(process.argv.slice(2));

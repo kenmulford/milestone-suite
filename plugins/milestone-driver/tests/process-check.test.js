@@ -948,11 +948,15 @@ test("row 3 of the step table names the audit beside the triage and the failure 
   const row = SKILL.split("\n").find((l) => l.startsWith("| 3 |"));
   for (const s of [
     "`engine.js brief`, then `triage-issues`, with the process audit beside it when due",
-    "A null triage runs once more, then the issue is reported and not built.",
-    "A failed `--status`, a null or non-array audit reply or a failed `--verify` prints one line, writes no marker, and the run goes on.",
+    "A null triage and a failed process check: step 3.",
   ]) {
     assert.ok(row.includes(s), s);
   }
+  const step = SKILL.slice(SKILL.indexOf("\n### Step 3\n"), SKILL.indexOf("\n### Step 4\n"));
+  assert.ok(step.includes("A failed status line, a null or non-array reply, a failed verify line, or a reply that has not arrived when step 17 starts prints `Process check skipped: <reason>` as one line with no red marker"));
+  assert.ok(step.includes("the run goes on with no marker written"));
+  const triage = fs.readFileSync(path.join(PLUGIN, "skills", "triage", "SKILL.md"), "utf8").replaceAll("\r\n", "\n");
+  assert.ok(triage.includes("a null is not a result and is repeated once. An issue whose row is still `null` is not triaged."));
 });
 
 test("step 3 runs the status line before the triage launch, the audit in the same turn, takes the reply after the triage steps, then runs the verify line", () => {
@@ -1033,7 +1037,7 @@ test("the final board prints the kept rows and the one command only when this ru
 
 test("solve-issue reads these steps and the board as written and holds no process text of its own", () => {
   const issue = fs.readFileSync(path.join(PLUGIN, "skills", "solve-issue", "SKILL.md"), "utf8");
-  assert.ok(issue.includes("follow its step table, end and stop rules, task items, source rule, values, steps, entries, launch tables, red lines and final board, with only the differences below"));
+  assert.ok(issue.includes("follow its step table, end and stop rules, task items, source rule, auto mode, values, steps, entries, launch tables, red lines and final board, with only the differences below"));
   assert.ok(!/process-check|process-auditor|process audit/.test(issue));
 });
 

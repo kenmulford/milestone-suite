@@ -6,13 +6,13 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
-const { spansOf, runLine } = require("../../../tests/helpers/skill-lines.js");
+const { spansOf, runLine, readText, ruleMatches } = require("../../../tests/helpers/skill-lines.js");
 const { repoPool } = require("../../../tests/helpers/repo.js");
 
 const PLUGIN = path.resolve(__dirname, "..");
 const ROOT = path.resolve(PLUGIN, "..", "..");
 const DIR = path.join(PLUGIN, "skills", "solve-milestone");
-const read = (rel) => fs.readFileSync(path.join(DIR, rel), "utf8").replaceAll("\r\n", "\n");
+const read = (rel) => readText(path.join(DIR, rel));
 const contract = (name) => JSON.parse(fs.readFileSync(path.join(ROOT, "contracts", name), "utf8"));
 const CLOSE = read("close-out.md");
 const TRELLO = read("trello.md");
@@ -21,7 +21,7 @@ const newRepo = repoPool();
 // A sentence-by-sentence test leaves most single-sentence edits green, so each file is pinned whole.
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = {
-  "close-out.md": "3bae76b479ae6ee5666e776e7a0921ba9a689de0fbb85f13afb76c2a6e163d65",
+  "close-out.md": "515a1693e725e04889f9d497ef0138eb85e8c5c8fdb65270a833e5c85e98dab1",
   "trello.md": "95f13045907cbfcf0507bc1b172ba7a2d53648065fa6c59caffd646c56a3cfa5",
 };
 
@@ -113,12 +113,13 @@ test("a title enters a command only in single quotes", () => {
   const lines = spansOf(CLOSE).filter((s) => s.includes("<title>"));
   assert.ok(lines.length >= 1);
   for (const l of lines) assert.ok(l.includes("'<title>'"), l);
-  assert.match(CLOSE, /each `'` in it written `'\\''`/);
+  assert.match(read("SKILL.md"), /each `'` in it written `'\\''`/);
+  assert.match(CLOSE.split("\n").find((l) => l.startsWith("Values:")), /`## Values` of `solve-milestone`/);
 });
 
 test("the shipped issues come only from whole Issue lines of the commits and the pull request body, and an issue outside the run is listed and not closed", () => {
   assert.match(CLOSE, /\^Issue: #\(\[1-9\]\[0-9\]\*\)\$/);
-  assert.ok(spansOf(CLOSE).includes('gh api "repos/{owner}/{repo}/pulls/<pr>/commits?per_page=100" --paginate --slurp'));
+  assert.ok(spansOf(CLOSE).includes(`gh api "repos/{owner}/{repo}/pulls/<pr>/commits?per_page=100" --paginate --jq '.[] | {sha, message: .commit.message}'`));
   assert.ok(spansOf(CLOSE).includes('gh pr view "<pr>" --json body --jq .body'));
   assert.ok(spansOf(CLOSE).includes('git -C "<root>" log --format=%H "origin/<integrationBranch>..<run branch>"'));
   assert.ok(spansOf(CLOSE).includes('gh issue list --milestone \'<title>\' --state all --limit 1000 --json number,state'));
@@ -128,7 +129,7 @@ test("the shipped issues come only from whole Issue lines of the commits and the
 
 test("the dedupe reads the newest comment of an account with write access and compares the whole text", () => {
   const spans = spansOf(CLOSE);
-  assert.ok(spans.includes('gh api "repos/{owner}/{repo}/issues/<n>/comments?per_page=100" --paginate --slurp'));
+  assert.ok(spans.includes(`gh api "repos/{owner}/{repo}/issues/<n>/comments?per_page=100" --paginate --jq '.[] | {login: .user.login, body, created_at}'`));
   assert.ok(spans.includes('gh api "repos/{owner}/{repo}/collaborators/<login>/permission" --jq .permission'));
   assert.match(CLOSE, /first comment from the newest whose author's permission prints `admin` or `write`/);
   assert.match(CLOSE, /equals the file text exactly/);
@@ -169,7 +170,7 @@ test("the coherence step files each drift-large finding once, with no milestone,
   assert.match(step, /80 or more backticks in a row/);
   assert.match(step, /no `milestone` key/);
   assert.match(step, /`\/milestone-feeder:plan #<n>`/);
-  assert.ok(spansOf(step).includes("gh issue list --state all --limit 1000 --json title"));
+  assert.ok(spansOf(step).includes(`gh issue list --state all --limit 1000 --json title --jq '.[].title | select(startswith("Coherence: "))'`));
 });
 
 test("a failed close-out call is run once more and then listed on the board, and the later steps still run", () => {
@@ -195,9 +196,8 @@ test("the run branch is deleted only on an empty range, after HEAD is on the int
 });
 
 test("the Close step's command matches the allow rule for gh issue close", () => {
-  const allow = contract("permission-rules.json").allow.filter((r) => r.startsWith("Bash(")).map((r) => r.slice(5, -1));
-  const matches = (c) => allow.some((p) => new RegExp(`^${p.split("*").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(c));
-  assert.ok(matches('gh issue close "<n>" --reason completed'));
+  const allow = contract("permission-rules.json").allow.filter((r) => r.startsWith("Bash("));
+  assert.ok(allow.some((r) => ruleMatches(r, 'gh issue close "<n>" --reason completed')));
 });
 
 const values = (repo, extra = {}) => ({ root: repo.root, integrationBranch: "main", "run branch": "milestone-6-x", ...extra });

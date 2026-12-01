@@ -72,7 +72,7 @@ function runGit(dir, args, { hook = false, input } = {}) {
 }
 
 const succeeded = (r) => !r.error && r.status === 0;
-const oneLine = (text) => text.replace(/\r?\n$/, "");
+const trimEol = (text) => text.replace(/\r?\n$/, "");
 
 const realOrSame = (p) => {
   try {
@@ -86,36 +86,37 @@ const realOrSame = (p) => {
 function sameRepo(folder, hookCommon) {
   const own = runGit(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   if (!succeeded(own)) return false;
-  return realOrSame(oneLine(own.stdout)) === realOrSame(hookCommon);
+  return realOrSame(trimEol(own.stdout)) === realOrSame(hookCommon);
 }
 
-// The git top level of dir, or dir itself outside git, then the folder that holds the common .git folder: a hook that git runs with --git-dir from another folder finds the profile only there.
-function profileFolders(dir, hook) {
-  const folders = [];
+// The git top level of dir, or dir itself outside git, then the folder that holds the common .git folder: a hook that git runs with --git-dir from another folder finds the profile only there. Outside a hook the top level is yielded before the common folder is asked for, so a profile found there costs no second call.
+function* profileFolders(dir, hook) {
+  const seen = new Set();
+  const fresh = (folder) => !seen.has(folder) && seen.add(folder);
   const top = runGit(dir, ["rev-parse", "--show-toplevel"], { hook });
-  const topFolder = succeeded(top) && top.stdout.trim() ? oneLine(top.stdout) : dir;
-  const common = runGit(
-    dir,
-    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    { hook },
-  );
-  const hookCommon = succeeded(common) ? oneLine(common.stdout) : null;
-  // With --git-dir from the folder of another repo the top level is that folder's, and the push is of the other repo.
-  if (!(hook && hookCommon !== null && !sameRepo(topFolder, hookCommon))) {
-    folders.push(topFolder);
+  const topFolder = succeeded(top) && top.stdout.trim() ? trimEol(top.stdout) : dir;
+  const commonOf = () => {
+    const common = runGit(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { hook });
+    return succeeded(common) ? trimEol(common.stdout) : null;
+  };
+  let hookCommon;
+  if (hook) {
+    hookCommon = commonOf();
+    // With --git-dir from the folder of another repo the top level is that folder's, and the push is of the other repo.
+    if (!(hookCommon !== null && !sameRepo(topFolder, hookCommon)) && fresh(topFolder)) yield topFolder;
+  } else {
+    if (fresh(topFolder)) yield topFolder;
+    hookCommon = commonOf();
   }
-  if (hookCommon !== null && path.basename(hookCommon) === ".git") {
-    folders.push(path.dirname(hookCommon));
-  }
+  if (hookCommon !== null && path.basename(hookCommon) === ".git" && fresh(path.dirname(hookCommon))) yield path.dirname(hookCommon);
   // A repo with a separate git folder names its checkout nowhere else: install.js wrote it to milestone-guard.root. A failed read adds nothing.
   if (hook && hookCommon !== null) {
     const root = runGit(dir, ["config", "--local", "--get", "milestone-guard.root"], { hook });
     if (succeeded(root)) {
-      const folder = oneLine(root.stdout);
-      if (path.isAbsolute(folder) && sameRepo(folder, hookCommon)) folders.push(folder);
+      const folder = trimEol(root.stdout);
+      if (path.isAbsolute(folder) && sameRepo(folder, hookCommon) && fresh(folder)) yield folder;
     }
   }
-  return folders.filter((folder, i) => folders.indexOf(folder) === i);
 }
 
 // null is no profile: a missing file and one read-config.js rejects (exit 3) read the same, and anything else, such as a missing read-config.js, throws so a guard can fail closed.
@@ -162,8 +163,17 @@ function showBranch(value) {
   return [...text.replace(UNSAFE_IN_TEXT, "?")].slice(0, 200).join("");
 }
 
-function denyText(action, branch, profile) {
-  return `milestone-driver: ${action} into '${showBranch(branch)}' is blocked. Agents stop at the integration branch '${showBranch(profile.integrationBranch)}'; anything past it is a human step.`;
+function boundaryText(profile) {
+  return `Agents stop at the integration branch '${showBranch(profile.integrationBranch)}'; anything past it is a human step.`;
 }
 
-module.exports = { readProfile, isDenied, denyText, runGit, showBranch };
+function denyText(action, branch, profile) {
+  return `milestone-driver: ${action} into '${showBranch(branch)}' is blocked. ${boundaryText(profile)}`;
+}
+
+// `subject` ends where the sentence says what could not be judged. With no profile the sentence has no boundary part.
+function unjudgedText(subject, profile) {
+  return `milestone-driver: ${subject} could not be judged.${profile ? ` ${boundaryText(profile)}` : ""}`;
+}
+
+module.exports = { readProfile, isDenied, denyText, boundaryText, unjudgedText, runGit, showBranch, gitEnv, trimEol };

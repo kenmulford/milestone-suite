@@ -3,16 +3,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { runGit } = require("../hooks/guard/profile.js");
+const { oneLine } = require("./shared/text.js");
+const { EXIT_PROFILE, UsageError, statusOf, resolveRepo } = require("./shared/cli.js");
 
-const EXIT_STOP = 1;
-const EXIT_USAGE = 2;
-const EXIT_PROFILE = 3;
 const NAME = /^[a-z]+$/;
-
-class UsageError extends Error {}
-
-const oneLine = (text) => String(text).replace(/[\p{Cc}\u{2028}\u{2029}]+/gu, " ").trim().slice(0, 300);
 
 // The subcommand's own file holds nothing here but its name: a name that matches ^[a-z]+$ and has a file in engine/ is a command.
 function loadCommand(name) {
@@ -45,21 +39,6 @@ function parseFlags(rest, boolean) {
   return flags;
 }
 
-// --repo must be the top folder of a git work tree; every probe and gh call runs there.
-function resolveRepo(value) {
-  if (typeof value !== "string" || value === "") throw new UsageError("--repo <dir> is required");
-  let real;
-  try {
-    real = fs.realpathSync.native(path.resolve(value));
-  } catch {
-    throw new UsageError(`--repo ${oneLine(value)} does not exist`);
-  }
-  const top = runGit(real, ["rev-parse", "--show-toplevel"]);
-  const topReal = top.error || top.status !== 0 ? null : fs.realpathSync.native(top.stdout.replace(/\r?\n$/, ""));
-  if (topReal !== real) throw new UsageError(`--repo ${oneLine(value)} is not the top folder of a git work tree`);
-  return real;
-}
-
 function dispatch(argv) {
   const command = loadCommand(argv[0]);
   const flags = parseFlags(argv.slice(1), command.BOOLEAN ?? []);
@@ -77,10 +56,7 @@ function execute(argv) {
     else if (err && err.exitCode === EXIT_PROFILE) return { status: EXIT_PROFILE, stdout: "", stderr: `${err.message}\n` };
     else result = { stop: `engine failed: ${oneLine(err && err.message)}` };
   }
-  let status = 0;
-  if (Object.hasOwn(result, "error")) status = EXIT_USAGE;
-  else if (Object.hasOwn(result, "stop")) status = EXIT_STOP;
-  return { status, stdout: `${JSON.stringify(result)}\n`, stderr: "" };
+  return { status: statusOf(result), stdout: `${JSON.stringify(result)}\n`, stderr: "" };
 }
 
 function main(argv) {

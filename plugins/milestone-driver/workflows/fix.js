@@ -19,7 +19,7 @@
 // answers holds one {id, state} per list id in list order; state is "fixed" only on an unambiguous answer of the verify reply, else "open".
 // introduced holds the {where, text} new must-fix problems of the verify reply, and a malformed entry makes the whole reply unusable, because a dropped finding is a lost finding.
 // With verified false, answers are all "open" and introduced holds one entry {where: args.range, text: "No review verified the commits of this range. Review them."},
-// because answers of gate and merge ids name no finding, and without that entry finish.js update would move commit and tree to commits that no review saw.
+// because answers of gate, merge and ci ids name no finding, and without that entry finish.js update would move commit and tree to commits that no review saw.
 // A throw out of the script drops every result, so none leaves it.
 export const meta = {
   name: 'fix',

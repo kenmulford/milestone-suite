@@ -56,8 +56,19 @@ const lstatOrNull = (file) => {
   }
 };
 
+// True for a regular file that already holds the bytes and the mode, so a run on an installed folder writes nothing.
+function holdsAlready(src, dest, mode) {
+  try {
+    const st = fs.lstatSync(dest);
+    return st.isFile() && (st.mode & 0o777) === mode && fs.readFileSync(src).equals(fs.readFileSync(dest));
+  } catch {
+    return false;
+  }
+}
+
 // A link at the destination is replaced and never written through: rename swaps the entry itself.
 function replaceFile(src, dest, mode) {
+  if (holdsAlready(src, dest, mode)) return;
   const tmp = `${dest}.${crypto.randomBytes(6).toString("hex")}.tmp`;
   try {
     fs.copyFileSync(src, tmp, fs.constants.COPYFILE_EXCL);
@@ -102,7 +113,10 @@ function copyGuard(source, dataDir) {
   copyTree(source, dataDir);
 }
 
+// A key that already holds exactly the value, once, is left alone: a repeated key or another value is rewritten.
 function setConfig(dir, key, value) {
+  const have = runGit(dir, ["config", "--local", "--get-all", key]);
+  if (!have.error && have.status === 0 && have.stdout === `${value}\n`) return;
   const r = runGit(dir, ["config", "--local", "--replace-all", key, value]);
   if (r.error || r.status !== 0)
     throw new Error(`git config ${key} failed: ${r.stderr || r.error}`);

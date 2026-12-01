@@ -10,8 +10,10 @@ const { repoPool, cleanEnv, git } = require("../../../../tests/helpers/repo.js")
 const { tempPool } = require("../../../../tests/helpers/temp.js");
 const { matchesGlob } = require("../../hooks/guard/glob.js");
 
-const PLUGIN = path.resolve(__dirname, "..", "..");
-const HOOKS = path.join(PLUGIN, "hooks");
+const support = require("./support.js");
+const { readRows } = require("../rows.js");
+
+const { PLUGIN } = support;
 const ROWS = path.join(PLUGIN, "tests", "data", "force-subagent.cases.tsv");
 const POSIX = { skip: process.platform === "win32" && "needs a POSIX shell, a mode bit, a link or a directory descriptor" };
 const REASON =
@@ -22,18 +24,9 @@ const PROFILE = { integrationBranch: "develop", protectedBranch: "main", sourceG
 const newRepo = repoPool();
 const temp = tempPool();
 
-function editCommand() {
-  const file = JSON.parse(fs.readFileSync(path.join(HOOKS, "hooks.json"), "utf8"));
-  const group = file.hooks.PreToolUse.find((g) => g.matcher === "Write|Edit|NotebookEdit");
-  const entry = group.hooks[0];
-  return { command: entry.command, args: entry.args.map((a) => a.replace("${CLAUDE_PLUGIN_ROOT}", PLUGIN)) };
-}
+const editCommand = () => support.hookCommand("PreToolUse", "Write|Edit|NotebookEdit");
 
-function writeProfile(dir, profile = PROFILE) {
-  const text = typeof profile === "string" ? profile : JSON.stringify(profile);
-  fs.mkdirSync(path.join(dir, ".milestone-config"), { recursive: true });
-  fs.writeFileSync(path.join(dir, ".milestone-config", "driver.json"), text);
-}
+const writeProfile = (dir, profile = PROFILE) => support.writeProfile(dir, profile);
 
 function repoWith(profile = PROFILE) {
   const repo = newRepo();
@@ -41,16 +34,7 @@ function repoWith(profile = PROFILE) {
   return repo;
 }
 
-function envOf(extra = {}) {
-  const env = cleanEnv();
-  delete env.CLAUDE_PROJECT_DIR;
-  env.PATH = `${path.dirname(process.execPath)}${path.delimiter}${env.PATH}`;
-  for (const [key, value] of Object.entries(extra)) {
-    if (value === undefined) delete env[key];
-    else env[key] = value;
-  }
-  return env;
-}
+const envOf = (extra = {}) => support.envOf(cleanEnv(), { CLAUDE_PROJECT_DIR: undefined, ...extra });
 
 function run(payload, { cwd = temp("guard-edit-cwd-"), env = envOf(), input, stdio } = {}) {
   const { command, args } = editCommand();
@@ -396,11 +380,7 @@ test("a profile with CRLF line ends and a BOM gives the same decisions as the sa
 });
 
 // The carried force-subagent cases. The old gate allowed any subagent context and any docs/ folder at any depth, the new mode judges the agent type and the root-level folders.
-const cases = fs
-  .readFileSync(ROWS, "utf8")
-  .split(/\r?\n/)
-  .filter((line) => line.trim() !== "" && !line.startsWith("#"))
-  .map((line) => line.split("\t"))
+const cases = readRows(ROWS)
   .map(([name, rel, agentId, globs, want]) => ({ name, rel, agentId, globs: JSON.parse(globs), want }));
 
 for (const row of cases) {

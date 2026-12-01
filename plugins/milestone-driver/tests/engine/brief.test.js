@@ -281,7 +281,7 @@ test("a gh call the lists need fails: one stop line and no file written", T, () 
     "issue list": fail("api", `${API}issues?milestone=6&state=all&per_page=100`),
     "milestone": fail("api", `${API}milestones/6`),
     "comments of the second issue": fail("api", `${API}issues/6/comments?per_page=100`),
-    "events": fail("api", `${API}issues/6/events`),
+    "events": fail("api", `${API}issues/6/events?per_page=100`),
     "graphql": fail("api", "graphql"),
   };
   for (const [name, row] of Object.entries(failures)) {

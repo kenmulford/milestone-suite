@@ -10,8 +10,10 @@ const { cleanEnv } = require("../../../../tests/helpers/repo.js");
 const { stubPool, skip: STUB_SKIP } = require("../../../../tests/helpers/gh.js");
 const { tempPool } = require("../../../../tests/helpers/temp.js");
 
-const PLUGIN = path.resolve(__dirname, "..", "..");
-const HOOKS = path.join(PLUGIN, "hooks");
+const support = require("./support.js");
+const { readRows } = require("../rows.js");
+
+const { PLUGIN, HOOKS, writeProfile } = support;
 const ROWS = path.join(PLUGIN, "tests", "data", "protected-branch.cases.tsv");
 const POSIX = { skip: process.platform === "win32" && "needs a POSIX shell, a mode bit or a directory descriptor" };
 const MATCHER =
@@ -25,22 +27,8 @@ const tool = (name) => `mcp__plugin_github_github__${name}`;
 const reasonOf = (action, branch, integ = "develop") =>
   `milestone-driver: ${action} into '${branch}' is blocked. Agents stop at the integration branch '${integ}'; anything past it is a human step.`;
 
-function mcpEntry() {
-  const file = JSON.parse(fs.readFileSync(path.join(HOOKS, "hooks.json"), "utf8"));
-  const group = file.hooks.PreToolUse.find((g) => g.matcher === MATCHER);
-  return { group, entry: group.hooks[0] };
-}
-
-function commandOf(pluginRoot = PLUGIN) {
-  const { entry } = mcpEntry();
-  return { command: entry.command, args: entry.args.map((a) => a.replace("${CLAUDE_PLUGIN_ROOT}", pluginRoot)) };
-}
-
-function writeProfile(dir, profile = PROFILE) {
-  const text = typeof profile === "string" ? profile : JSON.stringify(profile);
-  fs.mkdirSync(path.join(dir, ".milestone-config"), { recursive: true });
-  fs.writeFileSync(path.join(dir, ".milestone-config", "driver.json"), text);
-}
+const mcpEntry = () => support.hookCommand("PreToolUse", MATCHER);
+const commandOf = (pluginRoot = PLUGIN) => support.hookCommand("PreToolUse", MATCHER, pluginRoot);
 
 function project(profile = PROFILE) {
   const dir = temp("guard-mcp-");
@@ -49,15 +37,9 @@ function project(profile = PROFILE) {
 }
 
 function envOf({ stub, extra = {} } = {}) {
-  const env = cleanEnv();
-  delete env.CLAUDE_PROJECT_DIR;
-  const node = path.dirname(process.execPath);
-  const rest = env.PATH;
-  env.PATH = stub ? [stub.dir, node, rest].join(path.delimiter) : `${node}${path.delimiter}${rest}`;
-  for (const [key, value] of Object.entries(extra)) {
-    if (value === undefined) delete env[key];
-    else env[key] = value;
-  }
+  const base = cleanEnv();
+  const env = support.envOf(base, { CLAUDE_PROJECT_DIR: undefined, ...extra });
+  if (stub && extra.PATH === undefined) env.PATH = [stub.dir, path.dirname(process.execPath), base.PATH].join(path.delimiter);
   return env;
 }
 
@@ -152,11 +134,7 @@ function tableOf(gh) {
   });
 }
 
-const rows = fs
-  .readFileSync(ROWS, "utf8")
-  .split(/\r?\n/)
-  .filter((line) => line.trim() !== "" && !line.startsWith("#"))
-  .map((line) => line.split("\t"))
+const rows = readRows(ROWS)
   .filter((cols) => cols[2] !== "")
   .map(([name, , toolName, workspace, gh, want, input]) => ({ name, toolName, workspace, gh, want, input }));
 
@@ -402,13 +380,12 @@ test("mcp fails closed on a stdin that cannot be read", POSIX, () => {
 test("mcp ends in a non-zero exit when the profile reader throws, and a profile that is read still decides", () => {
   const dir = project();
   const copy = temp("guard-mcp-copy-");
-  fs.cpSync(HOOKS, path.join(copy, "hooks"), { recursive: true });
+  support.copyPlugin(copy, { readConfig: false });
   const broken = call(dir, "create_pull_request", { base: "develop" }, { pluginRoot: copy });
   assert.notEqual(broken.status, 0);
   assert.equal(broken.stdout, "");
   assert.match(broken.stderr, /could not be judged/);
-  fs.mkdirSync(path.join(copy, "scripts"));
-  fs.copyFileSync(path.join(PLUGIN, "scripts", "read-config.js"), path.join(copy, "scripts", "read-config.js"));
+  support.copyReadConfig(copy);
   passes(call(dir, "create_pull_request", { base: "develop" }, { pluginRoot: copy }));
   denied(call(dir, "create_pull_request", { base: "main" }, { pluginRoot: copy }), "opening a PR", "main");
 });

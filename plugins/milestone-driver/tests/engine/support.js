@@ -77,7 +77,7 @@ function support() {
     add(["pr", "list", "--state", "open"], (o.open ?? []).map(({ commitMessages, ...row }) => row));
     for (const i of [...list, ...(o.single ? [o.single] : [])]) {
       const n = i.number;
-      add(["api", `${API}issues/${n}/events`, "--paginate", "--slurp"], [(o.events ?? {})[n] ?? []]);
+      add(["api", `${API}issues/${n}/events?per_page=100`, "--paginate", "--slurp"], [(o.events ?? {})[n] ?? []]);
       add(["api", `${API}issues/${n}/comments?per_page=100`, "--paginate", "--slurp"], [(o.comments ?? {})[n] ?? []]);
       if (o.brief) {
         // The GraphQL read holds the title and body the file is made from; unless a test sets them they equal the REST object's.

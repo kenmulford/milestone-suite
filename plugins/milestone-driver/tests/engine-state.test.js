@@ -114,8 +114,8 @@ function table(o = {}) {
   }
   add(["pr", "list", "--state", "open"], o.open ?? []);
   for (const n of new Set([...(o.issues ?? []).map((i) => i.number), ...(o.single ? [o.single.number] : [])])) {
-    add(["api", `${API}issues/${n}/events`, "--paginate", "--slurp"], [(o.events ?? {})[n] ?? []]);
-    add(["api", `${API}issues/${n}/comments`, "--paginate", "--slurp"], [(o.comments ?? {})[n] ?? []]);
+    add(["api", `${API}issues/${n}/events?per_page=100`, "--paginate", "--slurp"], [(o.events ?? {})[n] ?? []]);
+    add(["api", `${API}issues/${n}/comments?per_page=100`, "--paginate", "--slurp"], [(o.comments ?? {})[n] ?? []]);
   }
   for (const [login, permission] of Object.entries(o.perms ?? {}))
     add(["api", `${API}collaborators/${login}/permission`], { permission });
@@ -591,6 +591,21 @@ test("parked lists an open issue with a deciding label whose newest suite commen
       9: [comment("ken", "🔴 Parked - q")],
       10: [comment("ken", "🔴 Parked - q")],
       11: [comment("ken", "no opener here")],
+    },
+  };
+  const out = stateOf(w, o, SPAWN);
+  assert.deepEqual([out.parked, out.failed], [[5, 7], [6]]);
+});
+
+test("the park labels are compared without case, as the skills compare them", T, () => {
+  const w = fresh(B());
+  const o = {
+    issues: [issue(5, { labels: labels("Needs Decision") }), issue(6, { labels: labels("BLOCKED") }), issue(7, { labels: labels("Needs DESIGN") })],
+    perms: { ken: "admin" },
+    comments: {
+      5: [comment("ken", "🔴 Parked - q", "2026-01-01T00:00:00Z")],
+      6: [comment("ken", "🔴 Blocked - three tries", "2026-01-01T00:00:00Z")],
+      7: [comment("ken", "🔴 Parked - q", "2026-01-01T00:00:00Z")],
     },
   };
   const out = stateOf(w, o, SPAWN);

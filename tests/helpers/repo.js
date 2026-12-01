@@ -56,7 +56,72 @@ function git(cwd, args) {
   return out.stdout;
 }
 
+// A test process runs git in-process, so it holds no GIT_ variable of the session that started it and reads no global or system config.
+function isolateGit() {
+  for (const key of Object.keys(process.env)) {
+    if (key.startsWith("GIT_")) delete process.env[key];
+  }
+  Object.assign(process.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+}
+
+function buildRepoAt(base) {
+  const root = path.join(base, "repo");
+  const remote = path.join(base, "origin.git");
+  const worktree = path.join(base, "worktree");
+  fs.mkdirSync(root);
+  git(base, ["init", "--bare", "--initial-branch=main", remote]);
+  git(root, ["init", "--initial-branch=main"]);
+  fs.writeFileSync(path.join(root, "README.md"), "scratch\n");
+  git(root, ["add", "README.md"]);
+  git(root, ["commit", "-m", "initial"]);
+  git(root, ["remote", "add", "origin", remote]);
+  git(root, ["push", "-u", "origin", "main"]);
+  git(root, ["worktree", "add", "-b", "work", worktree]);
+}
+
+// The three files that hold an absolute path of the folder the repo was built in.
+const PATH_FILES = [
+  path.join("repo", ".git", "config"),
+  path.join("repo", ".git", "worktrees", "worktree", "gitdir"),
+  path.join("worktree", ".git"),
+];
+
+// One repo is built per process and each createRepo copies it, because the git calls of a build cost more than the copy.
+let template;
+function templateBase() {
+  if (template === undefined) {
+    const dir = makeTemp("repo-template-");
+    process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+    try {
+      buildRepoAt(dir);
+    } catch (err) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      throw err;
+    }
+    template = dir;
+  }
+  return template;
+}
+
+// git writes the folder with the separators of its own platform or with slashes, so both spellings are replaced and none may remain.
+function repoint(base, from) {
+  const spellings = (dir) => [dir, dir.replaceAll("\\", "/")];
+  const [fromSpellings, toSpellings] = [spellings(from), spellings(base)];
+  for (const rel of PATH_FILES) {
+    const file = path.join(base, rel);
+    let text = fs.readFileSync(file, "utf8");
+    fromSpellings.forEach((old, i) => {
+      text = text.replaceAll(old, toSpellings[i]);
+    });
+    if (fromSpellings.some((old) => text.includes(old))) {
+      throw new Error(`createRepo left the template folder in ${rel}`);
+    }
+    fs.writeFileSync(file, text);
+  }
+}
+
 function createRepo() {
+  const from = templateBase();
   const base = makeTemp("repo-helper-");
   const root = path.join(base, "repo");
   const remote = path.join(base, "origin.git");
@@ -68,15 +133,8 @@ function createRepo() {
   }
 
   try {
-    fs.mkdirSync(root);
-    git(base, ["init", "--bare", "--initial-branch=main", remote]);
-    git(root, ["init", "--initial-branch=main"]);
-    fs.writeFileSync(path.join(root, "README.md"), "scratch\n");
-    repoGit(["add", "README.md"]);
-    repoGit(["commit", "-m", "initial"]);
-    repoGit(["remote", "add", "origin", remote]);
-    repoGit(["push", "-u", "origin", "main"]);
-    repoGit(["worktree", "add", "-b", "work", worktree]);
+    fs.cpSync(from, base, { recursive: true, preserveTimestamps: true });
+    repoint(base, from);
   } catch (err) {
     fs.rmSync(base, { recursive: true, force: true });
     throw err;
@@ -117,4 +175,4 @@ function commitFile(repo, rel, content) {
   return repo.git(["rev-parse", "HEAD"]).trim();
 }
 
-module.exports = { createRepo, repoPool, commitFile, cleanEnv, git };
+module.exports = { createRepo, repoPool, commitFile, cleanEnv, isolateGit, git };

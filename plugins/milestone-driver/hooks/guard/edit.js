@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { readProfile, runGit } = require("./profile.js");
+const { isObject, readInput, denyPreTool } = require("./input.js");
 const { matchesGlob } = require("./glob.js");
 
 const REASON =
@@ -11,19 +12,6 @@ const REASON =
 const IMPLEMENTER = "milestone-driver:implementer";
 const SUITE_PREFIX = "milestone-";
 const EXEMPT = new Set(["docs", ".claude", ".milestone-config"]);
-
-const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-
-// An unreadable payload names no path, so the edit goes ahead.
-function readInput() {
-  try {
-    if (process.stdin.isTTY) return null;
-    const parsed = JSON.parse(fs.readFileSync(0, "utf8"));
-    return isObject(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
 
 // The agent_id is the mark of a subagent, so a payload without one is the main session whatever its agent_type says. A suite agent other than the implementer is denied by its exact type.
 function mainOrOtherSuiteAgent(input) {
@@ -91,8 +79,9 @@ function projectsOf(input, env) {
   const named = [input.cwd, env.CLAUDE_PROJECT_DIR].filter((d) => typeof d === "string" && d !== "");
   if (named.length === 0) named.push(process.cwd());
   const projects = [];
-  for (const dir of named) {
-    const project = projectOf(path.resolve(dir));
+  // Raw folders that resolve alike are judged once, before any git call.
+  for (const dir of new Set(named.map((d) => path.resolve(d)))) {
+    const project = projectOf(dir);
     if (!projects.some((p) => p.real === project.real)) projects.push(project);
   }
   return projects;
@@ -180,15 +169,7 @@ function main(args, env = process.env) {
   try {
     const input = readInput();
     if (input === null || !run(input, env)) return 0;
-    process.stdout.write(
-      `${JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "PreToolUse",
-          permissionDecision: "deny",
-          permissionDecisionReason: REASON,
-        },
-      })}\n`,
-    );
+    denyPreTool(REASON);
   } catch {
     // The entry sets no onFailure: a throw leaves the edit alone.
   }

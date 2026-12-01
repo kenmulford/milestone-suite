@@ -5,19 +5,16 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const { readConfig } = require("../read-config.js");
-const { runtimeDir } = require("../../contracts/runtime-dir.js");
 const { hasWriteAccess, isOutside } = require("../../contracts/outside.js");
-const { ProbeError, git, branchRef, ghJson, ghPages, resolveTarget, loadIssues, trailerIssues, readRunLog, readRunFile, RUN_BRANCH } = require("./state.js");
-const { oneLine, lstatOrNull } = require("./save.js");
+const { oneLine, isObject } = require("../shared/text.js");
+const { lstatOrNull } = require("../shared/files.js");
+const { folderName, ensureRunFolder } = require("../shared/run-folder.js");
+const { ProbeError, API, LOGIN, git, branchRef, ghJson, ghPages, resolveTarget, loadIssues, issuesOf, readRunLog, readRunFile, RUN_BRANCH } = require("./state.js");
 
-const API = "repos/{owner}/{repo}/";
-// GitHub's login form: letters, digits and hyphens, with the `[bot]` ending of an app. Nothing else enters an API path.
-const LOGIN = /^[A-Za-z0-9-]+(?:\[bot\])?$/;
 const RUN_TARGET = /^(?:milestone-([1-9]\d*)|issue\/([1-9]\d*))(?:-[a-z0-9-]+)?$/;
 const QUERY = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){issue(number:$number){title body lastEditedAt editor{__typename login}}}}";
 const BODIES = "bodies.json";
 
-const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 // A title, label or login is one line: every control character, including a line break, becomes a space.
 const fold = (text) => String(text).replace(/[\p{Cc}\u{2028}\u{2029}]+/gu, " ").trim();
 const sha256 = (text) => crypto.createHash("sha256").update(text, "utf8").digest("hex");
@@ -86,7 +83,7 @@ function loadFacts(repo, item) {
   const args = ["api", "graphql", "-f", `query=${QUERY}`, "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${n}`];
   const edit = ghJson(repo, args, validEdit, "gh api graphql").data.repository.issue;
   const comments = ghPages(repo, ["api", `${API}issues/${n}/comments?per_page=100`, "--paginate", "--slurp"], validComment);
-  const events = ghPages(repo, ["api", `${API}issues/${n}/events`, "--paginate", "--slurp"], (e) => isObject(e) && typeof e.event === "string", `gh api issues/${n}/events`);
+  const events = ghPages(repo, ["api", `${API}issues/${n}/events?per_page=100`, "--paginate", "--slurp"], (e) => isObject(e) && typeof e.event === "string", `gh api issues/${n}/events`);
   const loginOf = (u) => (isObject(u) && typeof u.login === "string" ? u.login : null);
   return {
     author: loginOf(item.user),
@@ -168,8 +165,7 @@ function brief(repo, config, args) {
   let folded = new Set();
   let diff = null;
   if (mode === "run") {
-    const trailers = new Set();
-    for (const message of readRunLog(repo, config, ref)) for (const n of trailerIssues(message)) trailers.add(n);
+    const trailers = issuesOf(readRunLog(repo, config, ref));
     folded = new Set(open.filter((i) => trailers.has(i.number)).map((i) => i.number));
     const origin = `refs/remotes/origin/${config.integrationBranch}`;
     // The flags, not the user's diff settings, decide the headers #116 reads.
@@ -192,16 +188,7 @@ function brief(repo, config, args) {
   edges.sort((a, b) => a.issue - b.issue || a.dependsOn - b.dependsOn);
 
   // Everything is computed above and read below before the first write.
-  let driver;
-  try {
-    driver = runtimeDir("driver", repo);
-  } catch (err) {
-    throw new ProbeError("run folder", err.message);
-  }
-  const folder = path.join(driver, mode === "run" ? runBranch.replaceAll("/", "-") : `triage-${t.number}`);
-  const st = lstatOrNull(folder);
-  if (st === null) fs.mkdirSync(folder);
-  else if (st.isSymbolicLink() || !st.isDirectory()) throw new ProbeError("run folder", `${oneLine(folder)} is not a plain folder`);
+  const folder = ensureRunFolder(repo, mode === "run" ? folderName(runBranch) : `triage-${t.number}`, (message) => new ProbeError("run folder", message));
   const recorded = readRunFile(repo, folder, BODIES);
   const bodies = isObject(recorded) ? { ...recorded } : {};
   const changed = [];

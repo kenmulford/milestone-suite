@@ -9,31 +9,17 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const { readConfig } = require("../read-config.js");
-const { ProbeError, RUN_BRANCH, runCanaries, readRunFile, readRunLog, runFolderOf, trailerIssues } = require("./state.js");
-const { trackedChanges } = require("./save.js");
+const { oneLine, isObject, firstLine } = require("../shared/text.js");
+const { plainFolder } = require("../shared/files.js");
+const { HEX, text, engineEnv, start, must, verify } = require("../shared/git.js");
+const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, runCanaries, readRunFile, readRunLog, runFolderOf, issuesOf, openMustFix } = require("./state.js");
+const { trackedChanges, UNFINISHED } = require("./save.js");
 
 const LIMIT = 20000;
-const HEX = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const NAMES = ["unit", "preflight", "e2e"];
-const STATUS = ["pass", "fail", "n/a"];
 const SAFE_NAME = /^[A-Za-z0-9._][A-Za-z0-9._/-]*$/;
 const GATE_JS = path.join(__dirname, "..", "gate.js");
 const FINISH_JS = path.join(__dirname, "..", "finish.js");
-// What a person can leave half done in this checkout, by the git-dir entry that says so.
-const OPEN_OPERATIONS = [
-  ["MERGE_HEAD", "merge"],
-  ["CHERRY_PICK_HEAD", "cherry-pick"],
-  ["REVERT_HEAD", "revert"],
-  ["rebase-merge", "rebase"],
-  ["rebase-apply", "rebase"],
-];
-// The same four variables as engine/fold.js: a shell's or a hook's repo variables would point git elsewhere.
-const DROPPED = ["GIT_INDEX_FILE", "GIT_LITERAL_PATHSPECS", "GIT_DIR", "GIT_WORK_TREE"];
 
-const oneLine = (text) => String(text).replace(/[\p{Cc}\u{2028}\u{2029}]+/gu, " ").trim().slice(0, 300);
-const text = (v) => (Buffer.isBuffer(v) ? v.toString("utf8") : typeof v === "string" ? v : "");
-const firstLine = (s) => s.split(/\r?\n/).find((l) => l.trim() !== "") ?? "";
-const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const cpLength = (s) => Array.from(s).length;
 
 // ---- file shapes: an unknown shape is stale, never a pass
@@ -42,12 +28,12 @@ const validGates = (v) =>
   isObject(v) &&
   typeof v.tree === "string" &&
   Array.isArray(v.gates) &&
-  v.gates.length === NAMES.length &&
-  NAMES.every((n) => v.gates.filter((g) => isObject(g) && g.name === n).length === 1) &&
+  v.gates.length === GATE_NAMES.length &&
+  GATE_NAMES.every((n) => v.gates.filter((g) => isObject(g) && g.name === n).length === 1) &&
   v.gates.every(
     (g) =>
       isObject(g) &&
-      STATUS.includes(g.status) &&
+      GATE_STATUS.includes(g.status) &&
       (g.command === null || typeof g.command === "string") &&
       (g.exitCode === null || Number.isSafeInteger(g.exitCode)) &&
       (g.log === null || typeof g.log === "string"),
@@ -82,7 +68,7 @@ function span(value) {
 // The issue lines, the gate lines and the notices are never cut. The open findings are listed in finish.json order until the next would pass the limit; a fixed part that is over the limit by itself is still written whole.
 function prBody(trailers, gates, finish) {
   const issues = [...new Set(trailers)].sort((a, b) => a - b).map((n) => `Issue: #${n}\n`);
-  const gateLines = NAMES.map((name) => gates.gates.find((g) => g.name === name)).map((g) => `- ${g.name}: ${g.status}${typeof g.command === "string" ? ` ${span(g.command)}` : ""}\n`);
+  const gateLines = GATE_NAMES.map((name) => gates.gates.find((g) => g.name === name)).map((g) => `- ${g.name}: ${g.status}${typeof g.command === "string" ? ` ${span(g.command)}` : ""}\n`);
   const head = `${issues.length > 0 ? `${issues.join("")}\n` : ""}## Gates\n\n${gateLines.join("")}\n## Code Review\n\nRound: ${finish.round}\n`;
   const tail = finish.notices.length > 0 ? `\n## Notices\n\n${finish.notices.map((n) => `- ${span(n)}\n`).join("")}` : "";
   const items = finish.findings.filter((f) => f.state === "open").map((f) => `- ${f.mustFix ? "must-fix " : ""}${span(`${f.id} (${f.severity}) ${f.where}: ${f.text}`)}\n`);
@@ -99,33 +85,10 @@ function prBody(trailers, gates, finish) {
 
 // ---- git
 
-function gitEnv(extra) {
-  const key = (k) => (process.platform === "win32" ? k.toUpperCase() : k);
-  const dropped = new Set(DROPPED.map(key));
-  const env = {};
-  for (const [k, v] of Object.entries(process.env)) if (!dropped.has(key(k))) env[k] = v;
-  env.GIT_OPTIONAL_LOCKS = "0";
-  return Object.assign(env, extra);
-}
-
-// The injected runner replaces spawnSync and nothing else: the same cwd, environment and limits reach it.
-function start(ctx, args, env) {
-  process.env.NoDefaultCurrentDirectoryInExePath = "1";
-  const r = ctx.spawn("git", args, { cwd: ctx.repo, env: gitEnv(env), maxBuffer: Infinity, windowsHide: true });
-  if (r.error) throw new ProbeError(`git ${args[0]}`, r.error.message);
-  return { status: r.status, out: text(r.stdout), err: text(r.stderr) };
-}
-
-function must(ctx, args, probe = `git ${args[0]}`) {
-  const r = start(ctx, args);
-  if (r.status !== 0) throw new ProbeError(probe, firstLine(r.err) || `exit ${r.status}`);
-  return r;
-}
-
 // gate.js and finish.js run with the Node that runs this script, no stdin and no time limit: a stale gates.json runs the unit suite inside this call.
 function child(ctx, script, args) {
   process.env.NoDefaultCurrentDirectoryInExePath = "1";
-  const r = ctx.spawn(process.execPath, [script, ...args], { cwd: ctx.repo, env: gitEnv(), stdio: ["ignore", "pipe", "pipe"], maxBuffer: Infinity, windowsHide: true });
+  const r = ctx.spawn(process.execPath, [script, ...args], { cwd: ctx.repo, env: engineEnv(), stdio: ["ignore", "pipe", "pipe"], maxBuffer: Infinity, windowsHide: true });
   if (r.error) throw new ProbeError(path.basename(script), r.error.message);
   return { status: r.status, out: text(r.stdout), err: text(r.stderr) };
 }
@@ -134,15 +97,6 @@ function child(ctx, script, args) {
 function shaOf(ctx, rev) {
   const out = must(ctx, ["rev-parse", "--verify", rev]).out.trim();
   if (!HEX.test(out)) throw new ProbeError(`git rev-parse ${rev}`, "no sha on its output");
-  return out;
-}
-
-function verify(ctx, ref) {
-  const r = start(ctx, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
-  if (r.status !== 0 && r.status !== 1) throw new ProbeError(`git rev-parse ${ref}`, firstLine(r.err) || `exit ${r.status}`);
-  if (r.status === 1) return null;
-  const out = r.out.trim();
-  if (!HEX.test(out)) throw new ProbeError(`git rev-parse ${ref}`, "no sha on its output");
   return out;
 }
 
@@ -156,9 +110,9 @@ function headProblem(ctx, branch) {
 
 function openOperation(ctx) {
   const args = ["rev-parse", "--path-format=absolute"];
-  for (const [name] of OPEN_OPERATIONS) args.push("--git-path", name);
+  for (const [name] of UNFINISHED) args.push("--git-path", name);
   const paths = must(ctx, args).out.split(/\r?\n/);
-  const found = OPEN_OPERATIONS.find(([name], i) => paths[i] !== undefined && paths[i] !== "" && fs.existsSync(paths[i]));
+  const found = UNFINISHED.find(([name], i) => paths[i] !== undefined && paths[i] !== "" && fs.existsSync(paths[i]));
   return found === undefined ? null : `an unfinished ${found[1]} is in progress (${found[0]})`;
 }
 
@@ -188,7 +142,7 @@ function mergeOne(ctx, branch, ref, tip) {
   const stop = (why, extra) => ({ stop: oneLine(why), action: "stop", ...extra });
   const headBefore = shaOf(ctx, "HEAD^{commit}");
   const subject = `Merge ${ref.replace(/^refs\/remotes\//, "")}`;
-  const merged = start(ctx, [...pinnedConfig(branch), "merge", "--no-ff", "--no-edit", "--no-gpg-sign", "--no-autostash", "--no-verify-signatures", "--no-log", "-m", subject, tip], { GIT_TERMINAL_PROMPT: "0" });
+  const merged = start(ctx, [...pinnedConfig(branch), "merge", "--no-ff", "--no-edit", "--no-gpg-sign", "--no-autostash", "--no-verify-signatures", "--no-log", "-m", subject, tip], { env: { GIT_TERMINAL_PROMPT: "0" } });
   const inProgress = () => openOperation(ctx) !== null;
   const restored = () => shaOf(ctx, "HEAD^{commit}") === headBefore && headProblem(ctx, branch) === null && trackedChanges(ctx.repo).length === 0 && unmerged(ctx).length === 0 && !inProgress();
 
@@ -210,16 +164,14 @@ function mergeOne(ctx, branch, ref, tip) {
   }
 
   const parents = must(ctx, ["rev-list", "--parents", "-n", "1", "HEAD", "--"]).out.trim().split(" ");
-  const bad =
-    headProblem(ctx, branch) !== null
-      ? `HEAD is no longer the run branch ${branch}`
-      : !(parents.length === 3 && parents.every((p) => HEX.test(p)) && parents[1] === headBefore && parents[2] === tip)
-        ? "HEAD is not a merge commit with exactly the two parents expected"
-        : trackedChanges(ctx.repo).length > 0
-          ? `the tree has tracked changes: ${list(trackedChanges(ctx.repo))}`
-          : inProgress()
-            ? "a merge is still in progress"
-            : null;
+  let bad = null;
+  if (headProblem(ctx, branch) !== null) bad = `HEAD is no longer the run branch ${branch}`;
+  else if (!(parents.length === 3 && parents.every((p) => HEX.test(p)) && parents[1] === headBefore && parents[2] === tip)) bad = "HEAD is not a merge commit with exactly the two parents expected";
+  else {
+    const changed = trackedChanges(ctx.repo);
+    if (changed.length > 0) bad = `the tree has tracked changes: ${list(changed)}`;
+    else if (inProgress()) bad = "a merge is still in progress";
+  }
   if (bad !== null) return { result: stop(`after the merge of ${ref}: ${bad}`) };
   return {};
 }
@@ -238,20 +190,6 @@ function stamp(ctx, branch) {
 }
 
 // ---- files
-
-function plainFolder(repo, folder) {
-  let at = repo;
-  for (const part of path.relative(repo, folder).split(path.sep)) {
-    at = path.join(at, part);
-    try {
-      const st = fs.lstatSync(at);
-      if (st.isSymbolicLink() || !st.isDirectory()) return false;
-    } catch {
-      return false;
-    }
-  }
-  return true;
-}
 
 // Beside the target and renamed over it, so a reader never sees half a file and a link at the target is replaced, never written through. A file that already holds the bytes is left alone.
 function writeAtomic(file, data) {
@@ -317,7 +255,7 @@ function check(ctx, branch, canaries, stop) {
   const canary = canaries(repo);
   if (canary !== null) return stop(canary);
 
-  const fetched = start(ctx, ["fetch", "--no-recurse-submodules", "origin"], { GIT_TERMINAL_PROMPT: "0" });
+  const fetched = start(ctx, ["fetch", "--no-recurse-submodules", "origin"], { env: { GIT_TERMINAL_PROMPT: "0" } });
   if (fetched.status !== 0) return stop(`git fetch origin failed: ${firstLine(fetched.err) || `exit ${fetched.status}`}`);
 
   const runRef = `refs/remotes/origin/${branch}`;
@@ -363,7 +301,7 @@ function check(ctx, branch, canaries, stop) {
   if (!plainFolder(repo, folder)) return stop("the run folder is missing or holds a link");
   if (rewrite !== null) writeAtomic(path.join(folder, "finish.json"), `${JSON.stringify(rewrite, null, 2)}\n`);
   const reviewed = rewrite ?? finish;
-  const open = reviewed.findings.filter((f) => f.mustFix && f.state === "open");
+  const open = openMustFix(reviewed.findings);
   if (open.length > 0) return step9(`${open.length} must-fix findings are open: review again`);
 
   let gates = readRunFile(repo, folder, "gates.json", validGates);
@@ -376,11 +314,10 @@ function check(ctx, branch, canaries, stop) {
     if (gates === null || gates.tree !== now) return stop(`gate.js left no readable gates.json for ${now}`);
     if (r.status === 1 && !gates.gates.some((g) => g.status === "fail")) return stop("gate.js exited 1 but gates.json holds no failed gate");
   }
-  const failed = NAMES.filter((n) => gates.gates.some((g) => g.name === n && g.status === "fail"));
+  const failed = GATE_NAMES.filter((n) => gates.gates.some((g) => g.name === n && g.status === "fail"));
   if (failed.length > 0) return { stop: `gate failed: ${failed.join(", ")}`, action: "fix", gates: failed };
 
-  const issues = new Set();
-  for (const message of readRunLog(repo, config, `refs/heads/${branch}`)) for (const n of trailerIssues(message)) issues.add(n);
+  const issues = issuesOf(readRunLog(repo, config, `refs/heads/${branch}`));
   writeAtomic(path.join(folder, "pr-body.md"), prBody([...issues], gates, reviewed));
   return { commit: head, tree, merged };
 }

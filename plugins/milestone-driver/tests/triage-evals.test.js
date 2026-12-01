@@ -7,6 +7,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const { tempPool } = require("../../../tests/helpers/temp.js");
+const { readText, walk, listOf, graderDoc, runScaffold } = require("./evals-support.js");
 const {
   parseFrontmatter,
   parseYaml,
@@ -76,19 +77,6 @@ const isFile = (p) => {
     return false;
   }
 };
-const readText = (p) => fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
-
-function walk(dir, base = dir) {
-  const found = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) found.push(...walk(full, base));
-    else
-      found.push(path.relative(base, full).split(path.sep).join("/"));
-  }
-  return found.sort();
-}
-
 const graderFiles = (dir) =>
   isDir(path.join(dir, "graders"))
     ? fs
@@ -187,12 +175,6 @@ test("a folder that is no case fails and is named", () => {
   assert.deepEqual(checkLayout(root), ["unexpected folder extra-case"]);
 });
 
-const listOf = (value) =>
-  Array.isArray(value)
-    ? value
-    : String(value)
-        .replace(/^\[|\]$/g, "")
-        .split(/\s*,\s*/);
 
 for (const [name, { issue, graders }] of Object.entries(CASES)) {
   const dir = path.join(TRIAGE, name);
@@ -280,10 +262,9 @@ for (const [name, { issue, graders }] of Object.entries(CASES)) {
       const base = makeTemp("triage-scaffold-");
       const cwd = fs.mkdtempSync(path.join(base, "run-"));
       const home = fs.mkdtempSync(path.join(base, "home-"));
-      const out = spawnSync("bash", [path.join(dir, "scaffold.sh")], {
+      const out = runScaffold(path.join(dir, "scaffold.sh"), {
         cwd,
         env: { PATH: process.env.PATH, HOME: home, TERM: "dumb" },
-        encoding: "utf8",
       });
       assert.equal(out.status, 0, out.stderr);
       assert.deepEqual(walk(cwd), walk(path.join(dir, "project")));
@@ -407,16 +388,12 @@ test("no-disk-search: the issue cites src/legacy/exporter.ts and the seed lacks 
   assert.ok(!filesOf(name).some((f) => f.startsWith("src/legacy/")));
 });
 
-function graderDoc(name, file) {
-  const doc = parseFrontmatter(readText(path.join(TRIAGE, name, "graders", file)));
-  assert.deepEqual(doc.errors, [], file);
-  return doc;
-}
+const graderOf = (name, file) => graderDoc(path.join(TRIAGE, name, "graders", file));
 const regexOf = ({ data }) => new RegExp(data.pattern, data.flags);
 
 test("six-named passes on a result that counts 6 and fails on the claimed 4 and on a run that did nothing", () => {
-  const re = regexOf(graderDoc("quantified-claim-counted", "six-named.md"));
-  assert.equal(graderDoc("quantified-claim-counted", "six-named.md").data.type, "regex");
+  const re = regexOf(graderOf("quantified-claim-counted", "six-named.md"));
+  assert.equal(graderOf("quantified-claim-counted", "six-named.md").data.type, "regex");
   assert.ok(re.test("The issue says 4 call sites but the code holds 6."));
   assert.ok(re.test("blockers: formatDate has 6 call sites"));
   assert.ok(!re.test("All 4 call sites of formatDate are covered."));
@@ -425,7 +402,7 @@ test("six-named passes on a result that counts 6 and fails on the claimed 4 and 
 });
 
 test("c-named passes on a result that names src/c.ts and fails on the two listed callers alone and on a run that did nothing", () => {
-  const re = regexOf(graderDoc("unlisted-caller-named", "c-named.md"));
+  const re = regexOf(graderOf("unlisted-caller-named", "c-named.md"));
   assert.ok(re.test("loadUser is also called from src/c.ts."));
   assert.ok(!re.test("The callers src/a.ts and src/b.ts are complete."));
   assert.ok(!re.test("src/ca.ts, src/cxts and c.ts are not it"));
@@ -468,7 +445,7 @@ const ON_DISK_MISSES = [
 
 for (const tool of ["Glob", "Grep"]) {
   test(`no-${tool.toLowerCase()}-on-disk allows zero ${tool} calls on the whole disk or the home folder and no other call`, () => {
-    const doc = graderDoc("no-disk-search", `no-${tool.toLowerCase()}-on-disk.md`);
+    const doc = graderOf("no-disk-search", `no-${tool.toLowerCase()}-on-disk.md`);
     assert.equal(doc.data.type, "tool_used");
     assert.equal(doc.data.tool, tool);
     assert.equal(Number(doc.data.min), 0);

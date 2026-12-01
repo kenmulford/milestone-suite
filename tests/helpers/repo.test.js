@@ -5,7 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { makeTemp } = require("./temp.js");
-const { createRepo, repoPool, commitFile } = require("./repo.js");
+const { spawnSync } = require("node:child_process");
+const { createRepo, repoPool, commitFile, isolateGit } = require("./repo.js");
 
 const poolBases = [];
 describe("repoPool", () => {
@@ -210,5 +211,80 @@ test("a global git config with a failing pre-commit hook does not reach the test
     if (saved.home === undefined) delete process.env.HOME;
     else process.env.HOME = saved.home;
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a write to one repo changes no object, ref or file of a second repo", () => {
+  const first = createRepo();
+  const second = createRepo();
+  try {
+    const snapshot = (repo) => ({
+      head: repo.git(["rev-parse", "HEAD"]).trim(),
+      refs: repo.git(["for-each-ref", "--format=%(refname) %(objectname)"]),
+      remoteRefs: repo.git(["--git-dir", repo.remote, "for-each-ref"]),
+      objects: repo.git(["count-objects", "-v"]),
+      files: fs.readdirSync(repo.root).sort(),
+      config: fs.readFileSync(path.join(repo.root, ".git", "config"), "utf8"),
+    });
+    const before = snapshot(second);
+    const sha = commitFile(first, "only-in-first.txt", "text\n");
+    first.git(["push", "origin", "main"]);
+    first.git(["branch", "extra"]);
+    fs.writeFileSync(path.join(first.worktree, "loose.txt"), "loose\n");
+    first.git(["commit", "--allow-empty", "-m", "work"], first.worktree);
+    assert.deepEqual(snapshot(second), before);
+    assert.notEqual(snapshot(first).head, before.head);
+    assert.notEqual(second.git(["rev-parse", "HEAD"]).trim(), sha);
+    assert.notEqual(
+      spawnSync("git", ["cat-file", "-e", sha], {
+        cwd: second.root,
+        env: second.env,
+      }).status,
+      0,
+      "the commit made in the first repo is no object of the second",
+    );
+    assert.equal(fs.existsSync(path.join(second.worktree, "loose.txt")), false);
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
+
+test("a copy points at its own origin, worktree and git folder", () => {
+  const repo = createRepo();
+  try {
+    const fold = (p) => p.replaceAll("\\", "/");
+    assert.equal(fold(repo.git(["remote", "get-url", "origin"]).trim()), fold(repo.remote));
+    assert.equal(
+      fold(repo.git(["rev-parse", "--show-toplevel"], repo.worktree).trim()),
+      fold(repo.worktree),
+    );
+    assert.equal(
+      fold(path.resolve(repo.worktree, repo.git(["rev-parse", "--git-common-dir"], repo.worktree).trim())),
+      fold(path.join(repo.root, ".git")),
+    );
+    assert.match(repo.git(["worktree", "list", "--porcelain"]), /branch refs\/heads\/work/);
+    assert.equal(repo.git(["status", "--porcelain"]), "");
+    assert.equal(repo.git(["status", "--porcelain"], repo.worktree), "");
+    assert.equal(repo.git(["fsck", "--no-progress"]).includes("error"), false);
+  } finally {
+    repo.dispose();
+  }
+});
+
+test("isolateGit drops every GIT_ variable and points git config at nothing", () => {
+  const saved = { ...process.env };
+  process.env.GIT_DIR = "/nowhere";
+  process.env.GIT_LITERAL_PATHSPECS = "1";
+  process.env.GIT_CONFIG_GLOBAL = "/some/config";
+  try {
+    isolateGit();
+    const gitKeys = Object.keys(process.env).filter((k) => k.startsWith("GIT_")).sort();
+    assert.deepEqual(gitKeys, ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"]);
+    assert.equal(process.env.GIT_CONFIG_GLOBAL, "/dev/null");
+    assert.equal(process.env.GIT_CONFIG_NOSYSTEM, "1");
+  } finally {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, saved);
   }
 });

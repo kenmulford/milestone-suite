@@ -8,27 +8,20 @@ const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { runGit } = require("../hooks/guard/profile.js");
 const { readConfig } = require("./read-config.js");
 const { RUN_BRANCH } = require("./engine/state.js");
+const { oneLine, firstLine, stripBom } = require("./shared/text.js");
+const { readPlain } = require("./shared/files.js");
+const { engineEnv } = require("./shared/git.js");
+const { EXIT_PROFILE, UsageError, StopError, statusOf, resolveRepo, parseFlags } = require("./shared/cli.js");
 
-const EXIT_STOP = 1;
-const EXIT_USAGE = 2;
-const EXIT_PROFILE = 3;
 const FLAGS = ["repo", "run", "title", "entry-file"];
 // The file is held as latin1, so every byte stays as it is; only the three bytes of a UTF-8 BOM are named.
 const BOM = "ï»¿";
 const FENCE = /^ {0,3}(`{3}|~{3})/;
 // Explicit classes, not \s: in latin1 \s matches the byte A0, which ends the UTF-8 form of some letters.
 const BLANK = /^[ \t\r]*$/;
-// The same four variables as engine/fold.js: a hook's or a shell's repo variables would point git elsewhere.
-const DROPPED = ["GIT_INDEX_FILE", "GIT_LITERAL_PATHSPECS", "GIT_DIR", "GIT_WORK_TREE"];
 
-class UsageError extends Error {}
-class StopError extends Error {}
-
-const oneLine = (text) => String(text).replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim().slice(0, 300);
-const firstLine = (s) => String(s ?? "").split(/\r?\n/).find((l) => l.trim() !== "") ?? "";
 const latin1 = (s) => Buffer.from(s, "utf8").toString("latin1");
 const trimmed = (line) => line.replace(/\r$/, "").replace(/^[ \t]+|[ \t]+$/g, "");
 
@@ -105,62 +98,10 @@ function place(text, title, entry) {
 
 // ---- arguments and files
 
-function parseFlags(rest) {
-  const flags = {};
-  for (let i = 0; i < rest.length; i++) {
-    const arg = rest[i];
-    const eq = arg.indexOf("=");
-    const name = arg.startsWith("--") ? arg.slice(2, eq === -1 ? undefined : eq) : "";
-    if (!FLAGS.includes(name)) throw new UsageError(`unknown argument ${oneLine(arg)}`);
-    if (Object.hasOwn(flags, name)) throw new UsageError(`--${name} given twice`);
-    if (eq !== -1) flags[name] = arg.slice(eq + 1);
-    else if (i + 1 < rest.length && !rest[i + 1].startsWith("--")) flags[name] = rest[++i];
-    else throw new UsageError(`--${name} needs a value`);
-  }
-  return flags;
-}
-
-function resolveRepo(value) {
-  if (typeof value !== "string" || value === "") throw new UsageError("--repo <dir> is required");
-  let real;
-  try {
-    real = fs.realpathSync.native(path.resolve(value));
-  } catch {
-    throw new UsageError(`--repo ${oneLine(value)} does not exist`);
-  }
-  const top = runGit(real, ["rev-parse", "--show-toplevel"]);
-  const topReal = top.error || top.status !== 0 ? null : fs.realpathSync.native(top.stdout.replace(/\r?\n$/, ""));
-  if (topReal !== real) throw new UsageError(`--repo ${oneLine(value)} is not the top folder of a git work tree`);
-  return real;
-}
-
-// The file is never followed when it is a link.
-function readPlain(file, Fail, what) {
-  let st;
-  try {
-    st = fs.lstatSync(file);
-  } catch (err) {
-    if (err.code === "ENOENT") return null;
-    throw new Fail(`${what} cannot be read: ${oneLine(err.message)}`);
-  }
-  if (!st.isFile()) throw new Fail(`${what} is not a regular file`);
-  try {
-    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
-    try {
-      return { bytes: fs.readFileSync(fd), mode: st.mode & 0o777 };
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch (err) {
-    throw new Fail(`${what} cannot be read: ${oneLine(err.message)}`);
-  }
-}
-
 function entryLines(file) {
-  const read = readPlain(path.resolve(file), UsageError, "--entry-file");
+  const read = readPlain(path.resolve(file), "--entry-file", UsageError);
   if (read === null) throw new UsageError("--entry-file does not exist");
-  let text = read.bytes.toString("utf8");
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  const text = stripBom(read.bytes.toString("utf8"));
   const lines = text.split(/\r?\n/);
   while (lines.length > 0 && BLANK.test(lines[0])) lines.shift();
   while (lines.length > 0 && BLANK.test(lines[lines.length - 1])) lines.pop();
@@ -194,18 +135,9 @@ function writeAtomic(file, data, mode) {
 
 // ---- git
 
-function gitEnv() {
-  const key = (k) => (process.platform === "win32" ? k.toUpperCase() : k);
-  const dropped = new Set(DROPPED.map(key));
-  const env = {};
-  for (const [k, v] of Object.entries(process.env)) if (!dropped.has(key(k))) env[k] = v;
-  env.GIT_OPTIONAL_LOCKS = "0";
-  return env;
-}
-
 function start(spawn, repo, args) {
   process.env.NoDefaultCurrentDirectoryInExePath = "1";
-  const r = spawn("git", args, { cwd: repo, env: gitEnv(), encoding: "utf8", maxBuffer: Infinity, windowsHide: true });
+  const r = spawn("git", args, { cwd: repo, env: engineEnv(), encoding: "utf8", maxBuffer: Infinity, windowsHide: true });
   if (r.error) throw new StopError(`git ${args[0]} failed: ${oneLine(r.error.message)}`);
   return r;
 }
@@ -231,7 +163,7 @@ function rangeHoldsChange(spawn, repo, integration, run) {
 // ---- entry
 
 function dispatch(argv, options) {
-  const flags = parseFlags(argv);
+  const flags = parseFlags(argv, FLAGS);
   if (typeof flags.run !== "string" || !RUN_BRANCH.test(flags.run)) throw new UsageError("--run must be a run branch name");
   if (typeof flags.title !== "string" || /^[ \t]*$/.test(flags.title)) throw new UsageError("--title <milestone title> is required");
   if (/[\r\n\u2028\u2029\0]/.test(flags.title)) throw new UsageError("--title must be one line");
@@ -241,7 +173,7 @@ function dispatch(argv, options) {
   const spawn = options.spawn ?? ((...args) => childProcess.spawnSync(...args));
 
   const file = path.join(repo, "CHANGELOG.md");
-  const read = readPlain(file, StopError, "CHANGELOG.md");
+  const read = readPlain(file, "CHANGELOG.md", StopError);
   if (read === null) return { ok: true, action: "skipped", note: "no CHANGELOG.md" };
   const config = readConfig(repo);
   if (!rangeHoldsChange(spawn, repo, config.integrationBranch, flags.run)) return { ok: true, action: "skipped" };
@@ -262,10 +194,7 @@ function execute(argv, options = {}) {
     else if (err && err.exitCode === EXIT_PROFILE) return { status: EXIT_PROFILE, stdout: "", stderr: `${err.message}\n` };
     else result = { stop: `changelog failed: ${oneLine(err && err.message)}` };
   }
-  let status = 0;
-  if (Object.hasOwn(result, "error")) status = EXIT_USAGE;
-  else if (Object.hasOwn(result, "stop")) status = EXIT_STOP;
-  return { status, stdout: `${JSON.stringify(result)}\n`, stderr: "" };
+  return { status: statusOf(result), stdout: `${JSON.stringify(result)}\n`, stderr: "" };
 }
 
 function main(argv) {

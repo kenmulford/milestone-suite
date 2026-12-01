@@ -5,11 +5,11 @@ description: Drives one GitHub issue from triage to a merged pull request with n
 
 # solve-issue
 
-`solve-issue` runs the 17 steps of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/SKILL.md` with a list of one issue. Read that file with the Read tool first and follow its step table, end and stop rules, task items, source rule, values, steps, entries, launch tables, red lines and final board, with only the differences below. Each difference holds in every step that reads the milestone, because an issue run has none. The check of the labels of `<n>` runs before step 1, and an issue labeled `md-epic` is a parent that takes the path of `## Epic parents`, which drives its milestones one at a time and builds nothing of its own.
+`solve-issue` runs the 17 steps of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/SKILL.md` with a list of one issue. Read that file with the Read tool first and follow its step table, end and stop rules, task items, source rule, auto mode, values, steps, entries, launch tables, red lines and final board, with only the differences below. An unattended run needs auto mode, because in any other mode the first commit or test command waits at a prompt. Each difference holds in every step that reads the milestone, because an issue run has none. The check of the labels of `<n>` runs before step 1, and an issue labeled `md-epic` is a parent that takes the path of `## Epic parents`, which drives its milestones one at a time and builds nothing of its own.
 
 ## Differences
 
-- The argument is `<n>`, an issue number that matches `^[1-9][0-9]*$`. No argument or any other text is the usage line, and `<milestone>` does not exist. The usage line ends the run before `state`, with no step 16 or 17, and the title line, the run branch check and the integration branch check end it by the end rule, with steps 16 and 17.
+- The argument is `<n>`, an issue number that matches `^[1-9][0-9]*$`. No argument or any other text is the usage line, and `<milestone>` does not exist. The usage line, the title line, the run branch check and the integration branch check end the run by the end rule.
 - The list is the one issue, so the run is a list of one issue at width 1. The run branch is `issue/<n>-<slug>` and the run folder is `.milestone-config/.runtime/driver/` with that name and each `/` written `-`, as `state` and `begin` print them.
 - `<issue>` is `<n>`, the issue of this run. Close-out step 1 reads its state with the `<issue>` line of `close-out.md`, and the close-out makes no milestone call. Trello ends at its first step with `Trello: card skipped - no milestone`.
 - `<title>` is the title of the issue, read with the line of the Values section below and used as in step 12 of the table. The Values rule for a title that holds a line break or a control character holds here, as the second title line of the red lines.
@@ -17,11 +17,6 @@ description: Drives one GitHub issue from triage to a merged pull request with n
 - Where a red line holds `<number>`, the halt line and the second title line, the line is printed as it is and `<number>` is the issue number, because the brief fixes that text.
 - Steps 3 and 4 triage the one issue, and the `brief` and `build` lines are those of `solve-milestone`, which pass `--run "<run branch>"`.
 - The board lists the one issue, from `gh issue view "<issue>" --json state,labels`, and no milestone line.
-- `solve-issue` makes the same task items: one task item per table row before step 1, marked as each ends.
-
-## Auto mode
-
-An unattended run needs auto mode, because in any other mode the first commit or test command waits at a prompt.
 
 ## Epic parents
 
@@ -57,13 +52,13 @@ An issue labeled `md-epic` is a parent. This path runs before step 1, takes no r
 
    a. Read it with the line of item 3. A milestone with `open_issues` of 0 is skipped with one line, `Epic #<n>: milestone <number> has no open issue, skipped.`, and the next one follows. Any other writes `closed_issues` into the text of the milestone's task item as `closed before: <count>`, because a count held only in context is lost at compaction. A failed read is one red line holding its error, and the path ends.
    b. Call the Skill tool with the skill `milestone-driver:solve-milestone` and the argument `<number>`, and wait for it. The run takes its own lock and branch and prints its own board. The return of that call is not the end of the turn: the path goes on in the same turn at the reads below, because a turn that ends there leaves the rest of the list undriven. The board of a driven run is printed, and it is the last message of that run only: the path goes on after it. A driven run that waits for a background command ends its turn there and resumes at the end notice, which is its own wait and not its return.
-   c. Read the milestone again with the line of item 3, then its open issues and the merged pull requests with the lines below. `<title>` is the kept `title`, and it enters a command only in single quotes with each `'` written `'\''`, because it is other people's text.
+   c. Read the milestone again with the line of item 3, then its open issues and the count of its merged pull requests with the lines below. `<title>` is the kept `title`, and it enters a command only in single quotes with each `'` written `'\''`, because it is other people's text. The `gh pr list` line prints the number of merged pull requests whose `isCrossRepository` is false, whose base is `<integrationBranch>` and whose `headRefName` starts with `milestone-<number>-`, the digits followed by the hyphen, so milestone 2 does not match `milestone-25-x`. A cross-repository pull request is not counted.
 
    `gh issue list --milestone '<title>' --state open --limit 1000 --json labels`
 
-   `gh pr list --state merged --base "<integrationBranch>" --limit 1000 --json headRefName,isCrossRepository`
+   `gh pr list --state merged --base "<integrationBranch>" --limit 1000 --json headRefName,isCrossRepository --jq '[.[] | select(.isCrossRepository == false and (.headRefName | startswith("milestone-<number>-")))] | length'`
 
-   d. The milestone is shipped when no issue of it is open, or when every open issue carries `needs decision`, `needs design` or `blocked`, compared ignoring case, and either `closed_issues` rose over the `closed before` count in the text of its task item or a merged pull request whose `isCrossRepository` is false, whose base is `<integrationBranch>` and whose `headRefName` starts with `milestone-<number>-` exists, the digits followed by the hyphen, so milestone 2 does not match `milestone-25-x`. A cross-repository pull request is ignored. A milestone that merged with parked issues, ended on an empty range, or was merged earlier and has open issues that all park again is shipped. A drive that ended in a stop is judged by the same test.
+   d. The milestone is shipped when no issue of it is open, or when every open issue carries `needs decision`, `needs design` or `blocked`, compared ignoring case, and either `closed_issues` rose over the `closed before` count in the text of its task item or the count of item c is above 0. A milestone that merged with parked issues, ended on an empty range, or was merged earlier and has open issues that all park again is shipped. A drive that ended in a stop is judged by the same test.
    e. A shipped milestone goes on to the next. A milestone that is not shipped stops the epic with the epic stop line of the red lines and gives the parent no label and no comment, because the next milestone can need its code, so no later milestone is driven.
 
    After the last milestone the path prints `Epic #<n>: every listed milestone is shipped or skipped.` and ends.
