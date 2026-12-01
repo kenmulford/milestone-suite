@@ -344,8 +344,8 @@ test("the step states its ends, its failures and its checks in their own words",
     "no group takes it when the key is absent",
     "in a glob `**` as a whole path part spans zero or more folders and elsewhere is `*`, `*` stays within one folder, and an entry with no wildcard also matches everything under it",
     "`<number>` is the captured digits without leading zeros, in the unit, the `gh api` line and the file",
-    "Every field is folded as the Save step folds them, and the Summary and Acceptance lines follow the body text stop rule",
-    "Each body line is read with `<!-- -->` removed from the line before it is compared",
+    "Every field is folded as the Save step folds them, and the Summary, Acceptance and Design lines follow the body text stop rule",
+    "Each body line is read with `<!-- -->` removed from the line before it is compared, and then with `&amp;` read as `&`, because the body text stop rule puts both into Summary lines",
   ]) {
     assert.ok(step.includes(words), words);
   }

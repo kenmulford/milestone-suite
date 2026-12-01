@@ -111,8 +111,8 @@ test("each of the three citation forms validates and an empty or unmatched one f
 });
 
 test("a path with a space validates as a path (anchor) citation in a finding and a proposal, and a leading space or an open anchor fails", () => {
-  const alternatives = (citation) =>
-    schema.properties.findings.items.properties.citation.anyOf.filter((a) =>
+  const alternatives = (kind, citation) =>
+    schema.properties[kind].items.properties.citation.anyOf.filter((a) =>
       new RegExp(a.pattern).test(citation),
     ).length;
   for (const citation of [
@@ -155,11 +155,13 @@ test("a path with a space validates as a path (anchor) citation in a finding and
     ),
     [],
   );
-  assert.equal(
-    alternatives(heading),
-    1,
-    "a .project heading that ends in (x) is read as a heading only",
-  );
+  for (const kind of ["findings", "proposals"]) {
+    assert.equal(
+      alternatives(kind, heading),
+      1,
+      `a .project heading that ends in (x) is read as a heading only in ${kind}`,
+    );
+  }
 });
 
 test("a finding with a bad size, a missing field or an unknown key fails", () => {

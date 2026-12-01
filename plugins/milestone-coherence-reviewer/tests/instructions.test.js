@@ -14,11 +14,11 @@ const DIGESTS = {
   "agents/coherence-reviewer.md":
     "a894644680e36274456dce209d7a6758ad085923f83732660ddf5307f8bbde7b",
   "skills/review/SKILL.md":
-    "d132a0b06505457aee8486c56e3e9b1976ae0d6e92ae0f90370fd294ae61a59e",
+    "76cf0ae2662fa8196531c31c0a194e74bfae0efda44560f4a68d4eefd1cdb6be",
   "skills/review/propose.md":
-    "c5ef4d7ff7dafd01887cac68302f646e6c125ea65421f3a183689ca653b4d5c3",
+    "b642615275e87a7a72a0ba8a44f843e1f5d6100c3406423cdab4ea3528426e9a",
   "skills/review/route.md":
-    "7c3488cf9394df6cd88334206cf46b3ca716c52a8b2b1da3516df2c204e47415",
+    "11f381c82337739cce3548eacb7d2a692bef6a8cc9362a3f355577324697af45",
   "skills/review/write-up.md":
     "4b0032f7d960386346ffec5ea1baf28539aa9d1d9fe524f9db89bbf345290f72",
 };

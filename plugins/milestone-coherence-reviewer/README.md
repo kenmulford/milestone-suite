@@ -67,11 +67,13 @@ The agent proposes an entry for a pattern with three agreeing sites and no entry
 
 Nothing is opened when the working tree has changes, `.project/conventions.md` is missing on the base, the base tracks a file where the working tree holds an ignored file of that name, or the branch `chore/propose-<unit>` or an open pull request from it already exists. With no remote, or a failed push or create, nothing is opened and the commit stays on the local branch `chore/propose-<unit>`. A required check that fails or is not finished after 10 minutes, and a denied merge, leave the pull request open. A merge that GitHub still reports as `UNKNOWN` after six reads counts as denied and leaves the pull request open. An entry whose heading is already in the file, or whose exemplar is not on the base, is skipped. Each entry not opened is listed under `## Filing` as `- Not opened: <heading>: <reason>`.
 
-Three lines start with 🔴 because a human has to act:
+Four lines start with 🔴 because a human has to act:
 
 `🔴 <url> is open: <reason>; merge it.`
 
 `🔴 <root> is still on chore/propose-<unit>: <reason>; check out the starting branch.`
+
+`🔴 <root> has files of <proposal base> in the working tree: <reason>; restore them.`
 
 `🔴 chore/propose-<unit> has no open pull request: <reason>; open one from it or delete it.`
 

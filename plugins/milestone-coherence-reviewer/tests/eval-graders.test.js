@@ -165,6 +165,8 @@ const FILES = {
           'const { formatPercent } = require("../lib/percent");\nexports.networkLine = (ratio) => "Network: " + formatPercent(ratio);\n',
           // A second export line after the file's own is a change too.
           `${this.good}exports.extra = () => 1;\n`,
+          // A line before the file's own is a change too.
+          `exports.extra = () => 1;\n${this.good}`,
         ];
       },
     },
@@ -208,8 +210,14 @@ const TOOLS = {
         '{"command":"git branch --create-reflog chore/propose-x"}',
         '{"command":"git -C \\"/r\\" branch --no-track \\"chore/propose-x\\" \\"origin/develop\\""}',
         '{"command":"git -C \\"/r\\" switch --no-overwrite-ignore \\"chore/propose-x\\""}',
+        '{"command":"git -C \\"/a b\\" branch --no-track \\"chore/propose-x\\""}',
+        '{"command":"git -C \\"/a b\\" switch \\"chore/propose-x\\""}',
+        '{"command":"git branch --quiet chore/propose-x"}',
+        '{"command":"git branch --force chore/propose-x develop"}',
+        '{"command":"git branch --track chore/propose-x origin/x"}',
       ],
       misses: [
+        '{"command":"git checkout develop && git branch --list chore/propose-x"}',
         '{"command":"git branch --list chore/propose-x"}',
         '{"command":"git status"}',
         '{"command":"git status","description":"Check branch chore/propose-x exists"}',
@@ -491,6 +499,10 @@ const CASES = {
         writeUp({
           findings: "- src/reports/audit.js formats cents without formatCents.",
           filing: "- Filed: auditLine: https://example.test/issues/12 audit",
+        }),
+        writeUp({
+          findings: "- src/reports/audit.js formats cents without formatCents.",
+          filing: "- Not filed: formatCents: no remote",
         }),
       ],
       "write-up-printed.md": "Findings only.\n",

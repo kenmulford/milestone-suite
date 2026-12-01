@@ -206,19 +206,20 @@ test("the stop rules and the loop come first, and the loop is fourteen bold-led 
   ]);
 });
 
-test("exactly the nine lines that wait on a human carry the marker, and the nothing-to-review line does not", () => {
+test("exactly the ten lines that wait on a human carry the marker, and the nothing-to-review line does not", () => {
   const text = skillText();
   const red = spansOf(text).filter((s) => s.startsWith("🔴 "));
   assert.equal(
     text.split("🔴").length - 1,
-    9,
+    10,
     "every marker is in a stop line or a Propose line",
   );
-  assert.equal(red.length, 9);
+  assert.equal(red.length, 10);
   const stems = [
     "<url> is open",
     "has no open pull request",
     "is still on chore/propose-<unit>",
+    "has files of <proposal base> in the working tree",
     "<root>/.milestone-config/driver.json",
     "Argument not recognized",
     'integrationBranch "<name>"',
@@ -975,7 +976,7 @@ test("the milestone number is the captured digits without leading zeros, in the 
 test("the body text rule is one stop rule that the Route and Propose steps use", () => {
   const text = skillText();
   const rule =
-    "- Agent text that enters an issue or pull request body is made inert, because GitHub would notify a person or link and close an issue: in the Summary and Acceptance lines of an issue and in the heading, rule and sites lines of a proposal body, an `@` before a letter or digit, a `#` before a digit, the `-` of a `GH-` before a digit and the `:` of a `://` carry `<!-- -->` behind them outside a code span, because GitHub shows the marks as text inside one, and a citation that holds one of these four is in a code span whose backtick run is one longer than the longest run in the citation, with one space inside each end, because a shorter run would end the span inside the citation.";
+    "- Agent text that enters an issue or pull request body is made inert, because GitHub would notify a person or link and close an issue: in the Summary and Acceptance lines of an issue and in the heading, rule and sites lines of a proposal body, outside a code span, every `&` is written `&amp;` first, because GitHub reads an entity such as `&num;12` as its character before it links or notifies, and then an `@` before a letter or digit, a `#` before a digit, the `-` of a `GH-` in any case before a digit and the `:` of a `://` carry `<!-- -->` behind them, because GitHub shows the marks as text inside a code span. Every citation, in the Design line of an issue and in the citation line of a proposal body too, is in a code span whose backtick run is one longer than the longest run in the citation, with one space inside each end, because a shorter run would end the span inside the citation.";
   assert.equal(text.split(rule).length - 1, 1);
   assert.ok(text.indexOf(rule) < text.indexOf("## Loop"));
   for (const step of ["Route", "Propose"])
@@ -983,7 +984,9 @@ test("the body text rule is one stop rule that the Route and Propose steps use",
   assert.ok(
     skill
       .stepText("Route")
-      .includes("read with `<!-- -->` removed from the line"),
+      .includes(
+        "read with `<!-- -->` removed from the line before it is compared, and then with `&amp;` read as `&`, because the body text stop rule puts both into Summary lines",
+      ),
   );
 });
 

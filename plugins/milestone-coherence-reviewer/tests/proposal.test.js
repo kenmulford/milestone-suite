@@ -102,7 +102,12 @@ const L = {
   state: () => line((s) => s.includes("--json state --jq"), "merged state"),
   mergeState: () =>
     line((s) => s.includes("mergeStateStatus"), "merge state status"),
-  stuck: () => line((s) => s.startsWith("🔴 <root>"), "stuck line"),
+  stuck: () => line((s) => s.startsWith("🔴 <root> is still"), "stuck line"),
+  files: () =>
+    line(
+      (s) => s.startsWith("🔴 <root> has files of"),
+      "files in the tree line",
+    ),
   restoreDetached: () =>
     line((s) => s.includes("checkout --detach"), "restore detached"),
   restoreFile: () =>
@@ -319,8 +324,8 @@ test("the step states its ends, its failures and its checks in their own words",
     "An entry whose exemplar does not resolve as a `path (anchor)` citation of the Check the return step is skipped as `- Not opened: <heading>: the exemplar is not a file reference`",
     "A failure after the cut, up to the commit, undoes only this run's own edit",
     "A first line that exits nonzero opens nothing and undoes nothing, because it touches no file.",
-    "A second line that exits nonzero runs the branch line of the Unit and lookup step: when it prints `chore/propose-<unit>`, the Failure bullet applies with the reason `the cut exited nonzero after it switched`, because a hook can fail after git switched, and any other output runs the delete line of the Failure bullet only, because git refused the switch before it changed a file.",
-    "After the cut, an entry whose exemplar does not resolve in the checkout, or whose path is not a line of the output below, read as the Conventions bullet reads it, is skipped as `- Not opened: <heading>: the exemplar is not on <proposal base>`, because a merged rule must name a file that is there and an ignored file stays on disk after the switch. With none left, the Failure bullet's lines run and nothing is appended.",
+    "A second line that exits nonzero runs the branch line of the Unit and lookup step: when it prints `chore/propose-<unit>`, the Failure bullet applies with the reason `the cut exited nonzero after it switched`, because a hook can fail after git switched, and any other output runs the delete line of the Failure bullet, because a switch can fail before or while it writes files, then the status line of the Tree-with-changes bullet. An output there adds the last line below once under `## Filing`, because the tree was clean at Start, so what it prints is this run's, and the skill restores nothing there.",
+    "After the cut, an entry whose exemplar does not resolve in the checkout, or whose path is not a line of the output below, read as the Conventions bullet reads it, is skipped as `- Not opened: <heading>: the exemplar is not on <proposal base>`, because a merged rule must name a file that is there and an ignored file stays on disk after the switch. When the tool saves a long output to a file, that file is searched for the line with the Grep tool, every regex character of the path escaped, because the tool shows only its start. With none left, the Failure bullet's lines run and nothing is appended.",
     "A bullet that opens nothing, and the Failure bullet once its lines ran, go to the Last bullet.",
     "unless the `gh pr list` failed, because a failed list does not show that no pull request is open",
     "A printed URL that does not match the pattern is a failed create with the reason `the printed URL is not a pull request URL`",
@@ -367,9 +372,13 @@ test("the step states its ends, its failures and its checks in their own words",
   }
 });
 
-test("the open line, the stuck line and the no-pull-request line are the only new lines that wait on a human, and the open line holds the url once", () => {
+test("the open line, the stuck line, the files line and the no-pull-request line are the only new lines that wait on a human, and the open line holds the url once", () => {
   const step = stepText("Propose");
-  assert.equal(step.split("🔴").length - 1, 3);
+  assert.equal(step.split("🔴").length - 1, 4);
+  assert.equal(
+    L.files(),
+    "🔴 <root> has files of <proposal base> in the working tree: <reason>; restore them.",
+  );
   assert.equal(
     line((s) => s.startsWith("🔴 chore/propose-"), "no pull request line"),
     "🔴 chore/propose-<unit> has no open pull request: <reason>; open one from it or delete it.",
@@ -837,6 +846,11 @@ test("the cut line refuses to overwrite an ignored local file that the base trac
   assert.equal(run(c, L.showRef()).status, 1);
   assert.equal(head(c), before);
   assert.equal(c.repo.git(["status", "--porcelain"]), "");
+  assert.equal(
+    ok(run(c, L.status()), "status"),
+    "",
+    "a plain refusal leaves the tree clean, so the files line does not print",
+  );
 });
 
 test("the cut line keeps a paused merge, where the old checkout dropped it", () => {
@@ -878,7 +892,7 @@ test("a local branch named chore refuses the first cut line before it touches a 
 });
 
 test(
-  "a tracked file the feature branch ignores is not a line of the tracked-files output after the switch, though it stays on disk",
+  "an untracked file the feature branch ignores is not a line of the tracked-files output after the switch, though it stays on disk",
   skipGh,
   () => {
     const c = scenario();
@@ -890,6 +904,54 @@ test(
     assert.ok(listed.includes(".project/conventions.md"));
     assert.ok(!listed.includes("gen.js"));
     assert.ok(!listed.includes("change.js"));
+  },
+);
+
+const skipFilter = {
+  skip:
+    ghSkip ||
+    (process.platform === "win32" &&
+      "a required smudge filter here is a POSIX command"),
+};
+
+test(
+  "a switch that fails while it writes a file leaves the start checked out and the base's content in the tree, so the delete line runs and the status line prints",
+  skipFilter,
+  () => {
+    const c = scenario();
+    const startSha = head(c);
+    const attributes = "big.txt filter=x\n";
+    commitFile(c.repo, ".gitattributes", attributes);
+    commitFile(c.repo, "big.txt", "feature\n");
+    c.repo.git(["checkout", "main"]);
+    commitFile(c.repo, ".gitattributes", attributes);
+    commitFile(c.repo, "big.txt", "base\n");
+    c.repo.git(["push", "origin", "main"]);
+    c.repo.git(["checkout", "feature/x"]);
+    c.repo.git(["config", "filter.x.clean", "cat"]);
+    c.repo.git(["config", "filter.x.smudge", "false"]);
+    c.repo.git(["config", "filter.x.required", "true"]);
+    const before = head(c);
+    assert.notEqual(before, startSha);
+
+    assert.equal(ok(run(c, L.status()), "status"), "");
+    ok(run(c, L.fetch()), "fetch");
+    ok(cutBranch(c, "origin/main"), "cut branch line");
+    const out = run(c, L.switchTo());
+    assert.equal(out.status, 128, out.stderr);
+    assert.equal(
+      ok(run(c, L.branch()), "branch").trim(),
+      "feature/x",
+      "the start is checked out, so the branch line does not print the proposal branch",
+    );
+    ok(run(c, L.deleteBranch()), "delete branch");
+    assert.equal(run(c, L.showRef()).status, 1);
+    assert.equal(head(c), before);
+    assert.notEqual(
+      ok(run(c, L.status()), "status"),
+      "",
+      "the tree holds files of the base, so the files line prints",
+    );
   },
 );
 

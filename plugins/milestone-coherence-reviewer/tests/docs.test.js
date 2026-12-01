@@ -105,6 +105,7 @@ test("README quotes the filing and proposal lines exactly as SKILL.md prints the
   for (const start of [
     "🔴 <url> is open:",
     "🔴 <root> is still on chore/propose-",
+    "🔴 <root> has files of <proposal base> in the working tree:",
     "🔴 chore/propose-<unit> has no open pull request:",
   ]) {
     const line = skillLine(start);
