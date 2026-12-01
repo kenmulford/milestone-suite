@@ -29,7 +29,7 @@ const pagesOf = (...pages) => ({ stdout: JSON.stringify(pages.map((runs) => ({ t
 const api = (...runs) => pagesOf(runs);
 const FAIL = { status: 1, stderr: "gh: boom\nsecond line\n" };
 const suitesUrl = (sha) => `repos/{owner}/{repo}/commits/${sha}/check-suites?per_page=100`;
-const suiteOf = (slug, status = "completed", count = 1) => ({ status, latest_check_runs_count: count, app: slug === null ? null : { slug } });
+const suiteOf = (slug, status = "completed", count = 1) => ({ status, latest_check_runs_count: count, conclusion: status === "completed" ? "success" : null, app: slug === null ? null : { slug } });
 const suitesOf = (...pages) => ({ stdout: JSON.stringify(pages.map((rows) => ({ total_count: pages.flat().length, check_suites: rows }))) });
 const suites = (...rows) => suitesOf(rows);
 const GATE_PASS = (tree) => ({ tree, gates: [{ name: "unit", command: "x", status: "pass", exitCode: 0, log: null }] });
@@ -653,6 +653,108 @@ test("a failed suite call is retried at the next interval and is never no suite,
   assert.deepEqual(atNinety.polls, every30(5));
   const paged = go(scene(), { suites: [suitesOf([suiteOf("other-app", "completed", 1)], [suiteOf("github-actions", "queued", 0)])] });
   assert.equal(paged.out.result, "timeout");
+});
+
+// ---- completed suites that have no check run
+
+// A completed suite with no conclusion key when `conclusion` is undefined, and the count keys the test gives.
+const ended = (slug, conclusion, counts = { latest_check_runs_count: 0 }) => {
+  const suite = { status: "completed", ...counts, app: slug === null ? null : { slug } };
+  if (conclusion !== undefined) suite.conclusion = conclusion;
+  return suite;
+};
+const FAILING = ["startup_failure", "action_required", "failure", "cancelled", "timed_out", "stale", "weird", "", null, 5, undefined];
+const suiteName = (slug) => `${slug ?? "unknown"} suite`;
+const SLUGS = ["github-actions", "other-app", null];
+
+test("a completed suite with no check run and a conclusion that is not success, neutral or skipped is a failed check: red, listed after the runs, and the local gate is not reached", T, () => {
+  const s = scene({ gates: GATE_PASS });
+  for (const slug of SLUGS) {
+    for (const conclusion of FAILING) {
+      const label = `${slug} ${conclusion}`;
+      const alone = go(s, { suites: [suites(ended(slug, conclusion))], api: [api()] });
+      assert.equal(alone.out.result, "red", label);
+      assert.deepEqual(alone.polls, [0], label);
+      assert.deepEqual(alone.out.checks, [{ name: suiteName(slug), state: "fail" }], label);
+      const beside = go(s, { suites: [suites(ended(slug, conclusion))], api: [api(runOf("unit-tests"))] });
+      assert.equal(beside.out.result, "red", label);
+      assert.deepEqual(beside.out.checks, [{ name: "unit-tests", state: "pass" }, { name: suiteName(slug), state: "fail" }], label);
+    }
+  }
+});
+
+test("a completed suite with no check run and a passing conclusion changes nothing", T, () => {
+  for (const slug of SLUGS) {
+    for (const conclusion of ["success", "neutral", "skipped"]) {
+      const label = `${slug} ${conclusion}`;
+      const rows = { suites: [suites(ended(slug, conclusion))] };
+      const listed = go(scene(), { ...rows, api: [api(runOf("unit-tests"))] });
+      assert.equal(listed.out.basis, "checks", label);
+      assert.deepEqual(listed.out.checks, [{ name: "unit-tests", state: "pass" }], label);
+      const gated = go(scene({ gates: GATE_PASS }), { ...rows, api: [api()] });
+      assert.equal(gated.out.basis, "gate", label);
+      assert.deepEqual(gated.polls, every30(4), label);
+      assert.deepEqual(gated.out.checks, [], label);
+      assert.equal(go(scene(), { ...rows, api: [api()] }).out.result, "none", label);
+    }
+  }
+});
+
+test("a completed suite with check runs is judged by its runs, and one with an unknown count and a failing conclusion is failed, on the safe side", T, () => {
+  const s = scene();
+  const three = [runOf("a"), runOf("b"), runOf("c")];
+  for (const conclusion of FAILING) {
+    const counted = ended("github-actions", conclusion, { latest_check_runs_count: 3 });
+    const ok = go(s, { suites: [suites(counted)], api: [api(...three)] });
+    assert.equal(ok.out.result, "green", String(conclusion));
+    assert.deepEqual(ok.out.checks.map((c) => c.name), ["a", "b", "c"]);
+    const bad = go(s, { suites: [suites(counted)], api: [api(runOf("a", "completed", "failure"))] });
+    assert.deepEqual(bad.out.checks, [{ name: "a", state: "fail" }]);
+  }
+  const unknown = [{}, { latest_check_runs_count: "0" }, { latest_check_runs_count: 1.5 }, { latest_check_runs_count: -1 }, { latest_check_runs_count: null }];
+  for (const counts of unknown) {
+    const label = JSON.stringify(counts);
+    const failed = go(s, { suites: [suites(ended("other-app", "startup_failure", counts))], api: [api(runOf("unit-tests"))] });
+    assert.equal(failed.out.result, "red", label);
+    assert.deepEqual(failed.out.checks, [{ name: "unit-tests", state: "pass" }, { name: "other-app suite", state: "fail" }], label);
+    const passed = go(s, { suites: [suites(ended("other-app", "success", counts))], api: [api(runOf("unit-tests"))] });
+    assert.equal(passed.out.result, "green", label);
+    assert.deepEqual(passed.out.checks, [{ name: "unit-tests", state: "pass" }], label);
+  }
+});
+
+test("a failed suite is red only once nothing is pending, runs or suites", T, () => {
+  const s = scene();
+  const bad = ended("other-app", "startup_failure");
+  const bySuite = go(s, {
+    suites: [suitesOf([bad, suiteOf("github-actions", "in_progress", 1)]), suitesOf([bad, suiteOf("github-actions", "completed", 1)])],
+    api: [api(runOf("unit-tests"))],
+  });
+  assert.equal(bySuite.out.result, "red");
+  assert.deepEqual(bySuite.polls, [0, 30000]);
+  assert.deepEqual(bySuite.out.checks, [{ name: "unit-tests", state: "pass" }, { name: "other-app suite", state: "fail" }]);
+  const byRun = go(s, { suites: [suites(bad)], api: [api(runOf("slow", "in_progress", null)), api(runOf("slow"))] });
+  assert.equal(byRun.out.result, "red");
+  assert.deepEqual(byRun.polls, [0, 30000]);
+  assert.deepEqual(byRun.out.checks, [{ name: "slow", state: "pass" }, { name: "other-app suite", state: "fail" }]);
+});
+
+test("a failed suite is listed in every verdict that lists checks, after the runs, with its name folded", T, () => {
+  const s = scene();
+  const bad = ended("other-app", "action_required");
+  const pass = runOf("unit-tests");
+  const withRun = go(s, { suites: [suites(bad)], api: [api(runOf("slow", "in_progress", null))] });
+  assert.equal(withRun.out.result, "timeout");
+  assert.deepEqual(withRun.out.checks, [{ name: "slow", state: "pending" }, { name: "other-app suite", state: "fail" }]);
+  const pending = suitesOf([bad, suiteOf("github-actions", "queued", 0)]);
+  const withSuite = go(s, { suites: [pending], api: [api(pass)] });
+  assert.equal(withSuite.out.result, "timeout");
+  assert.deepEqual(withSuite.out.checks, [{ name: "unit-tests", state: "pass" }, { name: "other-app suite", state: "fail" }, { name: "github-actions suite", state: "pending" }]);
+  const moved = go(s, { view: [view(s.sha), view(OTHER)], suites: [pending], api: [api(pass)] });
+  assert.equal(moved.out.result, "moved");
+  assert.deepEqual(moved.out.checks, [{ name: "unit-tests", state: "pass" }, { name: "other-app suite", state: "fail" }]);
+  const names = go(s, { suites: [suites(ended("a\nb", "failure"), ended(`${RED}x`, "failure"))], api: [api()] });
+  assert.deepEqual(names.out.checks, [{ name: "a b suite", state: "fail" }, { name: "(red circle)x suite", state: "fail" }]);
 });
 
 test("the intervals and limits are 30 seconds, 90 seconds and 60 minutes, and sleep waits and returns at once with nothing to await", () => {

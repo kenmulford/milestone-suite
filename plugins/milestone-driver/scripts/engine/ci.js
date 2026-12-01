@@ -49,6 +49,16 @@ function suiteWaits(suite) {
   return !known || n > 0 || slugOf(suite) === "github-actions";
 }
 
+// A completed suite with no check run and a conclusion that does not pass (startup_failure, action_required, a null) has no run to say it failed. A suite with runs is judged by its runs. A count that is not a non-negative integer is read as "no runs", the failing side, as the waiting rule reads it as "has runs".
+function suiteFails(suite) {
+  if (suite.status !== "completed") return false;
+  const n = suite.latest_check_runs_count;
+  if (Number.isSafeInteger(n) && n > 0) return false;
+  return !(typeof suite.conclusion === "string" && PASSING.has(suite.conclusion));
+}
+
+const suiteEntry = (suite, state) => ({ name: printable(`${slugOf(suite) ?? "unknown"} suite`), state });
+
 // Complete only with the status completed and a string conclusion; any other status waits and any other conclusion is red.
 function stateOf(run) {
   if (run.status !== "completed") return "pending";
@@ -70,11 +80,12 @@ function watch({ pr, sha, gh, sleep: wait, now, gate, first = null }) {
   let start = null;
   let previous = null;
   let checks = [];
-  // The pending suites of the last suite list that was read.
+  // The pending and the failed suites of the last suite list that was read.
   let waiting = [];
+  let failing = [];
   let head = first === null ? null : first.headRefOid;
-  // Only a timeout names a pending suite, and only when no listed run is pending.
-  const shown = (result) => (result === "timeout" && !checks.some((c) => c.state === "pending") ? [...checks, ...waiting] : checks);
+  // A failed suite follows the runs in every verdict. Only a timeout names a pending suite, and only when no listed run is pending.
+  const shown = (result) => [...checks, ...failing, ...(result === "timeout" && !checks.some((c) => c.state === "pending") ? waiting : [])];
   const done = (result, extra = {}) => verdict({ result, pr, sha, head, checks: shown(result), ...extra });
   for (let polls = 1; ; polls++) {
     const t = now();
@@ -111,10 +122,9 @@ function watch({ pr, sha, gh, sleep: wait, now, gate, first = null }) {
       if (err instanceof ProbeError) return null;
       throw err;
     }
-    waiting = suitePages
-      .flatMap((p) => p.check_suites)
-      .filter(suiteWaits)
-      .map((s) => ({ name: printable(`${slugOf(s) ?? "unknown"} suite`), state: "pending" }));
+    const suiteList = suitePages.flatMap((p) => p.check_suites);
+    waiting = suiteList.filter(suiteWaits).map((s) => suiteEntry(s, "pending"));
+    failing = suiteList.filter(suiteFails).map((s) => suiteEntry(s, "fail"));
     let pages;
     try {
       pages = gh(["api", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`, "--paginate", "--slurp"], validRuns, `gh api commits/${sha}/check-runs`);
@@ -123,14 +133,14 @@ function watch({ pr, sha, gh, sleep: wait, now, gate, first = null }) {
       throw err;
     }
     checks = pages.flatMap((p) => p.check_runs).map((r) => ({ name: printable(r.name), state: stateOf(r) }));
-    if (checks.length === 0 && waiting.length === 0) {
+    if (checks.length === 0 && waiting.length === 0 && failing.length === 0) {
       if (elapsed < NO_CHECK_MS) return null;
       if (gate()) return done("green", { basis: "gate" });
       const line = `${RED} Pull request #${pr} has no checks and no passing local gate. Left open. Set unitTestCmd so a local gate can run.`;
       return done("none", { line });
     }
     if (waiting.length > 0 || checks.some((c) => c.state === "pending")) return null;
-    if (checks.some((c) => c.state === "fail")) return done("red");
+    if (failing.length > 0 || checks.some((c) => c.state === "fail")) return done("red");
     return done("green", { basis: "checks" });
   }
 }
