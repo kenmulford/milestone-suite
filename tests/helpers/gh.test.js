@@ -29,6 +29,10 @@ function runGh(stub, args) {
   return stub.run("gh", args);
 }
 
+function runGhWith(stub, args, opts) {
+  return stub.run("gh", args, opts);
+}
+
 test(
   "a gh call gets the table answer and argv() returns its argv",
   { skip },
@@ -177,6 +181,55 @@ test(
     } finally {
       stub.dispose();
       fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "calls() holds the stdin of a --input - call and an empty string for any other call",
+  { skip },
+  () => {
+    const stub = createGhStub([{ match: ["api"], stdout: "{}" }]);
+    try {
+      const put = ["api", "-X", "PUT", "repos/o/r", "--input", "-"];
+      runGhWith(stub, put, { input: '{"a":1}' });
+      runGhWith(stub, ["api", "repos/o/r"], { input: "ignored" });
+      runGhWith(stub, ["api", "repos/o/r", "--input", "body.json"], {
+        input: "ignored",
+      });
+      assert.deepEqual(stub.calls(), [
+        { argv: put, stdin: '{"a":1}' },
+        { argv: ["api", "repos/o/r"], stdin: "" },
+        { argv: ["api", "repos/o/r", "--input", "body.json"], stdin: "" },
+      ]);
+      assert.deepEqual(
+        stub.argv(),
+        stub.calls().map((c) => c.argv),
+      );
+    } finally {
+      stub.dispose();
+    }
+  },
+);
+
+test(
+  "of two rows with the same match, a first row with once answers one call and the second the rest",
+  { skip },
+  () => {
+    const stub = createGhStub([
+      { match: ["api", "x"], once: true, stdout: "first", status: 1 },
+      { match: ["api", "x"], stdout: "rest" },
+      { match: ["api", "y"], stdout: "other" },
+    ]);
+    try {
+      const first = runGh(stub, ["api", "x"]);
+      assert.equal(first.stdout, "first");
+      assert.equal(first.status, 1);
+      assert.equal(runGh(stub, ["api", "y"]).stdout, "other");
+      assert.equal(runGh(stub, ["api", "x"]).stdout, "rest");
+      assert.equal(runGh(stub, ["api", "x"]).stdout, "rest");
+    } finally {
+      stub.dispose();
     }
   },
 );

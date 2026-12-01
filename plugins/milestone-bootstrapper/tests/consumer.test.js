@@ -220,6 +220,31 @@ test("writeFileAtomic gives a new file the mode it was passed", NO_MODES, () => 
   }
 });
 
+test("writeFileAtomic creates the temp file with no group or other access for a private target and still rewrites a read-only one", NO_MODES, (t) => {
+  const dir = temp();
+  const created = [];
+  const realChmod = fs.chmodSync;
+  t.mock.method(fs, "chmodSync", (file, bits) => {
+    created.push(mode(file));
+    return realChmod(file, bits);
+  });
+  const before = process.umask(0);
+  try {
+    for (const bits of [0o600, 0o444]) {
+      const file = path.join(dir, `f-${bits.toString(8)}.txt`);
+      fs.writeFileSync(file, "old");
+      realChmod(file, bits);
+      writeFileAtomic(file, "new");
+      assert.equal(fs.readFileSync(file, "utf8"), "new");
+      assert.equal(mode(file), bits);
+    }
+  } finally {
+    process.umask(before);
+  }
+  assert.equal(created.length, 2);
+  for (const bits of created) assert.equal(bits & 0o077, 0, bits.toString(8));
+});
+
 test("writeFileAtomic removes the temp file when the rename fails", (t) => {
   const dir = temp();
   const file = path.join(dir, "f.txt");

@@ -1,7 +1,7 @@
 "use strict";
 
 const path = require("node:path");
-const { readText, start } = require("./consumer.js");
+const { readText, refFormatProblem, start } = require("./consumer.js");
 
 const USAGE = "usage: node provision-branches.js [--repo <dir>]";
 // Protected first: the integration branch is cut from its head.
@@ -24,25 +24,6 @@ function parseArgs(argv) {
     repo = value;
   }
   return repo;
-}
-
-// The rules of git check-ref-format for a branch, so a name such as a..b never reaches a gh endpoint path.
-function refFormatProblem(name) {
-  if (name === "@") return "is @";
-  if (name.startsWith("-")) return "starts with -";
-  if (name.startsWith("/") || name.endsWith("/")) return "starts or ends with /";
-  if (name.endsWith(".")) return "ends with .";
-  if (name.includes("..")) return "holds ..";
-  if (name.includes("@{")) return "holds @{";
-  if (/[\u0000- \u007f~^:?*[\\]/.test(name)) {
-    return "holds a space, a control character or one of ~^:?*[\\";
-  }
-  for (const part of name.split("/")) {
-    if (part === "") return "holds an empty component";
-    if (part.startsWith(".")) return "holds a component starting with .";
-    if (part.endsWith(".lock")) return "holds a component ending in .lock";
-  }
-  return null;
 }
 
 // A branch name is never guessed: a key that is not a non-empty string is absent.

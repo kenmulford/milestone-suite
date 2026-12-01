@@ -72,7 +72,7 @@ function resolveInside(repo, relPath) {
   return { file: path.join(realDir, path.relative(dir, target)), exists: false };
 }
 
-// The temp file sits beside the target so the rename never crosses a volume. The chmod is explicit because the umask would otherwise change the mode bits of an existing target or of a requested mode.
+// The temp file sits beside the target so the rename never crosses a volume. It is created with at most the owner bits, so a private target's new text is never readable by others before the chmod; the chmod is explicit because the umask would otherwise change the mode bits of an existing target or of a requested mode.
 function writeFileAtomic(file, text, mode) {
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
@@ -83,13 +83,35 @@ function writeFileAtomic(file, text, mode) {
     `.${path.basename(file)}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`,
   );
   try {
-    fs.writeFileSync(tmp, text, { flag: "wx" });
+    fs.writeFileSync(tmp, text, {
+      flag: "wx",
+      mode: bits === undefined ? 0o666 : bits & 0o600,
+    });
     if (bits !== undefined) fs.chmodSync(tmp, bits & 0o777);
     fs.renameSync(tmp, file);
   } catch (err) {
     fs.rmSync(tmp, { force: true });
     throw err;
   }
+}
+
+// The rules of git check-ref-format for a branch, so a name such as a..b never reaches a gh endpoint path.
+function refFormatProblem(name) {
+  if (name === "@") return "is @";
+  if (name.startsWith("-")) return "starts with -";
+  if (name.startsWith("/") || name.endsWith("/")) return "starts or ends with /";
+  if (name.endsWith(".")) return "ends with .";
+  if (name.includes("..")) return "holds ..";
+  if (name.includes("@{")) return "holds @{";
+  if (/[\u0000- \u007f~^:?*[\\]/.test(name)) {
+    return "holds a space, a control character or one of ~^:?*[\\";
+  }
+  for (const part of name.split("/")) {
+    if (part === "") return "holds an empty component";
+    if (part.startsWith(".")) return "holds a component starting with .";
+    if (part.endsWith(".lock")) return "holds a component ending in .lock";
+  }
+  return null;
 }
 
 // Windows otherwise starts a gh or git found in the current folder, which may be the consumer repo.
@@ -102,4 +124,10 @@ function start(command, args, options = {}) {
   return spawnSync(command, args, spawnOptions);
 }
 
-module.exports = { readText, resolveInside, writeFileAtomic, start };
+module.exports = {
+  readText,
+  resolveInside,
+  writeFileAtomic,
+  refFormatProblem,
+  start,
+};
