@@ -11,10 +11,10 @@
     "Workflow(milestone-designer:wireframes)"
   ],
   "deny": [
-    "Bash(git push *--no-verify*)",
-    "Bash(git -C * push *--no-verify*)",
-    "PowerShell(git push *--no-verify*)",
-    "PowerShell(git -C * push *--no-verify*)",
+    "Bash(git push *--no-veri*)",
+    "Bash(git -C * push *--no-veri*)",
+    "PowerShell(git push *--no-veri*)",
+    "PowerShell(git -C * push *--no-veri*)",
     "Bash(gh pr merge *--admin*)"
   ]
 }

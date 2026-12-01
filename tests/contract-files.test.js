@@ -137,6 +137,36 @@ test('permission-rules.json holds nine allow rules, five deny rules and no overl
   assert.equal(rules.allow.length, 9);
   assert.equal(rules.deny.length, 5);
   assert.deepEqual(rules.allow.filter((r) => rules.deny.includes(r)), []);
+  assert.deepEqual(rules.deny, [
+    'Bash(git push *--no-veri*)',
+    'Bash(git -C * push *--no-veri*)',
+    'PowerShell(git push *--no-veri*)',
+    'PowerShell(git -C * push *--no-veri*)',
+    'Bash(gh pr merge *--admin*)'
+  ]);
+});
+
+test('the four git push deny rules match every accepted prefix of --no-verify and not --no-verbose', () => {
+  const rules = readJson('permission-rules.json').deny.filter((r) => r.includes('git '));
+  assert.equal(rules.length, 4);
+  // `*` reads as any run of characters, as in a permission rule.
+  const matches = (rule, tool, command) => {
+    const inner = rule.slice(tool.length + 1, -1);
+    const source = inner.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\-]/g, '\\$&')).join('.*');
+    return rule.startsWith(`${tool}(`) && new RegExp(`^${source}$`).test(command);
+  };
+  for (const tool of ['Bash', 'PowerShell']) {
+    const toolRules = rules.filter((r) => r.startsWith(`${tool}(`));
+    assert.equal(toolRules.length, 2);
+    for (const option of ['--no-veri', '--no-verif', '--no-verify']) {
+      for (const command of [`git push ${option}`, `git -C repo push ${option}`]) {
+        assert.ok(toolRules.some((r) => matches(r, tool, command)), `${tool}: ${command}`);
+      }
+    }
+    for (const command of ['git push --no-verbose', 'git -C repo push --no-verbose']) {
+      assert.ok(!toolRules.some((r) => matches(r, tool, command)), `${tool}: ${command}`);
+    }
+  }
 });
 
 test('design-set.md has its eight sections in order and states each rule', () => {
