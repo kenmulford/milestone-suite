@@ -11,6 +11,8 @@ const table = {
   'driver.schema.json': ['milestone-bootstrapper', 'milestone-driver', 'milestone-feeder', 'milestone-designer', 'milestone-coherence-reviewer'],
   'feeder.schema.json': ['milestone-bootstrapper', 'milestone-feeder'],
   'designer.schema.json': ['milestone-bootstrapper', 'milestone-designer', 'milestone-feeder'],
+  'md-epic-order.js': ['milestone-driver', 'milestone-feeder'],
+  'slug.js': ['milestone-designer', 'milestone-feeder'],
 };
 
 function isPlugin(root, name) {

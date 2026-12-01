@@ -1,0 +1,25 @@
+'use strict';
+
+const MAX_LENGTH = 80;
+
+function slug(text) {
+  if (typeof text !== 'string') throw new TypeError('text must be a string');
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, MAX_LENGTH)
+    .replace(/-+$/, '');
+}
+
+const rows = [
+  ['Hello, World!', 'hello-world'],
+  ['  --Add the #12 Feature--  ', 'add-the-12-feature'],
+  ['Café Menu', 'caf-menu'],
+  ['', ''],
+  ['!!!', ''],
+  ['a'.repeat(100), 'a'.repeat(80)],
+  [`${'a'.repeat(79)} b`, 'a'.repeat(79)],
+];
+
+module.exports = { slug, rows };
