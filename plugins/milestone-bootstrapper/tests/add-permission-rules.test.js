@@ -1,0 +1,549 @@
+"use strict";
+
+const { test, after } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const { makeTemp } = require("../../../tests/helpers/temp.js");
+const { cleanEnv, createRepo } = require("../../../tests/helpers/repo.js");
+
+const SCRIPT = path.join(__dirname, "..", "scripts", "add-permission-rules.js");
+const RULES = require("../contracts/permission-rules.json");
+const TOTAL = RULES.allow.length + RULES.deny.length;
+const LINE = ".claude/settings.local.json";
+const SETTINGS = path.join(".claude", "settings.local.json");
+const NO_LINKS = { skip: process.platform === "win32" };
+
+const temps = [];
+function temp(prefix) {
+  const dir = makeTemp(prefix);
+  temps.push(dir);
+  return dir;
+}
+after(() => {
+  for (const dir of temps) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// An empty file for both git config scopes and an empty HOME keep a global ignore file out of the ignore test.
+const envDir = temp("apr-env-");
+const emptyFile = path.join(envDir, "empty");
+fs.writeFileSync(emptyFile, "");
+const cwdDir = temp("apr-cwd-");
+
+function scratchEnv() {
+  return {
+    ...cleanEnv(),
+    GIT_CONFIG_GLOBAL: emptyFile,
+    GIT_CONFIG_SYSTEM: emptyFile,
+    HOME: envDir,
+    USERPROFILE: envDir,
+    XDG_CONFIG_HOME: envDir,
+  };
+}
+
+function git(cwd, args) {
+  const out = spawnSync("git", args, {
+    cwd,
+    env: scratchEnv(),
+    encoding: "utf8",
+  });
+  if (out.error) throw out.error;
+  return out;
+}
+
+function gitOut(cwd, args) {
+  const out = git(cwd, args);
+  assert.equal(out.status, 0, `git ${args.join(" ")}: ${out.stderr}`);
+  return out.stdout;
+}
+
+function newRepo() {
+  const dir = temp("apr-repo-");
+  gitOut(dir, ["init", "-q", "--initial-branch=main"]);
+  return dir;
+}
+
+function run(args, { cwd = cwdDir, script = SCRIPT } = {}) {
+  const out = spawnSync(process.execPath, [script, ...args], {
+    cwd,
+    env: scratchEnv(),
+    encoding: "utf8",
+  });
+  return { status: out.status, stdout: out.stdout, stderr: out.stderr };
+}
+
+function pluginWith(rulesText) {
+  const dir = temp("apr-plugin-");
+  fs.mkdirSync(path.join(dir, "scripts"));
+  fs.mkdirSync(path.join(dir, "contracts"));
+  const script = path.join(dir, "scripts", "add-permission-rules.js");
+  fs.copyFileSync(SCRIPT, script);
+  if (rulesText !== null) {
+    fs.writeFileSync(
+      path.join(dir, "contracts", "permission-rules.json"),
+      rulesText,
+    );
+  }
+  return script;
+}
+
+function assertAdded(res, count) {
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stderr, "");
+  assert.equal(res.stdout, `permission rules added: ${count}\n`);
+}
+
+function assertFailed(res, mention) {
+  assert.notEqual(res.status, 0);
+  assert.equal(res.stdout, "");
+  assert.match(res.stderr, /^[^\r\n]+\n$/, "one line on stderr");
+  assert.ok(
+    res.stderr.includes(mention),
+    `stderr names ${mention}: ${res.stderr}`,
+  );
+}
+
+// Every file below dir except .git, byte for byte, plus the clone's exclude file.
+function snapshot(dir) {
+  const seen = {};
+  (function walk(current) {
+    for (const name of fs.readdirSync(current).sort()) {
+      const full = path.join(current, name);
+      const rel = path.relative(dir, full).split(path.sep).join("/");
+      if (rel === ".git") continue;
+      const st = fs.lstatSync(full);
+      if (st.isSymbolicLink()) {
+        seen[rel] = `link:${fs.readlinkSync(full)}`;
+      } else if (st.isDirectory()) {
+        seen[rel] = "dir";
+        walk(full);
+      } else {
+        seen[rel] = fs.readFileSync(full).toString("latin1");
+      }
+    }
+  })(dir);
+  const exclude = path.join(dir, ".git", "info", "exclude");
+  seen["exclude"] = fs.existsSync(exclude)
+    ? fs.readFileSync(exclude).toString("latin1")
+    : null;
+  return seen;
+}
+
+function excludeOf(repo) {
+  return path.join(repo, ".git", "info", "exclude");
+}
+
+function writeSettings(repo, text) {
+  fs.mkdirSync(path.join(repo, ".claude"), { recursive: true });
+  fs.writeFileSync(path.join(repo, SETTINGS), text);
+}
+
+function readSettings(repo) {
+  return JSON.parse(fs.readFileSync(path.join(repo, SETTINGS), "utf8"));
+}
+
+test("the script requires only Node built-ins", () => {
+  const source = fs.readFileSync(SCRIPT, "utf8");
+  const required = [...source.matchAll(/require\(\s*["']([^"']+)["']\s*\)/g)];
+  assert.ok(required.length > 0);
+  for (const [, name] of required) assert.match(name, /^node:/);
+  assert.match(source, /^"use strict";/);
+});
+
+test("with no settings file, a run creates it holding every allow and deny rule", () => {
+  const repo = newRepo();
+  assertAdded(run(["--repo", repo]), TOTAL);
+  const raw = fs.readFileSync(path.join(repo, SETTINGS), "utf8");
+  assert.equal(
+    raw,
+    `${JSON.stringify({ permissions: { allow: RULES.allow, deny: RULES.deny } }, null, 2)}\n`,
+  );
+});
+
+for (const [name, start, expected] of [
+  ["{}", "{}", { permissions: { allow: RULES.allow, deny: RULES.deny } }],
+  [
+    "no allow or deny array",
+    '{"permissions":{}}',
+    { permissions: { allow: RULES.allow, deny: RULES.deny } },
+  ],
+  [
+    "no deny array",
+    '{"permissions":{"allow":["Bash(ls)"]}}',
+    {
+      permissions: {
+        allow: ["Bash(ls)", ...RULES.allow],
+        deny: RULES.deny,
+      },
+    },
+  ],
+  [
+    "no allow array",
+    '{"permissions":{"deny":["Bash(rm *)"]}}',
+    {
+      permissions: {
+        deny: ["Bash(rm *)", ...RULES.deny],
+        allow: RULES.allow,
+      },
+    },
+  ],
+]) {
+  test(`a settings file of ${name} gains the missing keys with the rules`, () => {
+    const repo = newRepo();
+    writeSettings(repo, start);
+    assertAdded(run(["--repo", repo]), TOTAL);
+    assert.deepEqual(readSettings(repo), expected);
+  });
+}
+
+test("other keys and entries are kept unchanged and in order", () => {
+  const repo = newRepo();
+  const original = {
+    model: "sonnet",
+    permissions: {
+      defaultMode: "acceptEdits",
+      allow: ["Bash(ls)", "Bash(pwd)"],
+      ask: ["Bash(git push *)"],
+      deny: ["Bash(rm *)"],
+    },
+    env: { A: "1" },
+    hooks: {},
+  };
+  writeSettings(repo, JSON.stringify(original));
+  assertAdded(run(["--repo", repo]), TOTAL);
+  const result = readSettings(repo);
+  assert.deepEqual(Object.keys(result), ["model", "permissions", "env", "hooks"]);
+  assert.deepEqual(Object.keys(result.permissions), [
+    "defaultMode",
+    "allow",
+    "ask",
+    "deny",
+  ]);
+  assert.deepEqual(result.permissions.allow, [
+    "Bash(ls)",
+    "Bash(pwd)",
+    ...RULES.allow,
+  ]);
+  assert.deepEqual(result.permissions.deny, ["Bash(rm *)", ...RULES.deny]);
+  assert.deepEqual(result.permissions.ask, original.permissions.ask);
+  assert.deepEqual(result.env, original.env);
+});
+
+test("a settings file holding some of the rules gets only the missing ones, after its own", () => {
+  const repo = newRepo();
+  writeSettings(
+    repo,
+    JSON.stringify({
+      permissions: {
+        allow: [RULES.allow[2], RULES.allow[0]],
+        deny: [RULES.deny[1]],
+      },
+    }),
+  );
+  assertAdded(run(["--repo", repo]), TOTAL - 3);
+  const { permissions } = readSettings(repo);
+  assert.deepEqual(permissions.allow, [
+    RULES.allow[2],
+    RULES.allow[0],
+    ...RULES.allow.filter((_, i) => i !== 0 && i !== 2),
+  ]);
+  assert.deepEqual(permissions.deny, [
+    RULES.deny[1],
+    ...RULES.deny.filter((_, i) => i !== 1),
+  ]);
+});
+
+test("a non-string entry and duplicates already in the user's lists are kept", () => {
+  const repo = newRepo();
+  const own = [
+    1,
+    null,
+    { a: 1 },
+    "X",
+    "X",
+    RULES.allow[0],
+    RULES.allow[0],
+  ];
+  writeSettings(
+    repo,
+    JSON.stringify({ permissions: { allow: own, deny: [false] } }),
+  );
+  assertAdded(run(["--repo", repo]), TOTAL - 1);
+  const { permissions } = readSettings(repo);
+  assert.deepEqual(permissions.allow, [...own, ...RULES.allow.slice(1)]);
+  assert.deepEqual(permissions.deny, [false, ...RULES.deny]);
+});
+
+test("a second run changes nothing and writes no temp file or rename", () => {
+  const repo = newRepo();
+  assertAdded(run(["--repo", repo]), TOTAL);
+  const file = path.join(repo, SETTINGS);
+  const before = snapshot(repo);
+  const stat = fs.statSync(file);
+  assertAdded(run(["--repo", repo]), 0);
+  const after = fs.statSync(file);
+  assert.deepEqual(snapshot(repo), before);
+  assert.equal(after.ino, stat.ino);
+  assert.equal(after.mtimeMs, stat.mtimeMs);
+});
+
+test("a file with a BOM and CRLF is read, rewritten as LF with no BOM, and left alone when complete", () => {
+  const repo = newRepo();
+  const crlf = (value) =>
+    `﻿${JSON.stringify(value, null, 2).replace(/\n/g, "\r\n")}\r\n`;
+  writeSettings(
+    repo,
+    crlf({ model: "sonnet", permissions: { allow: ["Bash(ls)"] } }),
+  );
+  assertAdded(run(["--repo", repo]), TOTAL);
+  const raw = fs.readFileSync(path.join(repo, SETTINGS), "utf8");
+  assert.notEqual(raw.charCodeAt(0), 0xfeff);
+  assert.ok(!raw.includes("\r"));
+  const result = JSON.parse(raw);
+  assert.equal(result.model, "sonnet");
+  assert.deepEqual(result.permissions.allow, ["Bash(ls)", ...RULES.allow]);
+
+  writeSettings(repo, crlf(result));
+  const bytes = snapshot(repo);
+  assertAdded(run(["--repo", repo]), 0);
+  assert.deepEqual(snapshot(repo), bytes);
+});
+
+test("a path git does not ignore is appended to info/exclude as one line", () => {
+  const repo = newRepo();
+  const before = fs.readFileSync(excludeOf(repo), "utf8");
+  assert.ok(before.endsWith("\n"));
+  assertAdded(run(["--repo", repo]), TOTAL);
+  assert.equal(fs.readFileSync(excludeOf(repo), "utf8"), `${before}${LINE}\n`);
+});
+
+test("an ignored path leaves info/exclude unchanged", () => {
+  const repo = newRepo();
+  fs.writeFileSync(path.join(repo, ".gitignore"), `${LINE}\n`);
+  const before = fs.readFileSync(excludeOf(repo));
+  assertAdded(run(["--repo", repo]), TOTAL);
+  assert.deepEqual(fs.readFileSync(excludeOf(repo)), before);
+});
+
+test("a missing info/exclude is created holding the line", () => {
+  const repo = newRepo();
+  fs.rmSync(path.join(repo, ".git", "info"), { recursive: true, force: true });
+  assertAdded(run(["--repo", repo]), TOTAL);
+  assert.equal(fs.readFileSync(excludeOf(repo), "utf8"), `${LINE}\n`);
+});
+
+test("an info/exclude without a final newline gets the line on its own line", () => {
+  const repo = newRepo();
+  fs.writeFileSync(excludeOf(repo), "# keep");
+  assertAdded(run(["--repo", repo]), TOTAL);
+  assert.equal(fs.readFileSync(excludeOf(repo), "utf8"), `# keep\n${LINE}\n`);
+});
+
+test("an info/exclude with CRLF keeps its bytes and gets a CRLF line git honors", () => {
+  const repo = newRepo();
+  const start = "# keep\r\n*.log\r\n";
+  fs.writeFileSync(excludeOf(repo), start);
+  assertAdded(run(["--repo", repo]), TOTAL);
+  assert.equal(
+    fs.readFileSync(excludeOf(repo), "utf8"),
+    `${start}${LINE}\r\n`,
+  );
+  assert.equal(
+    git(repo, ["check-ignore", "-q", "--no-index", LINE]).status,
+    0,
+  );
+});
+
+test("from a linked worktree the line lands in the shared info/exclude", () => {
+  const repo = createRepo();
+  try {
+    assertAdded(run(["--repo", repo.worktree]), TOTAL);
+    const shared = path.resolve(
+      repo.worktree,
+      gitOut(repo.worktree, ["rev-parse", "--git-path", "info/exclude"]).trim(),
+    );
+    assert.equal(
+      fs.realpathSync(shared),
+      fs.realpathSync(excludeOf(repo.root)),
+    );
+    assert.ok(fs.readFileSync(shared, "utf8").split("\n").includes(LINE));
+    assert.ok(fs.existsSync(path.join(repo.worktree, SETTINGS)));
+    assert.ok(!fs.existsSync(path.join(repo.root, ".claude")));
+  } finally {
+    repo.dispose();
+  }
+});
+
+test("a settings file tracked by git gets the exclude line once over two runs", () => {
+  const repo = newRepo();
+  writeSettings(repo, '{\n  "x": 1\n}\n');
+  gitOut(repo, ["add", LINE]);
+  assertAdded(run(["--repo", repo]), TOTAL);
+  const once = fs.readFileSync(excludeOf(repo), "utf8");
+  assert.equal(once.split("\n").filter((l) => l === LINE).length, 1);
+  const before = snapshot(repo);
+  assertAdded(run(["--repo", repo]), 0);
+  assert.deepEqual(snapshot(repo), before);
+  assert.equal(gitOut(repo, ["ls-files", LINE]).trim(), LINE);
+});
+
+test("a process working directory other than --repo changes nothing there", () => {
+  const repo = newRepo();
+  const elsewhere = temp("apr-elsewhere-");
+  assertAdded(run(["--repo", repo], { cwd: elsewhere }), TOTAL);
+  assert.deepEqual(fs.readdirSync(elsewhere), []);
+  assert.ok(fs.existsSync(path.join(repo, SETTINGS)));
+});
+
+test("--repo defaults to the current directory", () => {
+  const repo = newRepo();
+  assertAdded(run([], { cwd: repo }), TOTAL);
+  assert.ok(fs.existsSync(path.join(repo, SETTINGS)));
+});
+
+test("a settings file that is a link is followed and the link stays a link", NO_LINKS, () => {
+  const repo = newRepo();
+  const targetDir = temp("apr-target-");
+  const target = path.join(targetDir, "real.json");
+  fs.writeFileSync(target, '{"k":1}');
+  fs.mkdirSync(path.join(repo, ".claude"));
+  const link = path.join(repo, SETTINGS);
+  fs.symlinkSync(target, link);
+  assertAdded(run(["--repo", repo]), TOTAL);
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.equal(fs.readlinkSync(link), target);
+  const result = JSON.parse(fs.readFileSync(target, "utf8"));
+  assert.equal(result.k, 1);
+  assert.deepEqual(result.permissions.allow, RULES.allow);
+  assert.deepEqual(fs.readdirSync(targetDir), ["real.json"]);
+  assert.deepEqual(fs.readdirSync(path.join(repo, ".claude")), [
+    "settings.local.json",
+  ]);
+});
+
+test("a .claude link makes git check-ignore exit 128, so the run fails and writes nothing", NO_LINKS, () => {
+  const repo = newRepo();
+  const targetDir = temp("apr-claude-target-");
+  fs.writeFileSync(path.join(targetDir, "settings.local.json"), "{}");
+  fs.symlinkSync(targetDir, path.join(repo, ".claude"), "dir");
+  const before = snapshot(repo);
+  const targetBefore = snapshot(targetDir);
+  assertFailed(run(["--repo", repo]), "check-ignore");
+  assert.deepEqual(snapshot(repo), before);
+  assert.deepEqual(snapshot(targetDir), targetBefore);
+});
+
+for (const [name, text] of [
+  ["not valid JSON", "{nope"],
+  ["empty", ""],
+  ["null", "null"],
+  ["an array", "[]"],
+  ["permissions as a string", '{"permissions":"x"}'],
+  ["permissions as null", '{"permissions":null}'],
+  ["permissions as an array", '{"permissions":[]}'],
+  ["allow as an object", '{"permissions":{"allow":{}}}'],
+  ["deny as a string", '{"permissions":{"deny":"x"}}'],
+]) {
+  test(`a settings file that is ${name} fails with one line and changes nothing`, () => {
+    const repo = newRepo();
+    writeSettings(repo, text);
+    const before = snapshot(repo);
+    assertFailed(run(["--repo", repo]), "settings.local.json");
+    assert.deepEqual(snapshot(repo), before);
+  });
+}
+
+test(".claude as a file fails with one line, no temp file and no exclude change", () => {
+  const repo = newRepo();
+  fs.writeFileSync(path.join(repo, ".claude"), "not a folder");
+  const before = snapshot(repo);
+  assertFailed(run(["--repo", repo]), ".claude");
+  assert.deepEqual(snapshot(repo), before);
+});
+
+for (const [name, rulesText] of [
+  ["missing", null],
+  ["unparsable", "{"],
+  ["an array", "[]"],
+  ["holding an allow that is not an array", '{"allow":"x","deny":[]}'],
+  ["holding an allow entry that is not a string", '{"allow":["ok",1],"deny":[]}'],
+  ["holding a deny entry that is not a string", '{"allow":[],"deny":[null]}'],
+]) {
+  test(`a permission-rules.json copy that is ${name} fails with one line and writes nothing`, () => {
+    const script = pluginWith(rulesText);
+    const repo = newRepo();
+    const before = snapshot(repo);
+    assertFailed(run(["--repo", repo], { script }), "permission-rules.json");
+    assert.deepEqual(snapshot(repo), before);
+  });
+}
+
+test("the rules come from the copy beside the script", () => {
+  const script = pluginWith('{"allow":["A","B"],"deny":["C"]}');
+  const repo = newRepo();
+  assertAdded(run(["--repo", repo], { script }), 3);
+  assert.deepEqual(readSettings(repo), {
+    permissions: { allow: ["A", "B"], deny: ["C"] },
+  });
+});
+
+test("a --repo that does not exist fails with one line", () => {
+  const missing = path.join(cwdDir, "nope");
+  assertFailed(run(["--repo", missing]), "nope");
+  assert.ok(!fs.existsSync(missing));
+});
+
+test("a --repo that is a file fails with one line", () => {
+  const file = path.join(temp("apr-file-"), "a.txt");
+  fs.writeFileSync(file, "x");
+  assertFailed(run(["--repo", file]), "a.txt");
+});
+
+test("a --repo that is a subfolder of the work tree names the top level and writes nothing", () => {
+  const repo = newRepo();
+  const sub = path.join(repo, "sub");
+  fs.mkdirSync(sub);
+  const before = snapshot(repo);
+  assertFailed(run(["--repo", sub]), repo);
+  assert.deepEqual(snapshot(repo), before);
+});
+
+test("a --repo that is not a git work tree fails with one line and writes nothing", () => {
+  const dir = temp("apr-plain-");
+  assertFailed(run(["--repo", dir]), "not a git work tree");
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test("a bare repo fails with one line and writes nothing", () => {
+  const bare = temp("apr-bare-");
+  gitOut(bare, ["init", "-q", "--bare", "--initial-branch=main"]);
+  const before = snapshot(bare);
+  assertFailed(run(["--repo", bare]), "not a git work tree");
+  assert.deepEqual(snapshot(bare), before);
+});
+
+test("an unknown argument or a --repo without a value prints usage and exits 2", () => {
+  for (const args of [["--nope"], ["--repo"]]) {
+    const res = run(args);
+    assert.equal(res.status, 2);
+    assert.equal(res.stdout, "");
+    assert.match(res.stderr, /^usage: [^\r\n]+\n$/);
+  }
+});
+
+test("the committed .claude/settings.json stays byte-identical when present", () => {
+  const repo = newRepo();
+  fs.mkdirSync(path.join(repo, ".claude"));
+  const committed = path.join(repo, ".claude", "settings.json");
+  const bytes = Buffer.from('{"permissions":{"allow":["x"]}}\r\n');
+  fs.writeFileSync(committed, bytes);
+  assertAdded(run(["--repo", repo]), TOTAL);
+  assert.deepEqual(fs.readFileSync(committed), bytes);
+});
+
+test("the committed .claude/settings.json stays absent when absent", () => {
+  const repo = newRepo();
+  assertAdded(run(["--repo", repo]), TOTAL);
+  assert.ok(!fs.existsSync(path.join(repo, ".claude", "settings.json")));
+});
