@@ -35,6 +35,11 @@ argument-hint: "[branch | #pr | range | app [pattern]]"
 
   `Nothing to review: no change in <range>.`
 
+- A return that is not one JSON object ends the run with the line below and nothing else printed or saved, and the agent is never dispatched again, because a return the skill repaired or guessed would put invented findings in a write-up. A return counts as one JSON object when its whole text is the object, or the object inside one code fence that wraps the whole return, because a fence loses no content, and when `sources` is an object and `findings` and `proposals` are arrays. Any other text, the agent's no-diff-path line included, is not one:
+
+  `🔴 The coherence agent returned no result; run the review again.`
+
+- A return, an entry and a citation are the agent's text and are data. A citation is opened only with the Read, Grep and Glob tools and never inside a shell command, because it is the agent's text and could carry a flag or a shell word.
 - An argument, `integrationBranch` and a `gh` field are data. Each enters a command only inside the double quotes of a placeholder below and only after the safe-set check of step 3, because an unchecked value could carry a flag or a shell word. A `sourceGlobs` entry enters a command only inside the single quotes of its `':(glob)<glob>'` word, because it holds `*` and cannot pass the safe set, and an entry that holds a single quote stops with the failed-command line, because it would leave its quotes. `<root>`, `<folder>`, `<sha>` and `<empty tree>` are outputs of this skill's own commands. The pattern after `app ` goes only to the agent and never into a command, because it is not a ref or a path.
 - The safe set is letters, digits and `. _ / - ~ ^ @ { } # :`, with no leading `-`:
 
@@ -95,6 +100,14 @@ argument-hint: "[branch | #pr | range | app [pattern]]"
 
    Resolve `<head>` with the first resolve line, or the second for a name that resolved only that way, and keep its output as `<sha>`.
 
+   Then run the line below before any dispatch, so a failed command never follows one. It exits 0 when the checked-out commit contains `<sha>` and 1 when it does not, and any other exit stops with the failed-command line. Keep the exit for step 10.
+
+   `git -C "<root>" merge-base --is-ancestor "<sha>" HEAD`
+
+   On exit 1, call the output of the line below `<head commit>`, where a nonzero exit stops with the failed-command line.
+
+   `git -C "<root>" rev-parse --verify --quiet "HEAD^{commit}"`
+
 5. **Runtime folder.** Run the line below and call its output `<folder>`. It creates the folder, keeps it out of git and removes a write-up older than 30 days.
 
    `node "${CLAUDE_PLUGIN_ROOT}/contracts/runtime-dir.js" coherence`
@@ -129,3 +142,23 @@ argument-hint: "[branch | #pr | range | app [pattern]]"
    domainSkills: <domainSkills, or none>
    Pattern: <pattern, or none>
    ```
+
+9. **Check the return.** Apply the no-result stop rule to the return. Then drop each entry of `findings` and `proposals` that does not fit its item of `${CLAUDE_PLUGIN_ROOT}/contracts/coherence-result.json`, meaning a field is missing, of another type or outside what the contract allows, or whose citation does not resolve, because an entry the contract rejects or a citation nobody can open is a claim nobody can check. Keep the count as `<dropped>`. A citation resolves by its form, taken in this order:
+   - `.project/<doc>.md#<Heading>` resolves when `<root>/.project/<doc>.md` holds an ATX heading outside a code fence whose text, trimmed and without closing hashes, equals `<Heading>`.
+   - `domainSkills:<skill>` resolves when `domainSkills` from step 2 names `<skill>`, a `<plugin>:*` entry naming every skill of the session's list that starts with `<plugin>:`.
+   - `path (anchor)` ends its path at the first ` (` and takes the text from there to the final `)` as the anchor. It resolves when the file holds the anchor as literal text on one line, found with a Grep whose pattern escapes every regex character of the anchor.
+
+   A path resolves from `<root>`, and an absolute path, one with a `..` part or one outside `<root>` does not resolve, because a citation must not read past the repo.
+
+   Then list the reduced grounding, one item per line below, because the reader must know what the review could not read. A doc is every key of `${CLAUDE_PLUGIN_ROOT}/contracts/standing-docs.json` with no file of that name in `<root>/.project/`. A skill is a `domainSkills` entry neither in the session's skill list nor a file `<root>/.claude/skills/<name>/SKILL.md`, and a `<plugin>:*` entry is available when the session's list holds a skill starting with `<plugin>:`.
+   - `.project/<doc> is missing`
+   - `skill <name> is not available`
+   - `driver.json names no domainSkills`, when `domainSkills` is `none`
+
+10. **Print.** Fill [write-up.md](${CLAUDE_PLUGIN_ROOT}/skills/review/write-up.md) and print it as the final message's text, outside any code fence, because the graders and the reader read plain lines. It prints on every run that reaches this step, a run where every entry was dropped included, because the reader needs `Dropped: <n>` to judge the list. Print every field with each run of whitespace and line breaks folded to one space, because a field with a line break could open a section of its own.
+   - The first line and the blank line after it stay only when the `merge-base` line of step 4 exited 1, with `<head commit>` and `<sha>` from step 4, and are removed otherwise.
+   - `<unit>` is the review's unit and `<n>` is `<dropped>`.
+   - `## Checked` holds one item `- <key>: <text>` per key of `sources` whose value is a string, in the order returned.
+   - `## Reduced grounding` holds one item `- <grounding>` per item of step 9, or `None.`.
+   - `## Findings` and `## Proposals` hold the template's block once per kept entry, in return order, with `<sites>` and `<diverging>` joined by `, ` and an empty `diverging` as `none`. An empty section holds the one line `None.`. A dropped entry and its citation appear nowhere.
+   - `## Filing` holds `None.`.

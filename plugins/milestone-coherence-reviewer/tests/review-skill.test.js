@@ -186,7 +186,7 @@ test("the file is plain UTF-8 with no dash, no BOM, no CR and fewer than 500 lin
   assert.ok(text.endsWith("\n"));
 });
 
-test("the stop rules and the loop come first, and the loop is eight bold-led numbered steps", () => {
+test("the stop rules and the loop come first, and the loop is ten bold-led numbered steps", () => {
   const text = skillText();
   const headings = text.split("\n").filter((l) => l.startsWith("#"));
   assert.deepEqual(headings, ["# review", "## Stop rules", "## Loop"]);
@@ -204,21 +204,24 @@ test("the stop rules and the loop come first, and the loop is eight bold-led num
       [6, "Diff file"],
       [7, "Earlier write-ups and decided items"],
       [8, "Dispatch"],
+      [9, "Check the return"],
+      [10, "Print"],
     ],
   );
 });
 
-test("exactly the five lines that wait on a human carry the marker, and the nothing-to-review line does not", () => {
+test("exactly the six lines that wait on a human carry the marker, and the nothing-to-review line does not", () => {
   const text = skillText();
   const red = spans().filter((s) => s.startsWith("🔴 "));
-  assert.equal(text.split("🔴").length - 1, 5, "every marker is in a stop line");
-  assert.equal(red.length, 5);
+  assert.equal(text.split("🔴").length - 1, 6, "every marker is in a stop line");
+  assert.equal(red.length, 6);
   const stems = [
     "<root>/.milestone-config/driver.json",
     "Argument not recognized",
     'integrationBranch "<name>"',
     "PR <n> cannot be reviewed",
     "<command> failed",
+    "The coherence agent returned no result",
   ];
   for (const stem of stems) {
     assert.equal(red.filter((s) => s.includes(stem)).length, 1, stem);
