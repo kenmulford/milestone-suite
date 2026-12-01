@@ -3,8 +3,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { makeTemp } = require("./helpers/temp.js");
 const { spawnSync } = require("node:child_process");
 
 const PREFLIGHT = path.join(__dirname, "..", "scripts", "preflight.js");
@@ -34,9 +34,7 @@ if (fs.existsSync(manifest)) {
 
 const temps = [];
 function tempDir() {
-  const dir = fs.realpathSync(
-    fs.mkdtempSync(path.join(os.tmpdir(), "preflight-")),
-  );
+  const dir = makeTemp("preflight-");
   temps.push(dir);
   return dir;
 }

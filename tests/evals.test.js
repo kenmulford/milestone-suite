@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { makeTemp } = require('./helpers/temp.js');
 const { spawnSync } = require('node:child_process');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -164,7 +165,7 @@ function checkStatic(dir, label) {
 }
 
 function runScaffold(script, label) {
-  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'scaffold-run-')));
+  const base = makeTemp('scaffold-run-');
   try {
     const cwd = fs.mkdtempSync(path.join(base, 'scaffold-'));
     const home = fs.mkdtempSync(path.join(base, 'home-'));
@@ -189,7 +190,7 @@ function checkCase(dir, label) {
 }
 
 function writeCase(files) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eval-case-'));
+  const dir = makeTemp('eval-case-');
   for (const [name, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
     fs.writeFileSync(path.join(dir, name), text);

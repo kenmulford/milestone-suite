@@ -3,8 +3,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { makeTemp } = require("./temp.js");
 const { createRepo } = require("./repo.js");
 
 test("createRepo returns a repo with an origin and a worktree that can push", () => {
@@ -65,9 +65,7 @@ test("the returned env drops GIT_CONFIG_* and hooks/shim PATH entries", () => {
 });
 
 test("with GIT_DIR and friends set in the parent env, createRepo touches only its own folder", () => {
-  const other = fs.realpathSync(
-    fs.mkdtempSync(path.join(os.tmpdir(), "repo-helper-other-")),
-  );
+  const other = makeTemp("repo-helper-other-");
   const names = [
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -113,9 +111,7 @@ test("a failing git call throws with git stderr and dispose removes the folder",
 });
 
 test("a global git config with a failing pre-commit hook does not reach the test repo", () => {
-  const dir = fs.realpathSync(
-    fs.mkdtempSync(path.join(os.tmpdir(), "repo-helper-global-")),
-  );
+  const dir = makeTemp("repo-helper-global-");
   const hooks = path.join(dir, "hooks");
   fs.mkdirSync(hooks);
   fs.writeFileSync(path.join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", {

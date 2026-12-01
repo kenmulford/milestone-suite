@@ -3,8 +3,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { makeTemp } = require('./temp.js');
 const { spawnSync } = require('node:child_process');
 const { createGhStub } = require('./gh.js');
 const { createRepo } = require('./repo.js');
@@ -51,7 +51,7 @@ test('an unmatched argv exits 99, names the argv on stderr and is recorded', { s
 
 test('assertStubFirst throws when another gh precedes the stub on PATH', { skip }, () => {
   const stub = createGhStub([]);
-  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-other-'));
+  const other = makeTemp('gh-other-');
   try {
     assert.doesNotThrow(() => stub.assertStubFirst(stub.env()));
     fs.writeFileSync(path.join(other, 'gh'), '#!/bin/sh\n', { mode: 0o755 });

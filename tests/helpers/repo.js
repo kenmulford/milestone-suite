@@ -1,9 +1,9 @@
 "use strict";
 
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { makeTemp } = require("./temp.js");
 
 // A PATH entry is the driver's shim folder when its last two segments are hooks and shim.
 function isShimEntry(entry) {
@@ -41,42 +41,44 @@ function cleanEnv() {
   return env;
 }
 
+function git(cwd, args) {
+  const out = spawnSync("git", ["-c", "commit.gpgsign=false", ...args], {
+    cwd,
+    env: cleanEnv(),
+    encoding: "utf8",
+  });
+  if (out.error || out.status !== 0) {
+    const err = new Error(
+      `git ${args.join(" ")} failed: ${out.stderr || (out.error && out.error.message)}`,
+    );
+    err.stderr = out.stderr;
+    err.status = out.status;
+    throw err;
+  }
+  return out.stdout;
+}
+
 function createRepo() {
-  const base = fs.realpathSync(
-    fs.mkdtempSync(path.join(os.tmpdir(), "repo-helper-")),
-  );
+  const base = makeTemp("repo-helper-");
   const root = path.join(base, "repo");
   const remote = path.join(base, "origin.git");
   const worktree = path.join(base, "worktree");
   const env = cleanEnv();
 
-  function git(args, cwd = root) {
-    const out = spawnSync("git", ["-c", "commit.gpgsign=false", ...args], {
-      cwd,
-      env,
-      encoding: "utf8",
-    });
-    if (out.error || out.status !== 0) {
-      const err = new Error(
-        `git ${args.join(" ")} failed: ${out.stderr || (out.error && out.error.message)}`,
-      );
-      err.stderr = out.stderr;
-      err.status = out.status;
-      throw err;
-    }
-    return out.stdout;
+  function repoGit(args, cwd = root) {
+    return git(cwd, args);
   }
 
   try {
     fs.mkdirSync(root);
-    git(["init", "--bare", "--initial-branch=main", remote], base);
-    git(["init", "--initial-branch=main"], root);
+    git(base, ["init", "--bare", "--initial-branch=main", remote]);
+    git(root, ["init", "--initial-branch=main"]);
     fs.writeFileSync(path.join(root, "README.md"), "scratch\n");
-    git(["add", "README.md"]);
-    git(["commit", "-m", "initial"]);
-    git(["remote", "add", "origin", remote]);
-    git(["push", "-u", "origin", "main"]);
-    git(["worktree", "add", "-b", "work", worktree]);
+    repoGit(["add", "README.md"]);
+    repoGit(["commit", "-m", "initial"]);
+    repoGit(["remote", "add", "origin", remote]);
+    repoGit(["push", "-u", "origin", "main"]);
+    repoGit(["worktree", "add", "-b", "work", worktree]);
   } catch (err) {
     fs.rmSync(base, { recursive: true, force: true });
     throw err;
@@ -87,11 +89,11 @@ function createRepo() {
     remote,
     worktree,
     env,
-    git,
+    git: repoGit,
     dispose() {
       fs.rmSync(base, { recursive: true, force: true });
     },
   };
 }
 
-module.exports = { createRepo, cleanEnv };
+module.exports = { createRepo, cleanEnv, git };

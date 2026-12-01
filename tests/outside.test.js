@@ -3,13 +3,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { makeTemp } = require("./helpers/temp.js");
 
 const contractsDir = path.resolve(__dirname, "..", "contracts");
 
 function load(commentsText) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "outside-test-"));
+  const dir = makeTemp("outside-test-");
   fs.copyFileSync(
     path.join(contractsDir, "outside.js"),
     path.join(dir, "outside.js"),

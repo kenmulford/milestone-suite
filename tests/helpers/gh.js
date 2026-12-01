@@ -1,8 +1,8 @@
 'use strict';
 
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { makeTemp } = require('./temp.js');
 
 const STUB_SOURCE = (table) => `#!/usr/bin/env node
 'use strict';
@@ -22,7 +22,7 @@ process.exit(row.status || 0);
 `;
 
 function createGhStub(table) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gh-stub-')));
+  const dir = makeTemp('gh-stub-');
   fs.writeFileSync(path.join(dir, 'gh'), STUB_SOURCE(table), { mode: 0o755 });
   const log = path.join(dir, 'calls.log');
   return {

@@ -3,11 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { makeTemp } = require('./helpers/temp.js');
 
 const repoRoot = path.resolve(__dirname, '..');
-const { table, copyContracts, findDrift } = require(path.join(repoRoot, 'scripts', 'contracts.js'));
+const { table, copyContracts, findDrift } = require('../scripts/contracts.js');
 
 function readContract(name) {
   return fs.readFileSync(path.join(repoRoot, 'contracts', name), 'utf8');
@@ -214,7 +214,7 @@ test('the copier table holds the four rows with their plugins', () => {
 
 test('the script copies each of the four files to its plugins and skips a plugin with no plugin.json', () => {
   const names = ['coherence-result.json', 'design-set.md', 'permission-rules.json', 'standing-docs.json'];
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'contract-files-test-'));
+  const root = makeTemp('contract-files-test-');
   try {
     fs.mkdirSync(path.join(root, 'contracts'));
     for (const file of Object.keys(table)) {

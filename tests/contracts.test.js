@@ -3,14 +3,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { makeTemp } = require("./helpers/temp.js");
 const { spawnSync } = require("node:child_process");
 
 const repoRoot = path.resolve(__dirname, "..");
-const { table, copyContracts, findDrift } = require(
-  path.join(repoRoot, "scripts", "contracts.js"),
-);
+const { table, copyContracts, findDrift } = require("../scripts/contracts.js");
 
 const files = Object.keys(table);
 
@@ -19,7 +17,7 @@ function readContract(name) {
 }
 
 function scratchRoot(plugins) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "contracts-test-"));
+  const root = makeTemp("contracts-test-");
   fs.mkdirSync(path.join(root, "contracts"));
   for (const name of files) {
     fs.copyFileSync(

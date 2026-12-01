@@ -3,17 +3,16 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { makeTemp } = require("./helpers/temp.js");
 const { spawnSync } = require("node:child_process");
 
 const script = path.resolve(__dirname, "..", "contracts", "runtime-dir.js");
+const { runtimeDir } = require("../contracts/runtime-dir.js");
 const DAY = 24 * 60 * 60 * 1000;
 
 function withRoot(fn) {
-  const root = fs.realpathSync.native(
-    fs.mkdtempSync(path.join(os.tmpdir(), "runtime-dir-test-")),
-  );
+  const root = makeTemp("runtime-dir-test-");
   try {
     fn(root);
   } finally {
@@ -216,7 +215,6 @@ function outsideTarget(root) {
 }
 
 test("runtimeDir throws on a bad name and creates nothing", () => {
-  const { runtimeDir } = require(script);
   withRoot((root) => {
     for (const name of ["", ".", "..", "a/b", "a\\b"]) {
       assert.throws(
@@ -307,7 +305,6 @@ function raceOnce(create, errorOverride) {
 }
 
 test("a folder that appears between the check and the mkdir is accepted", () => {
-  const { runtimeDir } = require(script);
   withRoot((root) => {
     const restore = raceOnce((p) => fs.mkdirSync(p));
     try {
@@ -322,7 +319,6 @@ test("a folder that appears between the check and the mkdir is accepted", () => 
 });
 
 test("a file that appears between the check and the mkdir still throws the existing error", () => {
-  const { runtimeDir } = require(script);
   withRoot((root) => {
     const restore = raceOnce((p) => fs.writeFileSync(p, "x"));
     try {
@@ -340,7 +336,6 @@ test(
   "a link that appears between the check and the mkdir still throws the existing error",
   linkSkip,
   () => {
-    const { runtimeDir } = require(script);
     withRoot((root) => {
       const target = outsideTarget(root);
       const restore = raceOnce((p) => fs.symlinkSync(target, p));
@@ -358,7 +353,6 @@ test(
 );
 
 test("an mkdir error other than EEXIST is thrown unchanged", () => {
-  const { runtimeDir } = require(script);
   withRoot((root) => {
     const boom = Object.assign(new Error("EACCES: permission denied"), {
       code: "EACCES",

@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const repoRoot = path.resolve(__dirname, '..');
-const { table } = require(path.join(repoRoot, 'scripts', 'contracts.js'));
+const { table } = require('../scripts/contracts.js');
 
 const TYPES = ['string', 'string[]', 'boolean', 'integer', 'object'];
 const REQUIRED = ['integrationBranch', 'protectedBranch', 'sourceGlobs'];

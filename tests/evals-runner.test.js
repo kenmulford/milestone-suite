@@ -3,8 +3,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { makeTemp } = require("./helpers/temp.js");
 const { spawnSync } = require("node:child_process");
 const { createRepo } = require("./helpers/repo.js");
 const { run, CAPS } = require("../scripts/evals.js");
@@ -45,10 +45,8 @@ function setup(t, { git = false } = {}) {
   const repo = git ? createRepo() : null;
   const root = repo
     ? repo.root
-    : fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "evals-runner-")));
-  const stubDir = fs.realpathSync(
-    fs.mkdtempSync(path.join(os.tmpdir(), "claude-stub-")),
-  );
+    : makeTemp("evals-runner-");
+  const stubDir = makeTemp("claude-stub-");
   fs.writeFileSync(path.join(stubDir, "claude"), STUB_SOURCE, { mode: 0o755 });
   t.after(() => {
     if (repo) repo.dispose();
@@ -343,9 +341,7 @@ test(
       out.lines[0],
       "the eval run left no new aggregate-result.json: boom: not logged in",
     );
-    const gone = fs.realpathSync(
-      fs.mkdtempSync(path.join(os.tmpdir(), "no-claude-")),
-    );
+    const gone = makeTemp("no-claude-");
     t.after(() => fs.rmSync(gone, { recursive: true, force: true }));
     const missing = run({
       root: s.root,

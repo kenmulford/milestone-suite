@@ -3,12 +3,12 @@
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { execFileSync } = require("node:child_process");
 const { fetchOldRefs } = require("../scripts/old-refs.js");
-const { cleanEnv } = require("./helpers/repo.js");
+const { cleanEnv, git } = require("./helpers/repo.js");
+const { makeTemp } = require("./helpers/temp.js");
 
 const PLUGINS = [
   "milestone-bootstrapper",
@@ -24,32 +24,14 @@ let suiteRemote;
 let entries;
 let commits;
 
-function git(cwd, args) {
-  return execFileSync("git", args, {
-    cwd,
-    env: cleanEnv(),
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
-}
-
 function makeBare(dir, refName, file) {
   const work = `${dir}.work`;
   fs.mkdirSync(work, { recursive: true });
   git(work, ["init", "-q"]);
   fs.writeFileSync(path.join(work, file), `${file}\n`);
   git(work, ["add", "."]);
-  git(work, [
-    "-c",
-    "user.name=t",
-    "-c",
-    "user.email=t@example.com",
-    "commit",
-    "-q",
-    "-m",
-    "init",
-  ]);
-  const sha = git(work, ["rev-parse", "HEAD"]);
+  git(work, ["commit", "-q", "-m", "init"]);
+  const sha = git(work, ["rev-parse", "HEAD"]).trim();
   git(work, ["init", "-q", "--bare", dir]);
   git(work, ["push", "-q", dir, `HEAD:${refName}`]);
   fs.rmSync(work, { recursive: true, force: true });
@@ -61,21 +43,12 @@ function makeClone() {
   git(dir, ["init", "-q"]);
   fs.writeFileSync(path.join(dir, "a.txt"), "a\n");
   git(dir, ["add", "."]);
-  git(dir, [
-    "-c",
-    "user.name=t",
-    "-c",
-    "user.email=t@example.com",
-    "commit",
-    "-q",
-    "-m",
-    "init",
-  ]);
+  git(dir, ["commit", "-q", "-m", "init"]);
   return dir;
 }
 
 before(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "old-refs-"));
+  tmp = makeTemp("old-refs-");
   const remotes = path.join(tmp, "remotes");
   fs.mkdirSync(remotes);
   base = pathToFileURL(remotes).href;
@@ -103,38 +76,38 @@ after(() => {
 
 test("first run creates all seven refs at their pinned commits and git show reads a file from each", () => {
   const cwd = makeClone();
-  assert.equal(git(cwd, ["status", "--porcelain"]), "");
+  assert.equal(git(cwd, ["status", "--porcelain"]).trim(), "");
   const result = fetchOldRefs({ cwd, base, suiteRemote, entries });
   assert.equal(result.fetched.length, 7);
   assert.deepEqual(result.skipped, []);
   assert.deepEqual(result.failed, []);
   for (const plugin of PLUGINS) {
     assert.equal(
-      git(cwd, ["rev-parse", `refs/old/${plugin}`]),
+      git(cwd, ["rev-parse", `refs/old/${plugin}`]).trim(),
       commits[plugin],
     );
     assert.equal(
-      git(cwd, ["show", `refs/old/${plugin}:${plugin}.txt`]),
+      git(cwd, ["show", `refs/old/${plugin}:${plugin}.txt`]).trim(),
       `${plugin}.txt`,
     );
   }
   assert.equal(
-    git(cwd, ["rev-parse", "refs/old/suite-pr-63"]),
+    git(cwd, ["rev-parse", "refs/old/suite-pr-63"]).trim(),
     commits["suite-pr-63"],
   );
-  assert.equal(git(cwd, ["show", "refs/old/suite-pr-63:pr63.txt"]), "pr63.txt");
+  assert.equal(git(cwd, ["show", "refs/old/suite-pr-63:pr63.txt"]).trim(), "pr63.txt");
   assert.equal(
-    git(cwd, ["rev-parse", "refs/old/suite-pr-53"]),
+    git(cwd, ["rev-parse", "refs/old/suite-pr-53"]).trim(),
     commits["suite-pr-53"],
   );
-  assert.equal(git(cwd, ["show", "refs/old/suite-pr-53:pr53.txt"]), "pr53.txt");
-  assert.equal(git(cwd, ["status", "--porcelain"]), "");
+  assert.equal(git(cwd, ["show", "refs/old/suite-pr-53:pr53.txt"]).trim(), "pr53.txt");
+  assert.equal(git(cwd, ["status", "--porcelain"]).trim(), "");
 });
 
 test("second run skips all seven refs and changes nothing, even with the remote unreachable", () => {
   const cwd = makeClone();
   fetchOldRefs({ cwd, base, suiteRemote, entries });
-  const before = git(cwd, ["for-each-ref", "refs/old"]);
+  const before = git(cwd, ["for-each-ref", "refs/old"]).trim();
   const result = fetchOldRefs({
     cwd,
     base: pathToFileURL(path.join(tmp, "gone")).href,
@@ -144,7 +117,7 @@ test("second run skips all seven refs and changes nothing, even with the remote 
   assert.deepEqual(result.fetched, []);
   assert.equal(result.skipped.length, 7);
   assert.deepEqual(result.failed, []);
-  assert.equal(git(cwd, ["for-each-ref", "refs/old"]), before);
+  assert.equal(git(cwd, ["for-each-ref", "refs/old"]).trim(), before);
 });
 
 test("a failed fetch is named with git's first error line and the rest are still attempted", () => {
@@ -189,11 +162,11 @@ test("the CLI exits 1 and prints the failed line when a fetch fails", () => {
 
 test("an existing ref at a different commit is skipped and left as it is", () => {
   const cwd = makeClone();
-  const other = git(cwd, ["rev-parse", "HEAD"]);
+  const other = git(cwd, ["rev-parse", "HEAD"]).trim();
   git(cwd, ["update-ref", "refs/old/milestone-driver", other]);
   const result = fetchOldRefs({ cwd, base, suiteRemote, entries });
   assert.ok(result.skipped.includes("refs/old/milestone-driver"));
-  assert.equal(git(cwd, ["rev-parse", "refs/old/milestone-driver"]), other);
+  assert.equal(git(cwd, ["rev-parse", "refs/old/milestone-driver"]).trim(), other);
   assert.equal(result.fetched.length, 6);
 });
 
@@ -202,11 +175,10 @@ test("a suite entry is fetched with full history and a plugin entry stays shallo
   const work = `${suiteDir}.work`;
   fs.mkdirSync(work, { recursive: true });
   git(work, ["init", "-q"]);
-  const ident = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
   for (const n of ["one", "two"]) {
     fs.writeFileSync(path.join(work, `${n}.txt`), `${n}\n`);
     git(work, ["add", "."]);
-    git(work, [...ident, "commit", "-q", "-m", n]);
+    git(work, ["commit", "-q", "-m", n]);
   }
   git(work, ["init", "-q", "--bare", suiteDir]);
   git(work, ["push", "-q", suiteDir, "HEAD:refs/pull/9/head"]);
@@ -219,8 +191,8 @@ test("a suite entry is fetched with full history and a plugin entry stays shallo
     suiteRemote: pathToFileURL(suiteDir).href,
     entries: [{ name: "suite-pr-9", source: "refs/pull/9/head" }],
   });
-  assert.equal(git(suite, ["rev-parse", "--is-shallow-repository"]), "false");
-  assert.equal(git(suite, ["show", "refs/old/suite-pr-9~1:one.txt"]), "one");
+  assert.equal(git(suite, ["rev-parse", "--is-shallow-repository"]).trim(), "false");
+  assert.equal(git(suite, ["show", "refs/old/suite-pr-9~1:one.txt"]).trim(), "one");
 
   const shallow = makeClone();
   fetchOldRefs({
@@ -229,5 +201,5 @@ test("a suite entry is fetched with full history and a plugin entry stays shallo
     suiteRemote,
     entries: entries.slice(0, 1),
   });
-  assert.equal(git(shallow, ["rev-parse", "--is-shallow-repository"]), "true");
+  assert.equal(git(shallow, ["rev-parse", "--is-shallow-repository"]).trim(), "true");
 });

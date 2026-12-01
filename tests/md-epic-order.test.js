@@ -2,9 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
 
-const { parse, render } = require(path.join(__dirname, '..', 'contracts', 'md-epic-order.js'));
+const { parse, render } = require('../contracts/md-epic-order.js');
 
 const OPEN = '```md-epic-order';
 const CLOSE = '```';

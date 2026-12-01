@@ -3,12 +3,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { makeTemp } = require('./temp.js');
 const { runWorkflow } = require('./workflow.js');
 
 function withScript(source, fn) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-test-'));
+  const dir = makeTemp('wf-test-');
   const file = path.join(dir, 'script.js');
   fs.writeFileSync(file, source);
   return Promise.resolve(fn(file)).finally(() => {

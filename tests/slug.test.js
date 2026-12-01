@@ -2,9 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
 
-const { slug, rows } = require(path.join(__dirname, '..', 'contracts', 'slug.js'));
+const { slug, rows } = require('../contracts/slug.js');
 
 for (const [input, expected] of rows) {
   test(`slug(${JSON.stringify(input.length > 20 ? `${input.slice(0, 12)}... (${input.length} chars)` : input)}) is ${JSON.stringify(expected.length > 20 ? `${expected.length} chars` : expected)}`, () => {
