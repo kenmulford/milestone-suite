@@ -80,7 +80,9 @@ function support() {
       add(["api", `${API}issues/${n}/events`, "--paginate", "--slurp"], [(o.events ?? {})[n] ?? []]);
       add(["api", `${API}issues/${n}/comments?per_page=100`, "--paginate", "--slurp"], [(o.comments ?? {})[n] ?? []]);
       if (o.brief) {
-        const edit = (o.edit ?? {})[n] === undefined ? { lastEditedAt: null, editor: null } : o.edit[n];
+        // The GraphQL read holds the title and body the file is made from; unless a test sets them they equal the REST object's.
+        const given = (o.edit ?? {})[n];
+        const edit = given === null ? null : { title: i.title, body: i.body ?? "", lastEditedAt: null, editor: null, ...given };
         const query = require(path.join(PLUGIN, "scripts", "engine", "brief.js")).QUERY;
         add(["api", "graphql", "-f", `query=${query}`, "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${n}`], { data: { repository: { issue: edit } } });
       }

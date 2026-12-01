@@ -14,7 +14,7 @@ const API = "repos/{owner}/{repo}/";
 // GitHub's login form: letters, digits and hyphens, with the `[bot]` ending of an app. Nothing else enters an API path.
 const LOGIN = /^[A-Za-z0-9-]+(?:\[bot\])?$/;
 const RUN_TARGET = /^(?:milestone-([1-9]\d*)|issue\/([1-9]\d*))(?:-[a-z0-9-]+)?$/;
-const QUERY = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){issue(number:$number){lastEditedAt editor{__typename login}}}}";
+const QUERY = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){issue(number:$number){title body lastEditedAt editor{__typename login}}}}";
 const BODIES = "bodies.json";
 
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -69,7 +69,7 @@ const validComment = (c) =>
 
 const validEdit = (v) => {
   const issue = isObject(v) && isObject(v.data) && isObject(v.data.repository) ? v.data.repository.issue : undefined;
-  return isObject(issue) && (issue.lastEditedAt === null || typeof issue.lastEditedAt === "string") && (issue.editor === null || (isObject(issue.editor) && typeof issue.editor.__typename === "string" && typeof issue.editor.login === "string"));
+  return isObject(issue) && typeof issue.title === "string" && typeof issue.body === "string" && (issue.lastEditedAt === null || typeof issue.lastEditedAt === "string") && (issue.editor === null || (isObject(issue.editor) && typeof issue.editor.__typename === "string" && typeof issue.editor.login === "string"));
 };
 
 // A User is its login, a Bot is its login with [bot], any other editor is null: a bot's GraphQL login can be a person's.
@@ -82,15 +82,18 @@ function editorLogin(editor) {
 
 function loadFacts(repo, item) {
   const n = item.number;
-  const comments = ghPages(repo, ["api", `${API}issues/${n}/comments?per_page=100`, "--paginate", "--slurp"], validComment);
-  const events = ghPages(repo, ["api", `${API}issues/${n}/events`, "--paginate", "--slurp"], (e) => isObject(e) && typeof e.event === "string", `gh api issues/${n}/events`);
+  // The title, the body and the edit facts come from one read, and it runs first: a rename or an edit after it can only make the issue outside, never unseen.
   const args = ["api", "graphql", "-f", `query=${QUERY}`, "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${n}`];
   const edit = ghJson(repo, args, validEdit, "gh api graphql").data.repository.issue;
+  const comments = ghPages(repo, ["api", `${API}issues/${n}/comments?per_page=100`, "--paginate", "--slurp"], validComment);
+  const events = ghPages(repo, ["api", `${API}issues/${n}/events`, "--paginate", "--slurp"], (e) => isObject(e) && typeof e.event === "string", `gh api issues/${n}/events`);
   const loginOf = (u) => (isObject(u) && typeof u.login === "string" ? u.login : null);
   return {
     author: loginOf(item.user),
     comments: comments.map((c) => ({ author: loginOf(c.user), createdAt: c.created_at, body: c.body ?? "" })),
     renames: events.filter((e) => e.event === "renamed").map((e) => ({ actor: loginOf(e.actor), createdAt: e.created_at })),
+    title: edit.title,
+    body: edit.body,
     lastEditedAt: edit.lastEditedAt,
     editor: editorLogin(edit.editor),
   };
@@ -172,12 +175,12 @@ function brief(repo, config, args) {
     const isOut = isOutside(asked, permissions);
     const shown = f.comments.filter((c) => writes(c.author));
     omitted += f.comments.length - shown.length;
-    facts.set(item.number, { shown, isOut });
+    facts.set(item.number, { shown, isOut, title: f.title, body: f.body });
     if (isOut) {
       const stranger = !writes(f.author) ? f.author : (f.renames.find((r) => !writes(r.actor)) ?? { actor: f.author }).actor;
       outside.push({ number: item.number, login: stranger ?? "ghost" });
     }
-    for (const dependsOn of parseEdges(item.number, item.body)) edges.push({ issue: item.number, dependsOn });
+    for (const dependsOn of parseEdges(item.number, f.body)) edges.push({ issue: item.number, dependsOn });
   }
   edges.sort((a, b) => a.issue - b.issue || a.dependsOn - b.dependsOn);
 
@@ -200,17 +203,17 @@ function brief(repo, config, args) {
   for (const item of open) {
     const file = path.join(folder, `issue-${item.number}.md`);
     const had = lstatOrNull(file) !== null;
-    const { shown, isOut } = facts.get(item.number);
-    const hash = sha256(typeof item.body === "string" ? item.body : "");
+    const { shown, isOut, title, body } = facts.get(item.number);
+    const hash = sha256(body);
     if (folded.has(item.number)) {
       if (had) continue;
       if (isOut) {
-        writesList.push({ file, text: `# #${item.number} ${fold(item.title)}\n` });
+        writesList.push({ file, text: `# #${item.number} ${fold(title)}\n` });
         continue;
       }
     } else if (had && typeof bodies[item.number] === "string" && bodies[item.number] !== hash) changed.push(item.number);
     bodies[item.number] = hash;
-    writesList.push({ file, text: issueFile(item, shown) });
+    writesList.push({ file, text: issueFile({ ...item, title, body }, shown) });
   }
   const sorted = Object.fromEntries(Object.keys(bodies).sort(byNumber).map((k) => [k, bodies[k]]));
   const all = [...writesList, { file: path.join(folder, BODIES), text: `${JSON.stringify(sorted, null, 2)}\n` }];

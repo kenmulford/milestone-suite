@@ -226,6 +226,37 @@ test("title and labels never carry a line break, and CRLF in a body stays", T, (
   assert.ok(text.includes("## Body\nl1\r\nl2\r\n\n"));
 });
 
+test("title, body, edges and hash come from the GraphQL read, and that read runs before the comments and the events", T, () => {
+  const w = world();
+  const rest = issue(5, { title: "REST title", body: "rest body\nDepends on #1\n" });
+  const edit = (body, title = "GQL title") => ({ 5: { title, body } });
+  const first = brief(w, { issues: [rest], edit: edit("gql body\nDepends on #2\n") });
+  const out = S.parsed(first.r);
+  const text = read(out.runFolder, "issue-5.md");
+  assert.ok(text.startsWith("# #5 GQL title\n"));
+  assert.ok(text.includes("## Body\ngql body\nDepends on #2\n"));
+  assert.ok(!text.includes("REST") && !text.includes("rest body"));
+  assert.deepEqual(out.edges, [{ issue: 5, dependsOn: 2 }]);
+  assert.equal(JSON.parse(read(out.runFolder, "bodies.json"))["5"], hashOf("gql body\nDepends on #2\n"));
+  const argv = first.stub.argv();
+  const at = (pred) => argv.findIndex(pred);
+  const graphql = at((a) => a[1] === "graphql");
+  assert.ok(graphql >= 0);
+  assert.ok(graphql < at((a) => String(a[1]).includes("issues/5/comments")));
+  assert.ok(graphql < at((a) => String(a[1]).includes("issues/5/events")));
+  const restOnly = ok(w, { issues: [issue(5, { title: "other", body: "other rest" })], edit: edit("gql body\nDepends on #2\n") });
+  assert.deepEqual(restOnly.changed, []);
+  assert.deepEqual(ok(w, { issues: [rest], edit: edit("gql body edited\n") }).changed, [5]);
+});
+
+test("a GraphQL read whose title or body is not a string is a failed read", T, () => {
+  for (const bad of [{ title: 5, body: "b" }, { title: "t", body: null }, { title: "t", body: undefined }]) {
+    const w = world();
+    S.stopped(brief(w, { issues: [FIVE], edit: { 5: bad } }).r, /gh api graphql/);
+    assert.equal(dirListing(folderOf(w)), null);
+  }
+});
+
 test("a gh call the lists need fails: one stop line and no file written", T, () => {
   const failures = {
     "issue list": fail("api", `${API}issues?milestone=6&state=all&per_page=100`),
