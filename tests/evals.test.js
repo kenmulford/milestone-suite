@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { makeTemp } = require("./helpers/temp.js");
+const { parseFrontmatter, parseYaml } = require("../scripts/frontmatter.js");
 const { spawnSync } = require("node:child_process");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -98,142 +99,113 @@ function readText(file) {
   return fs.readFileSync(file, "utf8").replace(/^﻿/, "").replace(/\r\n/g, "\n");
 }
 
-// Node 22 built-ins have no YAML parser: the frontmatter is the text between the first two fences.
-function frontmatter(text) {
-  const lines = text.split("\n");
-  if (lines[0].trim() !== "---") return [];
-  const end = lines.indexOf("---", 1);
-  return end === -1 ? lines.slice(1) : lines.slice(1, end);
+const isMap = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const typeOf = (v) => (typeof v === "string" && v !== "" ? v : null);
+
+// A file whose first non-blank line is not a fence has no frontmatter; one that starts on a fence is parsed whole, so a bad fence is an error.
+function readFront(file) {
+  const text = readText(file);
+  const first = text.split("\n").find((line) => line.trim() !== "");
+  if (first === undefined || !first.trim().startsWith("---"))
+    return { data: Object.create(null), errors: [] };
+  const { data, errors } = parseFrontmatter(text);
+  return { data, errors };
 }
 
-function topLevelKeys(lines) {
-  const keys = [];
-  for (const line of lines) {
-    const m = /^([A-Za-z_][\w-]*):/.exec(line);
-    if (m) keys.push(m[1]);
-  }
-  return keys;
-}
-
-const TYPE_LINE = /^type:\s*["']?([^"'\s#]+)/;
-
-// A grader's type is read only from a line at the indent of the grader's own keys, so a nested `type:` is never its type.
-function itemType(itemLines) {
-  const first = /^(\s*)-(?:(\s+)(.*))?$/.exec(itemLines[0]);
-  const inline = first[3] !== undefined && /\S/.test(first[3]);
-  const firstKey = inline
-    ? undefined
-    : itemLines.slice(1).find((l) => /\S/.test(l));
-  const keyIndent = inline
-    ? first[1].length + 1 + first[2].length
-    : firstKey === undefined
-      ? -1
-      : /^\s*/.exec(firstKey)[0].length;
-  const own = [
-    inline ? first[3] : "",
-    ...itemLines
-      .slice(1)
-      .filter((l) => /\S/.test(l) && /^\s*/.exec(l)[0].length === keyIndent)
-      .map((l) => l.slice(keyIndent)),
-  ];
-  for (const line of own) {
-    const m = TYPE_LINE.exec(line);
-    if (m) return m[1];
-  }
-  return null;
-}
-
-// Returns one { where, type } per grader: grader files in sorted order, then case.yaml graders in order. type is null when absent.
-function graders(dir, caseYamlLines) {
+// Returns the graders (grader files in sorted order, then case.yaml graders in order) and the parser errors of the grader files.
+// type is null when absent or not a non-empty string; a rejected file is one the parser reported on.
+function graders(dir, caseDoc) {
   const found = [];
+  const errors = [];
   const gradersDir = path.join(dir, "graders");
   if (fs.existsSync(gradersDir)) {
     for (const file of fs
       .readdirSync(gradersDir)
       .filter((f) => f.endsWith(".md"))
       .sort()) {
-      const own = frontmatter(readText(path.join(gradersDir, file)))
-        .map((l) => TYPE_LINE.exec(l))
-        .find(Boolean);
-      found.push({ where: `graders/${file}`, type: own ? own[1] : null });
+      const doc = readFront(path.join(gradersDir, file));
+      const where = `graders/${file}`;
+      for (const message of doc.errors) errors.push({ file: where, message });
+      found.push({
+        where,
+        type: typeOf(doc.data.type),
+        rejected: doc.errors.length > 0,
+      });
     }
   }
-  const start = caseYamlLines.findIndex((line) => /^graders:/.test(line));
-  const inlineValue =
-    start === -1
-      ? ""
-      : caseYamlLines[start]
-          .replace(/^graders:/, "")
-          .replace(/(^|\s)#.*$/, "")
-          .trim();
-  // Flow-style values are beyond these helpers: report the one unreadable grader rather than skip it.
-  if (inlineValue !== "" && !/^\[\s*\]$/.test(inlineValue))
-    found.push({ where: "case.yaml grader 1", type: null });
-  else if (start !== -1) {
-    const rest = caseYamlLines.slice(start + 1);
-    const next = rest.findIndex((line) => /^[A-Za-z_][\w-]*:/.test(line));
-    const block = next === -1 ? rest : rest.slice(0, next);
-    const dashes = block.filter((l) => /^\s*-(\s|$)/.test(l));
-    if (dashes.length) {
-      const indent = /^\s*/.exec(dashes[0])[0].length;
-      const items = [];
-      for (const line of block) {
-        if (/^\s*-(\s|$)/.test(line) && /^\s*/.exec(line)[0].length === indent)
-          items.push([line]);
-        else if (items.length) items[items.length - 1].push(line);
-      }
-      items.forEach((item, i) =>
-        found.push({
-          where: `case.yaml grader ${i + 1}`,
-          type: itemType(item),
-        }),
-      );
+  const list = caseDoc.data.graders;
+  const items = list == null ? [] : Array.isArray(list) ? list : [null];
+  items.forEach((item, i) =>
+    found.push({
+      where: `case.yaml grader ${i + 1}`,
+      type: isMap(item) ? typeOf(item.type) : null,
+      rejected: caseDoc.errors.length > 0,
+    }),
+  );
+  return { found, errors };
+}
+
+// execution.scaffold_script, then context.scaffold_script; equal paths once, and bad counts the values that are no non-empty string.
+function scaffoldPaths(dir, data) {
+  const paths = [];
+  let bad = 0;
+  for (const parent of ["execution", "context"]) {
+    const holder = data[parent];
+    if (!isMap(holder) || !Object.hasOwn(holder, "scaffold_script")) continue;
+    const value = holder.scaffold_script;
+    if (typeof value !== "string" || value === "") bad++;
+    else {
+      const resolved = path.resolve(dir, value);
+      if (!paths.includes(resolved)) paths.push(resolved);
     }
   }
-  return found;
+  return { paths, bad };
 }
 
-function scaffoldPath(dir, caseYamlLines) {
-  for (const line of caseYamlLines) {
-    const m = /^\s+scaffold_script:\s*["']?([^"'#]+?)["']?\s*(?:#.*)?$/.exec(
-      line,
-    );
-    if (m) return path.resolve(dir, m[1]);
-  }
-  return null;
-}
-
-// Static rules: returns the failure messages for a case, each starting with its label.
+// Static rules: returns the failure messages for a case, each starting with its label, and the scaffold scripts to run.
 function checkStatic(dir, label) {
   const failures = [];
   const promptFile = path.join(dir, "prompt.md");
   const caseFile = path.join(dir, "case.yaml");
-  const caseYamlLines = fs.existsSync(caseFile)
-    ? readText(caseFile).split("\n")
-    : [];
+  const prompt = fs.existsSync(promptFile) ? readFront(promptFile) : null;
+  const caseDoc = fs.existsSync(caseFile)
+    ? parseYaml(readText(caseFile))
+    : { data: Object.create(null), errors: [] };
 
-  if (fs.existsSync(promptFile)) {
-    for (const key of topLevelKeys(frontmatter(readText(promptFile)))) {
-      if (!PROMPT_KEYS.has(key))
+  for (const [file, doc, keys] of [
+    ["prompt.md", prompt, PROMPT_KEYS],
+    ["case.yaml", fs.existsSync(caseFile) ? caseDoc : null, CASE_KEYS],
+  ]) {
+    if (!doc) continue;
+    for (const message of doc.errors)
+      failures.push(`${label}: ${file}: ${message}`);
+    for (const key of Object.keys(doc.data)) {
+      if (!keys.has(key))
         failures.push(`${label}: unknown frontmatter key ${key}`);
     }
   }
-  for (const key of topLevelKeys(caseYamlLines)) {
-    if (!CASE_KEYS.has(key))
-      failures.push(`${label}: unknown frontmatter key ${key}`);
-  }
-  const found = graders(dir, caseYamlLines);
+  const { found, errors } = graders(dir, caseDoc);
+  for (const { file, message } of errors)
+    failures.push(`${label}: ${file}: ${message}`);
   if (!found.some((g) => GRADER_TYPES.has(g.type))) {
     failures.push(
       `${label}: no grader of a known type (${[...GRADER_TYPES].join(", ")})`,
     );
   }
-  for (const { where, type } of found) {
+  for (const { where, type, rejected } of found) {
+    if (rejected) continue;
     if (type === null) failures.push(`${label}: no type in ${where}`);
     else if (!GRADER_TYPES.has(type))
       failures.push(`${label}: unknown grader type ${type} in ${where}`);
   }
-  return { failures, scaffold: scaffoldPath(dir, caseYamlLines) };
+  const scaffolds = [];
+  if (caseDoc.errors.length === 0) {
+    const { paths, bad } = scaffoldPaths(dir, caseDoc.data);
+    for (let i = 0; i < bad; i++)
+      failures.push(`${label}: scaffold_script is not a path`);
+    scaffolds.push(...paths);
+  }
+  return { failures, scaffolds };
 }
 
 const SCAFFOLD_TIMEOUT_MS = 120000;
@@ -264,9 +236,11 @@ function runScaffold(script, label, timeout = SCAFFOLD_TIMEOUT_MS) {
 }
 
 function checkCase(dir, label) {
-  const { failures, scaffold } = checkStatic(dir, label);
-  if (scaffold && process.platform !== "win32")
-    failures.push(...runScaffold(scaffold, label));
+  const { failures, scaffolds } = checkStatic(dir, label);
+  if (process.platform !== "win32") {
+    for (const script of scaffolds)
+      failures.push(...runScaffold(script, label));
+  }
   return failures;
 }
 
@@ -466,17 +440,152 @@ test("a list item whose dash stands alone is a grader read at its first key inde
   );
 });
 
-test("a flow-style graders value that is not empty reports no type in grader 1", () => {
+test("a flow-style graders value is read", () => {
   const a = { "graders/a.md": "---\ntype: regex\n---\n" };
   assert.deepEqual(
     failuresOf("flow2", {
       ...a,
       "case.yaml": "name: flow2\ngraders: [{type: regex}]\n",
     }),
-    ["flow2: no type in case.yaml grader 1"],
+    [],
   );
   assert.deepEqual(
     failuresOf("flow3", { ...a, "case.yaml": "name: flow3\ngraders: []\n" }),
     [],
   );
 });
+
+const GRADER = { "graders/g.md": "---\ntype: regex\n---\n" };
+const NOT_A_LINE = "is not a key: value line, a list item or a comment";
+
+test(
+  "a scaffold written in flow style, as a block scalar or under context runs",
+  { skip: process.platform === "win32" },
+  () => {
+    const files = { ...GRADER, "bad.sh": "exit 1\n", "ok.sh": "exit 0\n" };
+    const caseYamls = [
+      "name: x\nexecution: {scaffold_script: bad.sh}\n",
+      "name: x\nexecution:\n  scaffold_script: |-\n    bad.sh\n",
+      "name: x\nexecution:\n  scaffold_script: >-\n    bad.sh\n",
+      "name: x\ncontext:\n  scaffold_script: bad.sh\n",
+      'name: x\ncontext:\n  scaffold_script: "bad.sh"\n',
+    ];
+    for (const yaml of caseYamls) {
+      assert.deepEqual(
+        failuresOf("x", { ...files, "case.yaml": yaml }),
+        ["x: scaffold exited 1 (bad.sh)"],
+        yaml,
+      );
+    }
+    assert.deepEqual(
+      failuresOf("x", {
+        ...files,
+        "case.yaml":
+          "name: x\nexecution:\n  scaffold_script: ok.sh\ncontext:\n  scaffold_script: bad.sh\n",
+      }),
+      ["x: scaffold exited 1 (bad.sh)"],
+    );
+    assert.deepEqual(
+      failuresOf("x", {
+        ...files,
+        "case.yaml":
+          "name: x\nexecution:\n  scaffold_script: bad.sh\ncontext:\n  scaffold_script: ./bad.sh\n",
+      }),
+      ["x: scaffold exited 1 (bad.sh)"],
+    );
+  },
+);
+
+test("a quoted or oddly spaced key is rejected by name", () => {
+  for (const [file, line] of [
+    ["case.yaml", '"scaffold_script": x'],
+    ["case.yaml", '"bogus": 1'],
+    ["case.yaml", "bogus : 1"],
+    ["prompt.md", '"bogus": 1'],
+    ["prompt.md", "bogus : 1"],
+  ]) {
+    const text =
+      file === "prompt.md" ? `---\n${line}\n---\n` : `name: x\n${line}\n`;
+    const files =
+      file === "prompt.md"
+        ? { ...GRADER, "prompt.md": text }
+        : { ...GRADER, "case.yaml": text };
+    assert.deepEqual(
+      failuresOf("x", files),
+      [`x: ${file}: line "${line}" ${NOT_A_LINE}`],
+      `${file} ${line}`,
+    );
+  }
+  assert.deepEqual(
+    failuresOf("x", {
+      ...GRADER,
+      "case.yaml": 'name: x\nexecution:\n  "scaffold_script": bad.sh\n',
+    }),
+    [`x: case.yaml: line ""scaffold_script": bad.sh" ${NOT_A_LINE}`],
+  );
+});
+
+test("an unclosed fence or a leading blank line fails, and a rejected file keeps its known type", () => {
+  assert.deepEqual(
+    failuresOf("x", { ...GRADER, "prompt.md": "---\nname: x\n" }),
+    ["x: prompt.md: no closing --- line"],
+  );
+  assert.deepEqual(
+    failuresOf("x", { ...GRADER, "prompt.md": "\n---\nname: x\n---\n" }),
+    ["x: prompt.md: no opening --- line"],
+  );
+  assert.deepEqual(failuresOf("x", { "graders/a.md": "---\ntype: regex\n" }), [
+    "x: graders/a.md: no closing --- line",
+    `x: no grader of a known type (${[...GRADER_TYPES].join(", ")})`,
+  ]);
+  assert.deepEqual(
+    failuresOf("x", { "graders/a.md": "---\ntype: regex\nbogus line\n---\n" }),
+    [`x: graders/a.md: line "bogus line" ${NOT_A_LINE}`],
+  );
+  assert.deepEqual(
+    failuresOf("x", { "graders/a.md": "---\ntype: vibes\nbogus line\n---\n" }),
+    [
+      `x: graders/a.md: line "bogus line" ${NOT_A_LINE}`,
+      `x: no grader of a known type (${[...GRADER_TYPES].join(", ")})`,
+    ],
+  );
+  assert.deepEqual(
+    failuresOf("x", { "graders/a.md": "---\nbogus line\n---\n" }),
+    [
+      `x: graders/a.md: line "bogus line" ${NOT_A_LINE}`,
+      `x: no grader of a known type (${[...GRADER_TYPES].join(", ")})`,
+    ],
+  );
+});
+
+test(
+  "a scaffold_script that is no non-empty string fails, and a rejected case.yaml runs none",
+  { skip: process.platform === "win32" },
+  () => {
+    for (const value of [
+      "\n    - a.sh",
+      ' ""',
+      "",
+      "\n    k: a.sh",
+      " [a.sh]",
+    ]) {
+      assert.deepEqual(
+        failuresOf("x", {
+          ...GRADER,
+          "case.yaml": `name: x\nexecution:\n  scaffold_script:${value}\n`,
+        }),
+        ["x: scaffold_script is not a path"],
+        JSON.stringify(value),
+      );
+    }
+    assert.deepEqual(
+      failuresOf("x", {
+        ...GRADER,
+        "bad.sh": "exit 1\n",
+        "case.yaml":
+          'name: x\nexecution:\n  scaffold_script: bad.sh\n"bogus": 1\n',
+      }),
+      [`x: case.yaml: line ""bogus": 1" ${NOT_A_LINE}`],
+    );
+  },
+);

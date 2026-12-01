@@ -95,6 +95,36 @@ test("with GIT_DIR and friends set in the parent env, createRepo touches only it
   }
 });
 
+test("the returned env holds no inherited GIT_ variable", () => {
+  const names = ["GIT_TRACE", "GIT_EDITOR"];
+  const saved = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+  process.env.GIT_TRACE = "0";
+  process.env.GIT_EDITOR = "true";
+  let repo;
+  try {
+    repo = createRepo();
+    assert.deepEqual(
+      Object.keys(repo.env)
+        .filter((k) => k.startsWith("GIT_"))
+        .sort(),
+      [
+        "GIT_AUTHOR_EMAIL",
+        "GIT_AUTHOR_NAME",
+        "GIT_COMMITTER_EMAIL",
+        "GIT_COMMITTER_NAME",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_NOSYSTEM",
+      ],
+    );
+  } finally {
+    if (repo) repo.dispose();
+    for (const n of names) {
+      if (saved[n] === undefined) delete process.env[n];
+      else process.env[n] = saved[n];
+    }
+  }
+});
+
 test("a failing git call throws with git stderr and dispose removes the folder", () => {
   const repo = createRepo();
   const base = path.dirname(repo.root);

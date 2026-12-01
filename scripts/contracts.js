@@ -105,6 +105,18 @@ function findDrift(root) {
       drift.push({ path: rel, problem: "differs" });
     }
   }
+  const contractsDir = path.join(root, "contracts");
+  if (fs.existsSync(contractsDir)) {
+    const names = fs
+      .readdirSync(contractsDir, { withFileTypes: true })
+      .filter((e) => !e.isDirectory() && !e.name.startsWith("."))
+      .map((e) => e.name)
+      .sort();
+    for (const name of names) {
+      if (!Object.hasOwn(table, name))
+        drift.push({ path: `contracts/${name}`, problem: "no table row" });
+    }
+  }
   const pluginsDir = path.join(root, "plugins");
   const plugins = fs.existsSync(pluginsDir)
     ? fs.readdirSync(pluginsDir, { withFileTypes: true })

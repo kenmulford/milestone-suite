@@ -170,7 +170,8 @@ function exportOld(root, plugin, env) {
       maxBuffer: 1 << 30,
     });
     if (archive.status !== 0) throw new RunError(`git archive ${ref} failed`);
-    const untar = spawnSync("tar", ["-x", "-C", tmp], {
+    // -f - keeps TAPE, which tar reads as the default archive, from replacing stdin.
+    const untar = spawnSync("tar", ["-x", "-f", "-", "-C", tmp], {
       input: archive.stdout,
       env,
     });
@@ -195,11 +196,11 @@ function exportOld(root, plugin, env) {
 function appendRows(file, rows) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const body = `${rows.join("\n")}\n`;
-  if (!fs.existsSync(file)) {
+  const existing = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  if (existing.trim() === "") {
     fs.writeFileSync(file, `${HEADER}\n${body}`);
     return;
   }
-  const existing = fs.readFileSync(file, "utf8");
   fs.appendFileSync(file, `${existing.endsWith("\n") ? "" : "\n"}${body}`);
 }
 
@@ -209,7 +210,7 @@ function run({ root, argv, env = process.env }) {
   let tmp = null;
   try {
     const opts = parseArgs(argv);
-    if (!opts.plugin || !(opts.plugin in CAPS)) {
+    if (!opts.plugin || !Object.hasOwn(CAPS, opts.plugin)) {
       throw new RunError(
         `unknown plugin, valid names: ${Object.keys(CAPS).join(", ")}`,
       );
@@ -303,8 +304,11 @@ function run({ root, argv, env = process.env }) {
         `partial run: claude ended by ${spawned.signal || spawned.error.message}`,
       );
     }
-    if (aggregate.partial === true)
-      lines.push(`partial run: ${aggregate.partialReason}`);
+    if (aggregate.partial === true) {
+      const reason = aggregate.partialReason;
+      const given = typeof reason === "string" && reason.trim() !== "";
+      lines.push(`partial run: ${given ? reason : "no reason given"}`);
+    }
     return { code: 0, lines };
   } catch (err) {
     if (!(err instanceof RunError)) throw err;

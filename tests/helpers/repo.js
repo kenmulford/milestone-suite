@@ -16,14 +16,11 @@ function isShimEntry(entry) {
   );
 }
 
-// A hook's environment can point git at the real repo through these, so the test repo never inherits them.
-const GIT_LOCATION_VARS =
-  /^GIT_(CONFIG_.*|DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|PREFIX|TEMPLATE_DIR|EXEC_PATH)$/;
-
 function cleanEnv() {
   const env = {};
+  // A hook's environment can point git at the real repo, and any other GIT_ variable can change what git does, so the test repo inherits none.
   for (const [key, value] of Object.entries(process.env)) {
-    if (!GIT_LOCATION_VARS.test(key)) env[key] = value;
+    if (!key.startsWith("GIT_")) env[key] = value;
   }
   env.PATH = (process.env.PATH || "")
     .split(path.delimiter)

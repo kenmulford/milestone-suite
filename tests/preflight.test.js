@@ -790,7 +790,7 @@ test("path words: fails by what the word resolves to", opts, () => {
       "prose after a closed fence",
       "~~~~\n```\n~~~~\nscripts/run.js in prose",
       { "scripts/run.js": "" },
-      false,
+      true,
     ],
     [
       "dot-dot landing outside",
@@ -868,5 +868,202 @@ test(
     const r = run(path.join(FIXTURES, "valid"), { claude: false });
     assert.equal(r.status, 1);
     assert.deepEqual(r.fails, ["FAIL root: claude: not found on PATH"]);
+  },
+);
+
+test(
+  "a string source with no plugin.json or another name fails by entry",
+  opts,
+  () => {
+    const catalogFails = (root) =>
+      run(root).fails.filter((l) => l.startsWith("FAIL catalog:"));
+    assert.deepEqual(catalogFails(plugin({}, { manifest: null })), [
+      "FAIL catalog: source: entry p has a source with no .claude-plugin/plugin.json",
+    ]);
+    for (const manifest of [
+      JSON.stringify({ name: "q", author: { name: "A" } }),
+      "{",
+      "null",
+    ]) {
+      assert.deepEqual(
+        catalogFails(plugin({}, { manifest })),
+        [
+          "FAIL catalog: source: entry p has a source whose plugin.json does not hold that name",
+        ],
+        manifest,
+      );
+    }
+    for (const source of ["./plugins/.", "./plugins/.."]) {
+      const catalog = CATALOG([{ name: "p", source }]);
+      assert.deepEqual(
+        catalogFails(plugin({}, { catalog })),
+        [
+          "FAIL catalog: source: entry p has a source that is not ./plugins/<name> or a url entry",
+        ],
+        source,
+      );
+    }
+    const nameless = CATALOG([{ source: "./plugins/p" }]);
+    assert.deepEqual(run(plugin({}, { catalog: nameless })).fails, [
+      "FAIL catalog: name: entry #0 has no name",
+    ]);
+  },
+);
+
+// Each case is [label, body, files, fails]; a failing case prints only path lines.
+function pathCases(cases, check) {
+  for (const [label, body, files, bad] of cases) {
+    const r = run(
+      plugin({ "skills/a/SKILL.md": skill("name: a", `${body}\n`), ...files }),
+    );
+    if (bad) {
+      assert.equal(r.status, 1, `${label}\n${r.stdout}`);
+      assert.equal(r.fails.length, 1, `${label}\n${r.stdout}`);
+      assert.match(r.fails[0], check, `${label}\n${r.stdout}`);
+    } else {
+      assert.equal(r.status, 0, `${label}\n${r.stdout}`);
+    }
+  }
+}
+
+test("path words: prose, links, line suffixes and dot paths", opts, () => {
+  const guide = { "references/g.md": "" };
+  const script = { "scripts/run.js": "" };
+  pathCases(
+    [
+      ["prose", "See scripts/run.js for details.", script, true],
+      ["titled link", '[g](references/g.md "the guide")', guide, true],
+      ["reference definition", "[g]: references/g.md", guide, true],
+      ["line suffix", "Read `scripts/run.js:12`.", script, true],
+      ["line range suffix", "Read `scripts/run.js:12-14`.", script, true],
+      ["bold", "Read **scripts/run.js**.", script, true],
+      ["bold, no period", "Read **scripts/run.js**", script, true],
+      ["italic", "Read *scripts/run.js*.", script, true],
+      ["dot-dot only", "Go to `../`.", {}, false],
+      ["dot-dot twice", "Go to `../..`.", {}, false],
+      [
+        "consumer paths",
+        "Read `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`.",
+        { ".claude-plugin/marketplace.json": "{}\n" },
+        false,
+      ],
+    ],
+    /^FAIL p: path: .*SKILL\.md: \S+ lacks the \$\{CLAUDE_PLUGIN_ROOT\}\/ prefix$/,
+  );
+});
+
+test("root-prefixed paths", opts, () => {
+  const script = { "scripts/run.js": "" };
+  pathCases(
+    [
+      [
+        "missing file",
+        "Run `${CLAUDE_PLUGIN_ROOT}/scripts/missing.js`.",
+        script,
+        true,
+      ],
+      [
+        "leaves the plugin",
+        "Run `${CLAUDE_PLUGIN_ROOT}/../other`.",
+        script,
+        true,
+      ],
+      ["parent only", "Run `${CLAUDE_PLUGIN_ROOT}/..`.", script, true],
+      [
+        "quote after the brace",
+        'Run "${CLAUDE_PLUGIN_ROOT}"/scripts/missing.js now.',
+        script,
+        true,
+      ],
+      [
+        "single quote after the brace",
+        "Run '${CLAUDE_PLUGIN_ROOT}'/scripts/missing.js now.",
+        script,
+        true,
+      ],
+      [
+        "closing angle bracket",
+        "Run <${CLAUDE_PLUGIN_ROOT}/scripts/missing.js>.",
+        script,
+        true,
+      ],
+      [
+        "existing file",
+        "Run `${CLAUDE_PLUGIN_ROOT}/scripts/run.js`.",
+        script,
+        false,
+      ],
+      [
+        "existing file with a line suffix",
+        "Run `${CLAUDE_PLUGIN_ROOT}/scripts/run.js:12`.",
+        script,
+        false,
+      ],
+      [
+        "existing file in angle brackets",
+        "Run <${CLAUDE_PLUGIN_ROOT}/scripts/run.js>.",
+        script,
+        false,
+      ],
+      [
+        "placeholder",
+        "Read `${CLAUDE_PLUGIN_ROOT}/references/<n>.md`.",
+        {},
+        false,
+      ],
+      ["glob", "Run `${CLAUDE_PLUGIN_ROOT}/scripts/*.js`.", {}, false],
+      [
+        "brace list",
+        "Run `${CLAUDE_PLUGIN_ROOT}/scripts/{a,b}.js`.",
+        {},
+        false,
+      ],
+      ["three dots", "Run `${CLAUDE_PLUGIN_ROOT}/...`.", {}, false],
+      ["ellipsis", "Run `${CLAUDE_PLUGIN_ROOT}/…`.", {}, false],
+      ["heading anchor", "See `${CLAUDE_PLUGIN_ROOT}/#Heading`.", {}, false],
+      [
+        "bare prefix",
+        "Paths start with `${CLAUDE_PLUGIN_ROOT}/` here.",
+        {},
+        false,
+      ],
+    ],
+    /^FAIL p: path: .*SKILL\.md: \$\{CLAUDE_PLUGIN_ROOT\}\/\S* names nothing inside the plugin$/,
+  );
+});
+
+test("an unbraced plugin root variable gives one path line", opts, () => {
+  const r = run(
+    plugin({
+      "skills/a/SKILL.md": skill(
+        "name: a",
+        "Run `node $CLAUDE_PLUGIN_ROOT/scripts/run.js` and $CLAUDE_PLUGIN_ROOT/x.\n",
+      ),
+      "scripts/run.js": "",
+    }),
+  );
+  assert.equal(r.status, 1);
+  assert.equal(r.fails.length, 1, r.stdout);
+  assert.match(
+    r.fails[0],
+    /^FAIL p: path: skills[\\/]a[\\/]SKILL\.md: \$CLAUDE_PLUGIN_ROOT is not substituted, write \$\{CLAUDE_PLUGIN_ROOT\}$/,
+  );
+});
+
+test(
+  "a root that is no folder prints one line and starts nothing",
+  opts,
+  () => {
+    const dir = tempDir();
+    write(dir, "file.txt", "x\n");
+    for (const root of [
+      path.join(dir, "missing"),
+      path.join(dir, "file.txt"),
+    ]) {
+      const r = run(root);
+      assert.equal(r.status, 1);
+      assert.equal(r.stdout, `FAIL root: root: ${root} is not a folder\n`);
+      assert.deepEqual(r.calls, []);
+    }
   },
 );

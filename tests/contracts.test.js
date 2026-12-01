@@ -278,6 +278,31 @@ test("a dotfile in a plugin contracts folder is ignored and another unexpected f
   });
 });
 
+test("a file in contracts/ with no table row is reported, a dotfile and a folder are not", () => {
+  withRoot(allPlugins, (root) => {
+    copyContracts(root);
+    const dir = path.join(root, "contracts");
+    fs.writeFileSync(path.join(dir, "zz.txt"), "x\n");
+    fs.writeFileSync(path.join(dir, "aa.txt"), "x\n");
+    fs.writeFileSync(path.join(dir, ".DS_Store"), "x");
+    fs.mkdirSync(path.join(dir, "sub"));
+    assert.deepEqual(findDrift(root), [
+      { path: "contracts/aa.txt", problem: "no table row" },
+      { path: "contracts/zz.txt", problem: "no table row" },
+    ]);
+  });
+});
+
+test("a missing contracts folder lists no file without a row", () => {
+  withRoot([], (root) => {
+    fs.rmSync(path.join(root, "contracts"), { recursive: true });
+    assert.deepEqual(
+      findDrift(root).filter((d) => d.problem === "no table row"),
+      [],
+    );
+  });
+});
+
 test("the script never calls process.exit", () => {
   assert.doesNotMatch(
     fs.readFileSync(path.join(repoRoot, "scripts", "contracts.js"), "utf8"),
@@ -328,6 +353,6 @@ test("the repo has no drift", () => {
   assert.deepEqual(
     drift,
     [],
-    `${drift.map((d) => `${d.path}: ${d.problem}`).join("\n")}\nan unexpected file is removed by hand, every other drift is fixed by node scripts/contracts.js`,
+    `${drift.map((d) => `${d.path}: ${d.problem}`).join("\n")}\nan unexpected file is removed by hand, a file with no table row gets one in scripts/contracts.js, every other drift is fixed by node scripts/contracts.js`,
   );
 });

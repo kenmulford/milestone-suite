@@ -129,6 +129,44 @@ test(
   },
 );
 
+test("a long answer reaches the caller whole with status 0", { skip }, () => {
+  const stub = createGhStub([
+    { match: ["pr", "list"], stdout: "x".repeat(262144) },
+  ]);
+  try {
+    const out = runGh(stub, ["pr", "list"]);
+    assert.equal(out.status, 0);
+    assert.equal(out.stdout.length, 262144);
+  } finally {
+    stub.dispose();
+  }
+});
+
+test(
+  "a relative PATH entry counts as a folder under the working directory",
+  { skip },
+  () => {
+    const stub = createGhStub([]);
+    const cwd = makeTemp("gh-relative-");
+    try {
+      fs.mkdirSync(path.join(cwd, "bin"));
+      fs.writeFileSync(path.join(cwd, "bin", "gh"), "#!/bin/sh\n", {
+        mode: 0o755,
+      });
+      const env = {
+        ...process.env,
+        PATH: ["bin", stub.dir].join(path.delimiter),
+      };
+      const names = (err) => err.message.includes(path.join(cwd, "bin"));
+      assert.throws(() => stub.assertStubFirst(env, cwd), names);
+      assert.throws(() => stub.run("gh", [], { env, cwd }), names);
+    } finally {
+      stub.dispose();
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  },
+);
+
 test(
   "env(base) layers the stub on a repo env and keeps its other variables",
   { skip },

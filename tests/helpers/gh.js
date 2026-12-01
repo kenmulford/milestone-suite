@@ -15,11 +15,12 @@ fs.appendFileSync(path.join(__dirname, 'calls.log'), JSON.stringify(argv) + '\\n
 const row = table.find((r) => r.match.length <= argv.length && r.match.every((a, i) => a === argv[i]));
 if (!row) {
   process.stderr.write('gh stub: no table row matches argv ' + JSON.stringify(argv) + '\\n');
-  process.exit(99);
+  process.exitCode = 99;
+} else {
+  process.stdout.write(row.stdout || '');
+  process.stderr.write(row.stderr || '');
+  process.exitCode = row.status || 0;
 }
-process.stdout.write(row.stdout || '');
-process.stderr.write(row.stderr || '');
-process.exit(row.status || 0);
 `;
 
 function createGhStub(table) {
@@ -31,11 +32,11 @@ function createGhStub(table) {
     env(base = process.env) {
       return { ...base, PATH: [dir, base.PATH].join(path.delimiter) };
     },
-    // An empty PATH entry is the child's working directory, so a gh there precedes the stub.
+    // An empty or relative PATH entry is read from the child's working directory, so a gh there precedes the stub.
     assertStubFirst(env, cwd = process.cwd()) {
       const first = (env.PATH || "")
         .split(path.delimiter)
-        .map((entry) => entry || cwd)
+        .map((entry) => path.resolve(cwd, entry))
         .find((entry) => fs.existsSync(path.join(entry, "gh")));
       if (first !== dir)
         throw new Error(

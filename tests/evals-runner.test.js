@@ -522,6 +522,70 @@ test(
   },
 );
 
+test(
+  "--old extracts from stdin whatever TAPE names",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setup(t, { git: true });
+    s.repo.git(["update-ref", `refs/old/${PLUGIN}`, "HEAD"]);
+    s.repo.env.TAPE = path.join(s.root, "no-such-tape");
+    assert.equal(s.exec([PLUGIN, "--old"]).code, 0);
+  },
+);
+
+test(
+  "a plugin name that is an Object.prototype key is unknown",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setup(t);
+    for (const name of ["constructor", "toString", "__proto__"]) {
+      const out = s.exec([name]);
+      assert.equal(out.code, 1, name);
+      assert.equal(out.lines.length, 1, name);
+      assert.ok(out.lines[0].startsWith("unknown plugin"), out.lines[0]);
+    }
+    assert.equal(s.calls().length, 0);
+  },
+);
+
+test(
+  "a RESULTS.md of only white space is rewritten with the header",
+  { skip: SKIP_STUB },
+  (t) => {
+    for (const blank of ["", "  \n\n", "\t\n"]) {
+      const s = setup(t);
+      fs.writeFileSync(s.results, blank);
+      assert.equal(s.exec([PLUGIN]).code, 0);
+      assert.equal(
+        fs.readFileSync(s.results, "utf8"),
+        `${HEADER}| case-one | 0.83 | new | claude-sonnet-5-5 | claude-sonnet-5-5 |\n`,
+        JSON.stringify(blank),
+      );
+    }
+  },
+);
+
+test(
+  "a partial aggregate with no usable reason prints no reason given",
+  { skip: SKIP_STUB },
+  (t) => {
+    for (const reason of [
+      "",
+      ',"partialReason":7',
+      ',"partialReason":""',
+      ',"partialReason":"  "',
+    ]) {
+      const s = setup(t);
+      const out = s.exec(
+        [PLUGIN],
+        `raw:{"cases":[{"name":"c"}],"partial":true${reason}}`,
+      );
+      assert.equal(out.code, 0, reason);
+      assert.deepEqual(out.lines, ["partial run: no reason given"], reason);
+    }
+  },
+);
+
 test("docs/live-check.md has the title, the sentence and the five sections in order", () => {
   const text = fs.readFileSync(
     path.join(REPO_ROOT, "docs", "live-check.md"),
