@@ -7,14 +7,15 @@
 //   issueFiles        absolute paths of the issue-<n>.md files of the folded issues
 //   rangeDiff         absolute path of range.diff                                  (source only)
 //   coherenceSchema   the parsed coherence-result.json contract, passed to coherence as it came (source only)
-//   head              the 40 or 64 character lowercase hex sha of the run branch   (source only)
+//   head              the 40 or 64 character lowercase hex sha of the run branch the review covers, returned as it came so the writer can refuse a branch that moved
 //   sourceGlobs       string[], the profile's globs                                (source only)
 //   domainSkills      string[], exact skill names                                  (source only)
 //   decided           the decided items joined by " | ", or "none"                 (source only)
 //   writeUps          the earlier write-up paths joined by ", ", or "none"         (source only)
 // Every string that enters a prompt line is a single line: no control character, no U+2028 or U+2029, because a line break would let a value start a line of its own.
 //
-// Returns {review: {findings, helpers, criteria}, coherence, notices}, or {error}. review is null after two failed replies, and coherence is null when
+// Returns {head, review: {findings, helpers, criteria}, coherence, notices}, or {error}. head is args.head in every kind, also when review is null.
+// review is null after two failed replies, and coherence is null when
 // the range holds no source, the agent is absent, or its return cannot be written up. A throw out of the script drops every result, so none leaves it.
 //
 // The reviewer reply holds three fenced JSON arrays, or one in criteria-only mode, with no schema because /code-review runs inside the agent.
@@ -53,10 +54,10 @@ function check(a) {
   for (let i = 0; i < a.issueFiles.length; i++) {
     if (!isAbsolute(a.issueFiles[i])) return `args.issueFiles[${i}] must be an absolute path on one line`;
   }
+  if (typeof a.head !== 'string' || !SHA.test(a.head)) return 'args.head must be a 40 or 64 character lowercase hex sha';
   if (a.kind !== 'source') return null;
   if (!isAbsolute(a.rangeDiff)) return 'args.rangeDiff must be an absolute path on one line';
   if (!isObject(a.coherenceSchema)) return 'args.coherenceSchema must be an object';
-  if (typeof a.head !== 'string' || !SHA.test(a.head)) return 'args.head must be a 40 or 64 character lowercase hex sha';
   if (!isLines(a.sourceGlobs, isLine)) return 'args.sourceGlobs must be an array of non-empty single-line strings';
   if (!isLines(a.domainSkills, isLine)) return 'args.domainSkills must be an array of non-empty single-line strings';
   if (!isLine(a.decided)) return 'args.decided must be a non-empty single-line string';
@@ -220,14 +221,14 @@ async function run() {
     );
     const only = await reviewCall(args, 'criteria-only');
     if (only.notice) notices.push(only.notice);
-    return { review: only.review, coherence: null, notices };
+    return { head: args.head, review: only.review, coherence: null, notices };
   }
   const [r, c] = await parallel([() => reviewCall(args, 'full'), () => coherenceCall(args)]);
   const reviewed = r ?? { review: null, notice: 'review failed twice: the call was lost' };
   const cohered = c ?? { coherence: null, notice: 'coherence skipped: the call was lost' };
   if (reviewed.notice) notices.push(reviewed.notice);
   if (cohered.notice) notices.push(cohered.notice);
-  return { review: reviewed.review, coherence: cohered.coherence, notices };
+  return { head: args.head, review: reviewed.review, coherence: cohered.coherence, notices };
 }
 
 try {

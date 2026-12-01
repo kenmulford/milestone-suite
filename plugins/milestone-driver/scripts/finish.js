@@ -246,6 +246,8 @@ function rangeCommand(repo, flags) {
     files.push(found);
   }
   if (files.length === 0) throw new StopError(NO_HEADER);
+  // The profile holds the globs the range is judged by, so a range that changes it is source whatever the globs say. Lower case, because a file system that folds case reads another spelling.
+  if (files.some((f) => f.toLowerCase() === ".milestone-config/driver.json")) return { kind: "source", files };
   const { sourceGlobs } = readConfig(repo);
   return { kind: files.some((f) => sourceGlobs.some((g) => matchesGlob(g, f))) ? "source" : "documents", files };
 }
@@ -361,8 +363,13 @@ function writeCommand(repo, flags) {
     throw new UsageError("--result is not JSON");
   }
   const result = checkResult(value);
+  if (typeof value.head !== "string" || !SHA.test(value.head)) {
+    throw new UsageError("--result head must be the 40 or 64 character lowercase hex sha of the reviewed commit");
+  }
 
   const { commit, tree } = headOf(repo, run);
+  // A commit that landed while the review ran would otherwise be recorded as reviewed.
+  if (value.head !== commit) throw new StopError(`the review covered ${value.head} but HEAD is ${commit}`);
   if (result.review === null) throw new StopError("the review failed: its result holds review null");
   const folder = runFolderOf(repo, run);
   if (!plainFolder(repo, folder)) throw new StopError("the run folder is missing or holds a link");

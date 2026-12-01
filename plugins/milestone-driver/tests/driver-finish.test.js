@@ -269,6 +269,7 @@ const RESULT = () => ({
     helpers: [{ where: "src/h.js (a)", text: "duplicate" }],
     criteria: [{ severity: "important", where: "/x/issue-1.md (a toggle)", text: "unmet" }],
   },
+  head: headSha(),
   coherence: structuredClone(COH),
   notices: ["one notice"],
 });
@@ -277,8 +278,10 @@ const resultFile = (s, value) => {
   fs.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
   return file;
 };
+// A result object gets the commit at HEAD as its head unless the test sets one, and an undefined head leaves the key out of the file.
+const withHead = (v) => (typeof v === "object" && v !== null && !Array.isArray(v) ? { head: headSha(), ...v } : v);
 const write = (s, value, { round = "1", run = s.branch } = {}) =>
-  finish("write", "--run", run, "--round", round, "--result", resultFile(s, value), "--repo", REAL);
+  finish("write", "--run", run, "--round", round, "--result", resultFile(s, withHead(value)), "--repo", REAL);
 
 const finding = (id, source, severity, where, text, mustFix) => ({ id, source, severity, where, text, mustFix, state: "open" });
 const EXPECTED = (commit, tree, round) => ({
@@ -489,6 +492,48 @@ test("write: a linked --result is refused", LINK, () => {
   const r = finish("write", "--run", s.branch, "--round", "1", "--result", link, "--repo", REAL);
   assert.equal(r.status, 2);
   assert.ok(!fs.existsSync(path.join(s.folder, "finish.json")));
+});
+
+test("write: a result whose head is another commit stops and writes neither file", () => {
+  const s = scenario();
+  const before = headSha();
+  fs.writeFileSync(path.join(REAL, `late${s.n}.txt`), "late\n");
+  repo.git(["add", `late${s.n}.txt`]);
+  repo.git(["commit", "-m", "lands while the review runs"]);
+  for (const head of [before, "0".repeat(40), "f".repeat(64)]) {
+    for (const value of [RESULT(), { ...RESULT(), review: null }]) {
+      const r = write(s, { ...value, head });
+      assert.equal(r.status, 1, head);
+      assert.deepEqual(Object.keys(r.json), ["stop"], head);
+      assert.match(r.json.stop, /covered/);
+      assert.ok(!/[\r\n]/.test(r.json.stop));
+      assert.ok(!fs.existsSync(path.join(s.folder, "finish.json")), head);
+      assert.ok(!fs.existsSync(writeUpOf(s)), head);
+    }
+  }
+  assert.equal(write(s, RESULT()).status, 0);
+});
+
+test("write: a result with no head or a bad head is a usage error and writes nothing", () => {
+  const s = scenario();
+  for (const head of [undefined, null, 5, "", "abc", "A".repeat(40), "a".repeat(41), `${headSha()}\n`]) {
+    const r = write(s, { ...RESULT(), head });
+    assert.equal(r.status, 2, String(head));
+    assert.deepEqual(Object.keys(r.json), ["error"], String(head));
+    assert.match(r.json.error, /head/);
+    assert.ok(!fs.existsSync(path.join(s.folder, "finish.json")));
+    assert.ok(!fs.existsSync(writeUpOf(s)));
+  }
+});
+
+test("range: a path equal to .milestone-config/driver.json is source whatever the globs say, in any letter case", () => {
+  const s = scenario();
+  for (const p of [".milestone-config/driver.json", ".Milestone-Config/Driver.JSON"]) {
+    assert.deepEqual(kindOf(s, hdr("docs/a.md") + hdr(p)), { kind: "source", files: ["docs/a.md", p] });
+  }
+  for (const p of ["docs/driver.json", ".milestone-config/driver.json.bak", "x/.milestone-config/driver.json", ".milestone-config/other.json"]) {
+    assert.equal(kindOf(s, hdr(p)).kind, "documents", p);
+  }
 });
 
 const SHAPES = (() => {

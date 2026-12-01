@@ -67,7 +67,8 @@ test("source: one parallel with one reviewer and one coherence call, and the ret
   assert.equal(calls.filter((c) => c.fn === "parallel")[0].args[0].length, 2);
   assert.equal(byType(calls, REVIEWER).length, 1);
   assert.equal(byType(calls, COHERENCE).length, 1);
-  assert.deepEqual(Object.keys(result), ["review", "coherence", "notices"]);
+  assert.deepEqual(Object.keys(result), ["head", "review", "coherence", "notices"]);
+  assert.equal(result.head, HEAD);
   assert.deepEqual(result.review, { findings: [F], helpers: [H], criteria: [C] });
   assert.deepEqual(result.coherence, COH);
   assert.deepEqual(result.notices, []);
@@ -220,7 +221,7 @@ test("a second miss is never followed by a third call", async () => {
 test("documents and empty: criteria-only reviewer call, no code review, no coherence, one notice", async () => {
   for (const kind of ["documents", "empty"]) {
     const { result, calls } = await runWorkflow(SCRIPT, {
-      args: baseArgs({ kind, rangeDiff: undefined, coherenceSchema: undefined, head: undefined, sourceGlobs: undefined, domainSkills: undefined, decided: undefined, writeUps: undefined }),
+      args: baseArgs({ kind, rangeDiff: undefined, coherenceSchema: undefined, sourceGlobs: undefined, domainSkills: undefined, decided: undefined, writeUps: undefined }),
       agent: () => fence([C]),
     });
     assert.equal(byType(calls, COHERENCE).length, 0, kind);
@@ -252,7 +253,35 @@ test("criteria-only: one array is expected, a criteria entry with another severi
   assert.deepEqual(ok.result.review, { findings: [], helpers: [], criteria: [] });
 });
 
-const noSource = { rangeDiff: undefined, coherenceSchema: undefined, head: undefined, sourceGlobs: undefined, domainSkills: undefined, decided: undefined, writeUps: undefined };
+const noSource = { rangeDiff: undefined, coherenceSchema: undefined, sourceGlobs: undefined, domainSkills: undefined, decided: undefined, writeUps: undefined };
+
+test("head is required in every kind, and every result returns it, also when review is null", async () => {
+  for (const kind of ["source", "documents", "empty"]) {
+    const rest = kind === "source" ? {} : noSource;
+    for (const head of [undefined, null, 5, "", "abc", "a".repeat(41), "A".repeat(40), `${"a".repeat(40)}\n`]) {
+      const { result, calls } = await runWorkflow(SCRIPT, {
+        args: baseArgs({ kind, ...rest, head }),
+        agent: () => assert.fail("an agent was called"),
+      });
+      assert.deepEqual(Object.keys(result), ["error"], `${kind} ${head}`);
+      assert.ok(result.error.includes("head"), `${kind} ${head}: ${result.error}`);
+      assert.equal(calls.filter((c) => c.fn === "agent").length, 0);
+    }
+    for (const [head, lost] of [[HEAD, false], ["b".repeat(64), true]]) {
+      const { result } = await runWorkflow(SCRIPT, {
+        args: baseArgs({ kind, ...rest, head }),
+        agent: (prompt, opts) => {
+          if (opts.agentType === COHERENCE) return COH;
+          if (lost) return null;
+          return kind === "source" ? GOOD : fence([C]);
+        },
+      });
+      assert.deepEqual(Object.keys(result), ["head", "review", "coherence", "notices"], kind);
+      assert.equal(result.head, head, kind);
+      assert.equal(result.review === null, lost, kind);
+    }
+  }
+});
 
 test("documents and empty need only runBranch, integrationBranch, kind and issueFiles", async () => {
   for (const kind of ["documents", "empty"]) {
@@ -378,7 +407,7 @@ test("the file opens with its meta literal, calls neither Date.now nor Math.rand
     assert.equal(text.split(shape).length - 1, 1, shape);
   }
   const top = text.slice(0, text.indexOf("export const meta"));
-  for (const word of ["runBranch", "integrationBranch", "kind", "issueFiles", "rangeDiff", "coherenceSchema", "head", "sourceGlobs", "domainSkills", "decided", "writeUps", "{review: {findings, helpers, criteria}, coherence, notices}"]) {
+  for (const word of ["runBranch", "integrationBranch", "kind", "issueFiles", "rangeDiff", "coherenceSchema", "head", "sourceGlobs", "domainSkills", "decided", "writeUps", "{head, review: {findings, helpers, criteria}, coherence, notices}"]) {
     assert.ok(top.includes(word), word);
   }
 });
