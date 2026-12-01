@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const childProcess = require("node:child_process");
 
-const { runGit } = require("../../hooks/guard/profile.js");
+const { runGit, readProfile, denyText } = require("../../hooks/guard/profile.js");
 const { readConfig } = require("../read-config.js");
 const { hasWriteAccess } = require("../../contracts/outside.js");
 
@@ -18,7 +18,9 @@ const PR_LIMIT = 1000;
 const COMMITS_CAP = 250;
 const CANARY_OK = "milestone-guard ok";
 const CANARY_PUSH = ["push", "--dry-run", "origin", "HEAD:refs/heads/release/guard-canary"];
-const DENY_PREFIX = "milestone-driver:";
+const CANARY_BRANCH = "release/guard-canary";
+// The head of a merged pull request is text from GitHub, and the run branch name is printed for later commands to use.
+const RUN_BRANCH = /^(?:milestone-[1-9]\d*|issue\/[1-9]\d*)(?:-[a-z0-9-]+)?$/;
 const DECIDING = new Set(["needs decision", "needs design", "blocked"]);
 const GATE_NAMES = ["unit", "preflight", "e2e"];
 const GATE_STATUS = ["pass", "fail", "n/a"];
@@ -300,6 +302,37 @@ const validFinish = (v) =>
   Array.isArray(v.findings) &&
   v.findings.every((f) => isObject(f) && typeof f.mustFix === "boolean" && FINDING_STATE.includes(f.state));
 
+// Device and inode name a file whatever its spelling; a part that is missing has no id.
+function idOf(p) {
+  try {
+    const st = fs.lstatSync(p, { bigint: true });
+    return `${st.dev}:${st.ino}`;
+  } catch {
+    return null;
+  }
+}
+
+// True when git lists an entry that is, or may be, .milestone-config/.runtime or a file under it, or when the list cannot be read. The whole list is read and compared in lower case, because a file system that folds case reads a file committed as .Runtime/... as the run's own, and a gitlink is an entry of the list too. A name folded beyond ASCII case is caught by the same file's device and inode (the pattern of contracts/runtime-dir.js assertNothingTracked).
+function runtimeTracked(repo) {
+  const listed = runGit(repo, ["-C", repo, "ls-files", "-z"]);
+  if (listed.error || listed.status !== 0) return true;
+  const config = idOf(path.join(repo, ".milestone-config"));
+  const runtime = idOf(path.join(repo, ".milestone-config", ".runtime"));
+  const seen = new Map();
+  const same = (key, rel, id) => {
+    if (!seen.has(key)) seen.set(key, id !== null && idOf(path.join(repo, ...rel)) === id);
+    return seen.get(key);
+  };
+  for (const entry of listed.stdout.split("\0")) {
+    if (entry === "") continue;
+    const lower = entry.toLowerCase();
+    if (lower === ".milestone-config" || lower === ".milestone-config/.runtime" || lower.startsWith(".milestone-config/.runtime/")) return true;
+    const [first, second] = entry.split("/");
+    if (same(first, [first], config) && (second === undefined || same(`${first}/${second}`, [first, second], runtime))) return true;
+  }
+  return false;
+}
+
 // A file counts only where no part of the path below repo is a link, it is a regular file and git tracks nothing in the run folder: a committed gates.json would pass for the run's own evidence. Anything else is absent.
 function readRunFiles(repo, folder) {
   const rel = path.relative(repo, folder);
@@ -308,9 +341,16 @@ function readRunFiles(repo, folder) {
     at = path.join(at, part);
     const st = lstatOrNull(at);
     if (st === null || st.isSymbolicLink() || !st.isDirectory()) return null;
+    // A file system that folds case finds a folder under a spelling it does not have on disk.
+    let real;
+    try {
+      real = fs.realpathSync.native(at);
+    } catch {
+      return null;
+    }
+    if (path.basename(real) !== part) return null;
   }
-  const tracked = runGit(repo, ["-C", repo, "ls-files", "-z", "--", `:(literal)${rel.split(path.sep).join("/")}`]);
-  if (tracked.error || tracked.status !== 0 || tracked.stdout !== "") return null;
+  if (runtimeTracked(repo)) return null;
   const read = (name, valid) => {
     const file = path.join(folder, name);
     const st = lstatOrNull(file);
@@ -453,6 +493,15 @@ function runCanaries(repo, platform = process.platform) {
   if (gh.error || gh.status !== 0 || typeof gh.stdout !== "string" || gh.stdout.replace(/\r?\n$/, "") !== CANARY_OK) {
     return `canary failed: gh --milestone-guard did not exit 0 and print ${CANARY_OK} (${detail(gh)})`;
   }
+  // The guard prints this line itself when it refuses the push, so only a whole stderr line equal to it proves the guard answered: a remote or another hook can print the prefix.
+  let expected;
+  try {
+    const profile = readProfile(repo);
+    if (profile === null) return `canary failed: git ${CANARY_PUSH.join(" ")} has no profile to build the guard's deny text from`;
+    expected = denyText("push", CANARY_BRANCH, profile).trim();
+  } catch (err) {
+    return `canary failed: git ${CANARY_PUSH.join(" ")} has no deny text to compare (${oneLine(err && err.message)})`;
+  }
   // A credential prompt would hold an unattended run.
   const had = Object.hasOwn(process.env, "GIT_TERMINAL_PROMPT");
   const saved = process.env.GIT_TERMINAL_PROMPT;
@@ -464,7 +513,7 @@ function runCanaries(repo, platform = process.platform) {
     if (had) process.env.GIT_TERMINAL_PROMPT = saved;
     else delete process.env.GIT_TERMINAL_PROMPT;
   }
-  const refused = !push.error && typeof push.status === "number" && push.status !== 0 && `${push.stdout}${push.stderr}`.includes(DENY_PREFIX);
+  const refused = !push.error && typeof push.status === "number" && push.status !== 0 && typeof push.stderr === "string" && lines(push.stderr).some((line) => line.trim() === expected);
   if (refused) return null;
   return `canary failed: git ${CANARY_PUSH.join(" ")} was not refused with the guard's deny text (${detail(push)})`;
 }
@@ -643,9 +692,11 @@ function compute(repo, config, args) {
 
   let step;
   let printed = name;
+  let from = null;
   if (shipped.length > 0) {
     step = 15;
     printed = shipped[0].head;
+    from = shipped[0].number;
   } else if (openPr || filesSettle(repo, runFolderOf(repo, name), ref)) {
     step = 10;
   } else if (open.some((i) => !trailers.has(i.number))) {
@@ -654,8 +705,12 @@ function compute(repo, config, args) {
     step = 8;
   } else {
     step = 15;
-    if (counted.length > 0) printed = counted[0].head;
+    if (counted.length > 0) {
+      printed = counted[0].head;
+      from = counted[0].number;
+    }
   }
+  if (from !== null && !RUN_BRANCH.test(printed)) throw new ProbeError("run branch", `the head of #${from} is not a run branch name`);
 
   const printedRef = printed === name ? ref : branchRef(repo, printed);
   const printedLog = printed === name ? log : readRunLog(repo, config, printedRef);

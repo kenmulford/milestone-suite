@@ -1010,6 +1010,118 @@ test("readLock returns {pid, branch} or null and throws naming the file for one 
   fresh(w);
 });
 
+// ---- scan fixes: the tracked check over the whole repo, the push canary's exact line, the printed head
+
+const track = (w, mode, id, rel) => w.repo.git(["update-index", "--add", "--cacheinfo", `${mode},${id},${rel}`]);
+const untrack = (w, rel) => w.repo.git(["update-index", "--force-remove", "--", rel]);
+
+test("a tracked entry at or under .milestone-config/.runtime, in any letter case or as a gitlink, makes the run files absent, and a tracked sibling does not", T, () => {
+  const w = fresh(B(), ["work"]);
+  const tree = treeOf(w);
+  writeRun(w, gates(tree), finish(tree));
+  const o = { issues: [issue(5)] };
+  const blob = w.repo.git(["rev-parse", "HEAD:README.md"]).trim();
+  const commit = w.repo.git(["rev-parse", "HEAD"]).trim();
+  assert.equal(stepOf(w, o), 10);
+  for (const rel of [".milestone-config/notes.txt", ".milestone-config/.runtimes/x", ".milestone-config/.runtime-old"]) {
+    track(w, "100644", blob, rel);
+    try {
+      assert.equal(stepOf(w, o), 10, rel);
+    } finally {
+      untrack(w, rel);
+    }
+  }
+  const refused = [
+    ["100644", blob, ".milestone-config/.Runtime/driver/x.txt"],
+    ["100644", blob, ".milestone-config/.RUNTIME/driver/gates.json"],
+    ["100644", blob, ".milestone-config/.RunTime"],
+    ["160000", commit, ".milestone-config/.runtime"],
+    ["160000", commit, ".milestone-config/.Runtime"],
+  ];
+  for (const [mode, id, rel] of refused) {
+    track(w, mode, id, rel);
+    try {
+      assert.equal(stepOf(w, o), 2, rel);
+    } finally {
+      untrack(w, rel);
+    }
+  }
+  assert.equal(stepOf(w, o), 10);
+});
+
+test("a run folder whose name on disk differs in letter case from .runtime is not read", T, () => {
+  const w = fresh(B(), ["work"]);
+  // Only a file system that folds case names one folder by two spellings.
+  if (!fs.existsSync(path.join(w.root, ".MILESTONE-CONFIG"))) return;
+  const tree = treeOf(w);
+  const odd = path.join(w.root, ".milestone-config", ".Runtime", "driver", BASE);
+  writeJson(path.join(odd, "gates.json"), gates(tree));
+  writeJson(path.join(odd, "finish.json"), finish(tree));
+  assert.equal(stepOf(w, { issues: [issue(5)] }), 2);
+  fs.rmSync(path.join(w.root, ".milestone-config", ".Runtime"), { recursive: true, force: true });
+  writeRun(w, gates(tree), finish(tree));
+  assert.equal(stepOf(w, { issues: [issue(5)] }), 10);
+});
+
+const { denyText } = require("../hooks/guard/profile.js");
+const CANARY_TEXT = denyText("push", "release/guard-canary", PROFILE);
+
+function withHook(w, stderrText, fn) {
+  const dir = path.join(w.root, ".git", "hooks");
+  fs.mkdirSync(dir, { recursive: true });
+  const message = path.join(w.home, "hook-message.txt");
+  const hook = path.join(dir, "pre-push");
+  fs.writeFileSync(message, stderrText);
+  fs.writeFileSync(hook, `#!/bin/sh\ncat '${message}' >&2\nexit 1\n`, { mode: 0o755 });
+  try {
+    return fn();
+  } finally {
+    fs.rmSync(hook, { force: true });
+  }
+}
+
+const canaryOf = (w) => withEnv(childEnv(w, mkStub(table({}))), () => st().runCanaries(w.root));
+
+test("the push canary accepts only a whole stderr line equal to the guard's deny text for release/guard-canary", POSIX, () => {
+  const w = fresh(B());
+  const other = denyText("push", "main", PROFILE);
+  const accepted = [`${CANARY_TEXT}\n`, `noise\n  ${CANARY_TEXT}  \r\nmore\n`, `${CANARY_TEXT}\r\n`];
+  for (const text of accepted) assert.equal(withHook(w, text, () => canaryOf(w)), null, text);
+  const refused = [
+    "milestone-driver: push is blocked.\n",
+    `remote: ${CANARY_TEXT}\n`,
+    `${CANARY_TEXT} and more\n`,
+    `${CANARY_TEXT.slice(0, -1)}\n`,
+    `${other}\n`,
+    "",
+  ];
+  for (const text of refused) assert.match(withHook(w, text, () => canaryOf(w)), /git push --dry-run/, text);
+});
+
+test("the push canary of the installed guard follows the profile: the same text is accepted, and a profile that lets the branch pass fails", T, () => {
+  const w = freshG();
+  assert.equal(canaryOf(w), null);
+  writeJson(path.join(w.root, ".milestone-config", "driver.json"), { ...PROFILE, integrationBranch: "develop" });
+  assert.equal(canaryOf(w), null);
+  writeJson(path.join(w.root, ".milestone-config", "driver.json"), { ...PROFILE, integrationBranch: "release/guard-canary" });
+  assert.match(canaryOf(w), /git push --dry-run/);
+});
+
+test("a merged head that is not a run branch name stops naming the pull request and never the head, and one that is prints as it is", T, () => {
+  const w = fresh(B());
+  const odd = ["milestone-6-a..b", 'milestone-6-a"b', "milestone-6-$(x)", "milestone-6-Upper", "milestone-6-a_b", "milestone-6-"];
+  for (const head of odd) {
+    const line = stopped(go(w, { issues: [issue(5)], merged: [pr(head, { number: 7, body: "Issue: #5" })] }).r, /#7/);
+    assert.ok(!line.includes(head), line);
+    const closed = stopped(go(w, { issues: [issue(5, { state: "closed" })], merged: [pr(head, { number: 8 })] }).r, /#8/);
+    assert.ok(!closed.includes(head), closed);
+  }
+  for (const head of ["milestone-6-ok", "milestone-6", "issue/5-ok-2", "milestone-6-a-b-9"]) {
+    const out = stateOf(w, { issues: [issue(5)], merged: [pr(head, { number: 7, body: "Issue: #5" })] });
+    assert.deepEqual([out.step, out.runBranch], [15, head]);
+  }
+});
+
 // ---- no writes, profile, usage
 
 test("state without --lock writes no file and never makes the run folder", T, () => {
