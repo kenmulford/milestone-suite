@@ -29,10 +29,21 @@ function isOutside(issue, permissions) {
     .map((r) => Date.parse(r?.createdAt));
   // An unreadable rename date cannot be ordered against a release, so nothing releases it.
   if (renameTimes.some(Number.isNaN)) return true;
+  // An edit date that cannot be ordered cannot show the writer's edit followed the author's text.
+  if (
+    !can(issue.author) &&
+    edited &&
+    Number.isNaN(Date.parse(issue.lastEditedAt))
+  ) {
+    return true;
+  }
   const bodyOutside = !can(issue.author) && !editedByWriter;
   if (!bodyOutside && renameTimes.length === 0) return false;
   const lastRename = Math.max(...renameTimes);
-  if (editedByWriter && (renameTimes.length === 0 || Date.parse(issue.lastEditedAt) > lastRename)) {
+  if (
+    editedByWriter &&
+    (renameTimes.length === 0 || Date.parse(issue.lastEditedAt) > lastRename)
+  ) {
     return false;
   }
   const bodyTime = Date.parse(edited ? issue.lastEditedAt : issue.createdAt);

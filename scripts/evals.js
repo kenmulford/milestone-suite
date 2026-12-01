@@ -92,13 +92,11 @@ function metaName(text) {
   let prev = "";
   for (let i = anchor.index + anchor[0].length - 1; i < src.length; i += 1) {
     const ch = src[i];
-    if (
-      depth === 1 &&
-      (prev === "{" || prev === ",") &&
-      src.startsWith("name", i)
-    ) {
-      const m = /^name\s*:\s*(['"`])((?:\\.|(?!\1).)*)\1/.exec(src.slice(i));
-      if (m) return m[2];
+    if (depth === 1 && (prev === "{" || prev === ",")) {
+      const m = /^(['"]?)name\1\s*:\s*(['"`])((?:\\.|(?!\2).)*)\2/.exec(
+        src.slice(i),
+      );
+      if (m) return m[3];
     }
     if (ch === '"' || ch === "'" || ch === "`") i = stringEnd(src, i);
     else if (ch === "{" || ch === "[" || ch === "(") depth += 1;
@@ -178,6 +176,8 @@ function exportOld(root, plugin, env) {
     });
     if (untar.status !== 0) throw new RunError(`tar extract of ${ref} failed`);
     const src = path.join(root, "plugins", plugin, "evals");
+    // The old tree may hold its own evals/, and a copy over it would keep cases the plugin no longer has.
+    fs.rmSync(path.join(tmp, "evals"), { recursive: true, force: true });
     fs.cpSync(src, path.join(tmp, "evals"), {
       recursive: true,
       filter: (p) => {
@@ -229,7 +229,13 @@ function run({ root, argv, env = process.env }) {
     const spawned = spawnSync(
       "claude",
       claudeArgs({ target, plugin, caseGlob: opts.caseGlob }),
-      { env, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" },
+      {
+        env,
+        stdio: ["ignore", "ignore", "pipe"],
+        encoding: "utf8",
+        // The default 1 MB buffer kills a paid run on a long stderr.
+        maxBuffer: 1 << 30,
+      },
     );
     const added = resultDirs(target)
       .filter((d) => !before.has(d))
@@ -273,16 +279,30 @@ function run({ root, argv, env = process.env }) {
       );
     }
     const arm = opts.old ? "old" : "new";
+    const unnamed = aggregate.cases.findIndex(
+      (c) => typeof c.name !== "string",
+    );
+    if (unnamed !== -1) {
+      throw new RunError(
+        `aggregate-result.json case ${unnamed + 1} has no string name`,
+      );
+    }
     const rows = aggregate.cases.map((c) => {
       const score = isObject(c.aggregates) ? c.aggregates.score : undefined;
       const text =
         typeof score === "number" && Number.isFinite(score)
           ? score.toFixed(2)
           : "n/a";
-      return `| ${c.name} | ${text} | ${arm} | ${MODEL} | ${JUDGE_MODEL} |`;
+      return `| ${c.name.replaceAll("|", "\\|")} | ${text} | ${arm} | ${MODEL} | ${JUDGE_MODEL} |`;
     });
     if (!rows.length) throw new RunError("aggregate-result.json has no cases");
     appendRows(path.join(pluginDir, "evals", "RESULTS.md"), rows);
+    // A killed claude can leave rows behind, and a run that ended that way is not a complete one.
+    if (spawned.error || spawned.signal) {
+      lines.push(
+        `partial run: claude ended by ${spawned.signal || spawned.error.message}`,
+      );
+    }
     if (aggregate.partial === true)
       lines.push(`partial run: ${aggregate.partialReason}`);
     return { code: 0, lines };

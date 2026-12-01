@@ -1,8 +1,9 @@
-'use strict';
+"use strict";
 
-const fs = require('node:fs');
-const path = require('node:path');
-const { makeTemp } = require('./temp.js');
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const { makeTemp } = require("./temp.js");
 
 const STUB_SOURCE = (table) => `#!/usr/bin/env node
 'use strict';
@@ -22,28 +23,44 @@ process.exit(row.status || 0);
 `;
 
 function createGhStub(table) {
-  const dir = makeTemp('gh-stub-');
-  fs.writeFileSync(path.join(dir, 'gh'), STUB_SOURCE(table), { mode: 0o755 });
-  const log = path.join(dir, 'calls.log');
-  return {
+  const dir = makeTemp("gh-stub-");
+  fs.writeFileSync(path.join(dir, "gh"), STUB_SOURCE(table), { mode: 0o755 });
+  const log = path.join(dir, "calls.log");
+  const stub = {
     dir,
     env(base = process.env) {
       return { ...base, PATH: [dir, base.PATH].join(path.delimiter) };
     },
-    assertStubFirst(env) {
-      const first = (env.PATH || '')
+    // An empty PATH entry is the child's working directory, so a gh there precedes the stub.
+    assertStubFirst(env, cwd = process.cwd()) {
+      const first = (env.PATH || "")
         .split(path.delimiter)
-        .find((entry) => entry && fs.existsSync(path.join(entry, 'gh')));
-      if (first !== dir) throw new Error(`first gh on PATH is in ${first}, not the stub dir ${dir}`);
+        .map((entry) => entry || cwd)
+        .find((entry) => fs.existsSync(path.join(entry, "gh")));
+      if (first !== dir)
+        throw new Error(
+          `first gh on PATH is in ${first}, not the stub dir ${dir}`,
+        );
+    },
+    // The guard runs on the env the child gets, so no test reaches the real gh by skipping it.
+    run(file, args, opts = {}) {
+      const env = opts.env || stub.env();
+      stub.assertStubFirst(env, opts.cwd);
+      return spawnSync(file, args, { encoding: "utf8", ...opts, env });
     },
     argv() {
       if (!fs.existsSync(log)) return [];
-      return fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      return fs
+        .readFileSync(log, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
     },
     dispose() {
       fs.rmSync(dir, { recursive: true, force: true });
     },
   };
+  return stub;
 }
 
 module.exports = { createGhStub };

@@ -43,6 +43,7 @@ jobs:
         with:
           node-version: 22
       - name: Install Claude Code
+        shell: bash
         run: curl -fsSL https://claude.ai/install.sh | bash -s 2.1.332
       - name: Put the installer bin directory on PATH
         run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"

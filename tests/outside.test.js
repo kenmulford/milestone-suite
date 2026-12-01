@@ -357,7 +357,11 @@ test("isOutside treats a null or non-object rename as an outside rename with an 
   for (const bad of [null, 7, "x"]) {
     assert.equal(
       isOutside(
-        issue({ author: "maintainer", renames: [bad], comments: [releasingComment] }),
+        issue({
+          author: "maintainer",
+          renames: [bad],
+          comments: [releasingComment],
+        }),
         permissions,
       ),
       true,
@@ -392,7 +396,10 @@ test("isOutside releases on an edit in the same second as creation when nothing 
 test("isOutside reads comments.json only for an issue it cannot settle without comments", () => {
   const { dir, mod: m } = load(undefined);
   try {
-    assert.equal(m.isOutside(issue({ author: "maintainer" }), permissions), false);
+    assert.equal(
+      m.isOutside(issue({ author: "maintainer" }), permissions),
+      false,
+    );
     assert.equal(
       m.isOutside(
         issue({ editor: "maintainer", lastEditedAt: "2026-01-02T00:00:00Z" }),
@@ -411,6 +418,42 @@ test("isOutside reads comments.json only for an issue it cannot settle without c
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("isOutside stays true for an author without write access whose edit date cannot be read, even when the editor has write access", () => {
+  const releasing = {
+    author: "maintainer",
+    createdAt: "2026-06-01T00:00:00Z",
+    body: "ok",
+  };
+  for (const lastEditedAt of ["not a date", "", "2026-13-45"]) {
+    for (const author of ["stranger", "reader"]) {
+      assert.equal(
+        isOutside(
+          issue({
+            author,
+            editor: "maintainer",
+            lastEditedAt,
+            comments: [releasing],
+          }),
+          permissions,
+        ),
+        true,
+        `${author} ${lastEditedAt}`,
+      );
+    }
+  }
+  assert.equal(
+    isOutside(
+      issue({
+        author: "maintainer",
+        editor: "maintainer",
+        lastEditedAt: "not a date",
+      }),
+      permissions,
+    ),
+    false,
+  );
 });
 
 test("isOutside throws naming comments.json when it is missing or not JSON", () => {

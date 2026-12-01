@@ -369,6 +369,86 @@ test("an mkdir error other than EEXIST is thrown unchanged", () => {
   });
 });
 
+test("a name that is not lower-case letters, digits and hyphens from a letter exits 2 and creates nothing", () => {
+  withRoot((root) => {
+    for (const name of [
+      "Designer",
+      "designer.",
+      "1a",
+      "-a",
+      "a b",
+      "a_b",
+      "a.b",
+      "dÉsigner",
+    ]) {
+      const r = run(root, name);
+      assert.equal(r.status, 2, name);
+      assert.equal(r.stdout, "", name);
+      assert.equal(r.stderr.trimEnd().split("\n").length, 1, name);
+    }
+    assert.deepEqual(fs.readdirSync(root), []);
+    assert.throws(() => runtimeDir("Designer", root), /\[a-z\]/);
+    for (const name of ["a", "driver", "coherence-reviewer", "a1-b2"]) {
+      assert.equal(run(root, name).status, 0, name);
+    }
+  });
+});
+
+function runIn(cwd, ...args) {
+  return spawnSync(process.execPath, [script, ...args], {
+    cwd,
+    encoding: "utf8",
+  });
+}
+
+test("run from a subfolder of a repo it writes under the repo root, whether .git is a folder or a file", () => {
+  for (const marker of ["folder", "file"]) {
+    withRoot((root) => {
+      if (marker === "folder") fs.mkdirSync(path.join(root, ".git"));
+      else fs.writeFileSync(path.join(root, ".git"), "gitdir: elsewhere\n");
+      const sub = path.join(root, "a", "b");
+      fs.mkdirSync(sub, { recursive: true });
+      const r = runIn(sub, "driver");
+      const dir = path.join(runtime(root), "driver");
+      assert.equal(r.status, 0, marker);
+      assert.equal(r.stdout, `${fs.realpathSync(dir)}\n`, marker);
+      assert.equal(
+        fs.existsSync(path.join(sub, ".milestone-config")),
+        false,
+        marker,
+      );
+    });
+  }
+});
+
+test("run outside any repo it writes under the working directory", () => {
+  withRoot((root) => {
+    const sub = path.join(root, "sub");
+    fs.mkdirSync(sub);
+    const r = runIn(sub, "driver");
+    assert.equal(r.status, 0);
+    assert.equal(
+      r.stdout,
+      `${fs.realpathSync(path.join(runtime(sub), "driver"))}\n`,
+    );
+  });
+});
+
+test("the nearest .git wins over an outer one", () => {
+  withRoot((root) => {
+    fs.mkdirSync(path.join(root, ".git"));
+    const inner = path.join(root, "inner");
+    fs.mkdirSync(path.join(inner, ".git"), { recursive: true });
+    const sub = path.join(inner, "x");
+    fs.mkdirSync(sub);
+    const r = runIn(sub, "driver");
+    assert.equal(
+      r.stdout,
+      `${fs.realpathSync(path.join(runtime(inner), "driver"))}\n`,
+    );
+  });
+});
+
 test("the script never calls process.exit", () => {
   assert.doesNotMatch(fs.readFileSync(script, "utf8"), /process\.exit\(/);
 });

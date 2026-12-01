@@ -89,8 +89,16 @@ function copyContracts(root) {
 function findDrift(root) {
   const drift = [];
   const expected = new Set();
+  const noSource = new Set();
+  for (const file of Object.keys(table)) {
+    if (!fs.existsSync(path.join(root, "contracts", file))) {
+      noSource.add(file);
+      drift.push({ path: `contracts/${file}`, problem: "missing source" });
+    }
+  }
   for (const { rel, src, dest } of expectedCopies(root)) {
     expected.add(rel);
+    if (noSource.has(path.basename(src))) continue;
     if (!fs.existsSync(dest)) {
       drift.push({ path: rel, problem: "missing" });
     } else if (!fs.readFileSync(dest).equals(fs.readFileSync(src))) {

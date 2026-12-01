@@ -29,6 +29,10 @@ const entries = fs.existsSync(evalsDir) ? fs.readdirSync(evalsDir).sort() : [];
 fs.appendFileSync(path.join(__dirname, 'calls.log'), JSON.stringify({ argv, target, entries }) + '\\n');
 const mode = process.env.STUB_MODE || 'ok';
 if (mode === 'none') process.exit(3);
+if (mode === 'bigerr') {
+  const chunk = 'x'.repeat(1023) + '\\n';
+  for (let i = 0; i < 2048; i += 1) process.stderr.write(chunk);
+}
 if (mode === 'stderr') {
   console.error('boom: not logged in');
   process.exit(2);
@@ -36,16 +40,17 @@ if (mode === 'stderr') {
 const dir = path.join(evalsDir, 'results', String(Date.now()));
 fs.mkdirSync(dir, { recursive: true });
 const aggregate = { cases: [{ name: 'case-one', aggregates: { score: 0.8333 } }] };
-if (mode === 'partial') Object.assign(aggregate, { partial: true, partialReason: 'cost cap reached' });
+if (mode === 'partial' || mode === 'signal-partial') Object.assign(aggregate, { partial: true, partialReason: 'cost cap reached' });
+if (mode === 'names') aggregate.cases = [{ name: 'a|b', aggregates: { score: 1 } }];
+if (mode === 'badname') aggregate.cases = [{ name: 'good', aggregates: { score: 1 } }, { name: 7 }];
 const raw = mode.startsWith('raw:') ? mode.slice(4) : JSON.stringify(aggregate);
 fs.writeFileSync(path.join(dir, 'aggregate-result.json'), raw);
+if (mode.startsWith('signal')) process.kill(process.pid, 'SIGKILL');
 `;
 
 function setup(t, { git = false } = {}) {
   const repo = git ? createRepo() : null;
-  const root = repo
-    ? repo.root
-    : makeTemp("evals-runner-");
+  const root = repo ? repo.root : makeTemp("evals-runner-");
   const stubDir = makeTemp("claude-stub-");
   fs.writeFileSync(path.join(stubDir, "claude"), STUB_SOURCE, { mode: 0o755 });
   t.after(() => {
@@ -401,6 +406,119 @@ test(
       "--allow-tools",
       `Workflow(${PLUGIN}:gamma)`,
     ]);
+  },
+);
+
+test(
+  "more than 1 MB on stderr does not kill the run and its rows are written",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setup(t);
+    const out = s.exec([PLUGIN], "bigerr");
+    assert.equal(out.code, 0);
+    assert.deepEqual(out.lines, []);
+    assert.match(fs.readFileSync(s.results, "utf8"), /\| case-one \| 0\.83 \|/);
+  },
+);
+
+test(
+  "a run that wrote its result and then ended by a signal keeps the rows and prints one partial line",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setup(t);
+    const out = s.exec([PLUGIN], "signal");
+    assert.equal(out.code, 0);
+    assert.deepEqual(out.lines, ["partial run: claude ended by SIGKILL"]);
+    assert.match(fs.readFileSync(s.results, "utf8"), /\| case-one \| 0\.83 \|/);
+  },
+);
+
+test(
+  "a signal end on a partial aggregate prints both lines, the signal first",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setup(t);
+    const out = s.exec([PLUGIN], "signal-partial");
+    assert.equal(out.code, 0);
+    assert.deepEqual(out.lines, [
+      "partial run: claude ended by SIGKILL",
+      "partial run: cost cap reached",
+    ]);
+  },
+);
+
+test(
+  "a claude exit with no new result still exits 1 and writes nothing",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setup(t);
+    const out = s.exec([PLUGIN], "none");
+    assert.equal(out.code, 1);
+    assert.equal(fs.existsSync(s.results), false);
+  },
+);
+
+test("a | in a case name is written as \\|", { skip: SKIP_STUB }, (t) => {
+  const s = setup(t);
+  assert.equal(s.exec([PLUGIN], "names").code, 0);
+  assert.equal(
+    fs.readFileSync(s.results, "utf8"),
+    `${HEADER}| a\\|b | 1.00 | new | claude-sonnet-5-5 | claude-sonnet-5-5 |\n`,
+  );
+});
+
+test(
+  "a case whose name is not a string exits 1 before any row is written",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setup(t);
+    const out = s.exec([PLUGIN], "badname");
+    assert.equal(out.code, 1);
+    assert.equal(out.lines.length, 1);
+    assert.match(out.lines[0], /name/);
+    assert.equal(fs.existsSync(s.results), false);
+  },
+);
+
+test("the allow list reads a quoted name key", { skip: SKIP_STUB }, (t) => {
+  const s = setup(t);
+  const wf = path.join(s.root, "plugins", PLUGIN, "workflows");
+  fs.mkdirSync(wf, { recursive: true });
+  fs.writeFileSync(
+    path.join(wf, "a.js"),
+    'export const meta = { "name": "dq", description: "x" };\n',
+  );
+  fs.writeFileSync(
+    path.join(wf, "b.js"),
+    "export const meta = { description: 'y', 'name': 'sq' };\n",
+  );
+  assert.equal(s.exec([PLUGIN]).code, 0);
+  assert.deepEqual(s.calls()[0].argv.slice(-4), [
+    "--allow-tools",
+    `Workflow(${PLUGIN}:dq)`,
+    "--allow-tools",
+    `Workflow(${PLUGIN}:sq)`,
+  ]);
+});
+
+test(
+  "--old removes a stale evals/ from the exported tree before the copy",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setup(t, { git: true });
+    const { repo } = s;
+    fs.mkdirSync(path.join(repo.root, "evals", "stale-case"), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(repo.root, "evals", "stale-case", "p.md"),
+      "x\n",
+    );
+    repo.git(["add", "evals"]);
+    repo.git(["commit", "-m", "old evals"]);
+    repo.git(["update-ref", `refs/old/${PLUGIN}`, "HEAD"]);
+    assert.equal(s.exec([PLUGIN, "--old"]).code, 0);
+    assert.deepEqual(s.calls()[0].entries, ["case-one"]);
   },
 );
 

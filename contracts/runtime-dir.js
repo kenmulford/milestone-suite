@@ -4,17 +4,20 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
-const USAGE =
-  'usage: node runtime-dir.js <name>, where name has no "/" or "\\" and is not "." or ".."';
+// Lower case only: Designer and designer. name the designer folder on some file systems, and the prune skip compares the exact name.
+const NAME = /^[a-z][a-z0-9-]*$/;
+const USAGE = `usage: node runtime-dir.js <name>, where name matches ${NAME}`;
 
 function validName(name) {
-  return (
-    typeof name === "string" &&
-    name !== "" &&
-    name !== "." &&
-    name !== ".." &&
-    !/[/\\]/.test(name)
-  );
+  return typeof name === "string" && NAME.test(name);
+}
+
+// A worktree has .git as a file, so any entry of that name marks the root.
+function repoRoot(start) {
+  for (let dir = start; ; dir = path.dirname(dir)) {
+    if (lstatOrNull(path.join(dir, ".git")) !== null) return dir;
+    if (path.dirname(dir) === dir) return start;
+  }
 }
 
 function lstatOrNull(p) {
@@ -104,7 +107,7 @@ if (require.main === module) {
     process.exitCode = 2;
   } else {
     try {
-      process.stdout.write(`${runtimeDir(name)}\n`);
+      process.stdout.write(`${runtimeDir(name, repoRoot(process.cwd()))}\n`);
     } catch (err) {
       process.stderr.write(`${err.message}\n`);
       process.exitCode = 1;

@@ -304,11 +304,30 @@ test("a failed copy exits 1 with one stderr line and an empty stdout", () => {
   });
 });
 
+test("findDrift reports a missing source once, does not throw, and still reports the other drift", () => {
+  withRoot(allPlugins, (root) => {
+    copyContracts(root);
+    const missing = files[files.length - 1];
+    fs.rmSync(path.join(root, "contracts", missing));
+    const goneRel = `plugins/${table[files[0]][0]}/contracts/${files[0]}`;
+    fs.rmSync(path.join(root, ...goneRel.split("/")));
+    const drift = findDrift(root);
+    assert.deepEqual(
+      drift.filter((d) => d.problem === "missing source"),
+      [{ path: `contracts/${missing}`, problem: "missing source" }],
+    );
+    assert.deepEqual(
+      drift.filter((d) => d.problem !== "missing source"),
+      [{ path: goneRel, problem: "missing" }],
+    );
+  });
+});
+
 test("the repo has no drift", () => {
   const drift = findDrift(repoRoot);
   assert.deepEqual(
     drift,
     [],
-    drift.map((d) => `${d.path}: ${d.problem}`).join("\n"),
+    `${drift.map((d) => `${d.path}: ${d.problem}`).join("\n")}\nan unexpected file is removed by hand, every other drift is fixed by node scripts/contracts.js`,
   );
 });

@@ -205,17 +205,16 @@ test(
   },
 );
 
-test(
-  "a workflow with no export const meta fails naming the file",
-  opts,
-  () => {
-    const root = plugin({ "workflows/w.js": "return 1;\n" });
-    const r = run(root);
-    assert.equal(r.status, 1);
-    assert.equal(r.fails.length, 1, r.stdout);
-    assert.match(r.fails[0], /^FAIL p: workflow: workflows[\\/]w\.js: .*export const meta/);
-  },
-);
+test("a workflow with no export const meta fails naming the file", opts, () => {
+  const root = plugin({ "workflows/w.js": "return 1;\n" });
+  const r = run(root);
+  assert.equal(r.status, 1);
+  assert.equal(r.fails.length, 1, r.stdout);
+  assert.match(
+    r.fails[0],
+    /^FAIL p: workflow: workflows[\\/]w\.js: .*export const meta/,
+  );
+});
 
 test(
   "quoted, block, flow, list and colon-free plain values pass the frontmatter check",
@@ -550,6 +549,308 @@ test(
     });
   },
 );
+
+// One agent file per case, so a message names the case that failed.
+function frontCases(cases, wrap = (s) => s) {
+  const files = {};
+  cases.forEach(([, front], i) => {
+    files[`agents/c${i}.md`] = wrap(skill(front));
+  });
+  return run(plugin(files));
+}
+
+test(
+  "invalid YAML forms fail the frontmatter check, each by its file",
+  opts,
+  () => {
+    const cases = [
+      ["plain value ending in a colon", "name: x\ndescription: ends with:"],
+      ...[
+        "@x",
+        "`x",
+        "%x",
+        "&x",
+        "*x",
+        "!x",
+        "|x",
+        ">x",
+        ",x",
+        "]x",
+        "}x",
+        "? x",
+        "- x",
+      ].map((v) => [
+        `plain value starting with ${v[0]}`,
+        `name: x\ndescription: ${v}`,
+      ]),
+      ["tab in the indentation", "name: x\nkv:\n\tsub: value"],
+      ["unclosed flow list", "name: x\nflow: [a, b"],
+      ["unclosed flow map", "name: x\nflow: {a: b"],
+      ["extra closing bracket", "name: x\nflow: [a]]"],
+      ["mismatched brackets", "name: x\nflow: [a}"],
+      ["text after the closing bracket", "name: x\nflow: [a] extra"],
+      ["bracket in quotes does not count", 'name: x\nflow: ["]"'],
+      ["plain continuation line", "name: x\ndescription: plain\n  more text"],
+      [
+        "quoted continuation line",
+        'name: x\ndescription: "quoted"\n  more text',
+      ],
+      [
+        "list item starting with a reserved character",
+        "name: x\nlist:\n  - @x",
+      ],
+      ["list item with an unclosed flow list", "name: x\nlist:\n  - [a"],
+      ["list item with an unclosed quote", 'name: x\nlist:\n  - "never closed'],
+      ["list item with an unquoted colon", "name: x\nlist:\n  - k: a: b"],
+    ];
+    const r = frontCases(cases);
+    assert.equal(r.status, 1);
+    cases.forEach(([label], i) => {
+      assert.ok(
+        r.fails.some((l) => new RegExp(`frontmatter: .*c${i}\\.md`).test(l)),
+        `${label}\n${r.stdout}`,
+      );
+    });
+    assert.ok(
+      r.fails.some((l) => /one line or a block scalar/.test(l)),
+      r.stdout,
+    );
+  },
+);
+
+test("valid YAML forms pass the frontmatter check", opts, () => {
+  const cases = [
+    ["comment holding a colon", "name: x\ndescription: text # note: more"],
+    ["|2-", "name: x\nblock: |2-\n  line"],
+    ["|-2", "name: x\nblock: |-2\n  line"],
+    [">+1", "name: x\nfold: >+1\n line"],
+    ["header with a comment", "name: x\nblock: | # note\n  line: one"],
+    ["list under a key", "name: x\nlist:\n  - a\n  - b"],
+    ["list item that is a map", "name: x\nlist:\n  - name: x\n    other: y"],
+    ["empty value", "name: x\nempty:"],
+    ["colon without a space", "name: x\nurl: http://x"],
+    ["bracket in quotes", 'name: x\nflow: ["]", b] # note'],
+    ["flow map", "name: x\nflow: {a: 1, b: [2]}"],
+  ];
+  for (const wrap of [(s) => s, (s) => s.replace(/\n/g, "\r\n")]) {
+    const r = frontCases(cases, wrap);
+    assert.equal(r.status, 0, r.stdout);
+  }
+});
+
+test(
+  "structural YAML faults fail the frontmatter check, each by its file",
+  opts,
+  () => {
+    const cases = [
+      ["deeper line after a dedent", "a:\n    b: 1\n  c: 2"],
+      ["indented first line", "  a: 1\nb: 2"],
+      ["map line in a list block", "a:\n  - x\n  b: 1"],
+      ["list item after a scalar key", "a: 1\n- x"],
+      ["top-level list", "- x\n- y"],
+      ["duplicate key in a nested map", "a:\n  b: 1\n  b: 2"],
+      ["duplicate key in a list-item map", "a:\n  - k: 1\n    k: 2"],
+      ["block scalar line below the indentation digit", "a: |2\n   x\n b"],
+      ["block scalar line shallower than the first line", "a: |\n    x\n  y"],
+      [
+        "blank line before the first line with more spaces",
+        "a: |\n      \n  x",
+      ],
+      ["unknown escape", 'a: "\\q"'],
+      ["pair with two colons", "a: [a: b: c]"],
+      ["text after a quoted entry", 'a: ["a" b]'],
+      ["leading empty entry", "a: [, a]"],
+      ["comment inside brackets", "a: [a #b]"],
+      ["reserved start in an entry", "a: [@x]"],
+      ["map entry with no value", "a: {a, b: 1}"],
+      ["doubled comma", "a: [a,,b]"],
+      ["control character", "a: x\u0001y"],
+      ["tab-only line", "k:\n\t"],
+      ["tab-only line before block scalar content", "k: |-\n\t\n  x"],
+      ["tab-only line after block scalar content", "k: |\n  x\n\t"],
+      ["tab after a list dash, empty item", "k:\n  - \t"],
+      ["tab after a list dash, map item", "k:\n  - \tkey: v"],
+    ];
+    const r = frontCases(cases);
+    assert.equal(r.status, 1);
+    cases.forEach(([label], i) => {
+      assert.ok(
+        r.fails.some((l) => new RegExp(`frontmatter: .*c${i}\\.md`).test(l)),
+        `${label}\n${r.stdout}`,
+      );
+    });
+  },
+);
+
+test("structurally valid YAML passes the frontmatter check", opts, () => {
+  const cases = [
+    ["list at the key's own indent", "name: x\nlist:\n- a\n- b\nafter: 1"],
+    [
+      "nested map and list",
+      "name: x\na:\n  b: 1\n  c:\n    - d\n    - e: 1\n      f: 2",
+    ],
+    ["same key in sibling maps", "name: x\na:\n  k: 1\nb:\n  k: 2"],
+    ["same key in two list-item maps", "name: x\nl:\n  - k: 1\n  - k: 2"],
+    [
+      "block scalar with blank and deeper lines",
+      "name: x\nb: |\n  one\n\n    deeper\n  two\nc: 1",
+    ],
+    [
+      "block scalar in a list item map",
+      "name: x\nl:\n  - k: |\n      text\n    o: 1",
+    ],
+    [
+      "valid escapes",
+      'name: x\na: "\\0\\a\\b\\t\\n\\v\\f\\r\\e\\ \\"\\/\\\\\\N\\_\\L\\P\\x41\\u00e9\\U0001F600"',
+    ],
+    ["empty flow list", "name: x\na: []"],
+    ["empty flow map", "name: x\na: {}"],
+    ["trailing comma", "name: x\na: [a, b,]"],
+    ["nested flow with quoted comma", 'name: x\na: {a: 1, b: [x, "y, z"]}'],
+    ["url in a flow list", "name: x\na: [http://x]"],
+    ["tab after the colon", "name: x\nk:\tx"],
+  ];
+  const r = frontCases(cases);
+  assert.equal(r.status, 0, r.stdout);
+});
+
+test(
+  "a bare top-level folder name passes only from the plugin folder",
+  opts,
+  () => {
+    const files = {
+      "skills/x/SKILL.md": skill("name: x", "Read `references/`.\n"),
+      "skills/x/references/g.md": "",
+    };
+    const bad = run(plugin(files));
+    assert.equal(bad.status, 1);
+    assert.match(bad.fails[0], /^FAIL p: path: .*SKILL\.md.*references\//);
+  },
+);
+
+test("path words: fails by what the word resolves to", opts, () => {
+  const cases = [
+    [
+      "relative to the file folder",
+      "`refs/g.md`",
+      { "skills/a/refs/g.md": "" },
+      true,
+    ],
+    [
+      "dot-dot landing inside",
+      "`../../scripts/run.js`",
+      { "scripts/run.js": "" },
+      true,
+    ],
+    [
+      "dot-dot to a sibling skill",
+      "`../b/x.md`",
+      { "skills/b/x.md": "", "skills/b/SKILL.md": skill("name: b") },
+      true,
+    ],
+    [
+      "trailing dot",
+      "```sh\ncat scripts/run.js.\n```",
+      { "scripts/run.js": "" },
+      true,
+    ],
+    [
+      "--file=path",
+      "```sh\nrun --file=scripts/run.js\n```",
+      { "scripts/run.js": "" },
+      true,
+    ],
+    [
+      "double-backtick span",
+      "Read ``scripts/run.js``.",
+      { "scripts/run.js": "" },
+      true,
+    ],
+    [
+      "``` line inside a ~~~~ block",
+      "~~~~sh\n```\ncat scripts/run.js\n```\n~~~~",
+      { "scripts/run.js": "" },
+      true,
+    ],
+    [
+      "fence with info text inside a fence",
+      "```\n```js\ncat scripts/run.js\n```",
+      { "scripts/run.js": "" },
+      true,
+    ],
+    ["bare top-level folder", "Read `tests/`.", { "tests/x.js": "" }, false],
+    [
+      "file in a top-level folder",
+      "Read `tests/x.js`.",
+      { "tests/x.js": "" },
+      true,
+    ],
+    ["deeper folder", "Read `tests/sub/`.", { "tests/sub/x.js": "" }, true],
+    [
+      "prose after a closed fence",
+      "~~~~\n```\n~~~~\nscripts/run.js in prose",
+      { "scripts/run.js": "" },
+      false,
+    ],
+    [
+      "dot-dot landing outside",
+      "`../../../x/run.js`",
+      { "scripts/run.js": "" },
+      false,
+    ],
+  ];
+  for (const [label, body, files, bad] of cases) {
+    const r = run(
+      plugin({ "skills/a/SKILL.md": skill("name: a", `${body}\n`), ...files }),
+    );
+    if (bad) {
+      assert.equal(r.status, 1, `${label}\n${r.stdout}`);
+      assert.ok(
+        r.fails.every((l) => /^FAIL p: path: /.test(l)),
+        `${label}\n${r.stdout}`,
+      );
+    } else {
+      assert.equal(r.status, 0, `${label}\n${r.stdout}`);
+    }
+  }
+});
+
+test(
+  "another .md under a skill folder is path-checked and needs no frontmatter",
+  opts,
+  () => {
+    const root = plugin({
+      "skills/a/SKILL.md": skill("name: a"),
+      "skills/a/guide.md": "Run `scripts/run.js`.\n",
+      "scripts/run.js": "",
+    });
+    const r = run(root);
+    assert.equal(r.status, 1);
+    assert.equal(r.fails.length, 1, r.stdout);
+    assert.match(
+      r.fails[0],
+      /^FAIL p: path: skills[\\/]a[\\/]guide\.md.*scripts\/run\.js/,
+    );
+  },
+);
+
+test("a skill folder with no SKILL.md fails by the plugin name", opts, () => {
+  const r = run(plugin({ "skills/a/notes.md": "text\n" }));
+  assert.equal(r.status, 1);
+  assert.equal(r.fails.length, 1, r.stdout);
+  assert.match(r.fails[0], /^FAIL p: skill: .*skills[\\/]a[\\/]SKILL\.md/);
+});
+
+test("a plugin.json that is valid JSON but no object says so", opts, () => {
+  for (const manifest of ["[]", "null", "1", '"x"']) {
+    const r = run(plugin({}, { manifest }));
+    assert.equal(r.status, 1, manifest);
+    const line = r.fails.find((l) => l.startsWith("FAIL p: plugin.json:"));
+    assert.ok(line, `${manifest}\n${r.stdout}`);
+    assert.match(line, /is not a JSON object/);
+    assert.doesNotMatch(line, /not valid JSON/);
+  }
+});
 
 test("a nested agent file is checked", opts, () => {
   const r = run(plugin({ "agents/team/c.md": "no frontmatter\n" }));
