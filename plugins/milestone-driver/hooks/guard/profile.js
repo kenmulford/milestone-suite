@@ -152,10 +152,14 @@ function isDenied(branch, profile) {
   );
 }
 
-// A branch name enters the session text, so each control, format or line/paragraph separator character, quote, backtick and backslash becomes `?`, and the text is cut to 200 characters (code points, so no surrogate pair is split).
-const UNSAFE_IN_TEXT = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}'"`\\]/gu;
+// A branch name enters the session text, so each whitespace, control, format, separator or space character, quote, backtick and each of `~ ^ : ? * [ \` becomes `?` (a branch holds none of them, and a sentence would otherwise enter the session), and the text is cut to 200 characters (code points, so no surrogate pair is split).
+const UNSAFE_IN_TEXT = /[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}'"`~^:?*[\\]/gu;
+// The two action words that stand where a branch is expected print as they are.
+const ACTION_WORDS = ["unknown base", "unknown branch"];
 function showBranch(value) {
-  return [...String(value).replace(UNSAFE_IN_TEXT, "?")].slice(0, 200).join("");
+  const text = String(value);
+  if (ACTION_WORDS.includes(text)) return text;
+  return [...text.replace(UNSAFE_IN_TEXT, "?")].slice(0, 200).join("");
 }
 
 function denyText(action, branch, profile) {
