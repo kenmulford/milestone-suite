@@ -56,6 +56,50 @@ function step(args, cwd) {
   return null;
 }
 
+// A case holding write-up.md seeds that write-up for the unit its unit file names; the file is read after the commits, so <sha> and <tree> are HEAD's.
+const RUNTIME_DIR = path.join(__dirname, "..", "contracts", "runtime-dir.js");
+const UNIT = /^[a-z0-9][a-z0-9-]*$/;
+
+// Returns { text, unit } with both null when the case seeds no write-up, or { error }.
+function readWriteUp(caseDir) {
+  const file = path.join(caseDir, "write-up.md");
+  if (!fs.existsSync(file)) return { text: null, unit: null };
+  let unit;
+  try {
+    unit = fs.readFileSync(path.join(caseDir, "unit"), "utf8").trim();
+  } catch {
+    return { error: `${caseDir} holds write-up.md and no unit file` };
+  }
+  if (!UNIT.test(unit)) return { error: `${caseDir}/unit must match ${UNIT}` };
+  return { text: fs.readFileSync(file, "utf8"), unit };
+}
+
+// Returns the failure reason, or null.
+function saveWriteUp({ text, unit }, cwd) {
+  const dir = spawnSync(process.execPath, [RUNTIME_DIR, "coherence"], {
+    cwd,
+    encoding: "utf8",
+  });
+  if (dir.error) return `runtime-dir.js did not run: ${dir.error.message}`;
+  if (dir.status !== 0) {
+    return `runtime-dir.js exited ${dir.status}: ${String(dir.stderr || "").trim()}`;
+  }
+  const sha = git(["rev-parse", "HEAD"], cwd);
+  const tree = git(["rev-parse", "HEAD^{tree}"], cwd);
+  if (sha.status !== 0 || tree.status !== 0) return "git rev-parse HEAD failed";
+  try {
+    fs.writeFileSync(
+      path.join(dir.stdout.trim(), `${unit}.md`),
+      text
+        .replaceAll("<sha>", sha.stdout.trim())
+        .replaceAll("<tree>", tree.stdout.trim()),
+    );
+  } catch (err) {
+    return `write-up save failed: ${err.message}`;
+  }
+  return null;
+}
+
 // Returns the failure reason, or null. Every check runs before anything is written.
 function scaffold(caseDir, branch, cwd) {
   if (!caseDir) return USAGE;
@@ -64,6 +108,10 @@ function scaffold(caseDir, branch, cwd) {
   if (!isDir(project)) return `${caseDir} has no project/ folder`;
   if (isDir(change) && !branch) return `${caseDir}/change/ needs a branch`;
   if (branch && !isDir(change)) return `branch ${branch} needs ${caseDir}/change/`;
+  // A leading - would be read by git as an option.
+  if (branch && branch.startsWith("-")) return `branch ${branch} starts with -`;
+  const saved = readWriteUp(caseDir);
+  if (saved.error) return saved.error;
 
   const steps = [
     () => fs.cpSync(project, cwd, { recursive: true }),
@@ -91,7 +139,7 @@ function scaffold(caseDir, branch, cwd) {
     const reason = step(item, cwd);
     if (reason !== null) return reason;
   }
-  return null;
+  return saved.text === null ? null : saveWriteUp(saved, cwd);
 }
 
 function main() {
