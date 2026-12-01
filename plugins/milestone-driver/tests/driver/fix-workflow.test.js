@@ -67,9 +67,10 @@ test("fix: one implementer call and then one reviewer verify call, and the retur
     agents(calls).map((c) => c.args[1].agentType),
     [IMPLEMENTER, REVIEWER],
   );
-  assert.deepEqual(Object.keys(result), ["dispatched", "ran", "answers", "introduced"]);
+  assert.deepEqual(Object.keys(result), ["dispatched", "ran", "verified", "answers", "introduced"]);
   assert.equal(result.dispatched, true);
   assert.equal(result.ran, true);
+  assert.equal(result.verified, true);
   assert.deepEqual(result.answers, LIST.map((e) => ({ id: e.id, state: "fixed" })));
   assert.deepEqual(result.introduced, []);
 });
@@ -151,7 +152,7 @@ test("fix: an implementer reply that did not run skips the verify call and leave
   for (const impl of notRun) {
     const { result, calls } = await go({}, { impl });
     assert.equal(agents(calls).length, 1, String(impl));
-    assert.deepEqual(result, { dispatched: true, ran: false, answers: allOpen(), introduced: [] }, String(impl));
+    assert.deepEqual(result, { dispatched: true, ran: false, verified: false, answers: allOpen(), introduced: UNVERIFIED() }, String(impl));
     assert.equal(logs(calls).length, 1);
   }
   const thrown = await go({}, {
@@ -160,7 +161,7 @@ test("fix: an implementer reply that did not run skips the verify call and leave
     },
   });
   assert.equal(agents(thrown.calls).length, 1);
-  assert.deepEqual(thrown.result, { dispatched: true, ran: false, answers: allOpen(), introduced: [] });
+  assert.deepEqual(thrown.result, { dispatched: true, ran: false, verified: false, answers: allOpen(), introduced: UNVERIFIED() });
   assert.equal(logs(thrown.calls).length, 1);
   assert.ok(!/[\r\n]/.test(logs(thrown.calls)[0].args[0]));
   assert.match(logs(thrown.calls)[0].args[0], /the agent died second line/);
@@ -196,7 +197,7 @@ test("fix: a verify reply that is null, throws or is not the shape leaves every 
   for (const [cause, verify] of cases) {
     const { result, calls } = await go({}, { verify });
     assert.equal(byType(calls, REVIEWER).length, 1, cause);
-    assert.deepEqual(result, { dispatched: true, ran: true, answers: allOpen(), introduced: [] }, `${cause} ${JSON.stringify(verify)}`);
+    assert.deepEqual(result, { dispatched: true, ran: true, verified: false, answers: allOpen(), introduced: UNVERIFIED() }, `${cause} ${JSON.stringify(verify)}`);
     assert.equal(logs(calls).length, 1, cause);
     assert.ok(logs(calls)[0].args[0].includes(cause), `${cause}: ${logs(calls)[0].args[0]}`);
     assert.ok(!/[\r\n]/.test(logs(calls)[0].args[0]));
@@ -207,9 +208,47 @@ test("fix: a verify reply that is null, throws or is not the shape leaves every 
     },
   });
   assert.equal(byType(thrown.calls, REVIEWER).length, 1);
-  assert.deepEqual(thrown.result, { dispatched: true, ran: true, answers: allOpen(), introduced: [] });
+  assert.deepEqual(thrown.result, { dispatched: true, ran: true, verified: false, answers: allOpen(), introduced: UNVERIFIED() });
   assert.equal(logs(thrown.calls).length, 1);
   assert.match(logs(thrown.calls)[0].args[0], /the call threw: verify died line two/);
+});
+
+const UNVERIFIED = (range = RANGE) => [{ where: range, text: "No review verified the commits of this range. Review them." }];
+
+test("fix: a fix no review verified returns verified false and one entry for the range, a usable reply returns verified true and only its own entries", async () => {
+  const cases = [
+    ["a null verify reply", { verify: null }],
+    [
+      "a thrown verify call",
+      {
+        verify: () => {
+          throw new Error("died");
+        },
+      },
+    ],
+    ["an unusable reply", { verify: "text" }],
+    ["an unusable introduced entry", { verify: { ...ALL_FIXED, introduced: [{ where: "w" }] } }],
+    ["an implementer that did not run", { impl: null }],
+  ];
+  for (const range of [RANGE, `${SHA}..${RUN}`]) {
+    for (const [name, responders] of cases) {
+      for (const list of [LIST, [L2], [entry("merge-1", { source: "merge" })]]) {
+        const { result } = await go({ range, list }, responders);
+        assert.equal(result.verified, false, name);
+        assert.equal(result.ran, name !== "an implementer that did not run", name);
+        assert.deepEqual(result.answers, allOpen(list), name);
+        assert.deepEqual(result.introduced, UNVERIFIED(range), name);
+      }
+    }
+  }
+  const own = [{ where: "src/b.js (x)", text: "a new bug" }];
+  const withOwn = await go({}, { verify: { ...ALL_FIXED, introduced: own } });
+  assert.equal(withOwn.result.verified, true);
+  assert.deepEqual(withOwn.result.introduced, own);
+  const none = await go({ list: [L2] }, { verify: { answers: [], introduced: [] } });
+  assert.equal(none.result.verified, true);
+  assert.deepEqual(none.result.answers, allOpen([L2]));
+  assert.deepEqual(none.result.introduced, []);
 });
 
 test("fix: answers hold one entry per list id in list order, and an unanswered id is open", async () => {
@@ -591,7 +630,7 @@ test("the file opens with its meta literal, is LF only, calls neither Date.now n
   assert.ok(!/Date\.now|Math\.random|\bimport\(/.test(text));
   assert.ok(!/[–—]/.test(text));
   const top = text.slice(0, text.indexOf("export const meta"));
-  for (const word of ["run", "runFolder", "mode", "list", "issues", "range", "redesign", "{dispatched, ran, answers, introduced}", "{dispatched, ran, redesign}", "{dispatched: false}", "{error}"]) {
+  for (const word of ["run", "runFolder", "mode", "list", "issues", "range", "redesign", "{dispatched, ran, verified, answers, introduced}", "{dispatched, ran, redesign}", "{dispatched: false}", "{error}"]) {
     assert.ok(top.includes(word), word);
   }
 });

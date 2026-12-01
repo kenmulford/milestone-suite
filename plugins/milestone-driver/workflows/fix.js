@@ -13,10 +13,13 @@
 // The list, the redesign and the paths are data: each enters a prompt only as one JSON line, with U+0085, U+2028 and U+2029 escaped, so no value can start a prompt line of its own.
 //
 // Returns {dispatched: false} when the list holds no entry or only nit entries, and then calls no agent.
-// Otherwise fix mode returns {dispatched, ran, answers, introduced} and redesign mode returns {dispatched, ran, redesign}, or {error}.
+// Otherwise fix mode returns {dispatched, ran, verified, answers, introduced} and redesign mode returns {dispatched, ran, redesign}, or {error}.
 // ran is false when the implementer reply was null, empty, "Skill execution completed" or a throw (no verify call is made) and when the planner reply was unusable.
+// verified is true only when the verify call gave a usable reply. The implementer may have committed even when ran is false, so no review saw those commits then.
 // answers holds one {id, state} per list id in list order; state is "fixed" only on an unambiguous answer of the verify reply, else "open".
 // introduced holds the {where, text} new must-fix problems of the verify reply, and a malformed entry makes the whole reply unusable, because a dropped finding is a lost finding.
+// With verified false, answers are all "open" and introduced holds one entry {where: args.range, text: "No review verified the commits of this range. Review them."},
+// because answers of gate and merge ids name no finding, and without that entry finish.js update would move commit and tree to commits that no review saw.
 // A throw out of the script drops every result, so none leaves it.
 export const meta = {
   name: 'fix',
@@ -75,6 +78,8 @@ const FIX_COMMIT_LINES = [
   'End with one commit that holds the whole fix.',
   'When a list entry has source `merge`, the commit is the merge commit itself with that message, and the entry text says what to merge, so a merge is not flattened.',
 ];
+
+const UNVERIFIED_TEXT = 'No review verified the commits of this range. Review them.';
 
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isText = (v) => typeof v === 'string' && v.trim() !== '';
@@ -204,17 +209,20 @@ async function verify(list) {
   }
   if (result.cause) {
     log(`verify review failed: ${result.cause}`);
-    return { answers: allOpen(list), introduced: [] };
+    return unverified(list);
   }
-  return result;
+  return { verified: true, answers: result.answers, introduced: result.introduced };
+}
+
+function unverified(list) {
+  return { verified: false, answers: allOpen(list), introduced: [{ where: args.range, text: UNVERIFIED_TEXT }] };
 }
 
 async function fixMode(list) {
   phase('Fix');
-  if (!(await implement(list))) return { dispatched: true, ran: false, answers: allOpen(list), introduced: [] };
+  if (!(await implement(list))) return { dispatched: true, ran: false, ...unverified(list) };
   phase('Verify');
-  const checked = await verify(list);
-  return { dispatched: true, ran: true, answers: checked.answers, introduced: checked.introduced };
+  return { dispatched: true, ran: true, ...(await verify(list)) };
 }
 
 function plan(reply, list) {
