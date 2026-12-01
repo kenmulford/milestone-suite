@@ -1,9 +1,147 @@
 # milestone-driver
 
-Drives a GitHub milestone to completion, one issue at a time. It triages each issue for design gaps and build order, builds each buildable issue with a test-first implementer, gates and reviews the change, and merges it into the integration branch. It parks an issue it cannot build and carries on with the next.
+Drives a GitHub milestone from triage to a merged pull request with nobody present. It checks each issue for gaps, builds the buildable ones with a test-first implementer agent, gates and reviews the result, opens one pull request into your integration branch and merges it when CI is green. An issue it cannot build is parked with a question and a default, and the run goes on with the rest.
 
 Needs Claude Code 2.1.299 or later and Node 22 or later.
 
     /plugin install milestone-driver --marketplace kenmulford/milestone-suite
 
-This README is a scaffold. The skills, agents and hooks arrive in later issues of the rewrite, and the final README replaces this text.
+The driver reads `.milestone-config/driver.json`, which `/milestone-bootstrapper:apply` writes. Every key is on the [config page](docs/driver-config.md).
+
+## Start
+
+| Command | What it does |
+| --- | --- |
+| `/milestone-driver:solve-milestone <number or exact title>` | Runs every open issue of the milestone and merges one pull request. |
+| `/milestone-driver:solve-issue <n>` | The same run for one issue, on the branch `issue/<n>-<slug>`. |
+| `/milestone-driver:triage <issue number or exact milestone title>` | Triages the issues of a milestone or one issue, posts the Triage and Resolved comments and lists what is parked, held or outside. |
+
+`triage` reads its argument by one rule. A number is an issue number and any other text is an exact milestone title. It takes no run lock and applies no label, branch or commit.
+
+A milestone run works on the branch `milestone-<number>-<slug>`. Git, GitHub and two files in the run folder, `gates.json` and `finish.json`, are the only state it keeps. The run folder is `.milestone-config/.runtime/driver/<run branch>/`, with each `/` of the branch written `-`.
+
+## Auto mode
+
+An unattended run needs auto mode, because in any other mode the first commit or test command waits at a prompt.
+
+Run `/milestone-bootstrapper:apply` and answer yes to the permission rules, so that your settings hold the rules of the driver. Without them `state --start` stops the run with one line naming the bootstrapper, unless `permissionRules` is `declined`.
+
+## What a run does
+
+The run is the 17 steps of `solve-milestone`. Each step names what happens when it fails, and a failure never waits for you.
+
+1. `engine.js state --start --lock` names the step the run enters at and takes the run lock. It stops with one line when another session holds the lock or a permission rule is missing.
+2. `engine.js begin` cuts the run branch at `origin/<integrationBranch>`, so a commit nobody pushed is not shipped. Tracked changes in the checkout stop the run, with the files named.
+3. `engine.js brief` writes the issues to the run folder and the `triage-issues` workflow triages them. The `triage-reviewer` agent finds blockers and advisories. When the process check is due, the audit runs beside it.
+4. The main session posts one Triage or Resolved comment per issue. A `blocker-resolver` agent answers a blocker from the record or returns the question with one default, and each blocked issue is remediated once by the feeder. Without the feeder the issue parks.
+5. A parked issue gets `needs decision`, one `🔴 Parked - ` comment and one red line with its question and default. Then `build` starts.
+6. `build` runs one implementer agent per clean issue, at the width the profile gives, and an issue gets three tries. Each commit folds onto the run branch with one `Issue: #<n>` line.
+7. An issue that parked or failed three tries in `build` gets a `🔴 Blocked - ` comment and `needs decision`.
+8. `engine.js save`, a switch to the run branch, then one CHANGELOG entry under `## <milestone title>`.
+9. `gate.js` runs the unit, preflight and E2E commands once over the run branch, in the background, while `review` reviews the whole range. Every must-fix finding and every red gate goes to one `fix`, then a verify review, then the gates again. At 3 implementer dispatches and 1 planner dispatch the run halts with one red line, pushes nothing and opens no pull request. An empty range skips steps 10 to 14.
+10. `engine.js ready` merges the run branch and the integration branch where either holds a commit the other lacks, and exits 0 only when `gates.json` and `finish.json` match the tree and nothing is open.
+11. `git push -u origin <run branch>`.
+12. The branch's open pull request is reused, else `gh pr create --base <integrationBranch>` opens one.
+13. `engine.js ci` reads only the checks of the commit `ready` passed. Green continues. A different head ends with one red line, and red gets one more `fix`. With no check after 90 seconds, a local gate that passed on the same tree makes it green, and one red line ends the run when none did or when `preflightCmd` is `github-ci`.
+14. `gh pr merge <pr> --squash --delete-branch --match-head-commit <sha>`.
+15. `engine.js save`, a switch to the integration branch, `git pull --ff-only`, then the close-out: the Decision Log comments, each shipped issue closed, the milestone closed when it has issues and none is open, and the Trello card when `integrations.trello.boardId` is set.
+16. `engine.js clean` lists what is left and releases this session's run lock.
+17. One PushNotification, then the board: every issue with its state, every parked question with its default, every open worktree, stash and saved ref, and the notices.
+
+Step 5 removes `needs decision`, `needs design` and `blocked` from an issue that triage finds clean, because a labeled issue is triaged again on each run. `triage` applies and removes no label.
+
+Only the main session runs `git push`, `gh pr create`, `gh pr merge` and `gh issue close`. An agent never does.
+
+`solve-issue` runs the same 17 steps for a list of one issue at width 1. It writes no CHANGELOG entry at step 8 and closes no milestone. Its halt line prints the issue number where a milestone run prints the milestone number. A milestone run prints `🔴 Milestone <number> halted before the PR (cap spent): <items>`.
+
+## Resume
+
+Typing the same command again continues a run. `state` reads git and GitHub and names the step the run enters at, so a run that was killed after the fold repeats no commit, comment or close. `state` enters the run at step 2, 8, 10 or 15. A workflow or gate of the run that is still running is waited for and never started again.
+
+After compaction the run goes on at its first open task item.
+
+## Epics
+
+`/milestone-driver:solve-issue <n>` on an issue labeled `md-epic` drives the milestones listed in its `md-epic-order` block, in order, and never builds the parent. It takes no run lock and makes no run branch, because each milestone it drives is a `solve-milestone` run with its own. Only a `number: <n>` line is an entry.
+
+A parent is outside when an account with no write access opened or last changed it and no account with write access has edited or commented on it since. An outside parent ends in one red line, with no label and no comment, and no milestone is driven.
+
+`engine.js epic <n>` reads the body of the parent and prints the milestone list, or the cause that parks it. A block the parser rejects builds nothing and parks the parent with a `🔴 Parked - ` comment and `needs decision`. Only a 404 answer makes an entry an unknown milestone, and it parks the parent. Any other failed read is one red line and parks nothing.
+
+A milestone with no open issue is skipped with one line. A milestone is shipped when no issue of it is open, or when every open issue carries `needs decision`, `needs design` or `blocked` and either its closed count rose during the drive or a pull request of its `milestone-<number>-` branch merged into `<integrationBranch>`. A milestone that is not shipped stops the epic, because the next milestone can need its code:
+
+`🔴 Epic #<n> stopped: milestone <number> is not shipped, so no later milestone was driven.`
+
+`/milestone-driver:solve-milestone` on a milestone that belongs to an epic prints the notice below and builds it:
+
+`Milestone "<title>" belongs to epic #<n>. Run /milestone-driver:solve-issue <n> to build its milestones in order.`
+
+## Process check
+
+The process check is `due` or `current` and never gates a run. It asks nothing and waits for nothing.
+
+The check is `due` when the process contract, a `.project/*.md` file, `CLAUDE.md`, `AGENTS.md`, `.claude/CLAUDE.md` or the value of `unitTestCmd`, `e2eTestCmd` or `preflightCmd` changed since the last `--verify`. The marker is `.milestone-config/.runtime/process-check.json`, shared by every worktree.
+
+When it is `due`, the read-only `process-auditor` agent runs beside triage and finds lines of your instruction files that restate or replace a driver step. For each kept row the final board prints one line:
+
+`Process: <file>, <row>, <change>`
+
+Then it prints one command that files them as an issue. A person runs that command and the run never does. The command is:
+
+`gh issue create --title "Update the project's process docs to match milestone-driver" --body-file "<run folder>/process-issue.md"`
+
+`--status` writes the hash of the state it read to `process-pin.txt` in the run folder, and `--verify` exits 1 when its own read is another state, so a file edited between the audit and `--verify` keeps no row.
+
+A row is kept only when its quote occurs exactly once in its file, its replacement is `DELETE` or `See milestone-driver process-contract row "<row>".`, and it is within the caps of 300 characters of change and 1,000 of quote. The issue body stays under 60,000 characters, because the rows that would pass it are dropped.
+
+## Hooks
+
+The hooks do nothing in a repo with no `.milestone-config/driver.json`. They are Node scripts, and the whole `hooks/` folder is copied to `${CLAUDE_PLUGIN_DATA}` at session start, so the path survives updates.
+
+| Hook | Where it runs | What it does |
+| --- | --- | --- |
+| git pre-push hook | `hook.milestone-guard` in the local git config of the clone, beside any husky, lefthook or `core.hooksPath` hook | Refuses a push to a protected branch, judged on the resolved refs. |
+| `gh` shim | `hooks/shim/gh`, first on `PATH` through `CLAUDE_ENV_FILE` | Refuses a pull request that is not into `integrationBranch`, and a `gh api` write to a protected branch. |
+| GitHub MCP guard | PreToolUse on the GitHub MCP write tools | The same rules on the tool input, with `gh pr view` to find the base of a merge. It blocks when it cannot judge. |
+| source-edit guard | PreToolUse on `Write`, `Edit` and `NotebookEdit` | Refuses an edit of a `sourceGlobs` path from the main session or from a suite agent other than `milestone-driver:implementer`. `docs/`, `.claude/` and `.milestone-config/` are not source. |
+| PermissionRequest guard | PermissionRequest | In auto mode only, denies the request of a `milestone-driver:` agent, so that a prompt never holds an unattended run. |
+| SessionStart hook | SessionStart, every source | Installs the git hook and the shim, prints the source rule and the branch rule, and tells a session that holds the run lock to go on at the first open task item. |
+
+The push denylist is `main`, `master`, `production`, `prod`, `staging`, `stage`, `testing`, `test`, `qa`, `uat`, `release/*`, `hotfix/*`, `protectedBranch` and `protectedBranches`. The integration branch always passes. On git older than 2.54 the git hook is a `pre-push` file in an untracked hooks folder, and one line is printed when the folder is tracked or already holds a `pre-push` hook.
+
+The plugin ships two allow rules, `Bash(gh pr merge * --squash --delete-branch --match-head-commit *)` and `Bash(gh issue close *)`, and a deny rule for `git push --no-verify` and `gh pr merge --admin`. They are in `contracts/permission-rules.json`, and the bootstrapper writes them to your settings.
+
+## Known limits
+
+The guards read argv and resolved refs, never shell text, so some forms are out of their reach.
+
+A guard cannot see these forms:
+
+- `gh` called by absolute path, or with a cleared environment, because the shim is found through `PATH`.
+- A `gh` alias, which the shell expands before it looks for the shim.
+- `gh repo sync`, which the shim does not gate.
+- `git send-pack`, which runs no pre-push hook.
+- `-c hook.milestone-guard.enabled=false` on a git command, which turns the push guard off for that call.
+- Raw `curl`, which uses neither the shim nor a hook.
+- `gh` from the PowerShell tool, which the environment lines of the Bash tool do not reach.
+- A clone made during the session, which gets its guards at the next session start.
+- A main-session Bash write to source, which the source-edit guard does not see because it reads `Write`, `Edit` and `NotebookEdit` calls only. The clean-tree checks of the run find it.
+
+These forms get past the deny rules or the shim:
+
+- `git push --no-verify` where the shell text does not match the deny rules: an option such as `-c` or `--no-pager` before `push`, or a word split by quotes.
+- `-c core.hooksPath=` on git older than 2.54.
+- `-c hook.milestone-guard.command=` and `.event=`.
+- `--config-env` and `GIT_CONFIG_COUNT`.
+- A `--admin` word split by quotes.
+- `gh pr revert` and the GraphQL mutation `revertPullRequest`, each of which opens a pull request on the base of the reverted one.
+- A gated `gh` call run from a folder without a profile that names the guarded repo by `-R`, a URL, `GH_REPO` or the endpoint.
+- A merge that names another repo by `-R`, a URL or `GH_REPO`, which the shim runs because that repo has no profile on hand.
+- An issue close on any repo, which the allow rule `Bash(gh issue close *)` permits and no guard reads.
+
+Four more limits come from how the hooks run:
+
+- The git pre-push entry runs the guard only when `CLAUDE_CODE_CHILD_SESSION` is set, so a push from a terminal outside a Claude Code session is not checked.
+- The source-edit guard lets an edit through when it cannot run or fails, so a machine without Node loses no edit.
+- The PermissionRequest guard denies a request only in auto mode, so in any other mode a prompt still reaches you.
+- Most `gh` lines of the close-out and the epic path, such as `gh issue comment`, `gh issue edit` and `gh label create`, match no allow rule, and the PermissionRequest guard does not cover the main session that runs them.
