@@ -78,7 +78,7 @@ test("icon.png is a byte copy of the suite icon", () => {
   );
 });
 
-test("LICENSE is a byte copy of the bootstrapper LICENSE and CHANGELOG.md is a bare heading", () => {
+test("LICENSE is a byte copy of the bootstrapper LICENSE and CHANGELOG.md starts with its heading", () => {
   assert.ok(
     fs
       .readFileSync(path.join(PLUGIN, "LICENSE"))

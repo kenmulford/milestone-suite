@@ -1,1 +1,10 @@
 # Changelog
+
+## Unreleased
+
+- `review` takes one scope: no argument for `<integrationBranch>...HEAD`, a branch, `#<n>` or a pull request URL (open or merged), a range, or `app [pattern]`. It dispatches the coherence-reviewer agent once and prints the write-up.
+- The write-up is one file per unit, `.milestone-config/.runtime/coherence/<unit>.md`. A second `review` of an unchanged head prints it and runs no agent, and newer commits on the same change review only those.
+- Each finding is filed as a GitHub issue: one issue for the `drift-trivial` findings and one for each other finding. It joins the milestone of a `milestone-<number>-<slug>` branch and takes the label `ui` when it touches a `uiSurfaceGlobs` file.
+- One proposal pull request from `chore/propose-<unit>` adds every proposed entry to `.project/conventions.md`. It is squash-merged once the required checks pass, or the repo requires no check or reports none, and `review` checks the starting branch out again.
+- `sweep [pattern]` is replaced by `review app [pattern]`.
+- Removed: `coherenceReviewAgent`, `resolve-config`, `memory-mirror`, the size budgets, the citation checkers, the old `docs/` folder and the Codex layer.
