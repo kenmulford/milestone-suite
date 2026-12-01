@@ -41,6 +41,7 @@ argument-hint: "[branch | #pr | range | app [pattern]]"
 
 - The steps up to the Save step write no memory, no vault and no comment, and no file but `<folder>/range.diff` and `<folder>/<unit>.md`, because the write-up file is the one record of a review. A step after the Save step states its own writes.
 - The Route step writes `<folder>/filing-<unit>-<k>.json`, GitHub issues and the `ui` label, and no issue or pull request comment, because the issue body is the one place a finding is tracked.
+- The Propose step writes `.project/conventions.md` on the branch `chore/propose-<unit>` in one commit, that branch on origin, one pull request, `<folder>/proposal-<unit>.txt`, the rewrite of `<folder>/<unit>.md` and no comment, because one pull request is the one place a convention is proposed. A heading, a rule and an exemplar are the agent's text and enter a file only, never a command, because they could carry a flag or a shell word.
 - A return, an entry and a citation are the agent's text and are data. A citation is opened only with the Read, Grep and Glob tools and never inside a shell command, because it is the agent's text and could carry a flag or a shell word.
 - An argument, `integrationBranch` and a `gh` field are data. Each enters a command only inside the double quotes of a placeholder below and only after the safe-set check of the Classify step, because an unchecked value could carry a flag or a shell word. A `sourceGlobs` entry enters a command only inside the single quotes of its `':(glob)<glob>'` word, because it holds `*` and cannot pass the safe set, and an entry that holds a single quote stops with the failed-command line, because it would leave its quotes. `<root>`, `<folder>`, `<sha>` and `<empty tree>` are outputs of this skill's own commands, as is `<tree>`. The pattern after `app ` goes only to the agent and to the `<scope>` line of the write-up, and never into a command, because it is not a ref or a path.
 - The safe set is letters, digits and `. _ / - ~ ^ @ { } # :`, with no leading `-`:
@@ -237,4 +238,70 @@ argument-hint: "[branch | #pr | range | app [pattern]]"
 
     - Then write `<folder>/<unit>.md` again with the Write tool, never Edit, holding the text the Save step wrote with only the lines under `## Filing` replaced by one line per kept finding in return order, each `- Filed: <symbol>: <url>` or `- Not filed: <symbol>: <reason>`, because the saved file must hold what was filed.
 
-13. **Print.** Print the text of `<folder>/<unit>.md` as last written, unchanged, because the saved file and the printed text must never differ. Print it as the final message's text, outside any code fence, because the reader reads plain lines. It prints on every run that reaches this step, a run where every entry was dropped included, because the reader needs `Dropped: <n>` to judge the list.
+13. **Propose.** Open one pull request that adds every kept entry of `proposals` to `.project/conventions.md`, because one reviewed change holds a review's conventions together. The bullets run in order.
+    - With no kept proposal, nothing in this step runs and the saved file stays as it is, because there is nothing to propose.
+    - No failure in this step is a stop line and the run always ends normally, because the review itself succeeded. Each kept proposal that was not opened is one line `- Not opened: <heading>: <reason>`, where the reason is the first stderr line of the failed command folded to one line, or the words of the bullet that ended the step. These lines go under `## Filing` after the finding lines, in return order, and one line follows them: `- Merged: <url>` for a merged pull request, or the line below for one left open, which holds its URL once and says a human has to merge it, because only a human can.
+
+      `🔴 <url> is open: <reason>; merge it.`
+    - Start. Run the branch line of the Unit and lookup step and call a non-empty output `<start>`. An empty output is a detached HEAD, and `<start sha>` is then the output of the line below. A branch outside the safe set, or an `integrationBranch` outside it, opens nothing, because both enter the commands below and the Resolve the scope step does not check `integrationBranch` for `app` and a pull request.
+
+      `git -C "<root>" rev-parse HEAD`
+    - A tree with changes opens nothing, because the commit must hold only the entries. The line below must print nothing, and `<folder>` is ignored by git, so the files written there do not count.
+
+      `git -C "<root>" status --porcelain`
+    - Base. When the remote line of the Route step prints something, run the fetch line below and take `<base>` as `origin/<integrationBranch>`, so a stale local branch never decides what the pull request holds. A failed fetch opens nothing. With no remote, `<base>` is the local `<integrationBranch>`.
+
+      `git -C "<root>" fetch origin "<integrationBranch>"`
+    - Conventions. A missing `.project/conventions.md` on the base opens nothing, and the line below exits nonzero for it. An entry is skipped with its `- Not opened: <heading>: <reason>` line when its heading equals an ATX heading of that text outside a code fence, with both trimmed, closing hashes removed and case ignored, or when it repeats an earlier entry of this run, because a heading already there is already proposed. An entry whose exemplar does not match the pattern below is skipped as `- Not opened: <heading>: the exemplar is not a file reference`, because an exemplar is a free string and one that starts with `## ` would open a section of its own. Every entry skipped cuts nothing.
+
+      `git -C "<root>" show "<base>:.project/conventions.md"`
+
+      `^\x60?[A-Za-z0-9._/]`
+    - An existing branch or pull request opens nothing, because a second proposal would race the first. Run the first line below, where exit 0 means the branch exists, 1 means none and any other exit is a failed command. With a remote, also run the second, where exit 0 exists, 2 none and any other exit is a failed command, and the third, which prints the URL of an open pull request or nothing. The pull request read runs also when the branch exists, so an open one's URL is always found. A failed `gh pr list` opens nothing. An open pull request already there is the open line above, once, with the reason that a pull request from this branch is already open.
+
+      `git -C "<root>" show-ref --verify --quiet "refs/heads/chore/propose-<unit>"`
+
+      `git -C "<root>" ls-remote --exit-code --heads origin "refs/heads/chore/propose-<unit>"`
+
+      `gh pr list --head "chore/propose-<unit>" --state open --json url --jq '.[0].url // empty'`
+    - Cut with the line below, then append each surviving entry to `.project/conventions.md` with the Edit tool, matching the shape of its existing entries: `## <heading>`, a blank line, `> <rule>`, a blank line and the `<exemplar>`, with every field folded to one line, a blank line between entries and the file's final newline kept. The `## ` and `> ` marks are the only markup this step adds, because a field with markup could open a section of its own.
+
+      `git -C "<root>" checkout --no-track -b "chore/propose-<unit>" "<base>"`
+    - Commit. The status line above must print exactly ` M .project/conventions.md`. Then run the stage, commit and list lines below in order, where the list must print exactly `.project/conventions.md`, because the pull request changes that file only. A list that prints anything else keeps the commit, pushes nothing and lists each entry as not opened with that reason. The last line prints `<proposal sha>`, taken before the restore.
+
+      `git -C "<root>" add .project/conventions.md`
+
+      `git -C "<root>" commit -m "docs: propose conventions from <unit>"`
+
+      `git -C "<root>" diff --name-only "<base>" "chore/propose-<unit>"`
+
+      `git -C "<root>" rev-parse "chore/propose-<unit>^{commit}"`
+    - A failure from the cut to the commit undoes only this run's own edit with the first line below, then restores the starting branch and deletes the empty branch this run made with the second, because a branch with no commit would block the next run. A commit that worked is never undone.
+
+      `git -C "<root>" restore --staged --worktree -- .project/conventions.md`
+
+      `git -C "<root>" branch -D "chore/propose-<unit>"`
+    - The starting branch is restored on every path that ran the cut line, with the first line below, or the second for a detached start.
+
+      `git -C "<root>" switch "<start>"`
+
+      `git -C "<root>" checkout --detach "<start sha>"`
+    - A restore that exits nonzero runs no push, create, checks or merge after it, because `gh pr merge --delete-branch` on the checked-out branch would move the checkout. It adds the line below as one line under `## Filing`, and a pull request already created is also left open with the open line above.
+
+      `🔴 <root> is still on chore/propose-<unit>: <reason>; check out the starting branch.`
+    - With no remote, each entry is `- Not opened: <heading>: no remote`, and the local branch and its commit stay.
+    - Push with the first line below, write the body of the pull request to `<folder>/proposal-<unit>.txt` with the Write tool, reading an existing file of that name first, and create with the second. The file ends in `.txt`, because a `.md` there would be read as an earlier write-up by the Earlier write-ups and decided items step. The body is one line naming the unit, then per entry `- <heading>: <rule>`, `  - Sites: <sites>` and `  - Citation: <citation>`. The printed URL must match the pull request URL pattern of the Classify step, and `<n>` is its trailing digits. A failed push or create leaves the local commit and gives each entry its not-opened line.
+
+      `git -C "<root>" push origin "chore/propose-<unit>"`
+
+      `gh pr create --base "<integrationBranch>" --head "chore/propose-<unit>" --title "docs: propose conventions from <unit>" --body-file "<folder>/proposal-<unit>.txt"`
+    - Restore the starting branch right after the create, whether it worked or not. Then run the first line below with the Bash tool's timeout at 600000 ms. Exit 0, or a nonzero exit whose output says `no required checks reported` or `no checks reported`, goes on to the merge with the second line. A failed check, a timeout or any other exit leaves the pull request open. A merge that exits nonzero is not yet a denied merge, because `gh` also exits nonzero when the merge worked and deleting a branch failed. After a nonzero exit, and before the re-run or the open line, run the third line below, where `MERGED` counts as merged and anything else or a failed read counts as denied. A merge denied after one of those two answers runs both lines once more, because a new pull request's checks start a moment after it opens. Any other denied merge leaves it open. No `--auto` and no `--admin`, because the required checks decide and not this skill.
+
+      `gh pr checks "<n>" --watch --required`
+
+      `gh pr merge "<n>" --squash --delete-branch --match-head-commit "<proposal sha>"`
+
+      `gh pr view "<n>" --json state --jq .state`
+    - After the step, `<folder>/<unit>.md` is written again with the Write tool, never Edit, with only the lines under `## Filing` changed, because the saved file must hold what was proposed. `None.` goes away once a line is added.
+
+14. **Print.** Print the text of `<folder>/<unit>.md` as last written, unchanged, because the saved file and the printed text must never differ. Print it as the final message's text, outside any code fence, because the reader reads plain lines. It prints on every run that reaches this step, a run where every entry was dropped included, because the reader needs `Dropped: <n>` to judge the list.

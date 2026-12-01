@@ -42,9 +42,9 @@ const L = {
   ref: () => only((s) => s.includes('rev-parse --verify --quiet "<ref>^{commit}"'), "ref"),
   originRef: () => only((s) => s.includes('rev-parse --verify --quiet "origin/<ref>^{commit}"'), "origin ref"),
   emptyTree: () => only((s) => s.includes("hash-object -t tree"), "empty tree"),
-  prView: () => only((s) => s.startsWith("gh pr view"), "pr view"),
+  prView: () => only((s) => s.startsWith("gh pr view") && s.includes("--json number"), "pr view"),
   fetchPr: () => only((s) => s.includes("fetch origin") && s.includes("pull/<n>/head"), "fetch pr"),
-  fetchBase: () => only((s) => s.includes("fetch origin") && !s.includes("pull/"), "fetch base"),
+  fetchBase: () => only((s) => s.includes("fetch origin") && s.includes("<baseRefName>") && !s.includes("pull/"), "fetch base"),
   runtime: () => only((s) => s.startsWith("node "), "runtime folder"),
   quiet: () => only((s) => s.includes("--quiet") && s.includes('"<range>"') && s.includes("diff"), "quiet"),
   write: () => only((s) => s.includes("--output=") && s.includes('"<range>"'), "write"),
@@ -186,7 +186,7 @@ test("the file is plain UTF-8 with no dash, no BOM, no CR and fewer than 500 lin
   assert.ok(text.endsWith("\n"));
 });
 
-test("the stop rules and the loop come first, and the loop is thirteen bold-led numbered steps", () => {
+test("the stop rules and the loop come first, and the loop is fourteen bold-led numbered steps", () => {
   const text = skillText();
   const headings = text.split("\n").filter((l) => l.startsWith("#"));
   assert.deepEqual(headings, ["# review", "## Stop rules", "## Loop"]);
@@ -208,17 +208,20 @@ test("the stop rules and the loop come first, and the loop is thirteen bold-led 
       [10, "Check the return"],
       [11, "Save"],
       [12, "Route"],
-      [13, "Print"],
+      [13, "Propose"],
+      [14, "Print"],
     ],
   );
 });
 
-test("exactly the six lines that wait on a human carry the marker, and the nothing-to-review line does not", () => {
+test("exactly the eight lines that wait on a human carry the marker, and the nothing-to-review line does not", () => {
   const text = skillText();
   const red = spans().filter((s) => s.startsWith("🔴 "));
-  assert.equal(text.split("🔴").length - 1, 6, "every marker is in a stop line");
-  assert.equal(red.length, 6);
+  assert.equal(text.split("🔴").length - 1, 8, "every marker is in a stop line or a Propose line");
+  assert.equal(red.length, 8);
   const stems = [
+    "<url> is open",
+    "is still on chore/propose-<unit>",
     "<root>/.milestone-config/driver.json",
     "Argument not recognized",
     'integrationBranch "<name>"',

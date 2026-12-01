@@ -146,7 +146,7 @@ const B = "b".repeat(40);
 const C = "c".repeat(64);
 const saved = (lines) => `# Coherence: u\n\n${lines.join("\n")}\nDropped: 0\n\n## Checked\n\n- x: y\n`;
 
-test("the loop is thirteen bold-led steps, the lookup before the diff file and the save and the route before the print", () => {
+test("the loop is fourteen bold-led steps, the lookup before the diff file and the save, the route and the proposal before the print", () => {
   const steps = [...skillText().slice(skillText().indexOf("## Loop")).matchAll(/^(\d+)\. \*\*(.+?)\.\*\*/gm)];
   assert.deepEqual(
     steps.map((m) => [Number(m[1]), m[2]]),
@@ -163,7 +163,8 @@ test("the loop is thirteen bold-led steps, the lookup before the diff file and t
       [10, "Check the return"],
       [11, "Save"],
       [12, "Route"],
-      [13, "Print"],
+      [13, "Propose"],
+      [14, "Print"],
     ],
   );
 });

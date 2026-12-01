@@ -107,18 +107,19 @@ function stub(table) {
 
 const skipGh = { skip: ghSkip };
 
-test("the loop is thirteen bold-led steps, with Route between Save and Print", () => {
+test("the loop is fourteen bold-led steps, with Route between Save and Propose", () => {
   const steps = [...skillText().slice(skillText().indexOf("## Loop")).matchAll(/^(\d+)\. \*\*(.+?)\.\*\*/gm)];
   assert.deepEqual(
-    steps.slice(-4).map((m) => [Number(m[1]), m[2]]),
+    steps.slice(-5).map((m) => [Number(m[1]), m[2]]),
     [
       [10, "Check the return"],
       [11, "Save"],
       [12, "Route"],
-      [13, "Print"],
+      [13, "Propose"],
+      [14, "Print"],
     ],
   );
-  assert.equal(steps.length, 13);
+  assert.equal(steps.length, 14);
   assert.doesNotMatch(skillText(), /\bsteps? [0-9]+\b/i);
 });
 
