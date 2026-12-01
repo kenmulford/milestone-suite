@@ -79,6 +79,10 @@ function pluginWith(rulesText) {
   fs.mkdirSync(path.join(dir, "contracts"));
   const script = path.join(dir, "scripts", "add-permission-rules.js");
   fs.copyFileSync(SCRIPT, script);
+  fs.copyFileSync(
+    path.join(path.dirname(SCRIPT), "consumer.js"),
+    path.join(dir, "scripts", "consumer.js"),
+  );
   if (rulesText !== null) {
     fs.writeFileSync(
       path.join(dir, "contracts", "permission-rules.json"),
@@ -147,7 +151,7 @@ test("the script requires only Node built-ins", () => {
   const source = fs.readFileSync(SCRIPT, "utf8");
   const required = [...source.matchAll(/require\(\s*["']([^"']+)["']\s*\)/g)];
   assert.ok(required.length > 0);
-  for (const [, name] of required) assert.match(name, /^node:/);
+  for (const [, name] of required) assert.match(name, /^(node:|\.\/consumer\.js$)/);
   assert.match(source, /^"use strict";/);
 });
 
@@ -291,7 +295,7 @@ test("a second run changes nothing and writes no temp file or rename", () => {
 test("a file with a BOM and CRLF is read, rewritten as LF with no BOM, and left alone when complete", () => {
   const repo = newRepo();
   const crlf = (value) =>
-    `﻿${JSON.stringify(value, null, 2).replace(/\n/g, "\r\n")}\r\n`;
+    `\uFEFF${JSON.stringify(value, null, 2).replace(/\n/g, "\r\n")}\r\n`;
   writeSettings(
     repo,
     crlf({ model: "sonnet", permissions: { allow: ["Bash(ls)"] } }),
@@ -402,37 +406,69 @@ test("--repo defaults to the current directory", () => {
   assert.ok(fs.existsSync(path.join(repo, SETTINGS)));
 });
 
-test("a settings file that is a link is followed and the link stays a link", NO_LINKS, () => {
+test("a settings file that is a link to a file inside the repo fails with one line and writes nothing", NO_LINKS, () => {
   const repo = newRepo();
-  const targetDir = temp("apr-target-");
-  const target = path.join(targetDir, "real.json");
-  fs.writeFileSync(target, '{"k":1}');
   fs.mkdirSync(path.join(repo, ".claude"));
-  const link = path.join(repo, SETTINGS);
-  fs.symlinkSync(target, link);
-  assertAdded(run(["--repo", repo]), TOTAL);
-  assert.ok(fs.lstatSync(link).isSymbolicLink());
-  assert.equal(fs.readlinkSync(link), target);
-  const result = JSON.parse(fs.readFileSync(target, "utf8"));
-  assert.equal(result.k, 1);
-  assert.deepEqual(result.permissions.allow, RULES.allow);
-  assert.deepEqual(fs.readdirSync(targetDir), ["real.json"]);
-  assert.deepEqual(fs.readdirSync(path.join(repo, ".claude")), [
-    "settings.local.json",
-  ]);
+  fs.writeFileSync(path.join(repo, ".claude", "settings.json"), '{"k":1}');
+  fs.symlinkSync("settings.json", path.join(repo, SETTINGS));
+  const before = snapshot(repo);
+  assertFailed(run(["--repo", repo]), SETTINGS);
+  assert.deepEqual(snapshot(repo), before);
 });
 
-test("a .claude link makes git check-ignore exit 128, so the run fails and writes nothing", NO_LINKS, () => {
+test("a settings file that is a link to a file outside the repo fails with one line and writes nothing", NO_LINKS, () => {
   const repo = newRepo();
-  const targetDir = temp("apr-claude-target-");
-  fs.writeFileSync(path.join(targetDir, "settings.local.json"), "{}");
-  fs.symlinkSync(targetDir, path.join(repo, ".claude"), "dir");
+  const targetDir = temp("apr-target-");
+  fs.writeFileSync(path.join(targetDir, "real.json"), '{"k":1}');
+  fs.mkdirSync(path.join(repo, ".claude"));
+  fs.symlinkSync(
+    path.join(targetDir, "real.json"),
+    path.join(repo, SETTINGS),
+  );
   const before = snapshot(repo);
   const targetBefore = snapshot(targetDir);
-  assertFailed(run(["--repo", repo]), "check-ignore");
+  assertFailed(run(["--repo", repo]), SETTINGS);
   assert.deepEqual(snapshot(repo), before);
   assert.deepEqual(snapshot(targetDir), targetBefore);
 });
+
+test("a dangling settings link fails with one line and creates nothing", NO_LINKS, () => {
+  const repo = newRepo();
+  fs.mkdirSync(path.join(repo, ".claude"));
+  fs.symlinkSync(path.join(repo, "nowhere"), path.join(repo, SETTINGS));
+  const before = snapshot(repo);
+  assertFailed(run(["--repo", repo]), SETTINGS);
+  assert.deepEqual(snapshot(repo), before);
+  assert.ok(!fs.existsSync(path.join(repo, "nowhere")));
+});
+
+for (const withFile of [true, false]) {
+  test(`a .claude link leading outside the repo fails with one line and writes nothing outside (settings file ${withFile ? "present" : "absent"})`, NO_LINKS, () => {
+    const repo = newRepo();
+    const targetDir = temp("apr-claude-target-");
+    if (withFile) {
+      fs.writeFileSync(path.join(targetDir, "settings.local.json"), "{}");
+    }
+    fs.symlinkSync(targetDir, path.join(repo, ".claude"), "dir");
+    const before = snapshot(repo);
+    const targetBefore = snapshot(targetDir);
+    assertFailed(run(["--repo", repo]), ".claude");
+    assert.deepEqual(snapshot(repo), before);
+    assert.deepEqual(snapshot(targetDir), targetBefore);
+  });
+}
+
+for (const bits of [0o600, 0o664]) {
+  test(`mode ${bits.toString(8)} of an existing settings file is kept on rewrite`, NO_LINKS, () => {
+    const repo = newRepo();
+    writeSettings(repo, '{"k":1}');
+    const file = path.join(repo, SETTINGS);
+    fs.chmodSync(file, bits);
+    assertAdded(run(["--repo", repo]), TOTAL);
+    assert.equal(fs.statSync(file).mode & 0o777, bits);
+    assert.equal(readSettings(repo).k, 1);
+  });
+}
 
 for (const [name, text] of [
   ["not valid JSON", "{nope"],

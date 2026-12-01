@@ -15,7 +15,7 @@ const LABELS = JSON.parse(
       path.join(__dirname, "..", "contracts", "labels.json"),
       "utf8",
     )
-    .replace(/^﻿/, ""),
+    .replace(/^\uFEFF/, ""),
 );
 const skip =
   process.platform === "win32" ? "the gh stub is a POSIX executable" : false;
@@ -197,8 +197,9 @@ test("labels.json with a BOM and CRLF is read", { skip }, (t) => {
   fs.mkdirSync(path.join(plugin, "contracts"));
   const copy = path.join(plugin, "scripts", "provision-labels.js");
   fs.copyFileSync(SCRIPT, copy);
+  fs.copyFileSync(path.join(path.dirname(SCRIPT), "consumer.js"), path.join(plugin, "scripts", "consumer.js"));
   const text = JSON.stringify(LABELS, null, 2).replace(/\n/g, "\r\n");
-  fs.writeFileSync(path.join(plugin, "contracts", "labels.json"), `﻿${text}`);
+  fs.writeFileSync(path.join(plugin, "contracts", "labels.json"), `\uFEFF${text}`);
   const out = stub.run(process.execPath, [copy, "--repo", repo]);
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(creates(stub), LABELS.map(createArgv));
@@ -218,6 +219,7 @@ for (const [name, content] of [
     fs.mkdirSync(path.join(plugin, "contracts"));
     const copy = path.join(plugin, "scripts", "provision-labels.js");
     fs.copyFileSync(SCRIPT, copy);
+    fs.copyFileSync(path.join(path.dirname(SCRIPT), "consumer.js"), path.join(plugin, "scripts", "consumer.js"));
     if (content !== null)
       fs.writeFileSync(path.join(plugin, "contracts", "labels.json"), content);
     const out = stub.run(process.execPath, [copy, "--repo", repo]);

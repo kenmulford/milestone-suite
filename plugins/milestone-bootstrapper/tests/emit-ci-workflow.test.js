@@ -472,13 +472,13 @@ const READS = [
   ["longer on map", "on:\n  push:\n    branches: [nope]\n  pull_request:\n    types: [opened]\n    branches: [develop]\n  workflow_dispatch:\n", ["develop"]],
   ["quoted keys", "\"on\":\n  'pull_request':\n    \"branches\": [develop]\n", ["develop"]],
   ["four-space indent", "on:\n    pull_request:\n        branches: [develop]\n", ["develop"]],
-  ["CRLF and BOM", "﻿on:\r\n  pull_request:\r\n    branches: [develop]\r\n", ["develop"]],
+  ["CRLF and BOM", "\uFEFFon:\r\n  pull_request:\r\n    branches: [develop]\r\n", ["develop"]],
 ];
 
 test("scanWorkflow reads the pull_request branches", () => {
   assert.equal(typeof scanWorkflow, "function");
   for (const [name, on, want] of READS) {
-    const text = on.startsWith("﻿") ? on : frame({ on });
+    const text = on.startsWith("\uFEFF") ? on : frame({ on });
     const got = scanWorkflow(text.replace(/^name: CI\n/, (m) => m));
     assert.deepEqual(got.branches, want, name);
   }
@@ -639,15 +639,15 @@ test("a --repo that does not exist exits 1 naming driver.json", () => {
 
 test("a driver.json with a BOM and CRLF reads the same as its LF form", () => {
   const plain = JSON.stringify({ ...BASE, stack: "python" }, null, 2);
-  const crlf = "﻿" + plain.replace(/\n/g, "\r\n") + "\r\n";
+  const crlf = "\uFEFF" + plain.replace(/\n/g, "\r\n") + "\r\n";
   const a = emitted(plain);
   const b = emitted(crlf);
   assert.equal(b.text, a.text);
-  assert.ok(!b.text.includes("\r") && !b.text.startsWith("﻿"));
+  assert.ok(!b.text.includes("\r") && !b.text.startsWith("\uFEFF"));
 });
 
 test("an existing ci.yml that differs exits 3 with its bytes unchanged", () => {
-  const original = Buffer.from("﻿name: mine\r\non: push\r\n");
+  const original = Buffer.from("\uFEFFname: mine\r\non: push\r\n");
   const dir = scratch(BASE, { ".github/workflows/ci.yml": original });
   const res = emit(dir);
   assert.equal(res.code, 3);
@@ -658,7 +658,7 @@ test("an existing ci.yml that differs exits 3 with its bytes unchanged", () => {
 test("an identical ci.yml exits 0 and is not rewritten, with LF or with a BOM and CRLF", () => {
   for (const variant of [
     (t) => t,
-    (t) => "﻿" + t.replace(/\n/g, "\r\n"),
+    (t) => "\uFEFF" + t.replace(/\n/g, "\r\n"),
     (t) => t.replace(/\n/g, "\r\n"),
   ]) {
     const original = Buffer.from(variant(GOLDEN));
@@ -676,7 +676,7 @@ test("an identical ci.yml exits 0 and is not rewritten, with LF or with a BOM an
 
 test("a BOM and CRLF generated file reads the same under --check", () => {
   const dir = scratch(null, {
-    ".github/workflows/ci.yml": "﻿" + GOLDEN.replace(/\n/g, "\r\n"),
+    ".github/workflows/ci.yml": "\uFEFF" + GOLDEN.replace(/\n/g, "\r\n"),
   });
   assert.equal(
     run(["--repo", dir, "--check", "--branch", "main"], os_cwd()).code,
@@ -769,6 +769,73 @@ test(
   },
 );
 
+const NO_LINKS = { skip: process.platform === "win32" };
+const check = (dir) =>
+  run(["--repo", dir, "--check", "--branch", "develop"], os_cwd());
+const lineCount = (text) => text.trimEnd().split("\n").length;
+
+function outsideDir() {
+  const dir = makeTemp("emit-out-");
+  dirs.push(dir);
+  return dir;
+}
+
+test("a ci.yml that is a link to a file outside the repo exits 2 on the write path and 3 under --check, with one line", NO_LINKS, () => {
+  const generated = emitted(BASE).text;
+  const dir = scratch(BASE);
+  const out = outsideDir();
+  const real = path.join(out, "ci.yml");
+  fs.writeFileSync(real, generated);
+  fs.mkdirSync(path.dirname(ciPath(dir)), { recursive: true });
+  fs.symlinkSync(real, ciPath(dir));
+  const w = emit(dir);
+  assert.equal(w.code, 2, w.stdout + w.stderr);
+  assert.equal(w.stdout, "");
+  assert.equal(lineCount(w.stderr), 1, w.stderr);
+  const c = check(dir);
+  assert.equal(c.code, 3, c.stdout + c.stderr);
+  assert.equal(lineCount(c.stdout + c.stderr), 1);
+  assert.equal(fs.readFileSync(real, "utf8"), generated);
+  assert.deepEqual(fs.readdirSync(out), ["ci.yml"]);
+});
+
+for (const linked of [".github", ".github/workflows"]) {
+  test(`a ${linked} link leading outside the repo exits 2 on the write path and 3 under --check, and nothing is created outside`, NO_LINKS, () => {
+    const dir = scratch(BASE);
+    const out = outsideDir();
+    const at = path.join(dir, ...linked.split("/"));
+    fs.mkdirSync(path.dirname(at), { recursive: true });
+    fs.symlinkSync(out, at, "dir");
+    const w = emit(dir);
+    assert.equal(w.code, 2, w.stdout + w.stderr);
+    assert.equal(lineCount(w.stderr), 1, w.stderr);
+    assert.equal(check(dir).code, 3);
+    assert.deepEqual(fs.readdirSync(out), []);
+  });
+}
+
+test("a dangling ci.yml link exits 2 with one line and creates nothing", NO_LINKS, () => {
+  const dir = scratch(BASE);
+  fs.mkdirSync(path.dirname(ciPath(dir)), { recursive: true });
+  fs.symlinkSync(path.join(dir, "nowhere"), ciPath(dir));
+  const w = emit(dir);
+  assert.equal(w.code, 2);
+  assert.equal(lineCount(w.stderr), 1, w.stderr);
+  assert.ok(!fs.existsSync(path.join(dir, "nowhere")));
+});
+
+test("a ci.yml that is a link to a file inside the repo is followed", NO_LINKS, () => {
+  const generated = emitted(BASE).text;
+  const dir = scratch(BASE, { "real-ci.yml": generated });
+  fs.mkdirSync(path.dirname(ciPath(dir)), { recursive: true });
+  fs.symlinkSync(path.join(dir, "real-ci.yml"), ciPath(dir));
+  const w = emit(dir);
+  assert.equal(w.code, 0, w.stderr);
+  assert.match(w.stdout, /already matches/);
+  assert.equal(check(dir).code, 0);
+  assert.ok(fs.lstatSync(ciPath(dir)).isSymbolicLink());
+});
+
 test("a write that creates .github/workflows leaves exactly ci.yml in it", () => {
   const dir = scratch(BASE);
   assert.ok(!fs.existsSync(path.join(dir, ".github")));
@@ -787,7 +854,10 @@ test("package-lock.json at the repo root decides npm ci", () => {
 test("the script and this test use Node built-ins only and make no gh call or old-code read", () => {
   const source = fs.readFileSync(SCRIPT, "utf8");
   for (const m of source.matchAll(/require\(\s*["']([^"']+)["']\s*\)/g)) {
-    assert.ok(m[1].startsWith("node:"), `non built-in require ${m[1]}`);
+    assert.ok(
+      m[1].startsWith("node:") || m[1] === "./consumer.js",
+      `non built-in require ${m[1]}`,
+    );
   }
   assert.ok(!/child_process/.test(source), "the script starts no process");
   const own = fs.readFileSync(__filename, "utf8");

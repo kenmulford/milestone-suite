@@ -449,7 +449,7 @@ test("a BOM and CRLF doc has its blocks recognized and is written back BOM-free 
     0,
   );
   const lf = f.read("conventions");
-  fs.writeFileSync(f.doc("conventions"), `﻿${lf.replace(/\n/g, "\r\n")}`);
+  fs.writeFileSync(f.doc("conventions"), `\uFEFF${lf.replace(/\n/g, "\r\n")}`);
   const r = f.run("conventions", { "File & folder layout": cap("here") });
   assert.equal(r.code, 0, r.err);
   const bytes = fs.readFileSync(f.doc("conventions"));
@@ -460,7 +460,7 @@ test("a BOM and CRLF doc has its blocks recognized and is written back BOM-free 
 
   // An unfilled table written with CRLF is still unfilled.
   const g = fx();
-  g.write("conventions", `﻿${tpl("conventions").replace(/\n/g, "\r\n")}`);
+  g.write("conventions", `\uFEFF${tpl("conventions").replace(/\n/g, "\r\n")}`);
   const r2 = g.run("conventions", { "Canonical exemplars (mirror these)": cap("x") });
   assert.equal(r2.code, 0, r2.err);
 });
@@ -468,7 +468,7 @@ test("a BOM and CRLF doc has its blocks recognized and is written back BOM-free 
 test("a BOM and CRLF doc whose map is already current is not rewritten", () => {
   const f = fx();
   assert.equal(f.run("conventions", { Naming: cap("kept") }).code, 0);
-  const crlf = Buffer.from(`﻿${f.read("conventions").replace(/\n/g, "\r\n")}`);
+  const crlf = Buffer.from(`\uFEFF${f.read("conventions").replace(/\n/g, "\r\n")}`);
   fs.writeFileSync(f.doc("conventions"), crlf);
   assert.equal(f.run("conventions", { Naming: cap("kept") }).code, 0);
   assert.ok(fs.readFileSync(f.doc("conventions")).equals(crlf));
@@ -584,10 +584,11 @@ test("a .project/<doc>.md that is a folder exits 2 and leaves no temp file", () 
   assert.deepEqual(fs.readdirSync(f.project), ["conventions.md"]);
 });
 
-test("a .project/<doc>.md that is a link is written at its real path and stays a link", { skip: process.platform === "win32" }, () => {
+test("a .project/<doc>.md that is a link inside the repo is written at its real path and stays a link", { skip: process.platform === "win32" }, () => {
   const f = fx();
   fs.mkdirSync(f.project);
-  const realDir = temp("pd-real-");
+  const realDir = path.join(f.repo, "real");
+  fs.mkdirSync(realDir);
   const real = path.join(realDir, "conv.md");
   fs.writeFileSync(real, tpl("conventions"));
   fs.symlinkSync(real, f.doc("conventions"));
@@ -615,7 +616,7 @@ test("an existing tokens.json is never modified and a seeded one parses", () => 
   assert.equal(g.run("tokens").code, 0);
   const seeded = fs.readFileSync(path.join(g.project, "tokens.json"), "utf8");
   assert.ok(typeof JSON.parse(seeded) === "object");
-  assert.ok(!seeded.startsWith("﻿") && !seeded.includes("\r"));
+  assert.ok(!seeded.startsWith("\uFEFF") && !seeded.includes("\r"));
   assert.ok(seeded.endsWith("\n"));
 });
 
@@ -624,3 +625,63 @@ test("running a doc never creates tokens.json", () => {
   assert.equal(f.run("design-system").code, 0);
   assert.deepEqual(fs.readdirSync(f.project), ["design-system.md"]);
 });
+
+const NO_LINKS = { skip: process.platform === "win32" };
+
+function assertOneLineExit2(r) {
+  assert.equal(r.code, 2, r.err);
+  assert.equal(r.out, "");
+  assert.equal(r.err.trimEnd().split("\n").length, 1, r.err);
+}
+
+test("a doc that is a link to a file outside the repo exits 2 with one line and the outside file is unchanged", NO_LINKS, () => {
+  const f = fx();
+  fs.mkdirSync(f.project);
+  const out = temp("pd-out-");
+  const real = path.join(out, "conv.md");
+  fs.writeFileSync(real, tpl("conventions"));
+  fs.symlinkSync(real, f.doc("conventions"));
+  const before = fs.readFileSync(real);
+  assertOneLineExit2(f.run("conventions", { Naming: cap("x") }));
+  assert.ok(fs.readFileSync(real).equals(before));
+  assert.deepEqual(fs.readdirSync(out), ["conv.md"]);
+  assert.ok(fs.lstatSync(f.doc("conventions")).isSymbolicLink());
+});
+
+for (const withDoc of [true, false]) {
+  test(`a .project link leading outside the repo exits 2 and writes nothing outside (doc ${withDoc ? "present" : "absent"})`, NO_LINKS, () => {
+    const f = fx();
+    const out = temp("pd-out-");
+    if (withDoc) fs.writeFileSync(path.join(out, "conventions.md"), tpl("conventions"));
+    fs.symlinkSync(out, f.project, "dir");
+    const before = withDoc ? fs.readFileSync(path.join(out, "conventions.md")) : null;
+    assertOneLineExit2(f.run("conventions", { Naming: cap("x") }));
+    if (withDoc) {
+      assert.ok(fs.readFileSync(path.join(out, "conventions.md")).equals(before));
+      assert.deepEqual(fs.readdirSync(out), ["conventions.md"]);
+    } else {
+      assert.deepEqual(fs.readdirSync(out), []);
+    }
+  });
+}
+
+test("a dangling doc link exits 2 with one line and creates nothing", NO_LINKS, () => {
+  const f = fx();
+  fs.mkdirSync(f.project);
+  fs.symlinkSync(path.join(f.repo, "nowhere"), f.doc("conventions"));
+  assertOneLineExit2(f.run("conventions", { Naming: cap("x") }));
+  assert.ok(!fs.existsSync(path.join(f.repo, "nowhere")));
+  assert.deepEqual(fs.readdirSync(f.project), ["conventions.md"]);
+});
+
+for (const bits of [0o600, 0o664]) {
+  test(`mode ${bits.toString(8)} of an existing doc is kept on rewrite`, NO_LINKS, () => {
+    const f = fx();
+    f.write("conventions", tpl("conventions"));
+    fs.chmodSync(f.doc("conventions"), bits);
+    const r = f.run("conventions", { Naming: cap("kept") });
+    assert.equal(r.code, 0, r.err);
+    assert.match(f.read("conventions"), /\nkept\n/);
+    assert.equal(fs.statSync(f.doc("conventions")).mode & 0o777, bits);
+  });
+}

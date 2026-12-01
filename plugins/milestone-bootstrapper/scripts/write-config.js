@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { isDeepStrictEqual } = require("node:util");
+const { readText, resolveInside, writeFileAtomic } = require("./consumer.js");
 
 const KINDS = ["driver", "feeder", "designer"];
 const USAGE = `usage: node write-config.js <${KINDS.join("|")}> [--set <key>=<json>]... [--unset <key>]... [--repo <dir>]`;
@@ -19,9 +20,9 @@ function isPlainObject(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 
-function statOrNull(p, stat = fs.statSync) {
+function statOrNull(p) {
   try {
-    return stat(p);
+    return fs.statSync(p);
   } catch (err) {
     if (err.code === "ENOENT") return null;
     throw err;
@@ -133,12 +134,14 @@ function unsetPath(doc, key) {
 }
 
 // A link is read through and written at its real path, so the link survives the rename.
-function readDoc(target) {
-  if (statOrNull(target, fs.lstatSync) === null) {
-    return { real: target, original: {}, working: {} };
-  }
-  const real = fs.realpathSync(target);
-  const text = fs.readFileSync(real, "utf8").replace(/^﻿/, "");
+function readDoc(repo, kind) {
+  const target = path.join(repo, ".milestone-config", `${kind}.json`);
+  const { file: real, exists } = resolveInside(
+    repo,
+    path.join(".milestone-config", `${kind}.json`),
+  );
+  if (!exists) return { real, original: {}, working: {} };
+  const text = readText(real);
   let original;
   try {
     original = JSON.parse(text);
@@ -147,19 +150,6 @@ function readDoc(target) {
   }
   if (!isPlainObject(original)) throw new Error(`${target} is not a JSON object`);
   return { real, original, working: JSON.parse(text) };
-}
-
-function writeAtomic(real, doc) {
-  const dir = path.dirname(real);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmp = path.join(dir, `.${path.basename(real)}.${process.pid}.${Date.now()}.tmp`);
-  try {
-    fs.writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, { flag: "wx" });
-    fs.renameSync(tmp, real);
-  } catch (err) {
-    fs.rmSync(tmp, { force: true });
-    throw err;
-  }
 }
 
 function run(argv, cwd = process.cwd()) {
@@ -173,14 +163,8 @@ function run(argv, cwd = process.cwd()) {
     if (repoStat === null || !repoStat.isDirectory()) {
       throw new Error(`repo folder ${repo} does not exist`);
     }
-    const configDir = path.join(repo, ".milestone-config");
-    const configStat = statOrNull(configDir);
-    if (configStat !== null && !configStat.isDirectory()) {
-      throw new Error(`${configDir} exists and is not a folder`);
-    }
-
-    const target = path.join(configDir, `${opts.kind}.json`);
-    const { real, original, working } = readDoc(target);
+    const target = path.join(repo, ".milestone-config", `${opts.kind}.json`);
+    const { real, original, working } = readDoc(repo, opts.kind);
     for (const edit of edits) {
       if (edit.unset) unsetPath(working, edit.key);
       else setPath(working, edit.key, edit.value);
@@ -188,7 +172,7 @@ function run(argv, cwd = process.cwd()) {
     if (isDeepStrictEqual(original, working)) {
       return { code: 0, out: `unchanged ${target}\n`, err: "" };
     }
-    writeAtomic(real, working);
+    writeFileAtomic(real, `${JSON.stringify(working, null, 2)}\n`);
     return { code: 0, out: `wrote ${target}\n`, err: "" };
   } catch (err) {
     return { code: 1, out: "", err: `write-config: ${err.message}\n` };

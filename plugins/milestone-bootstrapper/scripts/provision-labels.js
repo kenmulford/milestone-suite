@@ -2,7 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
+const { readText, start } = require("./consumer.js");
 
 const USAGE = "usage: node provision-labels.js [--repo <dir>]";
 const LABELS_FILE = path.join(__dirname, "..", "contracts", "labels.json");
@@ -26,17 +26,10 @@ function parseArgs(argv) {
   return repo;
 }
 
-// A consumer file may carry a BOM and CRLF, and JSON.parse rejects the BOM.
-function readConsumerJson(file) {
-  let text = fs.readFileSync(file, "utf8");
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  return JSON.parse(text.replace(/\r\n/g, "\n"));
-}
-
 function readLabels(file) {
   let labels;
   try {
-    labels = readConsumerJson(file);
+    labels = JSON.parse(readText(file));
   } catch (err) {
     throw new Failure(`${file} could not be read: ${oneLine(err.message)}`);
   }
@@ -61,7 +54,7 @@ function readLabels(file) {
 
 // ENOENT from the spawn is a missing gh; any other spawn error is a failure.
 function gh(args, cwd) {
-  const r = spawnSync("gh", args, { cwd, encoding: "utf8" });
+  const r = start("gh", args, { cwd });
   if (r.error) {
     if (r.error.code === "ENOENT") return { missing: true };
     throw new Failure(
@@ -144,6 +137,6 @@ function main(argv) {
   }
 }
 
-module.exports = { main, parseArgs, readConsumerJson, readLabels };
+module.exports = { main, parseArgs, readLabels };
 
 if (require.main === module) main(process.argv.slice(2));

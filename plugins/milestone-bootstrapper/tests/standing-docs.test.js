@@ -18,7 +18,7 @@ const CONTRACT = JSON.parse(
 function read(file) {
   return fs
     .readFileSync(file, "utf8")
-    .replace(/^﻿/, "")
+    .replace(/^\uFEFF/, "")
     .replace(/\r\n/g, "\n");
 }
 

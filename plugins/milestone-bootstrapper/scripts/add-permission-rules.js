@@ -2,8 +2,13 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
 const { isDeepStrictEqual } = require("node:util");
+const {
+  readText,
+  resolveInside,
+  start,
+  writeFileAtomic,
+} = require("./consumer.js");
 
 // A plugin cannot read files outside its own folder, so the rules are a copy beside the scripts.
 const RULES_FILE = path.join(
@@ -47,9 +52,8 @@ function statOrNull(p, stat) {
 }
 
 function readJson(file, label = file) {
-  const text = fs.readFileSync(file, "utf8").replace(/^﻿/, "");
   try {
-    return JSON.parse(text.replace(/\r\n/g, "\n"));
+    return JSON.parse(readText(file));
   } catch {
     return fail(`${label}: not valid JSON`);
   }
@@ -72,7 +76,7 @@ function loadRules() {
 function git(cwd, args) {
   const env = { ...process.env };
   for (const key of GIT_REDIRECTS) delete env[key];
-  const out = spawnSync("git", args, { cwd, env, encoding: "utf8" });
+  const out = start("git", args, { cwd, env });
   if (out.error) fail(`git could not run: ${out.error.message}`);
   return out;
 }
@@ -106,18 +110,17 @@ function readSettings(repo) {
     fail(`${claudeDir}: not a folder`);
   }
   const file = path.join(claudeDir, "settings.local.json");
-  let target = file;
+  // The link can name the committed .claude/settings.json or the user's settings, and the rules are for one clone.
+  if (statOrNull(file, fs.lstatSync)?.isSymbolicLink()) {
+    fail(`${file}: is a link; replace it with a file`);
+  }
+  const { file: target, exists } = resolveInside(
+    repo,
+    path.join(".claude", "settings.local.json"),
+  );
   let original = null;
-  let mode;
-  if (statOrNull(file, fs.lstatSync) !== null) {
-    try {
-      target = fs.realpathSync.native(file);
-    } catch {
-      fail(`${file}: link points nowhere`);
-    }
-    const st = fs.statSync(target);
-    if (!st.isFile()) fail(`${file}: not a file`);
-    mode = st.mode & 0o777;
+  if (exists) {
+    if (!fs.statSync(target).isFile()) fail(`${file}: not a file`);
     original = readJson(target, file);
     if (!isPlainObject(original)) fail(`${file}: expected a JSON object`);
     const permissions = original.permissions;
@@ -134,7 +137,7 @@ function readSettings(repo) {
       }
     }
   }
-  return { target, original, mode };
+  return { target, original };
 }
 
 // Appends each rule the lists lack and keeps every existing entry, whatever its type.
@@ -182,31 +185,16 @@ function appendExcludeLine(file) {
   fs.appendFileSync(file, `${lead}${SETTINGS_PATH}${eol}`);
 }
 
-function writeAtomic(target, text, mode) {
-  const tmp = path.join(
-    path.dirname(target),
-    `.${path.basename(target)}.${process.pid}.tmp`,
-  );
-  try {
-    fs.writeFileSync(tmp, text, { flag: "wx", mode });
-    fs.renameSync(tmp, target);
-  } catch (err) {
-    fs.rmSync(tmp, { force: true });
-    throw err;
-  }
-}
-
 // Everything is read and every git question asked before the first write, and the exclude line goes in before the settings file so a failure never leaves the file visible to git without its ignore line.
 function addPermissionRules(repoArg) {
   const rules = loadRules();
   const repo = resolveRepo(repoArg);
-  const { target, original, mode } = readSettings(repo);
+  const { target, original } = readSettings(repo);
   const { merged, added } = mergeRules(original, rules);
   const exclude = excludeTarget(repo);
   if (exclude !== null) appendExcludeLine(exclude);
   if (!isDeepStrictEqual(merged, original)) {
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    writeAtomic(target, `${JSON.stringify(merged, null, 2)}\n`, mode);
+    writeFileAtomic(target, `${JSON.stringify(merged, null, 2)}\n`);
   }
   return added;
 }

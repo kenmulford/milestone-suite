@@ -310,7 +310,7 @@ test("driver.json with a BOM and CRLF is read", { skip }, (t) => {
   const { stub, repo } = setup(
     t,
     [AUTH_OK, VIEW_OK, present("main", "m1"), present("develop", "d1")],
-    `﻿${text}`,
+    `\uFEFF${text}`,
   );
   const out = run(stub, ["--repo", repo]);
   assert.equal(out.status, 0, out.stderr);
@@ -340,6 +340,82 @@ for (const args of [["--bogus"], ["--repo"], ["extra"], ["--repo", "a", "--bogus
     const out = run(stub, args);
     assertOneFailure(out, /./);
     assert.deepEqual(stub.argv(), []);
+  });
+}
+
+const INVALID_NAMES = [
+  "a b",
+  " a",
+  "a..b",
+  "a@{b",
+  "a\u0001b",
+  "a\u007fb",
+  "a~b",
+  "a^b",
+  "a:b",
+  "a?b",
+  "a*b",
+  "a[b",
+  "a\\b",
+  "/a",
+  "a/",
+  "a//b",
+  ".a",
+  "a/.b",
+  "a.lock",
+  "a/b.lock/c",
+  "a.",
+  "@",
+  "-a",
+];
+for (const name of INVALID_NAMES) {
+  for (const key of ["integrationBranch", "protectedBranch"]) {
+    test(`${key} ${JSON.stringify(name)} is refused before any gh call`, { skip }, (t) => {
+      const driver = { ...DRIVER, [key]: name };
+      const { stub, repo } = setup(t, [AUTH_OK, VIEW_OK], driver);
+      const out = run(stub, ["--repo", repo]);
+      assertOneFailure(out, new RegExp(key));
+      assert.deepEqual(stub.argv(), []);
+    });
+  }
+}
+
+test("names git accepts, such as release/1.0, a@b and v1.2.3, are read", { skip }, (t) => {
+  const { stub, repo } = setup(
+    t,
+    [
+      AUTH_OK,
+      VIEW_OK,
+      present("release/1.0", "a"),
+      { ...present("a@b", "b"), match: ["api", refPath("a%40b")] },
+      present("v1.2.3", "c"),
+    ],
+    { integrationBranch: "release/1.0", protectedBranch: "a@b" },
+  );
+  const out = run(stub, ["--repo", repo]);
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(writes(stub), []);
+  writeDriver(repo, JSON.stringify({ integrationBranch: "v1.2.3", protectedBranch: "a@b" }));
+  assert.equal(run(stub, ["--repo", repo]).status, 0);
+});
+
+for (const [name, body] of [
+  ["another ref", { ref: "refs/heads/main/extra", object: { sha: "a" } }],
+  ["a ref of another kind", { ref: "refs/tags/main", object: { sha: "a" } }],
+  ["no ref", { object: { sha: "a" } }],
+  ["a list of refs", [{ ref: "refs/heads/main", object: { sha: "a" } }]],
+]) {
+  test(`a ref read answering with ${name} is a failure with 0 writes`, { skip }, (t) => {
+    const { stub, repo } = setup(t, [
+      AUTH_OK,
+      VIEW_OK,
+      { match: ["api", refPath("main")], stdout: JSON.stringify(body) },
+      present("develop", "b"),
+      CREATE_OK,
+    ]);
+    const out = run(stub, ["--repo", repo]);
+    assertOneFailure(out, /ref read.*main/);
+    assert.deepEqual(writes(stub), []);
   });
 }
 

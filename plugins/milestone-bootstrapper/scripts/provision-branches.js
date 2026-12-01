@@ -1,8 +1,7 @@
 "use strict";
 
-const fs = require("node:fs");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
+const { readText, start } = require("./consumer.js");
 
 const USAGE = "usage: node provision-branches.js [--repo <dir>]";
 // Protected first: the integration branch is cut from its head.
@@ -27,11 +26,23 @@ function parseArgs(argv) {
   return repo;
 }
 
-// A consumer file may carry a BOM and CRLF, and JSON.parse rejects the BOM.
-function readConsumerJson(file) {
-  let text = fs.readFileSync(file, "utf8");
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  return JSON.parse(text.replace(/\r\n/g, "\n"));
+// The rules of git check-ref-format for a branch, so a name such as a..b never reaches a gh endpoint path.
+function refFormatProblem(name) {
+  if (name === "@") return "is @";
+  if (name.startsWith("-")) return "starts with -";
+  if (name.startsWith("/") || name.endsWith("/")) return "starts or ends with /";
+  if (name.endsWith(".")) return "ends with .";
+  if (name.includes("..")) return "holds ..";
+  if (name.includes("@{")) return "holds @{";
+  if (/[\u0000- \u007f~^:?*[\\]/.test(name)) {
+    return "holds a space, a control character or one of ~^:?*[\\";
+  }
+  for (const part of name.split("/")) {
+    if (part === "") return "holds an empty component";
+    if (part.startsWith(".")) return "holds a component starting with .";
+    if (part.endsWith(".lock")) return "holds a component ending in .lock";
+  }
+  return null;
 }
 
 // A branch name is never guessed: a key that is not a non-empty string is absent.
@@ -39,7 +50,7 @@ function readBranches(repo) {
   const file = path.join(repo, ".milestone-config", "driver.json");
   let driver;
   try {
-    driver = readConsumerJson(file);
+    driver = JSON.parse(readText(file));
   } catch (err) {
     throw new Failure(`${file} could not be read: ${oneLine(err.message)}`);
   }
@@ -52,12 +63,19 @@ function readBranches(repo) {
     throw new Failure(
       `${file} needs a non-empty string for ${bad.join(" and ")}`,
     );
+  for (const key of BRANCH_KEYS) {
+    const problem = refFormatProblem(driver[key]);
+    if (problem !== null)
+      throw new Failure(
+        `${file}: ${key} ${JSON.stringify(driver[key])} is not a valid branch name, it ${problem}`,
+      );
+  }
   return [...new Set(BRANCH_KEYS.map((key) => driver[key]))];
 }
 
 // ENOENT from the spawn is a missing gh; any other spawn error is a failure.
 function gh(args, cwd) {
-  const r = spawnSync("gh", args, { cwd, encoding: "utf8" });
+  const r = start("gh", args, { cwd });
   if (r.error) {
     if (r.error.code === "ENOENT") return { missing: true };
     throw new Failure(
@@ -106,12 +124,19 @@ function readRef(cwd, slug, branch) {
   const r = gh(["api", `repos/${slug}/git/ref/heads/${segments}`], cwd);
   const error = `ref read of ${branch} failed: ${oneLine(r.stderr)}`;
   if (r.status === 0) {
+    let body;
     let sha;
     try {
-      sha = JSON.parse(r.stdout).object.sha;
+      body = JSON.parse(r.stdout);
+      sha = body.object.sha;
     } catch {
       sha = undefined;
     }
+    // A name holding .. or a trailing component could read another endpoint, so only the exact ref counts as present.
+    if (body !== null && typeof body === "object" && body.ref !== `refs/heads/${branch}`)
+      throw new Failure(
+        `ref read of ${branch} answered with ref ${JSON.stringify(body.ref)}, not refs/heads/${branch}`,
+      );
     if (typeof sha !== "string" || sha === "")
       throw new Failure(`ref read of ${branch} printed no object sha`);
     return { kind: "found", sha };
@@ -180,6 +205,6 @@ function main(argv) {
   }
 }
 
-module.exports = { main, parseArgs, readBranches, readConsumerJson };
+module.exports = { main, parseArgs, readBranches };
 
 if (require.main === module) main(process.argv.slice(2));

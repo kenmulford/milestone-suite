@@ -5,9 +5,9 @@
 // Exit codes: 0 written or already current, 1 bad input or usage, 2 write failure,
 // 3 unmatched heading, 4 a filled block differs and --replace is absent.
 
-const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readText, resolveInside, writeFileAtomic } = require("./consumer.js");
 
 const DOCS = [
   "conventions",
@@ -147,10 +147,6 @@ function trimBlank(lines) {
   return lines.slice(a, b);
 }
 
-function readText(file) {
-  return fs.readFileSync(file, "utf8").replace(/^﻿/, "").replace(/\r\n/g, "\n");
-}
-
 function lstatOrNull(p) {
   try {
     return fs.lstatSync(p);
@@ -225,40 +221,18 @@ function readMap(file) {
   });
 }
 
-function writeAtomic(target, text) {
-  const tmp = path.join(
-    path.dirname(target),
-    `.${path.basename(target)}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`,
-  );
+// Returns the file to read and write: a link inside the repo is followed so the link survives the rename, and a path leading outside the repo is refused.
+function resolveTarget(repo, rel) {
+  let found;
   try {
-    fs.writeFileSync(tmp, text, { flag: "wx" });
-    fs.renameSync(tmp, target);
+    found = resolveInside(repo, rel);
   } catch (err) {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      // The temp file was never created.
-    }
-    throw new Exit(2, [`cannot write ${target}: ${err.message}`]);
+    throw new Exit(2, [err.message]);
   }
-}
-
-// Returns the file to read and write: a link is followed so the link survives the rename.
-function resolveTarget(file) {
-  const st = lstatOrNull(file);
-  if (st === null) return { file, exists: false };
-  let real = file;
-  let target = st;
-  if (st.isSymbolicLink()) {
-    try {
-      real = fs.realpathSync(file);
-      target = fs.statSync(real);
-    } catch (err) {
-      throw new Exit(2, [`cannot read ${file}: ${err.message}`]);
-    }
+  if (found.exists && !fs.statSync(found.file).isFile()) {
+    throw new Exit(2, [`${path.join(repo, rel)} is not a file`]);
   }
-  if (!target.isFile()) throw new Exit(2, [`${file} is not a file`]);
-  return { file: real, exists: true };
+  return found;
 }
 
 function readTemplate(name) {
@@ -296,7 +270,7 @@ function plan(argv, cwd) {
   }
 
   const fileName = opts.doc === "tokens" ? "tokens.json" : `${opts.doc}.md`;
-  const target = resolveTarget(path.join(project, fileName));
+  const target = resolveTarget(repo, path.join(".project", fileName));
   if (opts.doc === "tokens") {
     return { project, target, text: target.exists ? null : readTemplate(fileName), left: [], status: "seeded", label: `.project/${fileName}` };
   }
@@ -358,11 +332,10 @@ function run(argv, cwd = process.cwd()) {
       return { code: 0, stdout: [`unchanged ${label}`, ...result.left], stderr: [] };
     }
     try {
-      fs.mkdirSync(result.project, { recursive: true });
+      writeFileAtomic(result.target.file, result.text);
     } catch (err) {
-      throw new Exit(2, [`cannot create ${result.project}: ${err.message}`]);
+      throw new Exit(2, [`cannot write ${result.target.file}: ${err.message}`]);
     }
-    writeAtomic(result.target.file, result.text);
     return { code: 0, stdout: [`${result.status} ${label}`, ...result.left], stderr: [] };
   } catch (err) {
     if (!(err instanceof Exit)) throw err;

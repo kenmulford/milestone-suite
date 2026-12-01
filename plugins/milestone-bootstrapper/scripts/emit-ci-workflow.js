@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { readText, resolveInside, writeFileAtomic } = require("./consumer.js");
 
 // Required-status-check contexts that branch protection registers: renaming either breaks every consumer.
 const UNIT_TESTS = "unit-tests";
@@ -18,7 +19,7 @@ const SETUP_STACKS = ["node", "python", "dotnet", "maui"];
 
 // A consumer read strips one leading BOM and folds CRLF.
 function normalize(text) {
-  return text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
+  return text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
 }
 
 function yamlSquote(value) {
@@ -366,7 +367,7 @@ function buildWorkflow(c) {
 function readDriver(file) {
   let text;
   try {
-    text = normalize(fs.readFileSync(file, "utf8"));
+    text = readText(file);
   } catch (err) {
     return { error: `cannot read ${file}: ${err.message}` };
   }
@@ -382,41 +383,19 @@ function readDriver(file) {
   return { driver: parsed };
 }
 
-// absent: nothing at the path; blocked: something there that is not a readable file.
-function readExisting(file) {
+// absent: nothing at the path; blocked: something there that is not a readable file, or a path leading outside the repo. file is where to read and write.
+function readExisting(repo, rel) {
+  if (!fs.existsSync(repo)) return { state: "absent" };
+  let found;
   try {
-    fs.lstatSync(file);
-  } catch (err) {
-    if (err.code === "ENOENT") return { state: "absent" };
-    return { state: "blocked", reason: err.message };
-  }
-  try {
-    if (!fs.statSync(file).isFile()) {
-      return { state: "blocked", reason: `${file} is not a file` };
+    found = resolveInside(repo, rel);
+    if (!found.exists) return { state: "absent", file: found.file };
+    if (!fs.statSync(found.file).isFile()) {
+      return { state: "blocked", reason: `${path.join(repo, rel)} is not a file` };
     }
-    return { state: "file", text: normalize(fs.readFileSync(file, "utf8")) };
+    return { state: "file", text: readText(found.file), file: found.file };
   } catch (err) {
     return { state: "blocked", reason: err.message };
-  }
-}
-
-// The temp file sits in the target's folder so the rename cannot cross a volume.
-function writeAtomic(dir, file, content) {
-  fs.mkdirSync(dir, { recursive: true });
-  const tmp = path.join(
-    dir,
-    `.ci.yml.${process.pid}.${Date.now().toString(36)}.tmp`
-  );
-  try {
-    fs.writeFileSync(tmp, content, { flag: "wx" });
-    fs.renameSync(tmp, file);
-  } catch (err) {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      // The temp file may never have been created.
-    }
-    throw err;
   }
 }
 
@@ -438,11 +417,11 @@ function run(argv, cwd) {
   if (opts.error) return result(1, "", `${opts.error}\n`);
 
   const repo = path.resolve(cwd, opts.repo);
-  const dir = path.join(repo, ".github", "workflows");
-  const file = path.join(dir, "ci.yml");
+  const file = path.join(repo, ".github", "workflows", "ci.yml");
 
+  const ciRel = path.join(".github", "workflows", "ci.yml");
   if (opts.check) {
-    const existing = readExisting(file);
+    const existing = readExisting(repo, ciRel);
     if (existing.state === "absent") return result(3, `${file} not found.\n`);
     if (existing.state === "blocked") {
       return result(3, `${file} is not a readable file: ${existing.reason}\n`);
@@ -502,7 +481,7 @@ function run(argv, cwd) {
     hasLock: isFileSync(path.join(repo, "package-lock.json")),
   });
 
-  const existing = readExisting(file);
+  const existing = readExisting(repo, ciRel);
   if (existing.state === "blocked") {
     return result(2, "", `cannot write ${file}: ${existing.reason}\n`);
   }
@@ -517,7 +496,7 @@ function run(argv, cwd) {
     );
   }
   try {
-    writeAtomic(dir, file, content);
+    writeFileAtomic(existing.file, content);
   } catch (err) {
     return result(2, "", `cannot write ${file}: ${err.message}\n`);
   }
