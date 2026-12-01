@@ -97,13 +97,15 @@ function resolveRepo(value) {
 // ---- refusals
 
 // symbolic-ref names the branch in full, where --abbrev-ref prints heads/<name> when a tag has the same name. A call that fails is a refusal, never a pass.
-function judge(repo, run) {
+// With `tree`, HEAD^{tree} must also be that key: a gate that commits leaves the tree clean but not the one that was tested.
+function judge(repo, run, tree = null) {
   const head = runGit(repo, ["-C", repo, "--no-optional-locks", "symbolic-ref", "-q", "HEAD"]);
   if (head.error || (head.status !== 0 && head.status !== 1)) throw new Refusal("git symbolic-ref HEAD failed");
   if (head.status !== 0 || head.stdout.replace(/\r?\n$/, "") !== `refs/heads/${run}`) throw new Refusal(`HEAD is not on ${run}`);
   const status = runGit(repo, ["-C", repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"]);
   if (status.error || status.status !== 0) throw new Refusal("git status failed");
   if (status.stdout !== "") throw new Refusal("the tree is not clean: commit or revert the tracked changes first");
+  if (tree !== null && treeOf(repo) !== tree) throw new Refusal(`HEAD^{tree} is no longer ${tree}`);
 }
 
 function treeOf(repo) {
@@ -125,20 +127,21 @@ function foldedIssues(repo, config, run) {
   return [...found].sort((a, b) => a - b);
 }
 
-// The first Labels line above `## Body`, so a body that holds a Labels line changes nothing. A file that is not regular, or is a link, is not ui.
+// The first Labels line above `## Body`, so a body that holds a Labels line changes nothing. brief.js writes `Labels:` with no space for an issue with no label, and that one is readable and not ui. A file that is missing, is no regular file, cannot be read or has no such line counts as ui, because skipping e2e on a guess would pass a suite that never ran.
 function isUi(folder, n) {
   const file = path.join(folder, `issue-${n}.md`);
   let text;
   try {
-    if (!fs.lstatSync(file).isFile()) return false;
+    if (!fs.lstatSync(file).isFile()) return true;
     text = readText(file);
   } catch {
-    return false;
+    return true;
   }
   const all = text.split(/\r?\n/);
   const end = all.indexOf("## Body");
   const line = (end === -1 ? all : all.slice(0, end)).find((l) => l.startsWith("Labels:"));
-  return line !== undefined && line.startsWith("Labels: ") && line.slice("Labels: ".length).split(", ").includes("ui");
+  if (line === undefined) return true;
+  return line.slice("Labels:".length).replace(/^ /, "").split(", ").includes("ui");
 }
 
 // ---- the lock
@@ -404,6 +407,8 @@ async function gateCall(argv, opts, st) {
     // The wait can last two hours, so the tree and HEAD are judged again, and the tree key is the one this call will run.
     judge(repo, run);
     const tree = treeOf(repo);
+    // The first reading only made exit 3 come before any file; a waiting call may have been handed a new profile, so this reading decides.
+    const config = readConfig(repo);
     const previous = readRunFile(repo, folder, "gates.json", validPrevious);
     const commands = NAMES.map((name) => {
       const set = config[COMMAND_KEY[name]];
@@ -411,6 +416,14 @@ async function gateCall(argv, opts, st) {
     });
     if (commands[2] !== null && !foldedIssues(repo, config, run).some((n) => isUi(folder, n))) commands[2] = null;
 
+    const verify = (label) => {
+      try {
+        judge(repo, run, tree);
+      } catch (err) {
+        if (err instanceof Refusal) throw new Refusal(`${label}: ${err.message}`);
+        throw err;
+      }
+    };
     const gates = [];
     for (let i = 0; i < NAMES.length; i++) {
       const name = NAMES[i];
@@ -422,8 +435,12 @@ async function gateCall(argv, opts, st) {
       } else {
         const env = commandEnv(baseEnv, name === "e2e" && isObject(config.e2eEnv) ? config.e2eEnv : {});
         gates.push(await runGate(name, command, env, repo, folder, st, opts));
+        // A pass recorded for a tree the command changed would name a tree that was not tested, and the next gate would run on it.
+        verify(`the ${name} gate changed the repo`);
       }
     }
+    if (opts.beforeWrite) opts.beforeWrite();
+    verify("before gates.json was written");
     const text = `${JSON.stringify({ tree, gates })}\n`;
     writeGates(folder, text);
     return { status: gates.some((g) => g.status === "fail") ? EXIT_FAIL : 0, stdout: text, stderr: "" };
@@ -432,7 +449,7 @@ async function gateCall(argv, opts, st) {
   }
 }
 
-// `options` is for tests: pollMs shortens the wait, shell names a shell, onWait and afterGuard are called at the two points a race is made in.
+// `options` is for tests: pollMs shortens the wait, shell names a shell, onWait, afterGuard and beforeWrite are called at the points a race is made in.
 async function execute(argv, options = {}) {
   const st = { child: null, lockFile: null, stopping: false };
   const opts = {
@@ -440,6 +457,7 @@ async function execute(argv, options = {}) {
     shell: options.shell ?? true,
     onWait: options.onWait,
     afterGuard: options.afterGuard,
+    beforeWrite: options.beforeWrite,
   };
   const off = installSignals(st);
   try {

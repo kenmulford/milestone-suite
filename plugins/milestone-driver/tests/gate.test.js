@@ -41,6 +41,7 @@ else if (mode === "run") {
 } else if (mode === "env") {
   fs.writeFileSync(a, JSON.stringify(Object.fromEntries(b.split(",").map((k) => [k, process.env[k] ?? null]))));
 } else if (mode === "write") fs.writeFileSync(a, b);
+else if (mode === "append") fs.appendFileSync(a, b);
 else if (mode === "link") fs.symlinkSync(a, b);
 else if (mode === "hold") {
   fs.writeFileSync(a, String(process.pid));
@@ -508,14 +509,28 @@ test("the ui label is the whole token of the first Labels line before the body",
   await expect(false, "a Labels line in the body");
   fs.writeFileSync(file, "# #5 title\n\nLabels: bug\n\nLabels: ui\n\n## Body\n\n\n## Comments\n");
   await expect(false, "only the first Labels line");
+  // A file that cannot be read for its label counts as ui, so e2e is not skipped on a guess.
   fs.rmSync(file);
-  await expect(false, "no file");
+  await expect(true, "no file");
   fs.mkdirSync(file);
-  await expect(false, "a folder");
+  await expect(true, "a folder");
+  fs.rmdirSync(file);
+  fs.writeFileSync(file, "# #5 title\n\n## Body\n\n\n## Comments\n");
+  await expect(true, "no Labels line above the body");
+  fs.writeFileSync(file, "# #5 title\n\nLabels: bug\n\n## Body\n\n\n## Comments\n");
+  fs.chmodSync(file, 0o000);
+  let readable = true;
+  try {
+    fs.readFileSync(file);
+  } catch {
+    readable = false;
+  }
+  if (!readable) await expect(true, "cannot be read");
+  fs.chmodSync(file, 0o644);
 });
 
 // runtimeDir refuses a link that is there when the call starts, so the link appears during the wait for the lock.
-test("an issue file that became a link is not ui", POSIX, async () => {
+test("an issue file that became a link counts as ui", POSIX, async () => {
   const w = world();
   commit(w, ["feat", "Issue: #5"]);
   profile(w, { e2eTestCmd: counted(w, "e2e") });
@@ -528,8 +543,8 @@ test("an issue file that became a link is not ui", POSIX, async () => {
     },
   });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.equal(JSON.parse(r.stdout).gates[2].status, "n/a");
-  assert.equal(count(w, "e2e"), 0);
+  assert.equal(JSON.parse(r.stdout).gates[2].status, "pass");
+  assert.equal(count(w, "e2e"), 1);
 });
 
 test("only whole trailer lines of commits above origin/<integrationBranch> fold an issue", () => {
@@ -537,6 +552,7 @@ test("only whole trailer lines of commits above origin/<integrationBranch> fold 
   profile(w, { e2eTestCmd: counted(w, "e2e") });
   issueFile(w, 5, "ui");
   issueFile(w, 9, "ui");
+  issueFile(w, 55, "bug");
   commit(w, ["old", "Issue: #9"]);
   w.git("push", "origin", `${RUN}:main`);
   commit(w, ["see Issue: #5 in the text"]);
@@ -555,6 +571,78 @@ test("a missing origin/<integrationBranch> is a refusal when e2e needs the range
   lockGone(w);
   profile(w, { integrationBranch: "nope" });
   ok(gate(w));
+});
+
+// ---- a gate that leaves the repo changed
+
+// The first call records a green gates.json; the second runs `at` with a command that changes the repo, and must refuse, name the gate, run no later gate and leave the file as it was.
+function changing(title, at, make) {
+  test(title, () => {
+    const w = world();
+    commit(w, ["feat", "Issue: #5"]);
+    issueFile(w, 5, "ui");
+    const set = (hit) =>
+      profile(w, {
+        unitTestCmd: hit === "unit" ? make(w) : counted(w, "unit"),
+        preflightCmd: hit === "preflight" ? make(w) : counted(w, "preflight"),
+        e2eTestCmd: counted(w, "e2e"),
+      });
+    set(null);
+    ok(gate(w));
+    const before = fs.readFileSync(gatesPath(w), "utf8");
+    commit(w, ["next"], "next.txt");
+    set(at);
+    refused(gate(w), 2, new RegExp(`the ${at} gate`));
+    assert.equal(fs.readFileSync(gatesPath(w), "utf8"), before);
+    assert.equal(count(w, "e2e"), 1);
+    assert.equal(count(w, at === "unit" ? "preflight" : "unit"), at === "unit" ? 1 : 2);
+    lockGone(w);
+  });
+}
+
+changing("a gate that changes a tracked file is a refusal that names it", "preflight", (w) => cmd(w, "append", w.file("README.md"), "x"));
+changing("a gate that commits is a refusal that names it", "unit", (w) => `${cmd(w, "write", w.file("f2.txt"), "x")} && git add f2.txt && git -c commit.gpgsign=false commit -m c`);
+changing("a gate that switches the branch is a refusal that names it", "unit", () => "git checkout -b other-branch");
+
+test("a gate that writes an untracked or an ignored file passes", () => {
+  const w = world();
+  profile(w, {
+    unitTestCmd: cmd(w, "write", w.file("made.txt"), "x"),
+    preflightCmd: cmd(w, "write", path.join(w.root, ".milestone-config", ".runtime", "ignored.txt"), "x"),
+  });
+  assert.deepEqual(summary(ok(gate(w))).slice(0, 2), [row("unit", "pass", 0), row("preflight", "pass", 0)]);
+});
+
+test("the tree is judged once more before gates.json is written", async () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  ok(await inproc(w));
+  const before = fs.readFileSync(gatesPath(w), "utf8");
+  const r = await inproc(w, { beforeWrite: () => fs.appendFileSync(w.file("README.md"), "dirty\n") });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /before gates\.json was written/);
+  assert.equal(fs.readFileSync(gatesPath(w), "utf8"), before);
+  lockGone(w);
+});
+
+test("the profile is read again after the lock, and only that reading decides the commands", async () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "old") });
+  seedLock(w, `${process.pid}\n`);
+  let next;
+  const r = await inproc(w, {
+    onWait: () => {
+      next = counted(w, "new");
+      profile(w, { unitTestCmd: next });
+      w.git("add", ".milestone-config/driver.json");
+      w.git("commit", "-m", "new profile");
+      fs.rmSync(lockPath(w));
+    },
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(count(w, "old"), 0);
+  assert.equal(count(w, "new"), 1);
+  assert.equal(JSON.parse(r.stdout).gates[0].command, next);
 });
 
 // ---- environment
