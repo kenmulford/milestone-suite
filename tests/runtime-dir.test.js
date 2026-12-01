@@ -166,8 +166,11 @@ test("a folder that cannot be read during the age check, for a reason other than
     age(path.join(old, "a.txt"), 40);
     age(old, 40);
     const realReaddir = fs.readdirSync;
+    let refused = false;
     t.mock.method(fs, "readdirSync", (p, ...rest) => {
-      if (p === old) {
+      // Only the prune's call is refused, so the link check reads the folder.
+      if (p === old && !refused) {
+        refused = true;
         throw Object.assign(new Error("EACCES: permission denied"), {
           code: "EACCES",
         });
@@ -183,6 +186,34 @@ test("a folder that cannot be read during the age check, for a reason other than
     assert.equal(written.length, 1);
     assert.match(written[0], /could not remove .*old: EACCES/);
     assert.ok(fs.existsSync(old));
+  });
+});
+
+test("a subfolder that cannot be listed by the link check throws with its path, in driver and in designer", (t) => {
+  withRoot((root) => {
+    const realReaddir = fs.readdirSync;
+    const refuse = new Set();
+    t.mock.method(fs, "readdirSync", (p, ...rest) => {
+      if (refuse.has(p)) {
+        throw Object.assign(new Error("EACCES: permission denied"), {
+          code: "EACCES",
+        });
+      }
+      return realReaddir(p, ...rest);
+    });
+    t.mock.method(process.stderr, "write", () => true);
+    for (const name of ["driver", "designer"]) {
+      const sub = path.join(runtime(root), name, "sub");
+      fs.mkdirSync(sub, { recursive: true });
+      refuse.add(sub);
+      assert.throws(
+        () => runtimeDir(name, root),
+        (err) =>
+          err.message ===
+          `cannot check ${sub} for links: EACCES: permission denied`,
+        name,
+      );
+    }
   });
 });
 
@@ -546,7 +577,10 @@ test("a runtime folder that holds a tracked file throws and writes nothing", () 
     () => runtimeDir("coherence", repo.root),
     /\.milestone-config\/\.runtime\/coherence\/x\.md is tracked by git; a runtime folder holds no tracked file/,
   );
-  assert.equal(fs.existsSync(path.join(runtime(repo.root), ".gitignore")), false);
+  assert.equal(
+    fs.existsSync(path.join(runtime(repo.root), ".gitignore")),
+    false,
+  );
 });
 
 test(
@@ -556,7 +590,10 @@ test(
     const repo = repoOf();
     const dir = path.join(runtime(repo.root), "coherence");
     fs.mkdirSync(dir, { recursive: true });
-    fs.symlinkSync(path.join(repo.root, "README.md"), path.join(dir, "range.diff"));
+    fs.symlinkSync(
+      path.join(repo.root, "README.md"),
+      path.join(dir, "range.diff"),
+    );
     repo.git(["add", "-f", ".milestone-config/.runtime/coherence/range.diff"]);
     assert.throws(
       () => runtimeDir("coherence", repo.root),
@@ -594,7 +631,12 @@ test("driver.json and a .gitignore tracked beside the runtime folder do not stop
   fs.mkdirSync(config);
   fs.writeFileSync(path.join(config, "driver.json"), "{}\n");
   fs.writeFileSync(path.join(config, ".gitignore"), "local\n");
-  repo.git(["add", "-f", ".milestone-config/driver.json", ".milestone-config/.gitignore"]);
+  repo.git([
+    "add",
+    "-f",
+    ".milestone-config/driver.json",
+    ".milestone-config/.gitignore",
+  ]);
   const dir = runtimeDir("driver", repo.root);
   assert.equal(dir, path.join(runtime(repo.root), "driver"));
   assert.ok(fs.statSync(dir).isDirectory());
@@ -655,27 +697,33 @@ function stubGit(bin) {
   );
 }
 
-test("a git that fails in a real repository stops the run with its first stderr line", posixOnly, () => {
-  const repo = repoOf();
-  withRoot((bin) => {
-    stubGit(bin);
-    withEnv({ PATH: bin + path.delimiter + process.env.PATH }, () => {
-      assert.throws(
-        () => runtimeDir("driver", repo.root),
-        (err) =>
-          err.message ===
-          `cannot list tracked files in ${fs.realpathSync(repo.root)}: fatal: stub failure`,
-      );
+test(
+  "a git that fails in a real repository stops the run with its first stderr line",
+  posixOnly,
+  () => {
+    const repo = repoOf();
+    withRoot((bin) => {
+      stubGit(bin);
+      withEnv({ PATH: bin + path.delimiter + process.env.PATH }, () => {
+        assert.throws(
+          () => runtimeDir("driver", repo.root),
+          (err) =>
+            err.message ===
+            `cannot list tracked files in ${fs.realpathSync(repo.root)}: fatal: stub failure`,
+        );
+      });
     });
-  });
-});
+  },
+);
 
 test("a listing over 1 MiB that holds a tracked runtime entry still stops the run", () => {
   const repo = repoOf();
   const blob = repo.git(["hash-object", "-w", "README.md"]).trim();
   const lines = [`100644 ${blob} 0\t.milestone-config/.runtime/driver/x`];
   for (let i = 0; i < 20000; i++) {
-    lines.push(`100644 ${blob} 0\t.milestone-config/.a-bulk/${"f".repeat(60)}${i}`);
+    lines.push(
+      `100644 ${blob} 0\t.milestone-config/.a-bulk/${"f".repeat(60)}${i}`,
+    );
   }
   const put = spawnSync("git", ["update-index", "--add", "--index-info"], {
     cwd: repo.root,
@@ -716,19 +764,23 @@ test("no git on PATH returns the folder", posixOnly, () => {
   });
 });
 
-test("a folder with no .git at or above it returns the folder, and git is not asked", posixOnly, () => {
-  withRoot((root) => {
-    withRoot((bin) => {
-      stubGit(bin);
-      withEnv({ PATH: bin + path.delimiter + process.env.PATH }, () => {
-        assert.equal(
-          runtimeDir("driver", root),
-          path.join(runtime(root), "driver"),
-        );
+test(
+  "a folder with no .git at or above it returns the folder, and git is not asked",
+  posixOnly,
+  () => {
+    withRoot((root) => {
+      withRoot((bin) => {
+        stubGit(bin);
+        withEnv({ PATH: bin + path.delimiter + process.env.PATH }, () => {
+          assert.equal(
+            runtimeDir("driver", root),
+            path.join(runtime(root), "driver"),
+          );
+        });
       });
     });
-  });
-});
+  },
+);
 
 test("a tracked file under an unrelated folder does not stop the run", () => {
   const repo = repoOf();

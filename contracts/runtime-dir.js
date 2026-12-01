@@ -135,9 +135,9 @@ function assertNoLinks(dir) {
   try {
     names = fs.readdirSync(dir);
   } catch (err) {
-    // An entry that vanished is skipped, and a folder the prune could not read was already named on stderr.
-    if (["ENOENT", "ENOTDIR", "EACCES"].includes(err.code)) return;
-    throw err;
+    // An entry that vanished is skipped; a folder that cannot be listed is unchecked, and a link in it would be followed.
+    if (err.code === "ENOENT" || err.code === "ENOTDIR") return;
+    throw new Error(`cannot check ${dir} for links: ${err.message}`);
   }
   for (const entry of names) {
     const full = path.join(dir, entry);

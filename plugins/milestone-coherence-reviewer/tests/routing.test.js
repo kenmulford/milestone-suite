@@ -38,8 +38,7 @@ const L = {
   labelCreate: () =>
     line((s) => s.startsWith("gh label create"), "label create"),
   create: () => line((s) => s.includes("--input"), "create"),
-  permission: () =>
-    line((s) => s.includes("/collaborators/"), "permission"),
+  permission: () => line((s) => s.includes("/collaborators/"), "permission"),
 };
 
 const skipGh = { skip: ghSkip };
@@ -86,7 +85,7 @@ test(
         "--paginate",
         "repos/{owner}/{repo}/issues?state=all&per_page=100",
         "--jq",
-        '.[] | select(.pull_request == null and (.state == "open" or .state_reason == "not_planned") and (.title | startswith("Coherence: "))) | {html_url, body, login: .user.login}',
+        '.[] | select(.pull_request == null and (.state == "open" or .state_reason == "not_planned") and (.title | startswith("Coherence: "))) | {html_url, body, login: .user.login, association: .author_association}',
       ],
     ]);
     assert.ok(
@@ -122,12 +121,25 @@ test(
       title: "Coherence: s",
       pull_request: null,
       user: { login: `login-${name}` },
+      author_association: "NONE",
       ...extra,
     });
     const rows = [
-      row("open", { state: "open", state_reason: null }),
-      row("reopened", { state: "open", state_reason: "reopened" }),
-      row("not-planned", { state: "closed", state_reason: "not_planned" }),
+      row("open", {
+        state: "open",
+        state_reason: null,
+        author_association: "OWNER",
+      }),
+      row("reopened", {
+        state: "open",
+        state_reason: "reopened",
+        author_association: "MEMBER",
+      }),
+      row("not-planned", {
+        state: "closed",
+        state_reason: "not_planned",
+        author_association: "COLLABORATOR",
+      }),
       row("completed", { state: "closed", state_reason: "completed" }),
       row("duplicate", { state: "closed", state_reason: "duplicate" }),
       row("pull", { state: "open", pull_request: { url: "u" } }),
@@ -151,14 +163,14 @@ test(
         .filter(Boolean)
         .map((l) => {
           const o = JSON.parse(l);
-          return [o.html_url.split("/").pop(), o.login];
+          return [o.html_url.split("/").pop(), o.login, o.association];
         }),
       [
-        ["open", "login-open"],
-        ["reopened", "login-reopened"],
-        ["not-planned", "login-not-planned"],
-        ["outside", "stranger"],
-        ["ghost", null],
+        ["open", "login-open", "OWNER"],
+        ["reopened", "login-reopened", "MEMBER"],
+        ["not-planned", "login-not-planned", "COLLABORATOR"],
+        ["outside", "stranger", "NONE"],
+        ["ghost", null, "NONE"],
       ],
     );
   },
@@ -216,7 +228,9 @@ test("the step counts an issue only for a login of the pattern that has write ac
     "`<login>` enters the command only in the double quotes shown.",
     "Any other output means the issue is not counted.",
     "A login that does not match the pattern, or none, means the issue is not counted and no call is made.",
-    "A nonzero exit lists the finding as `- Not filed: <symbol>: <first stderr line>` and creates nothing for it, because a create without the check could file it twice.",
+    "When the line exits nonzero, the matching issue is judged by its `association`.",
+    "`OWNER`, `MEMBER` or `COLLABORATOR` lists the finding as `- Not filed: <symbol>: <first stderr line>` and creates nothing, because a create without the check could file it twice.",
+    "Any other value makes the issue not count, because an outsider's issue never hides a finding.",
     "When two issues match, the first in printed order that counts is the one named.",
   ]) {
     assert.ok(step.includes(words), words);
