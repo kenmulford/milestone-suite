@@ -275,6 +275,54 @@ test("where one root lies inside the other and both contain the path, only the i
   denied(run(write(root, path.join(inner, "lib", "a.js")), { env: envOf({ CLAUDE_PROJECT_DIR: inner }) }));
 });
 
+function nestedRepo() {
+  const { root } = repoWith();
+  const nested = path.join(root, "plugins", "nested");
+  fs.mkdirSync(nested, { recursive: true });
+  git(nested, ["init", "--initial-branch=main"]);
+  return { root, nested };
+}
+
+test("a plugins/ cwd with no profile of its own does not displace the project that CLAUDE_PROJECT_DIR names", () => {
+  const project = temp("guard-edit-plain-project-");
+  writeProfile(project);
+  const cwd = path.join(project, "plugins");
+  fs.mkdirSync(cwd);
+  const env = envOf({ CLAUDE_PROJECT_DIR: project });
+  const source = path.join(cwd, "a.js");
+  denied(run(write(cwd, source), { env }));
+  denied(run(write(cwd, "a.js"), { env }));
+  passes(run(write(cwd, source, { agent_id: "a1", agent_type: IMPLEMENTER }), { env }));
+  passes(run(write(cwd, path.join(project, "notes", "a.js")), { env }));
+  writeProfile(cwd, { ...PROFILE, sourceGlobs: ["lib/**"] });
+  passes(run(write(cwd, source), { env }));
+});
+
+test("a nested repo without a profile does not displace the outer root, in either order of cwd and CLAUDE_PROJECT_DIR", () => {
+  const { root, nested } = nestedRepo();
+  const file = path.join(nested, "x.js");
+  const orders = [[nested, root], [root, nested]];
+  for (const [cwd, project] of orders) {
+    const env = envOf({ CLAUDE_PROJECT_DIR: project });
+    denied(run(write(cwd, file), { env }));
+    passes(run(write(cwd, file, { agent_id: "a1", agent_type: IMPLEMENTER }), { env }));
+    passes(run(write(cwd, path.join(root, "notes", "a.js")), { env }));
+  }
+  writeProfile(nested, { ...PROFILE, sourceGlobs: ["lib/**"] });
+  for (const [cwd, project] of orders) passes(run(write(cwd, file), { env: envOf({ CLAUDE_PROJECT_DIR: project }) }));
+});
+
+test("a link cycle in a nested repo without a profile is judged as source by the outer root", POSIX, () => {
+  const { root, nested } = nestedRepo();
+  fs.mkdirSync(path.join(nested, "docs"));
+  fs.symlinkSync("c2", path.join(nested, "docs", "c1"));
+  fs.symlinkSync("c1", path.join(nested, "docs", "c2"));
+  const cycle = path.join(nested, "docs", "c1");
+  denied(run(write(nested, cycle), { env: envOf({ CLAUDE_PROJECT_DIR: root }) }));
+  passes(run(write(nested, cycle), { env: envOf() }));
+  passes(run(write(nested, cycle, { agent_id: "a1", agent_type: IMPLEMENTER }), { env: envOf({ CLAUDE_PROJECT_DIR: root }) }));
+});
+
 test("a path that is ~ or starts ~/ is judged as given and as the path in the home folder", () => {
   const home = temp("guard-edit-home-");
   const proj = path.join(home, "proj");

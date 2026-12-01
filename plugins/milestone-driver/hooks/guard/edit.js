@@ -98,8 +98,8 @@ function projectsOf(input, env) {
   return projects;
 }
 
-// Every root that holds the path, with the checkout dir and the segments below it. A folder in .claude/worktrees/ is a checkout of its own, and a file directly in .claude/worktrees/ is under .claude/. Where one root lies inside another and both hold the path, the innermost judges it alone, so a nested checkout's own exempt folders are not read against the outer base.
-function locate(projects, target) {
+// Every root that holds the path, with the checkout dir and the segments below it. A folder in .claude/worktrees/ is a checkout of its own, and a file directly in .claude/worktrees/ is under .claude/. A root with a profile inside another root judges its own paths alone, so its exempt folders are not read against the outer base; one without a profile judges nothing, so the outer root still does.
+function locate(projects, target, profiles) {
   const hits = [];
   for (const project of projects) {
     for (const base of project.forms) {
@@ -114,7 +114,15 @@ function locate(projects, target) {
       break;
     }
   }
-  return hits.filter((hit) => !hits.some((other) => other !== hit && below(hit.project.real, other.project.real) !== null));
+  return hits.filter(
+    (hit) =>
+      !hits.some(
+        (other) =>
+          other !== hit &&
+          below(hit.project.real, other.project.real) !== null &&
+          profileOf(other.dir, profiles) !== null,
+      ),
+  );
 }
 
 // A path that is ~ or starts ~/ or ~\ is also the path in the home folder, because a shell would expand it there.
@@ -155,14 +163,14 @@ function run(input, env) {
     const real = realPath(resolved);
     if (real === null) {
       // A cycle or too long a chain has no place to land, so with a profile it is judged as source.
-      const hits = locate(projects, resolved);
+      const hits = locate(projects, resolved, profiles);
       const dirs = hits.length > 0 ? hits.map((h) => h.dir) : projects.map((p) => p.forms[0]);
       if (dirs.some((dir) => profileOf(dir, profiles) !== null)) return true;
       continue;
     }
     // Each form is judged with its own exemption, so a path through a link into source is denied although the link sits under docs/.
     for (const form of resolved === real ? [resolved] : [resolved, real]) {
-      if (locate(projects, form).some((hit) => denies(hit, profiles))) return true;
+      if (locate(projects, form, profiles).some((hit) => denies(hit, profiles))) return true;
     }
   }
   return false;
