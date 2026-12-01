@@ -24,6 +24,8 @@ Needs Claude Code 2.1.299 or later and Node 22 or later.
 | A range, `<base>..<head>` or `<base>...<head>` | The range as typed. An empty end is `HEAD`. |
 | `app [pattern]` | Every file `sourceGlobs` match, for a pattern built more than one way. With a pattern, only that pattern. |
 
+A local `integrationBranch` that is behind `origin/<integrationBranch>` is replaced by the remote one.
+
 ## What it needs
 
 `.milestone-config/driver.json` with `integrationBranch` and `sourceGlobs`. `domainSkills` and `uiSurfaceGlobs` are optional.
@@ -63,7 +65,7 @@ Each finding gets one line under `## Filing`: `- Filed: <symbol>: <url>` or `- N
 
 The agent proposes an entry for a pattern with three agreeing sites and no entry of `.project/conventions.md` governing it. Every entry of one review goes into one pull request from `chore/propose-<unit>` to `integrationBranch`, and that pull request changes `.project/conventions.md` only. When the required checks pass, or the repo requires no check or reports none, `review` squash-merges it and deletes the branch, and the line `- Merged: <url>` goes under `## Filing`. The starting branch is checked out again at the end.
 
-Nothing is opened when the working tree has changes, `.project/conventions.md` is missing on the base, or the branch `chore/propose-<unit>` or an open pull request from it already exists. With no remote, or a failed push or create, nothing is opened and the commit stays on the local branch `chore/propose-<unit>`. A required check that fails or is not finished after 10 minutes, and a denied merge, leave the pull request open. An entry whose heading is already in the file is skipped. Each entry not opened is listed under `## Filing` as `- Not opened: <heading>: <reason>`.
+Nothing is opened when the working tree has changes, `.project/conventions.md` is missing on the base, the base tracks a file where the working tree holds an ignored file of that name, or the branch `chore/propose-<unit>` or an open pull request from it already exists. With no remote, or a failed push or create, nothing is opened and the commit stays on the local branch `chore/propose-<unit>`. A required check that fails or is not finished after 10 minutes, and a denied merge, leave the pull request open. A merge that GitHub still reports as `UNKNOWN` after six reads counts as denied and leaves the pull request open. An entry whose heading is already in the file is skipped. Each entry not opened is listed under `## Filing` as `- Not opened: <heading>: <reason>`.
 
 Three lines start with 🔴 because a human has to act:
 

@@ -79,13 +79,38 @@ function runLine(line, values, { cwd, env, globs = [], gh, pluginRoot } = {}) {
   return { status: out.status, stdout: out.stdout, stderr: out.stderr, args };
 }
 
+// A part is a file beside the SKILL.md that holds the body of one loop step; its text joins the end of that step.
+function withParts(raw, dir, parts) {
+  let out = raw;
+  for (const [step, file] of Object.entries(parts)) {
+    const head = new RegExp(`^\\d+\\. \\*\\*${step}\\.\\*\\*`, "m").exec(out);
+    assert.ok(head, `step ${step} for part ${file}`);
+    const from = head.index + head[0].length;
+    const next = out.slice(from).search(/^\d+\. \*\*/m);
+    const end = next < 0 ? out.length : from + next;
+    const part = fs.readFileSync(path.join(dir, file), "utf8").trimEnd();
+    const tail = out.slice(end);
+    out = `${out.slice(0, end).trimEnd()}\n\n${part}\n${tail ? `\n${tail}` : ""}`;
+  }
+  return out;
+}
+
 // The plugin root defaults to the folder two levels above the SKILL.md, which is where ${CLAUDE_PLUGIN_ROOT} points.
+// parts maps a step name to the file holding its body, so a test reads that step by name whichever file holds it.
 function skillLines(
   skillFile,
-  { pluginRoot = path.resolve(path.dirname(skillFile), "..", "..") } = {},
+  {
+    pluginRoot = path.resolve(path.dirname(skillFile), "..", ".."),
+    parts = {},
+  } = {},
 ) {
   let cached;
-  const text = () => (cached ??= fs.readFileSync(skillFile, "utf8"));
+  const text = () =>
+    (cached ??= withParts(
+      fs.readFileSync(skillFile, "utf8"),
+      path.dirname(skillFile),
+      parts,
+    ));
 
   function only(predicate, what) {
     const found = spansOf(text()).filter(predicate);

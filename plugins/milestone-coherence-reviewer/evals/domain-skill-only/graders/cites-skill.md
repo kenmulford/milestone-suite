@@ -1,5 +1,5 @@
 ---
 type: regex
-pattern: '^## Findings[ \t]*$(?:(?!^## )[\s\S])*?domainSkills:secret-storage(?![\w:-])'
+pattern: '^## Findings[ \t]*$(?:(?!^## )[\s\S])*?^  - Citation: `?domainSkills:secret-storage`?$'
 flags: m
 ---

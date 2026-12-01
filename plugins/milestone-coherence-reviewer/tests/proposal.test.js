@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 
 const {
@@ -21,7 +22,9 @@ const tmp = tempPool();
 const makeRepo = repoPool();
 const makeStub = stubPool();
 
-const skill = skillLines(SKILL_FILE);
+const skill = skillLines(SKILL_FILE, {
+  parts: { Route: "route.md", Propose: "propose.md" },
+});
 const { spansOf, stepText } = skill;
 const skillText = skill.text;
 const line = (predicate, what, step = "Propose") =>
@@ -57,7 +60,11 @@ const L = {
   showRef: () => line((s) => s.includes("show-ref"), "show-ref"),
   lsRemote: () => line((s) => s.includes("ls-remote"), "ls-remote"),
   prList: () => line((s) => s.startsWith("gh pr list"), "pr list"),
-  cut: () => line((s) => s.includes("checkout --no-track -b"), "cut"),
+  cut: () =>
+    line(
+      (s) => s.includes("switch --no-overwrite-ignore --no-track -c"),
+      "cut",
+    ),
   add: () => line((s) => s.includes(" add "), "add"),
   commit: () => line((s) => s.includes(" commit "), "commit"),
   names: () => line((s) => s.includes("diff --name-only"), "name list"),
@@ -70,8 +77,9 @@ const L = {
   create: () => line((s) => s.startsWith("gh pr create"), "create"),
   restoreStart: () =>
     line((s) => s === 'git -C "<root>" switch "<start>"', "restore branch"),
-  state: () => line((s) => s.startsWith("gh pr view"), "merge state"),
-  exemplar: () => line((s) => s.startsWith("^\\x60"), "exemplar pattern"),
+  state: () => line((s) => s.includes("--json state --jq"), "merged state"),
+  mergeState: () =>
+    line((s) => s.includes("mergeStateStatus"), "merge state status"),
   stuck: () => line((s) => s.startsWith("🔴 <root>"), "stuck line"),
   restoreDetached: () =>
     line((s) => s.includes("checkout --detach"), "restore detached"),
@@ -151,11 +159,27 @@ function ok(out, what) {
   return out.stdout;
 }
 
+// The three pieces of an entry, read out of the step's own words.
+const SHAPE = () => {
+  const m =
+    /matching the shape of its existing entries: `([^`]+)`, a blank line, `([^`]+)`, a blank line and the `([^`]+)`/.exec(
+      stepText("Propose"),
+    );
+  assert.ok(m, "the entry shape");
+  return m.slice(1);
+};
+
 function append(c, entry) {
   const file = path.join(c.root, ".project", "conventions.md");
+  const [heading, rule, exemplar] = SHAPE().map((piece) =>
+    piece
+      .replace("<heading>", entry.heading)
+      .replace("<rule>", entry.rule)
+      .replace("<exemplar>", entry.exemplar),
+  );
   fs.writeFileSync(
     file,
-    `${fs.readFileSync(file, "utf8")}\n## ${entry.heading}\n\n> ${entry.rule}\n\n${entry.exemplar}\n`,
+    `${fs.readFileSync(file, "utf8")}\n${heading}\n\n${rule}\n\n${exemplar}\n`,
   );
 }
 
@@ -197,6 +221,37 @@ function restore(c, p) {
 const head = (c) => c.repo.git(["rev-parse", "HEAD"]).trim();
 const current = (c) => c.repo.git(["branch", "--show-current"]).trim();
 
+test("an entry is a heading, a quoted rule and the exemplar, and the file's entries read back as headings", () => {
+  assert.deepEqual(SHAPE(), ["## <heading>", "> <rule>", "<exemplar>"]);
+  const c = scenario({ remote: false });
+  append(c, ENTRY);
+  const doc = fs.readFileSync(
+    path.join(c.root, ".project", "conventions.md"),
+    "utf8",
+  );
+  assert.ok(
+    doc.endsWith(
+      `\n## ${ENTRY.heading}\n\n> ${ENTRY.rule}\n\n${ENTRY.exemplar}\n`,
+    ),
+  );
+});
+
+test("the step states, in its own words, one pull request for all entries, the base with and without a remote, which entry is skipped, the detached start and the list exit", () => {
+  const step = stepText("Propose");
+  for (const clause of [
+    "Open one pull request that adds every kept entry of `proposals` to `.project/conventions.md`, because one reviewed change holds a review's conventions together.",
+    "take `<proposal base>` as `origin/<integrationBranch>`, so a stale local branch never decides what the pull request holds",
+    "With no remote, `<proposal base>` is the local `<integrationBranch>`.",
+    "when its heading equals an ATX heading of that text outside a code fence, with both trimmed, closing hashes removed and case ignored, or when it repeats an earlier entry of this run, because a heading already there is already proposed",
+    "An empty output is a detached HEAD, and `<start sha>` is then the output of the line below.",
+    "or the second for a detached start",
+    "where exit 0 exists, 2 none and any other exit is a failed command",
+    "and `<proposal n>` is the trailing digits of one that does",
+  ]) {
+    assert.ok(step.includes(clause), clause);
+  }
+});
+
 test("the step states its writes once, in the stop rules, with no comment", () => {
   const text = skillText();
   const rule =
@@ -224,16 +279,22 @@ test("the step states its ends, its failures and its checks in their own words",
     "where the reason is the failed command's reason or the words of the bullet that ended the step",
     "under `## Filing` after the finding lines, in return order",
     "`- Merged: <url>`",
-    "A branch outside the safe set, or an `integrationBranch` outside it, opens nothing",
-    "the Resolve the scope step does not check `integrationBranch` for `app` and a pull request",
+    "A branch outside the safe set, or an `integrationBranch` outside the fetch set, opens nothing",
+    "Run the remote line of the Route step, because that step runs nothing without a finding",
     "A tree with changes opens nothing",
     "`<folder>` is ignored by git",
-    "A failed fetch opens nothing",
+    "A failed fetch, or an `origin/<integrationBranch>` that does not resolve with the first resolve line after it, opens nothing, because a single-branch clone fetches without it",
     "A missing `.project/conventions.md` on the base opens nothing",
     "an ATX heading of that text outside a code fence",
     "closing hashes removed and case ignored",
     "repeats an earlier entry of this run",
-    "Every entry skipped cuts nothing",
+    "Every entry skipped cuts nothing and goes to the Last bullet",
+    "An entry whose exemplar does not resolve as a `path (anchor)` citation of the Check the return step is skipped as `- Not opened: <heading>: the exemplar is not a file reference`",
+    "A failure after the cut, up to the commit, undoes only this run's own edit",
+    "A failed cut opens nothing and undoes nothing, because the branch is made and checked out in one command",
+    "unless the `gh pr list` failed, because a failed list does not show that no pull request is open",
+    "A printed URL that does not match the pattern is a failed create with the reason `the printed URL is not a pull request URL`",
+    "or a failed read, counts as a denied merge, because `gh` sends a merge with no block of its own while GitHub has not computed the state",
     "An existing branch or pull request opens nothing",
     "The pull request read runs also when the branch exists, so an open one's URL is always found",
     "A failed `gh pr list` opens nothing",
@@ -252,12 +313,14 @@ test("the step states its ends, its failures and its checks in their own words",
     "each entry is `- Not opened: <heading>: no remote`, and the local branch and its commit stay",
     "A failed push or create leaves the local commit",
     "`.txt`",
-    "right after the create whether it worked or not, and on every path that ran the cut line and ends before the create (no remote and a wrong list included)",
+    "right after the create whether it worked or not, and on every path whose cut line worked and ends before the create (no remote and a wrong list included)",
     "with the Bash tool's timeout at 600000 ms",
     "`no required checks reported`",
     "`no checks reported`",
-    "A failed check, a timeout or any other exit leaves the pull request open",
-    "A merge denied after a no-checks answer runs the checks line and the merge line once more",
+    "A failed check leaves the pull request open with the reason `a required check failed`, a timeout with the reason `required checks did not finish in 10 minutes`, and any other exit with its first stderr line",
+    "A merge denied after a no-checks answer runs the checks line, the merge state line and the merge line once more",
+    "while it prints `UNKNOWN` run it again, at most five more times",
+    "the body text stop rule",
     "Any other denied merge leaves it open",
     "No `--auto` and no `--admin`",
     "Last, rewrite `<folder>/<unit>.md`",
@@ -384,12 +447,14 @@ test(
       "list",
       "--head",
       "chore/propose-feature-x",
+      "--base",
+      "main",
       "--state",
       "open",
       "--json",
-      "url",
+      "url,isCrossRepository",
       "--jq",
-      ".[0].url // empty",
+      "[.[] | select(.isCrossRepository | not)][0].url // empty",
     ]);
     const failed = ghOnly();
     failed.gh = makeStub([
@@ -689,10 +754,156 @@ test(
   },
 );
 
-test("an exemplar passes the pattern only when it starts as a file reference", () => {
-  const pattern = new RegExp(L.exemplar());
-  for (const fine of ["src/a.js (x)", "`src/a.js`", "src/workers/email.js"])
-    assert.match(fine, pattern, fine);
-  for (const bad of ["## Own section", "```", "> x", "<!-- x", ""])
-    assert.doesNotMatch(bad, pattern, bad);
+test("an exemplar is read as a path (anchor) citation of the Check the return step, and no pattern of its own stands", () => {
+  const step = stepText("Propose");
+  assert.ok(
+    !spansOf(step).some((s) => s.startsWith("^")),
+    "no exemplar pattern",
+  );
+  assert.ok(
+    stepText("Check the return").includes(
+      "`path (anchor)` ends its path at the first ` (`",
+    ),
+  );
+});
+
+test("the cut line refuses to overwrite an ignored local file that the base tracks, makes no branch and leaves the checkout alone", () => {
+  const repo = makeRepo();
+  commitFile(repo, "app.env", "base\n");
+  repo.git(["checkout", "-b", "feature/x"]);
+  repo.git(["rm", "--cached", "-q", "app.env"]);
+  commitFile(repo, ".gitignore", "app.env\n");
+  fs.writeFileSync(path.join(repo.root, "app.env"), "local secret\n");
+  const c = {
+    repo,
+    root: repo.root,
+    env: repo.env,
+    folder: tmp("proposal-folder-"),
+    unit: "feature-x",
+    integrationBranch: "main",
+    gh: makeStub(GH_TABLE),
+  };
+  const before = head(c);
+  const out = run(c, L.cut(), { "proposal base": "main" });
+  assert.notEqual(out.status, 0);
+  assert.ok(out.stderr.split("\n")[0].length > 0);
+  assert.equal(
+    fs.readFileSync(path.join(repo.root, "app.env"), "utf8"),
+    "local secret\n",
+  );
+  assert.equal(run(c, L.showRef()).status, 1);
+  assert.equal(current(c), "feature/x");
+  assert.equal(head(c), before);
+});
+
+test("the cut line keeps a paused merge, where the old checkout dropped it", () => {
+  const c = scenario();
+  c.repo.git(["checkout", "-b", "side", "main"]);
+  c.repo.git(["commit", "--allow-empty", "-m", "side"]);
+  c.repo.git(["checkout", "feature/x"]);
+  c.repo.git(["merge", "--no-commit", "--no-ff", "side"]);
+  const mergeHead = path.join(c.root, ".git", "MERGE_HEAD");
+  assert.ok(fs.existsSync(mergeHead));
+  assert.equal(
+    ok(run(c, L.status()), "status"),
+    "",
+    "a clean tree passes the status check",
+  );
+  const out = run(c, L.cut(), { "proposal base": "main" });
+  assert.notEqual(out.status, 0);
+  assert.ok(fs.existsSync(mergeHead));
+  assert.equal(run(c, L.showRef()).status, 1);
+  assert.equal(current(c), "feature/x");
+});
+
+test("the no-pull-request line prints unless the list failed, so it prints with no remote, where no list runs", () => {
+  const step = stepText("Propose");
+  assert.ok(
+    step.includes(
+      "unless the `gh pr list` failed, because a failed list does not show that no pull request is open, and because the branch opens nothing on later runs until a human acts",
+    ),
+  );
+  assert.ok(!step.includes("only when the `gh pr list` ran without a failure"));
+  assert.ok(
+    step.includes(
+      "or the branch this run leaves after no remote, a wrong list, a failed push or a failed create",
+    ),
+  );
+});
+
+const jqMissing = spawnSync("jq", ["--version"]).error
+  ? "jq is not installed"
+  : false;
+
+test(
+  "the pull request list is limited to the integration branch and drops a fork's pull request",
+  { skip: jqMissing },
+  () => {
+    const argv = skill.tokenize(L.prList());
+    const expr = argv[argv.indexOf("--jq") + 1];
+    assert.ok(
+      stepText("Propose").includes(
+        "`--head` matches a fork's branch of that name, so a pull request from a fork is dropped",
+      ),
+    );
+    const read = (rows) =>
+      spawnSync("jq", ["-r", expr], {
+        input: JSON.stringify(rows),
+        encoding: "utf8",
+      }).stdout;
+    assert.equal(
+      read([
+        { url: "https://x.test/f/r/pull/1", isCrossRepository: true },
+        { url: "https://x.test/o/r/pull/2", isCrossRepository: false },
+      ]),
+      "https://x.test/o/r/pull/2\n",
+    );
+    assert.equal(
+      read([{ url: "https://x.test/f/r/pull/1", isCrossRepository: true }]),
+      "",
+    );
+  },
+);
+
+test("the show line names the file with ./, because Git Bash rewrites <rev>:.project as a path list", () => {
+  assert.equal(
+    L.show(),
+    'git -C "<root>" show "<proposal base>:./.project/conventions.md"',
+  );
+  assert.ok(
+    stepText("Propose").includes(
+      "because Git Bash on Windows rewrites `<rev>:.project` as a path list",
+    ),
+  );
+});
+
+test(
+  "the merge state line prints the state and sits before the merge line",
+  skipGh,
+  () => {
+    const c = ghOnly();
+    c.gh = makeStub([{ match: ["pr", "view"], stdout: "UNKNOWN\n" }]);
+    const out = run(c, L.mergeState(), { "proposal n": "7" });
+    assert.equal(ok(out, "merge state").trim(), "UNKNOWN");
+    assert.deepEqual(c.gh.argv()[0], [
+      "pr",
+      "view",
+      "7",
+      "--json",
+      "mergeStateStatus",
+      "--jq",
+      ".mergeStateStatus",
+    ]);
+    const step = stepText("Propose");
+    assert.ok(step.indexOf(L.mergeState()) < step.indexOf(L.merge()));
+    assert.ok(
+      step.includes(
+        "Still `UNKNOWN`, or a failed read, counts as a denied merge",
+      ),
+    );
+  },
+);
+
+test("the exemplar pattern is gone from the step", () => {
+  assert.ok(!stepText("Propose").includes("does not match the pattern below"));
 });

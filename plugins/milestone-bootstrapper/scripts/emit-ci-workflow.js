@@ -406,9 +406,15 @@ function jobReasons(entries) {
       "needs",
       "continue-on-error",
     ]) {
-      if (childKey(entries, at, key) >= 0) {
-        reasons.push(`the job ${job} has the key ${key}`);
-      }
+      const keyAt = childKey(entries, at, key);
+      if (keyAt < 0) continue;
+      // false is the default, so only that plain value leaves the job failing the check as it would anyway.
+      if (
+        key === "continue-on-error" &&
+        matchKey(entries[keyAt], key) === "false"
+      )
+        continue;
+      reasons.push(`the job ${job} has the key ${key}`);
     }
     for (const text of strayChildren(entries, at)) {
       reasons.push(`the job ${job} holds ${text}, which cannot be read`);

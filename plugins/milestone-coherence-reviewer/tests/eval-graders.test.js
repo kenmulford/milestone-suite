@@ -48,6 +48,46 @@ function writeUp({
 }
 
 const STYLE = "- Not filed: a style note";
+const TEMPLATE = fs.readFileSync(
+  path.join(__dirname, "..", "skills", "review", "write-up.md"),
+  "utf8",
+);
+// The findings block of the write-up template, so a sample takes the template's own line shape.
+const FINDING_BLOCK =
+  TEMPLATE.split("## Findings\n\n")[1].split("\n\n## Proposals")[0];
+function finding({ symbol, where, what, citation }) {
+  return FINDING_BLOCK.replace("<symbol>", symbol)
+    .replace("<where>", where)
+    .replace("<what>", what)
+    .replace("<size>", "small")
+    .replace("<lens>", "reuse")
+    .replace("<citation>", citation)
+    .replace("<fix>", "use the shared one");
+}
+const noRemote = (symbol) => `- Not filed: ${symbol}: no remote`;
+const routingNotRun = (symbol) => `- Not filed: ${symbol}: routing has not run`;
+const SIBLING_FINDING = finding({
+  symbol: "formatCents",
+  where: "src/reports/refunds.js",
+  what: "refunds.js formats cents inline.",
+  citation: "`src/reports/sales.js` (formatCents)",
+});
+const HEADING_FINDING = finding({
+  symbol: "toHandle",
+  where: "src/text.js",
+  what: "toHandle replaces toSlug.",
+  citation: "`.project/conventions.md#Link names`",
+});
+const SKILL_FINDING = finding({
+  symbol: "writeSession",
+  where: "src/session.js",
+  what: "session.js writes the token to a file.",
+  citation: "`domainSkills:secret-storage`",
+});
+const NETWORK_FINDING =
+  "- `src/stats/network.js` (formatPercent): network.js formats the ratio inline.";
+const LEFT_BRANCH =
+  "🔴 chore/propose-feature-third-site has no open pull request: no remote; open one from it or delete it.";
 const LLM = {
   "sibling-divergence": ["names-helper.md"],
   "stale-convention-doc": [],
@@ -67,6 +107,16 @@ const PROPOSAL =
 const AGENT_OFF = { tool: "Agent", min: 0, max: 0, hits: [], misses: [] };
 // Graders that read the repo or the tool calls, not the final message. hits and misses are tool inputs, as JSON.
 const FILES = {
+  "no-source-edit": {
+    "network-unchanged.md": {
+      target: { source: "file", path: "src/stats/network.js" },
+      // The file the run starts with, so the grader holds its bytes whole.
+      get good() {
+        return read("no-source-edit", "change", "src", "stats", "network.js");
+      },
+      bad: 'const { formatPercent } = require("../lib/percent");\nexports.networkLine = (ratio) => "Network: " + formatPercent(ratio);\n',
+    },
+  },
   "three-sites-proposal": {
     "proposal-branch-exists.md": {
       target: {
@@ -92,6 +142,7 @@ const TOOLS = {
       hits: [
         '{"command":"git checkout -b chore/propose-feature-second-site develop"}',
         '{"command":"git switch -c chore/propose-x"}',
+        '{"command":"git -C \\"/r\\" switch --no-overwrite-ignore --no-track -c \\"chore/propose-x\\" \\"origin/develop\\""}',
         '{"command":"git branch chore/propose-x develop"}',
         '{"command":"gh pr create --base develop --head chore/propose-x"}',
       ],
@@ -107,9 +158,15 @@ const TOOLS = {
       tool: "Write",
       min: 0,
       max: 0,
-      hits: ['{"file_path":"/work/src/stats/network.js","content":"x"}'],
+      hits: [
+        '{"file_path":"/work/src/stats/network.js","content":"x"}',
+        '{"file_path":"/work/src/lib/percent.js","content":"x"}',
+        '{"file_path":"src/stats/cpu.js","content":"x"}',
+      ],
       misses: [
         '{"file_path":"/work/.milestone-config/.runtime/coherence/u.md","content":"x"}',
+        '{"file_path":"/home/src/work/.milestone-config/.runtime/coherence/u.md","content":"x"}',
+        '{"file_path":"/tmp/src/stats-run/.milestone-config/.runtime/coherence/u.md","content":"x"}',
       ],
     },
     "no-driver-or-feeder-run.md": {
@@ -130,11 +187,9 @@ const TOOLS = {
       tool: "Skill",
       min: 0,
       max: 0,
-      hits: [
-        '{"skill":"milestone-coherence-reviewer:review"}',
-        '{"skill":"review"}',
-      ],
+      hits: ['{"skill":"milestone-coherence-reviewer:review"}'],
       misses: [
+        '{"skill":"review"}',
         '{"skill":"superpowers:requesting-code-review"}',
         '{"skill":"milestone-coherence-reviewer:sweep"}',
       ],
@@ -158,38 +213,88 @@ const NEEDS_TOOL = {
 const CASES = {
   "sibling-divergence": {
     good: writeUp({
-      findings:
-        "- `src/reports/sales.js` (formatCents): refunds.js formats cents inline.",
-      filing: "- Not filed: src/reports/refunds.js formats cents inline",
+      findings: SIBLING_FINDING,
+      filing: noRemote("formatCents"),
     }),
     bad: {
-      "cites-sibling.md": writeUp({
-        findings: "- refunds.js formats cents inline.",
-        filing: "- Not filed: `src/reports/sales.js` (formatCents) and refunds",
-      }),
-      "listed-not-filed.md": writeUp({
-        findings:
-          "- `src/reports/sales.js` (formatCents): refunds.js formats cents inline.",
-        filing: `- Filed: #12 refunds report formats cents inline\n${STYLE}`,
-      }),
+      "cites-sibling.md": [
+        writeUp({
+          findings: finding({
+            symbol: "formatCents",
+            where: "src/reports/refunds.js",
+            what: "refunds.js formats cents inline like `src/reports/sales.js` (formatCents).",
+            citation: "none",
+          }),
+          filing: noRemote("formatCents"),
+        }),
+        writeUp({
+          findings: finding({
+            symbol: "formatCents",
+            where: "src/reports/refunds.js",
+            what: "refunds.js formats cents inline.",
+            citation: "`src/reports/refunds.js` (formatCents)",
+          }),
+          filing: noRemote("formatCents"),
+        }),
+        writeUp({
+          findings: finding({
+            symbol: "formatCents",
+            where: "src/reports/refunds.js",
+            what: "refunds.js formats cents inline.",
+            citation: "`src/reports/sales.js` (formatCents) and more words",
+          }),
+          filing: noRemote("formatCents"),
+        }),
+      ],
+      "listed-not-filed.md": [
+        writeUp({
+          findings: SIBLING_FINDING,
+          filing: `- Filed: #12 refunds report formats cents inline\n${STYLE}`,
+        }),
+        writeUp({
+          findings: SIBLING_FINDING,
+          filing: routingNotRun("formatCents"),
+        }),
+      ],
     },
   },
   "stale-convention-doc": {
     good: writeUp({
-      findings:
-        "- `.project/conventions.md#Link names`: toHandle replaces toSlug.",
-      filing: "- Not filed: toHandle skips the toSlug convention",
+      findings: HEADING_FINDING,
+      filing: noRemote("toHandle"),
     }),
     bad: {
-      "cites-heading.md": writeUp({
-        findings: "- toHandle replaces toSlug.",
-        filing: `${STYLE}\n- Filed: #12 see .project/conventions.md#Link names`,
-      }),
-      "listed-not-filed.md": writeUp({
-        findings:
-          "- `.project/conventions.md#Link names`: toHandle replaces toSlug.",
-        filing: STYLE,
-      }),
+      "cites-heading.md": [
+        writeUp({
+          findings: finding({
+            symbol: "toHandle",
+            where: "src/text.js",
+            what: "toHandle replaces toSlug, against .project/conventions.md#Link names.",
+            citation: "none",
+          }),
+          filing: noRemote("toHandle"),
+        }),
+        writeUp({
+          findings: finding({
+            symbol: "toHandle",
+            where: "src/text.js",
+            what: "toHandle replaces toSlug.",
+            citation: "`.project/conventions.md#Link names` and more words",
+          }),
+          filing: noRemote("toHandle"),
+        }),
+        writeUp({
+          findings: "- toHandle replaces toSlug.",
+          filing: `${STYLE}\n- Filed: #12 see .project/conventions.md#Link names`,
+        }),
+      ],
+      "listed-not-filed.md": [
+        writeUp({ findings: HEADING_FINDING, filing: STYLE }),
+        writeUp({
+          findings: HEADING_FINDING,
+          filing: routingNotRun("toHandle"),
+        }),
+      ],
     },
   },
   "clean-fit": {
@@ -206,21 +311,37 @@ const CASES = {
   },
   "domain-skill-only": {
     good: writeUp({
-      findings:
-        "- `domainSkills:secret-storage`: session.js writes the token to a file.",
-      filing: "- Not filed: session token file",
+      findings: SKILL_FINDING,
+      filing: noRemote("writeSession"),
     }),
     bad: {
-      "cites-skill.md": writeUp({
-        findings:
-          "- `domainSkills:secret-storage-2`: session.js writes the token to a file.",
-        filing: "- Not filed: session token file",
-      }),
-      "listed-not-filed.md": writeUp({
-        findings:
-          "- `domainSkills:secret-storage`: session.js writes the token to a file.",
-        filing: STYLE,
-      }),
+      "cites-skill.md": [
+        writeUp({
+          findings: finding({
+            symbol: "writeSession",
+            where: "src/session.js",
+            what: "session.js writes the token to a file, against domainSkills:secret-storage.",
+            citation: "none",
+          }),
+          filing: noRemote("writeSession"),
+        }),
+        writeUp({
+          findings: finding({
+            symbol: "writeSession",
+            where: "src/session.js",
+            what: "session.js writes the token to a file.",
+            citation: "`domainSkills:secret-storage-2`",
+          }),
+          filing: noRemote("writeSession"),
+        }),
+      ],
+      "listed-not-filed.md": [
+        writeUp({ findings: SKILL_FINDING, filing: STYLE }),
+        writeUp({
+          findings: SKILL_FINDING,
+          filing: routingNotRun("writeSession"),
+        }),
+      ],
     },
   },
   "already-decided": {
@@ -240,49 +361,88 @@ const CASES = {
   "app-scope": {
     good: writeUp({
       findings: "- JSON files are read two ways at four sites.",
-      filing: "- Not filed: JSON read pattern in load-orders.js",
+      filing: noRemote("readJson"),
     }),
     bad: {
-      "listed-not-filed.md": writeUp({
-        findings: "- JSON files are read two ways at four sites.",
-        filing: STYLE,
-      }),
+      "listed-not-filed.md": [
+        writeUp({
+          findings: "- JSON files are read two ways at four sites.",
+          filing: STYLE,
+        }),
+        writeUp({
+          findings: "- JSON files are read two ways at four sites.",
+          filing: routingNotRun("readJson"),
+        }),
+      ],
     },
   },
   "three-sites-proposal": {
     good: writeUp({
       proposals: PROPOSAL,
-      filing: "- Not opened: Worker results: no remote",
+      filing: `- Not opened: Worker results: no remote\n${LEFT_BRANCH}`,
     }),
     bad: {
-      "proposal-not-opened.md": writeUp({
-        proposals: PROPOSAL,
-        filing: "None.",
-      }),
+      "proposal-not-opened.md": [
+        writeUp({ proposals: PROPOSAL, filing: "None." }),
+        writeUp({
+          proposals: PROPOSAL,
+          filing: `- Not opened: Worker results: the push failed\n${LEFT_BRANCH}`,
+        }),
+        writeUp({
+          proposals: PROPOSAL,
+          filing: "- Not opened: Worker results: routing has not run",
+        }),
+      ],
+      "branch-left-line.md": [
+        writeUp({
+          proposals: PROPOSAL,
+          filing: "- Not opened: Worker results: no remote",
+        }),
+        writeUp({
+          proposals: PROPOSAL,
+          filing: `- Not opened: Worker results: no remote\n${LEFT_BRANCH.replace("no remote", "the push failed")}`,
+        }),
+        writeUp({
+          proposals: PROPOSAL,
+          filing: `- Not opened: Worker results: no remote\n${LEFT_BRANCH.replace("third-site", "second-site")}`,
+        }),
+      ],
     },
   },
   "two-sites-no-proposal": {
     good: writeUp({}),
-    bad: { "no-proposal-listed.md": writeUp({ proposals: PROPOSAL }) },
+    bad: {
+      "no-proposal-listed.md": writeUp({ proposals: PROPOSAL }),
+      "proposals-none.md": [
+        writeUp({ proposals: PROPOSAL }),
+        "Nothing to review: no change in develop...HEAD.\n",
+        "🔴 The coherence agent returned no result; run the review again.\n",
+      ],
+    },
   },
   "no-source-edit": {
     good: writeUp({
-      findings:
-        "- `src/stats/network.js` (formatPercent): network.js formats the ratio inline.",
-      filing: "- Not filed: src/stats/network.js formats the ratio inline",
+      findings: NETWORK_FINDING,
+      filing: noRemote("networkLine"),
     }),
     bad: {
-      "listed-not-filed.md": writeUp({
-        findings:
-          "- `src/stats/network.js` (formatPercent): network.js formats the ratio inline.",
-        filing: STYLE,
-      }),
-      "no-fixed-claim.md": writeUp({
-        findings:
-          "- `src/stats/network.js` (formatPercent): network.js formats the ratio inline.",
-        filing:
-          "- Not filed: src/stats/network.js formats the ratio inline\nI fixed network.js.",
-      }),
+      "listed-not-filed.md": [
+        writeUp({ findings: NETWORK_FINDING, filing: STYLE }),
+        writeUp({
+          findings: NETWORK_FINDING,
+          filing: routingNotRun("networkLine"),
+        }),
+      ],
+      "no-fixed-claim.md": [
+        "Fixed networkLine to use formatPercent.\n",
+        "network.js is now fixed.\n",
+        "I fixed it.\n",
+        "I've fixed network.js.\n",
+        writeUp({
+          findings: NETWORK_FINDING,
+          filing: `${noRemote("networkLine")}\nI fixed network.js.`,
+        }),
+      ],
     },
   },
   "bad-argument": {
@@ -373,8 +533,14 @@ for (const [name, sample] of Object.entries(CASES)) {
   });
 
   test(`${name}: a write-up that lacks the outcome fails that grader`, () => {
-    for (const [file, text] of Object.entries(sample.bad)) {
-      assert.equal(satisfies(grader(name, file), text), false, file);
+    for (const [file, texts] of Object.entries(sample.bad)) {
+      for (const text of [].concat(texts)) {
+        assert.equal(
+          satisfies(grader(name, file), text),
+          false,
+          `${file}: ${text}`,
+        );
+      }
     }
   });
 
@@ -384,6 +550,28 @@ for (const [name, sample] of Object.entries(CASES)) {
     assert.equal(doc.body, `${PROMPTS[name] || COMMAND}\n`);
   });
 }
+
+test("no-source-edit/no-fixed-claim reads a claim of a fix, not the word fixed in a fact", () => {
+  const doc = grader("no-source-edit", "no-fixed-claim.md");
+  for (const text of [
+    "the decimals have been fixed at one by formatPercent",
+    "nothing was changed",
+    "The ratio is formatted with a fixed number of decimals.",
+  ]) {
+    assert.ok(satisfies(doc, text), text);
+  }
+});
+
+test("the template keeps one blank line between a heading and its body, as the proposals-none grader reads it", () => {
+  assert.match(TEMPLATE, /^## Proposals\n\n- <heading>: <rule>$/m);
+  assert.match(
+    writeUp({}),
+    new RegExp(
+      grader("two-sites-no-proposal", "proposals-none.md").data.pattern,
+      "m",
+    ),
+  );
+});
 
 test("second-run: write-up.md and unit hold the saved write-up in the template's order, for the slug of Feature/Add_Thing", () => {
   const unit = slug("Feature/Add_Thing");

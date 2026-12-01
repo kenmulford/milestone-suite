@@ -1,11 +1,51 @@
 "use strict";
 
-const { test } = require("node:test");
+const { test, describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { makeTemp } = require("./temp.js");
-const { createRepo } = require("./repo.js");
+const { createRepo, repoPool, commitFile } = require("./repo.js");
+
+const poolBases = [];
+describe("repoPool", () => {
+  const make = repoPool();
+  it("makes a repo per call and keeps each of them until the file's last test of the suite ends", () => {
+    const first = make();
+    const second = make();
+    assert.notEqual(first.root, second.root);
+    for (const repo of [first, second]) {
+      poolBases.push(path.dirname(repo.root));
+      assert.equal(repo.git(["rev-list", "--count", "main"]).trim(), "1");
+    }
+  });
+  it("still holds the first test's repos in the next test", () => {
+    assert.equal(poolBases.length, 2);
+    for (const base of poolBases) assert.ok(fs.existsSync(base), base);
+  });
+});
+
+test("one after hook of the pool removed every repo it made", () => {
+  assert.equal(poolBases.length, 2);
+  for (const base of poolBases) assert.equal(fs.existsSync(base), false, base);
+});
+
+test("commitFile writes the file under a new folder, commits it on the checked-out branch and returns the new sha", () => {
+  const repo = createRepo();
+  try {
+    const before = repo.git(["rev-parse", "HEAD"]).trim();
+    const sha = commitFile(repo, "a/b/c.txt", "text\n");
+    assert.match(sha, /^[0-9a-f]{40}$/);
+    assert.notEqual(sha, before);
+    assert.equal(sha, repo.git(["rev-parse", "HEAD"]).trim());
+    assert.equal(repo.git(["show", "HEAD:a/b/c.txt"]), "text\n");
+    assert.equal(repo.git(["rev-parse", "HEAD^"]).trim(), before);
+    assert.equal(repo.git(["status", "--porcelain"]), "");
+    assert.equal(commitFile(repo, "a/b/c.txt", "next\n") === sha, false);
+  } finally {
+    repo.dispose();
+  }
+});
 
 test("createRepo returns a repo with an origin and a worktree that can push", () => {
   const repo = createRepo();

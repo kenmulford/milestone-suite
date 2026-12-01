@@ -122,6 +122,41 @@ test("runLine runs node as this node with the plugin root filled, and a gh line 
   ]);
 });
 
+test("a part's text joins the end of its step, so the step, the lines and the whole text read it by name", () => {
+  const { root } = plugin();
+  const dir = path.join(root, "skills", "s");
+  fs.writeFileSync(path.join(dir, "two.md"), '- more\n\n  `echo "<part>"`\n');
+  fs.writeFileSync(path.join(dir, "root.md"), "- first\n");
+  const file = path.join(dir, "SKILL.md");
+  const parted = skillLines(file, {
+    parts: { Two: "two.md", Root: "root.md" },
+  });
+  assert.ok(parted.stepText("Two").includes('- more\n\n  `echo "<part>"`'));
+  assert.ok(!parted.stepText("Two").includes("- first"));
+  assert.ok(parted.stepText("Root").includes("- first"));
+  assert.ok(!parted.stepText("Root").includes("- more"));
+  assert.equal(
+    parted.stepLine((s) => s.includes("<part>"), "part", "Two"),
+    'echo "<part>"',
+  );
+  assert.equal(
+    parted.only((s) => s.includes("<part>"), "part"),
+    'echo "<part>"',
+  );
+  assert.deepEqual(parted.loopSteps(), [
+    [1, "Root"],
+    [2, "Two"],
+  ]);
+  assert.ok(
+    parted.text().indexOf("- first") < parted.text().indexOf("2. **Two.**"),
+  );
+  assert.ok(!skillLines(file).text().includes("- more"));
+  assert.throws(
+    () => skillLines(file, { parts: { Missing: "two.md" } }).text(),
+    /step Missing/,
+  );
+});
+
 test("runLine throws, naming the line, when the command never started", () => {
   const { root, skill } = plugin();
   const line = 'echo "<a>"';

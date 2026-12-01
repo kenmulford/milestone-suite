@@ -5,13 +5,17 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
+const { skillLines } = require("../../../tests/helpers/skill-lines.js");
+
 const NAME = "milestone-coherence-reviewer";
 const PLUGIN = path.resolve(__dirname, "..");
 const ROOT = path.resolve(PLUGIN, "..", "..");
 const read = (...parts) => fs.readFileSync(path.join(...parts), "utf8");
 const readme = () => read(PLUGIN, "README.md");
 const changelog = () => read(PLUGIN, "CHANGELOG.md");
-const skill = () => read(PLUGIN, "skills", "review", "SKILL.md");
+const skill = skillLines(path.join(PLUGIN, "skills", "review", "SKILL.md"), {
+  parts: { Route: "route.md", Propose: "propose.md" },
+}).text;
 
 // The README quotes printed lines, so each is read back from SKILL.md and the two cannot drift.
 function skillLine(start) {
@@ -230,6 +234,26 @@ test("README states when a proposal is made, merged, kept local and left open", 
     ),
   );
   assert.ok(skill().includes("600000 ms"));
+});
+
+test("the live check names the title of the issue a merged pull request files, trivial drift included, and the changelog says open, closed or merged", () => {
+  assert.ok(
+    liveCheckSection().includes(
+      "an issue titled `Coherence: <symbol>`, or `Coherence: trivial drift in pr-1` when its size is `drift-trivial`",
+    ),
+  );
+  assert.ok(changelog().includes("(open, closed or merged)"));
+});
+
+test("the README states what the added guards show: a stale local branch, an ignored file and a merge state still unknown", () => {
+  const text = readme();
+  for (const words of [
+    "A local `integrationBranch` that is behind `origin/<integrationBranch>` is replaced by the remote one.",
+    "the base tracks a file where the working tree holds an ignored file of that name",
+    "A merge that GitHub still reports as `UNKNOWN` after six reads counts as denied and leaves the pull request open.",
+  ]) {
+    assert.ok(text.includes(words), words);
+  }
 });
 
 test("a pull request review's write-up is the pr-1 unit in the live check", () => {

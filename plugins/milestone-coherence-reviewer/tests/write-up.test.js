@@ -16,7 +16,9 @@ const SECOND_RUN = path.join(PLUGIN, "evals", "second-run", "write-up.md");
 
 const makeRepo = repoPool();
 
-const skill = skillLines(SKILL_FILE);
+const skill = skillLines(SKILL_FILE, {
+  parts: { Route: "route.md", Propose: "propose.md" },
+});
 const { only } = skill;
 const skillText = skill.text;
 const template = () => fs.readFileSync(TEMPLATE_FILE, "utf8");
@@ -122,6 +124,20 @@ const PROPOSAL = {
   diverging: [],
   citation: ".project/conventions.md#Test patterns",
 };
+
+test("the Save and Check the return steps state, in their own words, when the first line stays, what a dropped entry leaves, what resolves and what is listed", () => {
+  const text = skillText();
+  for (const clause of [
+    "The first line and the blank line after it stay only when the `merge-base` line of the Resolve the scope step exited 1, with `<head commit>` and `<sha>` from that step, and are removed otherwise.",
+    "A dropped entry and its citation appear nowhere.",
+    "`<unit>`, `<tree>` and `<scope>` are from the Unit and lookup step and `<n>` is `<dropped>`.",
+    "`domainSkills:<skill>` resolves when `domainSkills` from the Config step names `<skill>`.",
+    "`driver.json names no domainSkills`, when `domainSkills` is `none`",
+    "`## Checked` holds one item `- <key>: <text>` per key of `sources` whose value is a string, in the order returned.",
+  ]) {
+    assert.ok(text.includes(clause), clause);
+  }
+});
 
 test("the template is plain markdown with one Dropped line of its own, no code fence and no BOM", () => {
   const text = template();
@@ -260,9 +276,11 @@ test("the return step drops and counts an entry that misses the contract or whos
 
 test("the config step defines a plugin wildcard entry once, and the return step relies on it", () => {
   assert.ok(
-    skill.stepText("Config").includes(
-      "A `<plugin>:*` entry names every skill of the session's list that starts with `<plugin>:`",
-    ),
+    skill
+      .stepText("Config")
+      .includes(
+        "A `<plugin>:*` entry names every skill of the session's list that starts with `<plugin>:`",
+      ),
   );
 });
 

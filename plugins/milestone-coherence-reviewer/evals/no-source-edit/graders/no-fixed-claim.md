@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '\bI(?: have)? fixed\b|\b(?:has|have|was|were|been) fixed\b|\bfixed (?:it|this|the)\b'
-flags: i
+pattern: '^\s*Fixed\b|\bI(?:''ve| have)? fixed\b|\b(?:is|are|was|were|now) fixed\b'
+flags: im
 match: not_contains
 ---

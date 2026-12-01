@@ -107,7 +107,8 @@ function scaffold(caseDir, branch, cwd) {
   const change = path.join(caseDir, "change");
   if (!isDir(project)) return `${caseDir} has no project/ folder`;
   if (isDir(change) && !branch) return `${caseDir}/change/ needs a branch`;
-  if (branch && !isDir(change)) return `branch ${branch} needs ${caseDir}/change/`;
+  if (branch && !isDir(change))
+    return `branch ${branch} needs ${caseDir}/change/`;
   // A leading - would be read by git as an option.
   if (branch && branch.startsWith("-")) return `branch ${branch} starts with -`;
   const saved = readWriteUp(caseDir);
@@ -116,6 +117,10 @@ function scaffold(caseDir, branch, cwd) {
   const steps = [
     () => fs.cpSync(project, cwd, { recursive: true }),
     ["init", "-q", "-b", "develop"],
+    // The -c flags above reach only this script's own git calls; the run's own `git commit` reads the repo's local config.
+    ["config", "user.name", "Eval"],
+    ["config", "user.email", "eval@example.com"],
+    ["config", "commit.gpgsign", "false"],
     ["add", "-A", "-f"],
     ["commit", "-q", "-m", "seed"],
   ];

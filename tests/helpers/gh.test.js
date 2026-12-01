@@ -1,12 +1,43 @@
 "use strict";
 
-const { test } = require("node:test");
+const { test, describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { makeTemp } = require("./temp.js");
-const { createGhStub, skip } = require("./gh.js");
+const { createGhStub, stubPool, skip } = require("./gh.js");
 const { createRepo } = require("./repo.js");
+
+const poolDirs = [];
+describe("stubPool", () => {
+  const make = stubPool();
+  it("makes a stub per call with its own table and keeps each of them until the suite ends", () => {
+    const first = make([{ match: ["pr"], stdout: "one" }]);
+    const second = make([{ match: ["pr"], stdout: "two" }]);
+    assert.notEqual(first.dir, second.dir);
+    for (const stub of [first, second]) poolDirs.push(stub.dir);
+    assert.equal(
+      JSON.parse(fs.readFileSync(path.join(first.dir, "table.json"), "utf8"))[0]
+        .stdout,
+      "one",
+    );
+    assert.equal(
+      JSON.parse(
+        fs.readFileSync(path.join(second.dir, "table.json"), "utf8"),
+      )[0].stdout,
+      "two",
+    );
+  });
+  it("still holds the first test's stubs in the next test", () => {
+    assert.equal(poolDirs.length, 2);
+    for (const dir of poolDirs) assert.ok(fs.existsSync(dir), dir);
+  });
+});
+
+test("one after hook of the pool removed every stub it made", () => {
+  assert.equal(poolDirs.length, 2);
+  for (const dir of poolDirs) assert.equal(fs.existsSync(dir), false, dir);
+});
 
 test("env() adds no trailing separator when the base has no PATH or an empty one", () => {
   const stub = createGhStub([]);

@@ -22,7 +22,9 @@ const tmp = tempPool();
 const makeRepo = repoPool();
 const makeStub = stubPool();
 
-const skill = skillLines(SKILL_FILE);
+const skill = skillLines(SKILL_FILE, {
+  parts: { Route: "route.md", Propose: "propose.md" },
+});
 const { spansOf, stepText, runLine } = skill;
 const skillText = skill.text;
 const line = (predicate, what) => skill.stepLine(predicate, what, "Route");
@@ -275,13 +277,17 @@ test("the step states its ends, its failures and its checks in their own words",
     "`- Convention followed: <citation>`",
     "`- [ ] <fix>`",
     "`- <symbol> at <where>: <what>`",
-    "`${CLAUDE_PLUGIN_ROOT}/contracts/issue-body.json` byte for byte",
+    "`<issue contract>` byte for byte",
     "folded as the Save step folds them",
     "`{owner}` and `{repo}` stay as written",
     "Then rewrite `<folder>/<unit>.md` with one line under `## Filing` per kept finding in return order",
     "A group joins a milestone only when `<unit>` is `milestone-<number>` from the first pattern of the Unit and lookup step, because anyone can name a fork's branch",
     "`uiSurfaceGlobs`",
     "no group takes it when the key is absent",
+    "in a glob `**` as a whole path part spans zero or more folders and elsewhere is `*`, `*` stays within one folder, and an entry with no wildcard also matches everything under it",
+    "`<number>` is the captured digits without leading zeros, in the unit, the `gh api` line and the file",
+    "Every field is folded as the Save step folds them, and the Summary and Acceptance lines follow the body text stop rule",
+    "Each body line is read with `<!-- -->` removed from the line before it is compared",
   ]) {
     assert.ok(step.includes(words), words);
   }
@@ -301,6 +307,20 @@ test("the step writes its own files and issues once, in the stop rules, with no 
     ).length - 1,
     1,
   );
+});
+
+test("the Route step states, in its own words, which milestone, which groups, which label, which heading lines and which glob parts", () => {
+  const step = stepText("Route");
+  for (const clause of [
+    'the output `open` puts `"milestone": <number>` as a number in the create file, and any other output or a nonzero exit puts no `milestone` key, because only an open milestone can take a new issue',
+    "those sized `drift-trivial` are one group and each of the others is a group of its own, because the trivial findings of one review share one issue",
+    "A group takes the label `ui` when any part of a finding's `where` matches an entry of `uiSurfaceGlobs`",
+    "The first heading holds one line `- <symbol> at <where>: <what>` per finding, the second one line `- [ ] <fix>` per finding, the third one line `- Convention followed: <citation>` per finding and the fourth the line `None`.",
+    "The parts are `where` split on spaces and commas, each without its `:<line>`, and in a glob `**` as a whole path part spans zero or more folders and elsewhere is `*`, `*` stays within one folder, and an entry with no wildcard also matches everything under it.",
+    "When it prints nothing, every finding is `- Not filed: <symbol>: no remote`, and no other command of this step runs.",
+  ]) {
+    assert.ok(step.includes(clause), clause);
+  }
 });
 
 test("the config step keeps uiSurfaceGlobs", () => {

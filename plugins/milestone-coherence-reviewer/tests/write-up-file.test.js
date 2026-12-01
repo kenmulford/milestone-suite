@@ -16,16 +16,16 @@ const { scaffold } = require("../evals/scaffold.js");
 
 const PLUGIN = path.resolve(__dirname, "..");
 const SKILL_FILE = path.join(PLUGIN, "skills", "review", "SKILL.md");
-const TEMPLATE_FILE = path.join(PLUGIN, "skills", "review", "write-up.md");
 const SECOND_RUN = path.join(PLUGIN, "evals", "second-run");
 
 const tmp = tempPool();
 const makeRepo = repoPool();
 
-const skill = skillLines(SKILL_FILE);
+const skill = skillLines(SKILL_FILE, {
+  parts: { Route: "route.md", Propose: "propose.md" },
+});
 const { only, stepText } = skill;
 const skillText = skill.text;
-const template = () => fs.readFileSync(TEMPLATE_FILE, "utf8");
 
 const L = {
   branch: () =>
@@ -99,10 +99,14 @@ const sharedHistory = () => (shared ??= history());
 const A = "a".repeat(40);
 const C = "c".repeat(64);
 
-test("steps name each other, so a step inserted later renumbers no text, and the print reason is the reader", () => {
-  const text = skillText();
-  const print = stepText("Print");
-  assert.ok(!print.includes("graders"));
+test("a recorded commit that is an ancestor narrows on exit 1 of the base line and stays full on exit 0, in the step's words", () => {
+  assert.ok(
+    skill
+      .stepText("Unit and lookup")
+      .includes(
+        "Exit 1 narrows and any other exit stops with the failed-command line.",
+      ),
+  );
 });
 
 test("the driver branch patterns give milestone-<number> and issue-<n>, a suffix included, and no other branch", () => {
@@ -193,7 +197,7 @@ test("the lookup reads a line only above the first heading, a sha only as 40 or 
   for (const words of [
     "Read `<folder>/<unit>.md` with the Read tool.",
     "`Reviewed:`, `Tree:` and `Scope:` count only when they stand at the start of a line above the first `## ` heading",
-    "A recorded sha that does not match the line below counts as a missing line",
+    "A recorded sha that does not match the pattern of the Resolve the scope step counts as a missing line",
     "A file with no `Scope:` line counts as scope `change`",
   ]) {
     assert.ok(step.includes(words), words);
