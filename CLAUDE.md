@@ -31,6 +31,8 @@ This repo holds the five milestone-suite plugins and their marketplace. The rewr
 
 ## Reading old code
 
+Run `node scripts/old-refs.js` once per clone to fetch the old code into `refs/old/*`.
+
 Old plugin code is not in the tree. Read a file with `git show refs/old/<plugin>:<path>` and search with `git grep <pattern> refs/old/<plugin> -- <path>`.
 
 ## Release rule
