@@ -1,6 +1,11 @@
 {
   "integrationBranch": "develop",
   "protectedBranch": "main",
-  "sourceGlobs": [".claude-plugin/**", ".github/**", "README.md", "CHANGELOG.md", "LICENSE"],
+  "sourceGlobs": [".claude-plugin/**", ".github/**", "README.md", "CHANGELOG.md", "LICENSE", "plugins/**", "contracts/**", "scripts/**", "tests/**"],
+  "unitTestCmd": "node --test \"plugins/*/tests/**/*.test.js\" \"tests/**/*.test.js\"",
+  "preflightCmd": "node scripts/preflight.js",
+  "parallel": true,
+  "maxParallelWorkers": 8,
+  "integrationGranularity": "milestone",
   "versioning": false
 }
