@@ -37,18 +37,16 @@ function withRoot(plugins, fn) {
   }
 }
 
-const allPlugins = [
-  'milestone-bootstrapper',
-  'milestone-driver',
-  'milestone-feeder',
-  'milestone-coherence-reviewer',
-];
+const allPlugins = [...new Set(Object.values(table).flat())];
 
-test('every contract file is two-space JSON with LF and a final newline', () => {
+test('every contract file has LF line ends and a final newline, and each .json is two-space JSON', () => {
   for (const name of files) {
     const text = readContract(name);
-    assert.equal(text, JSON.stringify(JSON.parse(text), null, 2) + '\n', name);
     assert.ok(!text.includes('\r'), name);
+    assert.ok(text.endsWith('\n'), name);
+    if (name.endsWith('.json')) {
+      assert.equal(text, JSON.stringify(JSON.parse(text), null, 2) + '\n', name);
+    }
   }
 });
 
@@ -144,16 +142,19 @@ test('a copier run writes each file into the plugins in its row and the test see
 test('a deleted copy and a changed byte are each reported with the copy path', () => {
   withRoot(allPlugins, (root) => {
     copyContracts(root);
-    const gone = path.join(root, 'plugins', 'milestone-driver', 'contracts', 'labels.json');
-    const changed = path.join(root, 'plugins', 'milestone-feeder', 'contracts', 'trello.json');
-    fs.rmSync(gone);
-    fs.appendFileSync(changed, ' ');
+    const pairs = Object.entries(table).flatMap(([name, plugins]) =>
+      plugins.map((plugin) => `plugins/${plugin}/contracts/${name}`),
+    );
+    const goneRel = pairs[0];
+    const changedRel = pairs[pairs.length - 1];
+    fs.rmSync(path.join(root, ...goneRel.split('/')));
+    fs.appendFileSync(path.join(root, ...changedRel.split('/')), ' ');
     assert.deepEqual(
       findDrift(root).sort((a, b) => a.path.localeCompare(b.path)),
       [
-        { path: 'plugins/milestone-driver/contracts/labels.json', problem: 'missing' },
-        { path: 'plugins/milestone-feeder/contracts/trello.json', problem: 'differs' },
-      ],
+        { path: goneRel, problem: 'missing' },
+        { path: changedRel, problem: 'differs' },
+      ].sort((a, b) => a.path.localeCompare(b.path)),
     );
   });
 });
@@ -169,8 +170,9 @@ test('with no plugin that has a plugin.json the copier writes nothing and no dri
 
 test('a missing source throws naming contracts/<file> and writes no copy', () => {
   withRoot(allPlugins, (root) => {
-    fs.rmSync(path.join(root, 'contracts', 'trello.json'));
-    assert.throws(() => copyContracts(root), /contracts\/trello\.json/);
+    const missing = files[files.length - 1];
+    fs.rmSync(path.join(root, 'contracts', missing));
+    assert.throws(() => copyContracts(root), new RegExp(`contracts/${missing.replace(/\./g, '\\.')}`));
     for (const plugin of allPlugins) {
       assert.ok(!fs.existsSync(path.join(root, 'plugins', plugin, 'contracts')), plugin);
     }
@@ -182,9 +184,13 @@ test('a folder without plugin.json and a plugin outside a row receive no copy', 
     fs.mkdirSync(path.join(root, 'plugins', 'not-a-plugin'));
     copyContracts(root);
     assert.deepEqual(fs.readdirSync(path.join(root, 'plugins', 'not-a-plugin')), []);
+    const expected = Object.entries(table)
+      .filter(([, plugins]) => plugins.includes('milestone-bootstrapper'))
+      .map(([name]) => name)
+      .sort();
     assert.deepEqual(
-      fs.readdirSync(path.join(root, 'plugins', 'milestone-bootstrapper', 'contracts')),
-      ['labels.json'],
+      fs.readdirSync(path.join(root, 'plugins', 'milestone-bootstrapper', 'contracts')).sort(),
+      expected,
     );
     assert.deepEqual(findDrift(root), []);
   });
