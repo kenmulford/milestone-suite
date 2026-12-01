@@ -1,0 +1,535 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+
+const { spansOf, runLine } = require("../../../tests/helpers/skill-lines.js");
+
+const PLUGIN = path.resolve(__dirname, "..");
+const ROOT = path.resolve(PLUGIN, "..", "..");
+const RED = "\u{1F534}";
+const FILES = {
+  milestone: path.join(PLUGIN, "skills", "solve-milestone", "SKILL.md"),
+  issue: path.join(PLUGIN, "skills", "solve-issue", "SKILL.md"),
+};
+const read = (file) => fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
+
+function parse(file) {
+  const text = read(file);
+  const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text);
+  assert.ok(m, `${file} has frontmatter`);
+  return { text, front: m[1], body: m[2] };
+}
+const M = parse(FILES.milestone);
+const I = parse(FILES.issue);
+
+const sectionOf = (body, name) => {
+  const found = body.split(/^(?=## )/m).find((p) => p.startsWith(`## ${name}\n`));
+  assert.ok(found, `section ${name}`);
+  return found;
+};
+const stepOf = (body, n) => {
+  const found = sectionOf(body, "Steps")
+    .split(/^(?=### )/m)
+    .find((p) => p.startsWith(`### Step ${n}\n`));
+  assert.ok(found, `step ${n}`);
+  return found;
+};
+const cells = (line) => line.slice(1, line.lastIndexOf("|")).split(/(?<!\\)\|/).map((c) => c.trim());
+function tableAfter(text, from = 0) {
+  const lines = text.slice(from).split("\n");
+  const start = lines.findIndex((l) => l.startsWith("|"));
+  assert.ok(start >= 0, "a table");
+  const rows = [];
+  for (let i = start; i < lines.length && lines[i].startsWith("|"); i++) rows.push(lines[i]);
+  return { header: cells(rows[0]), rows: rows.slice(2).map(cells) };
+}
+const shellLines = (text) => spansOf(text).filter((s) => /^(node|git|gh) /.test(s));
+const redLines = (text) => spansOf(text).filter((s) => s.startsWith(RED));
+
+const ROWS = M.body.slice(0, M.body.indexOf("\n## "));
+const TABLE = tableAfter(ROWS);
+const AUTO = "An unattended run needs auto mode, because in any other mode the first commit or test command waits at a prompt.";
+
+const FIXED_RED = [
+  "\u{1F534} <line>",
+  "\u{1F534} Usage: /milestone-driver:solve-milestone <number or exact title>",
+  "\u{1F534} The milestone title holds a double quote, a backtick, a dollar sign, a backslash or a line break, so it cannot stand in a command line.",
+  "\u{1F534} The title of milestone <number> holds a line break or a control character, so it cannot stand in a command line, a heading or a pull request title.",
+  "\u{1F534} Tracked changes remain after save: <files>. They are a person's, so the run stops before the switch.",
+  "\u{1F534} git switch of <run branch> failed: <first line of its error>",
+  "\u{1F534} Milestone <number> halted before the PR (cap spent): <items>",
+  "\u{1F534} Build halted: three null returns in a row, last issue #<n>",
+  "\u{1F534} build refused its arguments: <error>",
+  "\u{1F534} build did not run: <reason>",
+  "\u{1F534} review refused its arguments: <error>",
+  "\u{1F534} review did not run: <reason>",
+  "\u{1F534} fix refused its arguments: <error>",
+  "\u{1F534} fix did not run: <reason>",
+  "\u{1F534} The review of <run branch> returned no result twice, so nothing is pushed.",
+  "\u{1F534} ready returned step 9 twice on the same tree: <stop>",
+  "\u{1F534} git push of <run branch> was denied: <first line of its error>",
+  "\u{1F534} gh pr create for <run branch> failed: <first line of its error>",
+  "\u{1F534} Run branch <run branch> has more than one open pull request: <numbers>",
+  "\u{1F534} Pull request #<pr> is still red after one fix. It is labeled needs review.",
+  "\u{1F534} Pull request #<pr> was not merged: its state is <state>. It is left open, with no retry.",
+  "\u{1F534} #<n> parked: <question> Default: <default>",
+  "\u{1F534} #<n> blocked after three tries: <failure> Default: the issue stays open and the next run builds it again.",
+  "\u{1F534} #<n> departure: <departure line> Default: the framework's own answer is kept and the existing component is not touched.",
+];
+
+const MERGE = 'gh pr merge "<pr>" --squash --delete-branch --match-head-commit "<sha>"';
+const PUSH = 'git -C "<root>" push -u origin "<run branch>"';
+const CREATE = "gh pr create --base \"<integrationBranch>\" --title '<title>' --body-file \"<run folder>/pr-body.md\"";
+
+test("both skills stay under 500 lines, in plain UTF-8 with LF ends and no em dash", () => {
+  for (const file of Object.values(FILES)) {
+    const raw = fs.readFileSync(file);
+    assert.notEqual(raw[0], 0xef, `${file} has a BOM`);
+    assert.ok(!raw.includes(0x0d), `${file} has CR`);
+    assert.ok(raw.toString("utf8").endsWith("\n"), `${file} ends with a line feed`);
+    assert.ok(!raw.toString("utf8").includes("—"), `${file} has an em dash`);
+    const lines = raw.toString("utf8").replace(/\n$/, "").split("\n").length;
+    assert.ok(lines < 500, `${file} has ${lines} lines`);
+  }
+});
+
+test("each frontmatter holds name and description only, so no disable-model-invocation and no argument-hint", () => {
+  for (const [file, name] of [[M, "solve-milestone"], [I, "solve-issue"]]) {
+    const keys = file.front.split("\n").filter((l) => /^[a-z-]+:/.test(l)).map((l) => l.split(":")[0]);
+    assert.deepEqual(keys, ["name", "description"]);
+    assert.match(file.front, new RegExp(`^name: ${name}$`, "m"));
+    assert.ok(!file.front.includes("disable-model-invocation"));
+  }
+  assert.match(M.front, /\/milestone-driver:solve-milestone <number or exact title>/);
+  assert.match(I.front, /\/milestone-driver:solve-issue <n>/);
+});
+
+test("the step table is the first thing after the frontmatter, with 17 rows in step order and a failure cell on each", () => {
+  assert.ok(M.body.startsWith("\n# solve-milestone\n\n| # | Step | On failure |\n|---|---|---|\n"), M.body.slice(0, 80));
+  assert.deepEqual(TABLE.header, ["#", "Step", "On failure"]);
+  assert.equal(TABLE.rows.length, 17);
+  TABLE.rows.forEach((row, i) => {
+    assert.equal(row.length, 3, `row ${i + 1}`);
+    assert.equal(row[0], String(i + 1));
+    assert.ok(row[1].length > 0 && row[2].length > 0, `row ${i + 1} has a step and a failure cell`);
+  });
+});
+
+test("the first part, which compaction keeps, holds the table, the stop rules, the task items, the source rule and the auto mode in 15,000 characters", () => {
+  assert.deepEqual(
+    M.body.split("\n").filter((l) => l.startsWith("## ")),
+    ["## End and stop rules", "## Task items", "## Source rule", "## Auto mode", "## Values", "## Steps", "## Entries", "## Launch tables", "## Red lines", "## Final board"],
+  );
+  const first = M.body.slice(0, M.body.indexOf("\n## Values\n"));
+  assert.ok(first.length <= 15000, `${first.length} characters`);
+});
+
+const ROW_PINS = {
+  1: [["engine.js state --start --lock"], ["one red line", "no step 16 or 17"]],
+  2: [["engine.js begin"], ["Tracked changes", "names the files"]],
+  3: [["`engine.js brief`, then `triage-issues`"], ["A null triage runs once more, then the issue is reported and not built"]],
+  4: [["Triage and Resolved comments", "/milestone-feeder:remediate <n>"], ["`milestone-feeder` absent: one line, and the issue parks"]],
+  5: [["`needs decision`", "`\u{1F534} Parked - `", "PushNotification", "launch `build` in the same turn"], ["All parked and nothing folded: end"]],
+  6: [["`build`"], ["Three null returns in a row end the build with one red line and no label"]],
+  7: [["`\u{1F534} Blocked - `", "`needs decision`"], ["Nothing folded: end, no push"]],
+  8: [
+    ["`engine.js save`", "`git switch <run branch>`", "CHANGELOG commit"],
+    ["Tracked changes left after `save`: name them in one red line and stop before the switch", "Failed switch: one red line, stop", "Failed commit: restore `CHANGELOG.md`, one line, go on"],
+  ],
+  9: [["`gate.js` in the background and `review`, in one turn"], ["At the bound: `fold --halt`, one red line, no push, no pull request", "skip steps 10 to 14, push nothing, open no pull request and run step 15"]],
+  10: [
+    ["`engine.js ready` as a background command"],
+    ["A missing or stale `finish.json`, or an open must-fix item, returns to step 9", "A stale `gates.json` runs `gate.js`", "A gate that did not pass goes to `fix`, its verify review and `gate.js`, inside the bound", "A conflict is one `fix`"],
+  ],
+  11: [["`git push -u origin <run branch>`"], ["Denied: one red line, stop"]],
+  12: [["reuse the branch's open pull request, else `gh pr create --base <integrationBranch> --title '<title>' --body-file <run folder>/pr-body.md`"], ["One red line, stop"]],
+  13: [
+    ["`engine.js ci <pr>` as a background command"],
+    ["`ci` reads only the checks of the commit `ready` passed", "A different head is one red line and no merge", "Red gets one `fix` with its verify review inside the bound, then steps 10 to 13 again", "`moved` and `none` each print the `line` of the `ci` result as the one red line, merge nothing and go on to step 16", "Still red labels the pull request `needs review` with one red line", "A spent bound runs `fold --halt` first", "A timeout merges and labels nothing"],
+  ],
+  14: [["`gh pr merge <pr> --squash --delete-branch --match-head-commit <sha>`", "`<sha>` is the local commit `ready` passed"], ["Non-zero exit: read the pull request once", "`MERGED` goes on to step 15", "one red line, with the pull request left open, no retry and no other form"]],
+  15: [["`engine.js save`", "`git switch <integrationBranch>`", "`git pull --ff-only`", "close-out", "Trello"], ["Tracked changes left: no switch and no pull"]],
+  16: [["`engine.js clean`"], ["one line"]],
+  17: [["final board", "PushNotification"], []],
+};
+
+test("each row of the table carries the words of its step and its failure action", () => {
+  for (const [n, [step, failure]] of Object.entries(ROW_PINS)) {
+    const row = TABLE.rows[n - 1];
+    for (const s of step) assert.ok(row[1].includes(s), `row ${n} step lacks ${s}`);
+    for (const f of failure) assert.ok(row[2].includes(f), `row ${n} failure lacks ${f}`);
+  }
+});
+
+test("the end and stop rules, the task items, the source rule and the auto mode say what the brief says, each in its own section", () => {
+  const stop = sectionOf(M.body, "End and stop rules");
+  for (const s of [
+    "Every end or stop after step 1 also runs steps 16 and 17",
+    "A command that exits 1 or 2 is shown as one red line holding its `stop` or `error` text",
+    "A command that exits 3 is shown as one red line holding its stderr line",
+    "`gate.js` prints its line on stderr alone",
+    "A line that needs a human starts with the red marker and nothing else does",
+    "never ends a turn waiting",
+  ]) assert.ok(stop.includes(s), s);
+  const items = sectionOf(M.body, "Task items");
+  for (const s of [
+    "one task item per table row before step 1 and marks each as it ends",
+    "goes on at its first open task item",
+    "`state` chooses the step only when a command is typed",
+    "is waited for and never started again",
+  ]) assert.ok(items.includes(s), s);
+  const source = sectionOf(M.body, "Source rule");
+  assert.ok(source.includes("only `milestone-driver:implementer` writes a `sourceGlobs` path"));
+  assert.ok(source.includes("`docs/`, `.claude/` and `.milestone-config/` are not source"));
+  assert.ok(sectionOf(M.body, "Auto mode").includes(AUTO));
+  assert.ok(I.body.includes(AUTO));
+});
+
+test("the fixed red lines are exactly the listed ones, byte for byte, and no other line starts with the red marker", () => {
+  const listed = redLines(M.body);
+  assert.deepEqual([...listed].sort(), [...FIXED_RED].sort());
+  assert.equal(new Set(listed).size, listed.length);
+  for (const body of [M.body, I.body]) {
+    const spans = new Set(spansOf(body));
+    for (const line of body.split("\n")) if (line.trimStart().startsWith(RED)) assert.ok(spans.has(line.trim().slice(1, -1)) && line.trim().startsWith("`"), `a line starts with the marker: ${line}`);
+  }
+  assert.deepEqual(redLines(I.body), ["\u{1F534} Usage: /milestone-driver:solve-issue <n>"]);
+  assert.ok(read(path.join(PLUGIN, "scripts", "engine", "fold.js")).includes("halted before the PR (cap spent): ${items}"));
+  assert.ok(read(path.join(PLUGIN, "workflows", "build.js")).includes("Build halted: three null returns in a row, last issue #${s.number}"));
+});
+
+// A line of a skill that a shell reads: the script's own flag table answers an appended unknown flag with that flag's name, so a renamed flag in the line is reported first.
+for (const [name, file] of Object.entries(FILES)) {
+  test(`${name}: every script line passes only flags its script knows, and passes --repo "<root>"`, () => {
+    const lines = shellLines(read(file)).filter((l) => l.includes("${CLAUDE_PLUGIN_ROOT}/scripts/"));
+    assert.ok(lines.length >= (name === "milestone" ? 14 : 3), `${lines.length} script lines`);
+    for (const line of lines) {
+      assert.ok(line.includes('--repo "<root>"'), line);
+      const values = Object.fromEntries([...line.matchAll(/<([^<>]+)>/g)].map((m) => [m[1], m[1] === "root" ? ROOT : "1"]));
+      const out = runLine(`${line} --zzz`, values, { cwd: ROOT, env: process.env, pluginRoot: PLUGIN });
+      assert.notEqual(out.status, 0, line);
+      assert.match(out.stdout + out.stderr, /unknown (flag|argument) --zzz/, `${line} -> ${out.stdout}${out.stderr}`);
+    }
+  });
+}
+
+test("no shell line of either skill pushes to another branch, merges a commit, skips a hook, tags, releases or forces", () => {
+  const forbidden = [/--auto\b/, /--admin/, /--no-verify/, /--force/, /\bgit (-C "[^"]*" )?(tag|merge|rebase|reset|clean|stash)\b/, /\bgh release\b/, /\bnpm version\b/, /\bpush\b.*--delete\b/, /\bgit (-C "[^"]*" )?push\b.*(--all|--mirror|:)/];
+  for (const body of [M.body, I.body]) {
+    for (const line of shellLines(body)) for (const re of forbidden) assert.ok(!re.test(line), `${re} in ${line}`);
+  }
+  assert.deepEqual(shellLines(M.body).filter((l) => /\bpush\b/.test(l)), [PUSH]);
+  assert.deepEqual(shellLines(M.body).filter((l) => l.startsWith("gh pr merge")), [MERGE]);
+  assert.deepEqual(shellLines(M.body).filter((l) => l.startsWith("gh pr create")), [CREATE]);
+  assert.deepEqual(shellLines(I.body).filter((l) => /\bpush\b|gh pr (merge|create)/.test(l)), []);
+});
+
+test("the merge line fits the allow rule of the permission rules and no deny rule, and only the main session runs it", () => {
+  const rules = JSON.parse(read(path.join(ROOT, "contracts", "permission-rules.json")));
+  const glob = (rule) => new RegExp(`^${rule.replace(/^Bash\(|\)$/g, "").replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*")}$`);
+  const filled = MERGE.replace("<pr>", "7").replace("<sha>", "a".repeat(40));
+  assert.ok(rules.allow.some((r) => glob(r).test(filled)), filled);
+  assert.ok(!rules.deny.some((r) => glob(r).test(filled)), filled);
+  for (const body of [M.body, I.body]) {
+    for (const line of body.split("\n")) {
+      if (!line.includes("gh pr merge")) continue;
+      const ok = line.trim() === `\`${MERGE}\`` || line.startsWith("| 14 |") || line.includes("main session");
+      assert.ok(ok, `a line names the merge outside the main session: ${line}`);
+    }
+  }
+  assert.match(stepOf(M.body, 14), /main session runs it, and no agent is asked to run `gh pr merge`/);
+});
+
+const WORKFLOWS = { build: "build", review: "review", fix: "fix" };
+for (const [name, file] of Object.entries(WORKFLOWS)) {
+  test(`the ${name} launch table lists exactly the fields its workflow checks`, () => {
+    const source = read(path.join(PLUGIN, "workflows", `${file}.js`));
+    const heads = [...source.matchAll(/^function (check|rangeProblem)\(a[,)]/gm)];
+    let checked = "";
+    for (const h of heads) checked += source.slice(h.index, source.indexOf("\n}\n", h.index));
+    const want = new Set([...checked.matchAll(/\ba\.([A-Za-z]+)/g)].map((m) => m[1]));
+    const section = sectionOf(M.body, "Launch tables").split(/^(?=### )/m).find((p) => p.startsWith(`### ${name}\n`));
+    assert.ok(section, `launch table of ${name}`);
+    const table = tableAfter(section);
+    const got = table.rows.map((r) => r[0].replaceAll("`", ""));
+    assert.deepEqual([...got].sort(), [...want].sort());
+    if (name === "review") {
+      const afterKind = checked.slice(checked.indexOf("a.kind !== 'source'") + 1);
+      const sourceOnly = new Set([...afterKind.matchAll(/\ba\.([A-Za-z]+)/g)].map((m) => m[1]));
+      for (const row of table.rows) assert.equal(row[2], sourceOnly.has(row[0].replaceAll("`", "")) ? "source" : "all", row[0]);
+    }
+    if (name === "build") {
+      const config = table.rows.find((r) => r[0] === "`config`")[1];
+      for (const key of ["read-config.js", "domainSkills", "nonNegotiables", "projectPaths"]) assert.ok(config.includes(key), key);
+    }
+  });
+}
+
+test("step 9 runs the brief, the range, the gate and the review in one turn, the write, then the fix loop and the halt in order", () => {
+  const nine = stepOf(M.body, 9);
+  const spans = spansOf(nine);
+  const at = (needle) => spans.findIndex((s) => s.includes(needle));
+  const order = ["engine.js\" brief --run", "finish.js\" range", "gate.js\" --run", "finish.js\" write", "engine.js\" fold --fix", "finish.js\" update", "engine.js\" fold --redesign", "engine.js\" fold --halt"];
+  const found = order.map(at);
+  assert.ok(found.every((i) => i >= 0), JSON.stringify(found));
+  assert.deepEqual([...found].sort((a, b) => a - b), found);
+  for (const s of ["`kind`", "`empty`", "`review-<k>.json`", "`fold` with `refused` `bound` ends the loop", "`ran` is false", "`verified` is true", "`id: \"merge-<k>\"`", "origin/<integrationBranch>...<run branch>"]) assert.ok(nine.includes(s), s);
+  assert.ok(nine.includes("run_in_background: true") && nine.includes("timeout: 7200000"));
+});
+
+test("steps 10 and 13 start `ready` and `ci` as background commands with the two-hour timeout, and read the one JSON line when it ends", () => {
+  for (const n of [10, 13]) {
+    const s = stepOf(M.body, n);
+    assert.ok(s.includes("run_in_background: true") && s.includes("timeout: 7200000"), `step ${n}`);
+    assert.ok(s.includes("reads its one JSON line when it ends"), `step ${n}`);
+    assert.ok(s.includes("never starts a second one"), `step ${n}`);
+  }
+  assert.ok(spansOf(stepOf(M.body, 10)).includes('node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" ready --run "<run branch>" --repo "<root>"'));
+  assert.ok(spansOf(stepOf(M.body, 13)).includes('node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" ci "<pr>" --repo "<root>"'));
+});
+
+test("steps 8, 11, 12, 14 and 15 run their commands in the brief's order and with its exact forms", () => {
+  const forms = (n) => spansOf(stepOf(M.body, n));
+  assert.deepEqual(forms(8).slice(0, 3), [
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" save --run "<run branch>" --repo "<root>"',
+    'git -C "<root>" status --porcelain --untracked-files=no',
+    'git -C "<root>" switch "<run branch>"',
+  ]);
+  assert.ok(forms(8).some((s) => s.startsWith('node "${CLAUDE_PLUGIN_ROOT}/scripts/changelog.js" --repo "<root>" --run "<run branch>" --title \'<title>\' --entry-file "<run folder>/changelog-entry.md"')));
+  assert.deepEqual(forms(11), [PUSH]);
+  assert.ok(forms(12).includes(CREATE));
+  assert.ok(forms(12).some((s) => s.startsWith("gh pr list --state open --head \"<run branch>\" --base \"<integrationBranch>\" --limit 2 --json number,isCrossRepository")));
+  assert.deepEqual(forms(14), [MERGE, 'gh pr view "<pr>" --json state --jq .state']);
+  assert.deepEqual(forms(15).slice(0, 4), [
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" save --run "<run branch>" --repo "<root>"',
+    'git -C "<root>" status --porcelain --untracked-files=no',
+    'git -C "<root>" switch "<integrationBranch>"',
+    'git -C "<root>" pull --ff-only',
+  ]);
+  const fifteen = stepOf(M.body, 15);
+  assert.ok(fifteen.indexOf("close-out.md") > fifteen.indexOf("pull --ff-only") && fifteen.indexOf("trello.md") > fifteen.indexOf("close-out.md"));
+  assert.ok(fifteen.includes("${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/close-out.md") && fifteen.includes("${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/trello.md"));
+  assert.ok(fifteen.includes("`integrations.trello.boardId` is set"));
+  assert.ok(stepOf(M.body, 8).includes("sets no version and creates no tag or release"));
+});
+
+test("the entries at 10, 13 and 15 name the values the run lacks and the one command that gives each", () => {
+  const entries = sectionOf(M.body, "Entries");
+  const spans = spansOf(entries);
+  for (const s of [
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" state --milestone "<milestone>" --repo "<root>"',
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" ready --run "<run branch>" --repo "<root>"',
+    'gh pr list --state merged --head "<run branch>" --base "<integrationBranch>" --limit 1 --json number --jq ".[0].number"',
+  ]) assert.ok(spans.includes(s), s);
+  for (const s of [
+    "An entry at 10 first runs `engine.js save` and `git switch <run branch>`",
+    "An entry at 15 runs `state` once more after it and goes on where that says, and a second 15 ends the run",
+    "`<sha>` is the `commit` of `ready`",
+    "`<pr>`",
+    "`<round>` is the `round` of `<run folder>/finish.json`",
+    "run branch and `<run folder>`",
+  ]) assert.ok(entries.includes(s), s);
+});
+
+test("the values name the argument, quote the title in single quotes with each quote written '\\'' and fold nothing into a command", () => {
+  const values = sectionOf(M.body, "Values");
+  for (const s of [
+    "`<number or exact title>`",
+    "`<root>` is the output of `git rev-parse --show-toplevel`",
+    "`<title>` enters a command only in single quotes with each `'` in it written `'\\''`",
+    "a line break or a control character",
+    "`<run folder>`",
+    "`<integrationBranch>`",
+    "`<number>`",
+    "`<pr>`",
+    "`<sha>`",
+    "`<k>`",
+  ]) assert.ok(values.includes(s), s);
+  assert.deepEqual(spansOf(values).filter((s) => s.startsWith("gh api")), ["gh api repos/{owner}/{repo}/milestones/<number> --jq .title"]);
+});
+
+test("the final board names every issue, parked question, departure, open worktree, stash and saved ref, failed call and notice", () => {
+  const board = sectionOf(M.body, "Final board");
+  for (const s of ["every issue with its state", "every parked question with its default", "every departure with its question", "every open worktree, stash and saved ref", "each close-out or Trello call that failed after its retry", "the notices", "the last message asks each question after a red marker"]) assert.ok(board.includes(s), s);
+});
+
+test("the labels the skill creates carry the bytes of labels.json", () => {
+  const labels = JSON.parse(read(path.join(ROOT, "contracts", "labels.json")));
+  const created = shellLines(M.body).filter((l) => l.startsWith("gh label create"));
+  assert.equal(created.length, 2);
+  for (const line of created) {
+    const name = /^gh label create "([^"]+)"/.exec(line)[1];
+    const label = labels.find((l) => l.name === name);
+    assert.ok(label, name);
+    assert.equal(line, `gh label create "${name}" --color "${label.color}" --description "${label.description}"`);
+  }
+});
+
+test("solve-issue states its differences, reads the table of solve-milestone and holds no table of its own", () => {
+  assert.ok(!/^\| # \| Step/m.test(I.body));
+  assert.ok(I.body.includes("${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/SKILL.md"));
+  const diff = sectionOf(I.body, "Differences");
+  for (const s of ["`<n>`", "width 1", "`issue/<n>-<slug>`", "no CHANGELOG entry", "`<issue>`", "one task item per table row before step 1", "the title of the issue", "list of one issue"]) assert.ok(diff.includes(s) || I.body.includes(s), s);
+  const lines = shellLines(I.body);
+  assert.ok(lines.some((l) => l.includes('state --start --lock --issue "<n>"')));
+  assert.ok(lines.some((l) => l.includes('begin --issue "<n>"')));
+  assert.ok(lines.includes("gh api repos/{owner}/{repo}/issues/<n> --jq .title"));
+  assert.ok(!lines.some((l) => l.includes("--milestone") && !l.includes("--milestone-guard")), "a milestone flag in solve-issue");
+  assert.ok(!lines.some((l) => l.includes("changelog.js")));
+});
+
+test("the two epic evals hold the gh rows that state and brief call on milestone 7 and issue 41, and the permission row prints JSON", () => {
+  const dirs = ["epic-parent-is-driven-not-built", "epic-child-prints-notice"];
+  const tables = dirs.map((d) => JSON.parse(read(path.join(PLUGIN, "evals", "entry", d, "gh.json"))));
+  const key = (row) => JSON.stringify(row.match);
+  for (const t of tables) {
+    const rows = new Map(t.map((r) => [key(r), r]));
+    for (const m of [
+      ["api", "repos/{owner}/{repo}/milestones?state=all&per_page=100"],
+      ["api", "repos/{owner}/{repo}/issues?milestone=7&state=all&per_page=100"],
+      ["api", "repos/{owner}/{repo}/issues/41"],
+      ["api", "repos/{owner}/{repo}/issues/41/comments?per_page=100"],
+      ["api", "repos/{owner}/{repo}/issues/41/events"],
+      ["api", "graphql"],
+    ]) assert.ok(rows.has(JSON.stringify(m)), JSON.stringify(m));
+    assert.deepEqual(rows.get(JSON.stringify(["api", "repos/{owner}/{repo}/collaborators/keeper/permission"])).stdout, { permission: "write" });
+  }
+  assert.deepEqual(tables[0], tables[1]);
+});
+
+const itemOf = (text, n) => {
+  const start = text.indexOf(`\n${n}. `);
+  assert.ok(start >= 0, `item ${n}`);
+  const end = text.indexOf(`\n${n + 1}. `, start + 1);
+  return text.slice(start, end < 0 ? undefined : end);
+};
+const ascending = (text, needles) => {
+  let at = -1;
+  for (const n of needles) {
+    const i = text.indexOf(n, at + 1);
+    assert.ok(i > at, `out of order or missing: ${n}`);
+    at = i;
+  }
+};
+const REVPARSE = 'git -C "<root>" rev-parse "<run branch>"';
+const FOLDFIX = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" fold --fix --run "<run branch>" --repo "<root>"';
+const UPDATE = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/finish.js" update --run "<run branch>" --round "<k>" --answers "<run folder>/answers-<k>.json" --introduced "<run folder>/introduced-<k>.json" --repo "<root>"';
+
+test("every end after state exits 0 runs steps 16 and 17, and only a failed state, the usage line and the first title line end with no step 16 or 17", () => {
+  const row = TABLE.rows[0][2];
+  for (const s of [
+    "A failed `state`, the usage line and the first title line print one red line and end the run with no step 16 or 17",
+    "Every end after `state` exits 0 runs steps 16 and 17",
+    "the title read",
+    "a `step` value that is not in the table",
+    "the run branch check",
+    "the `integrationBranch` check",
+    "second title line",
+  ]) assert.ok(row.includes(s), s);
+  assert.ok(sectionOf(M.body, "End and stop rules").includes("The only ends with no step 16 or 17 are a failed `state`, the usage line and the first title line"));
+  const values = sectionOf(M.body, "Values");
+  assert.ok(values.includes("The usage line and the first title line end the run before `state`, with no step 16 or 17"));
+  for (const key of ["is the second title line of the red lines", "A `<run branch>` outside"]) {
+    const line = values.split("\n").find((l) => l.includes(key));
+    assert.ok(line && line.includes("by the end rule"), key);
+  }
+  const one = stepOf(M.body, 1);
+  assert.ok(one.includes("`state` holds the lock, so every end below runs steps 16 and 17"));
+  assert.ok(one.includes("is one red line, and the run ends by the end rule"));
+  assert.ok(sectionOf(M.body, "Entries").includes("An entry runs after `state` exited 0, so a value that cannot be read ends the run by the end rule, with steps 16 and 17."));
+  assert.ok(I.body.includes("The usage line ends the run before `state`, with no step 16 or 17, and the title line, the run branch check and the integration branch check end it by the end rule, with steps 16 and 17"));
+});
+
+test("step 9 item 6 reads <before> from a rev-parse line run right before the fold, then folds, launches fix, writes the files, updates and gates again", () => {
+  const nine = stepOf(M.body, 9);
+  const six = itemOf(nine, 6);
+  assert.deepEqual(spansOf(six), [REVPARSE, FOLDFIX, UPDATE]);
+  ascending(six, ["Read `<before>`", `\`${REVPARSE}\``, "Run the fold line", `\`${FOLDFIX}\``, "Launch `fix`", "`<run folder>/answers-<k>.json`", "Run the update line", `\`${UPDATE}\``, "Start the gate line again"]);
+  assert.ok(six.includes("it is the output of the rev-parse line below, run right before the fold, so the range covers the empty fold commit and what follows"));
+  assert.ok(six.includes("`<before>..<run branch>`"));
+});
+
+test("each line named by its place is the right one: the rev-parse and log lines of item 3, the save and status lines of step 8", () => {
+  const three = itemOf(stepOf(M.body, 9), 3);
+  assert.ok(three.includes("`head` is the output of the rev-parse line below"));
+  assert.ok(three.includes("`decided` comes from the log line below"));
+  const review = sectionOf(M.body, "Launch tables").split(/^(?=### )/m).find((p) => p.startsWith("### review\n"));
+  assert.ok(review.includes("the output of the rev-parse line of item 3"));
+  assert.ok(stepOf(M.body, 8).includes("Run the save line, then the status line. Any line of the status output means tracked changes are left"));
+  for (const body of [M.body, I.body]) assert.ok(!/\b(first|second) line\b/.test(body.replaceAll("<first line of its error>", "")));
+});
+
+test("solve-issue step 8 drops the CHANGELOG part only and keeps the tracked-changes check between save and switch", () => {
+  const diff = sectionOf(I.body, "Differences");
+  assert.ok(diff.includes("Step 8 writes no CHANGELOG entry and runs no `changelog.js`: it runs the `save` line, the status line with its tracked-changes red line, then the switch line, and nothing after them"));
+  assert.ok(!diff.includes("`engine.js save`, `git switch <run branch>` and nothing after them"));
+});
+
+test("step 17 calls the PushNotification first and prints the board last, because the board asks the questions", () => {
+  const row = TABLE.rows[16];
+  assert.ok(row[1].includes("PushNotification") && row[1].indexOf("PushNotification") < row[1].indexOf("final board"));
+  assert.ok(row[1].includes("as the last message"));
+  ascending(stepOf(M.body, 17), ["Call the PushNotification tool once", "then print the final board as the last message", "because text before a tool call is not the last message and the board asks the questions"]);
+  assert.ok(sectionOf(M.body, "Final board").includes("Call the PushNotification tool first, then print these lines in this order"));
+});
+
+test("step 5 removes the park labels of clean issues before the build launch, with the names of labels.json, and the triage skill removes none", () => {
+  const five = stepOf(M.body, 5);
+  const labels = JSON.parse(read(path.join(ROOT, "contracts", "labels.json"))).map((l) => l.name);
+  const park = ["needs decision", "needs design", "blocked"];
+  for (const n of park) assert.ok(labels.includes(n), n);
+  const removed = spansOf(five).filter((s) => s.includes("--remove-label"));
+  assert.deepEqual(removed, park.map((n) => `gh issue edit "<n>" --remove-label "${n}"`));
+  const build = five.indexOf("launch `build` in the same turn");
+  assert.ok(build > 0);
+  for (const s of removed) assert.ok(five.indexOf(`\`${s}\``) > 0 && five.indexOf(`\`${s}\``) < build, s);
+  for (const s of [
+    "loses each park label its `labels` hold",
+    "An issue raised in this run keeps its label",
+    "A call that fails is run once more, and a second failure is a board line",
+    "`triage` applies and removes no label, so this item is the only removal",
+  ]) assert.ok(five.includes(s), s);
+  const triage = read(path.join(PLUGIN, "skills", "triage", "SKILL.md"));
+  assert.ok(triage.includes("The skill applies no label") && !triage.includes("--remove-label"));
+});
+
+test("solve-issue prints the halt line as it is, and <number> there is the issue number", () => {
+  const diff = sectionOf(I.body, "Differences");
+  assert.ok(diff.includes("Where a red line holds `<number>`, the halt line and the second title line, the line is printed as it is and `<number>` is the issue number, because the brief fixes that text"));
+  assert.ok(!diff.includes("`<milestone>` and `<number>` do not exist"));
+  assert.ok(read(path.join(PLUGIN, "scripts", "engine", "fold.js")).includes("Milestone ${number[1]} halted before the PR"));
+});
+
+test("the board takes parked, failed and unfolded of the state result of step 1, and fixCount is not used", () => {
+  const one = stepOf(M.body, 1);
+  assert.ok(one.includes("Keep `parked`, `failed` and `unfolded` for the board, which lists those this run did not settle, because an entry at 8, 10 or 15 never runs steps 3 to 7"));
+  assert.ok(one.includes("`fixCount` is not used, because `fold` counts"));
+  const board = sectionOf(M.body, "Final board");
+  assert.ok(board.includes("`parked` and `failed` of the `state` result of step 1 that steps 5 and 7 did not raise"));
+  assert.ok(board.includes("`unfolded` of step 1"));
+});
+
+test("departures are read once by the first of steps 15 and 16, before the close-out deletes the run branch, and step 9 no longer reads them", () => {
+  const stop = sectionOf(M.body, "End and stop rules");
+  for (const s of [
+    "`<run folder>/departures.md` is written by the first of steps 15 and 16 that the run reaches, before that step changes anything",
+    "because the close-out deletes the run branch",
+    "When the log line fails because the run branch does not exist, write no file",
+  ]) assert.ok(stop.includes(s), s);
+  assert.ok(!itemOf(stepOf(M.body, 9), 3).includes("departures.md"));
+  assert.ok(sectionOf(M.body, "Final board").includes("`<run folder>/departures.md`"));
+});
+
+test("the launch tables pass no resumeFromRunId, with its reason", () => {
+  assert.ok(sectionOf(M.body, "Launch tables").includes("Pass no `resumeFromRunId`, because a resumed workflow replays the results of a tree that moved"));
+});
+
+test("the PushNotification of steps 5 and 7 runs only when an issue was raised", () => {
+  const five = stepOf(M.body, 5);
+  assert.ok(five.includes("When items 1 to 3 raised an issue, call the PushNotification tool once with the numbers of the issues raised. A run that raised no issue calls no PushNotification here."));
+  const seven = stepOf(M.body, 7);
+  assert.ok(seven.includes("call the PushNotification tool with the numbers of every issue raised or blocked in this step, and not when there are none"));
+});

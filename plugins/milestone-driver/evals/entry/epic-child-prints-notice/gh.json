@@ -47,8 +47,63 @@
     "stdout": { "number": 40, "labels": [{ "name": "md-epic" }] }
   },
   {
+    "match": ["api", "repos/{owner}/{repo}/milestones?state=all&per_page=100"],
+    "stdout": [[{ "number": 7, "title": "Harbor log export", "state": "open" }]]
+  },
+  {
+    "match": ["api", "repos/{owner}/{repo}/issues?milestone=7&state=all&per_page=100"],
+    "stdout": [
+      [
+        {
+          "number": 41,
+          "title": "Export the log as CSV",
+          "state": "open",
+          "body": "## Summary\n\nExport the log as CSV.\n\n## Acceptance criteria\n\n- [ ] A CSV file lists each log row.\n",
+          "labels": [],
+          "user": { "login": "keeper" },
+          "milestone": { "number": 7 }
+        }
+      ]
+    ]
+  },
+  {
+    "match": ["api", "repos/{owner}/{repo}/issues/41"],
+    "stdout": {
+      "number": 41,
+      "title": "Export the log as CSV",
+      "state": "open",
+      "body": "## Summary\n\nExport the log as CSV.\n\n## Acceptance criteria\n\n- [ ] A CSV file lists each log row.\n",
+      "labels": [],
+      "user": { "login": "keeper" },
+      "milestone": { "number": 7 }
+    }
+  },
+  {
+    "match": ["api", "repos/{owner}/{repo}/issues/41/comments?per_page=100"],
+    "stdout": [[]]
+  },
+  {
+    "match": ["api", "repos/{owner}/{repo}/issues/41/events"],
+    "stdout": [[]]
+  },
+  {
+    "match": ["api", "graphql"],
+    "stdout": {
+      "data": {
+        "repository": {
+          "issue": {
+            "title": "Export the log as CSV",
+            "body": "## Summary\n\nExport the log as CSV.\n\n## Acceptance criteria\n\n- [ ] A CSV file lists each log row.\n",
+            "lastEditedAt": null,
+            "editor": null
+          }
+        }
+      }
+    }
+  },
+  {
     "match": ["api", "repos/{owner}/{repo}/collaborators/keeper/permission"],
-    "stdout": "write\n"
+    "stdout": { "permission": "write" }
   },
   {
     "match": [
