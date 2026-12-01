@@ -5,6 +5,54 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Rewrite 1: Foundation
+
+**Theme:** The repo gains its house rules, shared contract files with a copier, test helpers, preflight, evals tooling and CI, so the plugin rewrites build on a checked base.
+
+### ✨ Repo foundation
+
+| Issue | PR | What |
+|---|---|---|
+| #67 Point the driver profile at the new layout and write the house rules | #164 | `.milestone-config/driver.json` covers `plugins/**`, `contracts/**`, `scripts/**` and `tests/**`, sets `unitTestCmd` and `preflightCmd`, and keeps `integrationGranularity` `milestone` and `versioning` false. `CLAUDE.md` holds the house rules. |
+| #68 Add scripts/contracts.js and the shared string contracts | #164 | `scripts/contracts.js` maps each of the 15 files in `contracts/` to the plugins that carry a copy. `copyContracts` writes the copies into `plugins/<name>/contracts/` and `findDrift` reports a missing source, a missing or differing copy, an unexpected file and a contract file with no table row. |
+| #69 Add the workflow, gh and repo test helpers | #164 | `tests/helpers/` holds `gh.js` (a `gh` stub with a match table and a call log), `repo.js` (a scratch repo with a bare origin and a worktree, run without `GIT_` variables or global git config) and `workflow.js` (runs a workflow script with recorded `agent` and `parallel` calls). |
+| #70 Add scripts/old-refs.js to fetch the pinned old code as git refs | #164 | `node scripts/old-refs.js` fetches the five pinned plugin commits and suite pull heads 63 and 53 into `refs/old/*`, skips a plugin ref already at its pin, and exits 1 when a fetch fails. |
+| #71 Add the driver, feeder and designer config schemas | #164 | `contracts/driver.schema.json` lists 22 keys. `feeder.schema.json` lists `autoHandoff` and `versioning`, and `designer.schema.json` lists `designDocsDir`. The feeder and designer files also list their retired keys. |
+| #72 Add the md-epic-order and slug contract modules | #164 | `contracts/md-epic-order.js` parses and renders the `md-epic-order` block and fails on an empty, malformed or unterminated block. It skips a block quoted inside another fence. `contracts/slug.js` lowercases, collapses other characters to `-`, cuts at 80 characters and throws when nothing is left. |
+| #73 Add the outside-account and runtime-folder contract modules | #164 | `contracts/outside.js` exports `isOutside` and `hasWriteAccess`. `contracts/runtime-dir.js` creates `.milestone-config/.runtime/<name>` with a `.gitignore` of `*`, prunes entries untouched for 30 days except under `designer`, and refuses a link on the path. |
+| #74 Add the coherence-result, design-set, permission-rules and standing-docs contracts | #164 | `contracts/coherence-result.json` is the schema of `sources`, `findings` and `proposals`. `design-set.md` defines a design set. `permission-rules.json` holds 9 allow and 5 deny rules. `standing-docs.json` lists the six standing docs and their headings. |
+| #75 Add scripts/preflight.js to check the catalog and every plugin | #164 | `node scripts/preflight.js` checks `.claude-plugin/marketplace.json`, then each plugin's manifest, skill and agent frontmatter, paths named in markdown and workflow scripts, and runs `claude plugin validate --strict`. It runs every check and prints one `FAIL` line per failure. |
+| #76 Add tests/evals.test.js to load every eval case on disk | #164 | `tests/evals.test.js` loads every eval case under `plugins/*/evals` and fails on an unknown key, a case with no grader of a known type, and a missing scaffold path. |
+| #77 Add the root CI workflow with tests, unit-tests and preflight jobs | #164 | `.github/workflows/ci.yml` runs on pull requests to `develop` and `main`. Job `tests` runs the unit command on Ubuntu, macOS and Windows with Node 22. Job `unit-tests` passes only when every `tests` leg passes. Job `preflight` installs Claude Code 2.1.332 and runs `node scripts/preflight.js`. `.gitattributes` sets `* text=auto eol=lf`. |
+| #78 Add scripts/evals.js and the live-check page | #164 | `scripts/evals.js` runs `claude plugin eval` for one plugin with a fixed model and a cost cap per plugin, then appends one row per case to the plugin's `evals/RESULTS.md`. `docs/live-check.md` has one section per plugin for live-run commands. |
+| #79 Remove the finished benchmarks, briefs, config index and old workflow | #164 | The listed benchmark reports, briefs, `docs/config-keys.md` and `.github/workflows/validate-marketplace.yml` are deleted. `docs/benchmarks.md` keeps the 2026-07-07 results, and `.gitignore` adds three scratch patterns. |
+
+### 🔧 Fixes
+
+| Issue | PR | What |
+|---|---|---|
+| #157 Reject a repeated number in the md-epic-order contract | #164 | `parse` and `render` throw on a repeated number. |
+| #158 Count a title rename as issue text in outside.js | #164 | `isOutside` throws unless `issue.renames` is an array. A title rename by an account without write access keeps the issue outside until a later comment from an account with write access that does not start with a suite opener. A rename with an unreadable date keeps it outside. |
+| #159 Require export const meta first in compileWorkflow | #164 | `compileWorkflow` throws unless `export const meta =` is the first statement after blank space and comments. `export const metadata` fails. |
+| #160 Require a known type on every eval grader | #164 | `tests/evals.test.js` reports one line per grader with an unknown type or no top-level type, in grader files and in `case.yaml`. |
+| #161 Fix the mkdir race, dotfile drift and process.exit in the contract scripts | #164 | `runtime-dir.js` accepts a folder another run created first. `findDrift` skips dotfiles inside a plugin's `contracts/` folder. `scripts/evals.js` sets `process.exitCode` and never calls `process.exit`. |
+| #162 Match abbreviated --no-verify in the permission rules | #164 | The four push deny rules in `permission-rules.json` match `--no-veri*`, so an abbreviated flag is denied. |
+| #163 Give the test files one temp folder, git runner and import form | #164 | Tests share `makeTemp` from `tests/helpers/temp.js` and one `git(cwd, args)` runner exported from `tests/helpers/repo.js`. |
+
+### Consumer notes
+
+- No `plugin.json` or `marketplace.json` changes outside `tests/fixtures/`. The only ones in the diff are synthetic preflight fixtures under `tests/fixtures/preflight/`, so no plugin version or catalog entry changes.
+- #79 deletes `BRIEF.md`, `docs/config-keys.md`, `docs/briefs/2026-07-05-audit-remediation.md`, `benchmarks/HARNESS.md`, `benchmarks/analysis-report.md`, `benchmarks/discovery-map.md`, `benchmarks/after/RESULTS.md`, `benchmarks/after/grounding-results.md` and `benchmarks/dogfood/dogfood-summary.md`. It also deletes the benchmark run scripts, the baseline feeder plan and the dogfood brief and result files.
+- The README section "Looking for a setting?" is gone with `docs/config-keys.md`.
+
+### ⚖️ Post-run audit trail
+
+Judgment-call PRs: none.
+
+- The last fix commit, 63ce733, was checked by tests that fail on the commit before it and had no review of its own.
+- `develop` and `main` do not yet require the `unit-tests` and `preflight` checks.
+- The Windows test leg first ran on this milestone's pull request.
+
 ## [0.3.1] - 2026-08-05
 
 ### Added
