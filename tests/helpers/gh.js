@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { after } = require("node:test");
 const { makeTemp } = require("./temp.js");
 
 const STUB_SOURCE = `#!/usr/bin/env node
@@ -127,4 +128,17 @@ function createGhStub(table) {
   return stub;
 }
 
-module.exports = { createGhStub, skip, assertOneFailure };
+// One pool per test file: the returned function makes a stub, and one `after` hook disposes them all once the file's last test ends.
+function stubPool() {
+  const stubs = [];
+  after(() => {
+    for (const stub of stubs) stub.dispose();
+  });
+  return (table) => {
+    const stub = createGhStub(table);
+    stubs.push(stub);
+    return stub;
+  };
+}
+
+module.exports = { createGhStub, stubPool, skip, assertOneFailure };

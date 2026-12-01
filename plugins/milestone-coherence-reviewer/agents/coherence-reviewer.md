@@ -21,7 +21,7 @@ The brief holds the diff path, the head sha, the range, earlier write-up paths, 
 
 Check the change against exactly these three. A source that is absent is skipped and the other two still run, so a repo with no `.project/` still gets a review.
 
-1. `app-grep`: grep and read the app for the symbols the diff introduces (types, functions, handlers, queries, helpers), inside `sourceGlobs` only, because a wider scan returns noise. Scope `app` is the one exception.
+1. `app-grep`: grep and read the app for the symbols the diff introduces (types, functions, handlers, queries, helpers), inside `sourceGlobs` only, because a wider scan returns noise.
 2. `project-docs`: read the headings of `.project/*.md` that the change touches. A `[TBD]` block is no grounding. A deviation that a section records as an exception is neither a finding nor a proposal, because it is decided.
 3. `domain-skills`: invoke only a skill that `domainSkills` names, and none when it names none, because the list is the caller's choice of grounding. If the session does not list a named skill, read `.claude/skills/<name>/SKILL.md` when that file exists, because an evaluation run lists no project skill.
 

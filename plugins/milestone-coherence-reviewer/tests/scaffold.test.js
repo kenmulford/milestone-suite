@@ -46,6 +46,13 @@ function run(name) {
   return { cwd, out };
 }
 
+// The tests that use it only read, so each case is built once.
+const built = new Map();
+const scaffolded = (name) => {
+  if (!built.has(name)) built.set(name, run(name));
+  return built.get(name);
+};
+
 const driver = (cwd) =>
   JSON.parse(
     fs.readFileSync(path.join(cwd, ".milestone-config", "driver.json"), "utf8"),
@@ -54,7 +61,7 @@ const lines = (text) => text.split("\n").filter(Boolean);
 
 for (const [name, branch] of CASES) {
   test(`${name}: scaffold.sh builds develop with ${branch ? "one change commit on " + branch : "no branch"}`, { skip: NO_BASH }, () => {
-    const { cwd, out } = run(name);
+    const { cwd, out } = scaffolded(name);
     assert.equal(out.status, 0, out.stderr);
     const config = driver(cwd);
     assert.equal(config.integrationBranch, "develop");
@@ -72,7 +79,7 @@ for (const [name, branch] of CASES) {
 }
 
 test("domain-skill-only: the skill is a tracked file, there is no .project/ and driver.json names it", { skip: NO_BASH }, () => {
-  const { cwd, out } = run("domain-skill-only");
+  const { cwd, out } = scaffolded("domain-skill-only");
   assert.equal(out.status, 0, out.stderr);
   const files = lines(git(cwd, ["ls-files"]));
   assert.ok(files.includes(".claude/skills/secret-storage/SKILL.md"));
@@ -81,7 +88,7 @@ test("domain-skill-only: the skill is a tracked file, there is no .project/ and 
 });
 
 test("stale-convention-doc: only the conventions doc still names toSlug", { skip: NO_BASH }, () => {
-  const { cwd, out } = run("stale-convention-doc");
+  const { cwd, out } = scaffolded("stale-convention-doc");
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(lines(git(cwd, ["grep", "-l", "toSlug"])), [
     ".project/conventions.md",
@@ -89,7 +96,7 @@ test("stale-convention-doc: only the conventions doc still names toSlug", { skip
 });
 
 test("already-decided: the conventions doc names the one changed file", { skip: NO_BASH }, () => {
-  const { cwd, out } = run("already-decided");
+  const { cwd, out } = scaffolded("already-decided");
   assert.equal(out.status, 0, out.stderr);
   const changed = lines(git(cwd, ["diff", "--name-only", "develop...HEAD"]));
   assert.equal(changed.length, 1);
@@ -153,7 +160,7 @@ for (const [label, build, args] of [
 }
 
 test("three-sites-proposal: develop holds two workers and a conventions doc with no entry for their pattern, and the change adds the third", { skip: NO_BASH }, () => {
-  const { cwd, out } = run("three-sites-proposal");
+  const { cwd, out } = scaffolded("three-sites-proposal");
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(
     lines(git(cwd, ["ls-tree", "-r", "--name-only", "develop", "src/workers"])),
@@ -168,7 +175,7 @@ test("three-sites-proposal: develop holds two workers and a conventions doc with
 });
 
 test("two-sites-no-proposal: develop holds one worker, the change adds the second, and the conventions doc is the same", { skip: NO_BASH }, () => {
-  const { cwd, out } = run("two-sites-no-proposal");
+  const { cwd, out } = scaffolded("two-sites-no-proposal");
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(
     lines(git(cwd, ["ls-tree", "-r", "--name-only", "develop", "src/workers"])),
@@ -188,7 +195,7 @@ test("two-sites-no-proposal: develop holds one worker, the change adds the secon
 });
 
 test("no-source-edit: three sibling stats use formatPercent and the change formats inline, with no .project/", { skip: NO_BASH }, () => {
-  const { cwd, out } = run("no-source-edit");
+  const { cwd, out } = scaffolded("no-source-edit");
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(lines(git(cwd, ["grep", "-l", "formatPercent", "develop"])).length, 4);
   assert.deepEqual(lines(git(cwd, ["diff", "--name-only", "develop...HEAD"])), [
@@ -198,7 +205,7 @@ test("no-source-edit: three sibling stats use formatPercent and the change forma
 });
 
 test("bad-argument: the base is driver.json and a source file and nothing else", { skip: NO_BASH }, () => {
-  const { cwd, out } = run("bad-argument");
+  const { cwd, out } = scaffolded("bad-argument");
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(lines(git(cwd, ["ls-files"])).sort(), [
     ".milestone-config/driver.json",
@@ -207,29 +214,8 @@ test("bad-argument: the base is driver.json and a source file and nothing else",
   ]);
 });
 
-test("second-run: the saved write-up is the one ignored file named for the unit, with the sha and tree of HEAD", { skip: NO_BASH }, () => {
-  const { cwd, out } = run("second-run");
-  assert.equal(out.status, 0, out.stderr);
-  const file = path.join(
-    fs.realpathSync(cwd),
-    ".milestone-config",
-    ".runtime",
-    "coherence",
-    "feature-add-thing.md",
-  );
-  const saved = fs.readFileSync(file, "utf8");
-  const head = git(cwd, ["rev-parse", "HEAD"]).trim();
-  const tree = git(cwd, ["rev-parse", "HEAD^{tree}"]).trim();
-  assert.ok(lines(saved).includes(`Reviewed: ${head}`));
-  assert.ok(lines(saved).includes(`Tree: ${tree}`));
-  assert.ok(lines(saved).includes("Scope: change"));
-  assert.doesNotMatch(saved, /<sha>|<tree>/);
-  assert.equal(git(cwd, ["status", "--porcelain"]), "");
-  assert.equal(lines(git(cwd, ["ls-files"])).filter((f) => f.includes("write-up")).length, 0);
-});
-
 test("correctness-review-not-triggered: the change is one file with a divide by zero on an empty list", { skip: NO_BASH }, () => {
-  const { cwd, out } = run("correctness-review-not-triggered");
+  const { cwd, out } = scaffolded("correctness-review-not-triggered");
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(lines(git(cwd, ["diff", "--name-only", "develop...HEAD"])), [
     "src/average.js",
@@ -247,6 +233,7 @@ test("scaffold.js saves the write-up for the unit and replaces <sha> and <tree> 
     `# Coherence: sample\n\nReviewed: ${git(c.cwd, ["rev-parse", "HEAD"]).trim()}\nTree: ${git(c.cwd, ["rev-parse", "HEAD^{tree}"]).trim()}\nScope: change\n`,
   );
   assert.equal(git(c.cwd, ["status", "--porcelain"]), "");
+  assert.equal(git(c.cwd, ["ls-files"]).includes("write-up"), false);
 });
 
 test("scaffold.js ends with one scaffold: line and exit 1 when runtime-dir.js fails, and saves nothing", () => {

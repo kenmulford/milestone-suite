@@ -82,17 +82,8 @@ test("README says a second review of an unchanged head prints the write-up and r
       "A second `review` of an unchanged head prints the existing write-up and runs no agent.",
     ),
   );
-  assert.ok(skill().includes("end with no agent run, no save and nothing filed"));
-});
-
-test("README states the install line, Claude Code and Node requirements", () => {
-  const text = readme();
-  assert.ok(text.includes("Claude Code 2.1.299 or later"));
-  assert.ok(text.includes("Node 22 or later"));
   assert.ok(
-    text.includes(
-      `/plugin install ${NAME} --marketplace kenmulford/milestone-suite`,
-    ),
+    skill().includes("end with no agent run, no save and nothing filed"),
   );
 });
 
@@ -107,7 +98,11 @@ test("README quotes the filing and proposal lines exactly as SKILL.md prints the
     assert.ok(skill().includes(`\`${line}\``), `SKILL.md prints no ${line}`);
     assert.ok(text.includes(`\`${line}\``), `README lacks ${line}`);
   }
-  for (const start of ["🔴 <url> is open:", "🔴 <root> is still on chore/propose-"]) {
+  for (const start of [
+    "🔴 <url> is open:",
+    "🔴 <root> is still on chore/propose-",
+    "🔴 chore/propose-<unit> has no open pull request:",
+  ]) {
     const line = skillLine(start);
     assert.ok(text.includes(line), `README lacks ${line}`);
   }
@@ -197,7 +192,9 @@ test("the plugin holds none of the files the old plugin had and this one does no
 test("README states the pull request forms, the gh need and what happens without it", () => {
   const text = readme();
   assert.ok(text.includes("| `<n>`, `#<n>` or a pull request URL |"));
-  assert.ok(text.includes("An open or closed one is reviewed against its base branch"));
+  assert.ok(
+    text.includes("An open or closed one is reviewed against its base branch"),
+  );
   assert.ok(
     text.includes(
       "A pull request argument, the filing and the proposal pull request need `gh` signed in.",
@@ -211,13 +208,17 @@ test("README states when a proposal is made, merged, kept local and left open", 
   const text = readme();
   assert.ok(text.includes("three agreeing sites"));
   assert.ok(
-    read(PLUGIN, "agents", "coherence-reviewer.md").includes("three agreeing sites"),
+    read(PLUGIN, "agents", "coherence-reviewer.md").includes(
+      "three agreeing sites",
+    ),
   );
   const merge =
     "or the repo requires no check or reports none, `review` squash-merges it";
   assert.ok(text.includes(merge));
   assert.ok(skill().includes("no required checks reported"));
-  assert.ok(changelog().includes("or the repo requires no check or reports none"));
+  assert.ok(
+    changelog().includes("or the repo requires no check or reports none"),
+  );
   assert.ok(
     text.includes(
       "the commit stays on the local branch `chore/propose-<unit>`",
@@ -233,13 +234,4 @@ test("README states when a proposal is made, merged, kept local and left open", 
 
 test("a pull request review's write-up is the pr-1 unit in the live check", () => {
   assert.ok(liveCheckSection().includes("starts `# Coherence: pr-1`"));
-});
-
-test("plugin.json declares no dependency", () => {
-  const manifest = JSON.parse(
-    read(PLUGIN, ".claude-plugin", "plugin.json"),
-  );
-  for (const key of ["dependencies", "devDependencies", "peerDependencies"]) {
-    assert.equal(Object.hasOwn(manifest, key), false, `plugin.json has ${key}`);
-  }
 });

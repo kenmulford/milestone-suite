@@ -150,6 +150,6 @@ function main() {
   }
 }
 
-module.exports = { scaffold, git };
+module.exports = { scaffold };
 
 if (require.main === module) main();

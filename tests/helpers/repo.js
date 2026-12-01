@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { after } = require("node:test");
 const { makeTemp } = require("./temp.js");
 
 // A PATH entry is the driver's shim folder when its last two segments are hooks and shim.
@@ -93,4 +94,27 @@ function createRepo() {
   };
 }
 
-module.exports = { createRepo, cleanEnv, git };
+// One pool per test file: the returned function makes a repo, and one `after` hook disposes them all once the file's last test ends.
+function repoPool() {
+  const repos = [];
+  after(() => {
+    for (const repo of repos) repo.dispose();
+  });
+  return () => {
+    const repo = createRepo();
+    repos.push(repo);
+    return repo;
+  };
+}
+
+// Writes the file, commits it on the checked-out branch and returns the new commit's sha.
+function commitFile(repo, rel, content) {
+  const file = path.join(repo.root, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+  repo.git(["add", rel]);
+  repo.git(["commit", "-m", `add ${rel}`]);
+  return repo.git(["rev-parse", "HEAD"]).trim();
+}
+
+module.exports = { createRepo, repoPool, commitFile, cleanEnv, git };

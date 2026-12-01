@@ -1,0 +1,137 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+
+const { skillLines, tokenize, argvOf } = require("./skill-lines.js");
+const { tempPool } = require("./temp.js");
+
+const tmp = tempPool();
+
+const SKILL = [
+  "# s",
+  "",
+  "## Loop",
+  "",
+  "1. **Root.** Run the line below.",
+  "",
+  '   `echo "<a>"`',
+  "",
+  "2. **Two.** Then run these.",
+  "",
+  '   `node "${CLAUDE_PLUGIN_ROOT}/x.js" "<a>" \':(glob)<glob>\' ...`',
+  "",
+  '   `gh api "<a>"`',
+  "",
+].join("\n");
+
+function plugin() {
+  const root = path.join(tmp("skill-lines-"), "plugin");
+  fs.mkdirSync(path.join(root, "skills", "s"), { recursive: true });
+  fs.writeFileSync(path.join(root, "skills", "s", "SKILL.md"), SKILL);
+  fs.writeFileSync(
+    path.join(root, "x.js"),
+    "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n",
+  );
+  return {
+    root,
+    skill: skillLines(path.join(root, "skills", "s", "SKILL.md")),
+  };
+}
+
+test("the helper reads the text once and finds spans, steps and exactly one matching line", () => {
+  const { skill } = plugin();
+  assert.equal(skill.text(), skill.text());
+  assert.deepEqual(skill.spansOf(skill.text()).length, 3);
+  assert.deepEqual(skill.loopSteps(), [
+    [1, "Root"],
+    [2, "Two"],
+  ]);
+  assert.ok(skill.stepText("Two").includes("gh api"));
+  assert.equal(
+    skill.only((s) => s.startsWith("gh"), "gh"),
+    'gh api "<a>"',
+  );
+  assert.equal(
+    skill.stepLine((s) => s.startsWith("echo"), "echo", "Root"),
+    'echo "<a>"',
+  );
+  assert.throws(() => skill.only(() => true, "all"), /3 lines/);
+  assert.throws(() => skill.only(() => false, "none"), /0 lines/);
+  assert.throws(() => skill.stepText("Missing"), /step Missing/);
+});
+
+test("tokenize reads quotes like a shell, and argvOf fills values and repeats a glob token", () => {
+  assert.deepEqual(tokenize(`a "b c" 'd"e' f`), ["a", "b c", 'd"e', "f"]);
+  assert.throws(() => tokenize('a "b'), /unclosed quote/);
+  assert.deepEqual(
+    argvOf(
+      "git -C \"<root>\" diff -- ':(glob)<glob>' ...",
+      { root: "/r" },
+      { globs: ["a/**", "b"] },
+    ),
+    ["git", "-C", "/r", "diff", "--", ":(glob)a/**", ":(glob)b"],
+  );
+  assert.deepEqual(
+    argvOf('x "${CLAUDE_PLUGIN_ROOT}/y"', {}, { pluginRoot: "/p" }),
+    ["x", "/p/y"],
+  );
+  assert.throws(() => argvOf('x "<missing>"', {}), /no value for <missing>/);
+});
+
+test("runLine runs node as this node with the plugin root filled, and a gh line through the stub", () => {
+  const { root, skill } = plugin();
+  const out = skill.runLine(
+    skill.stepLine((s) => s.startsWith("node"), "node", "Two"),
+    { a: "v" },
+    { cwd: root, globs: ["g1", "g2"] },
+  );
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(JSON.parse(out.stdout), ["v", ":(glob)g1", ":(glob)g2"]);
+  assert.equal(
+    out.args[0].replaceAll("\\", "/"),
+    path.join(root, "x.js").replaceAll("\\", "/"),
+  );
+  assert.deepEqual(out.args.slice(1), ["v", ":(glob)g1", ":(glob)g2"]);
+
+  const calls = [];
+  const gh = {
+    env: (env) => ({ ...env, MARK: "1" }),
+    run: (file, args, opts) => {
+      calls.push({ file, args, opts });
+      return { status: 0, stdout: "ok", stderr: "" };
+    },
+  };
+  const viaGh = skill.runLine(
+    'gh api "<a>"',
+    { a: "v" },
+    { cwd: "/c", env: { P: "1" }, gh },
+  );
+  assert.deepEqual(
+    [viaGh.status, viaGh.stdout, viaGh.args],
+    [0, "ok", ["api", "v"]],
+  );
+  assert.deepEqual(calls, [
+    {
+      file: "gh",
+      args: ["api", "v"],
+      opts: { cwd: "/c", env: { P: "1", MARK: "1" } },
+    },
+  ]);
+});
+
+test("runLine throws, naming the line, when the command never started", () => {
+  const { root, skill } = plugin();
+  const line = 'echo "<a>"';
+  assert.throws(
+    () =>
+      skill.runLine(
+        line,
+        { a: "v" },
+        { cwd: path.join(root, "no-such-folder") },
+      ),
+    (err) => err.message.includes(line) && /ENOENT/.test(err.message),
+  );
+});

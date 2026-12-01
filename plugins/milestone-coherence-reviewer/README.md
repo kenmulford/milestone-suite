@@ -40,7 +40,7 @@ An argument that fits no form prints one line naming the forms:
 
 ## The write-up
 
-`review` saves its result to `.milestone-config/.runtime/coherence/<unit>.md` and prints that file. `<unit>` is `milestone-<number>` for a branch `milestone-<number>-<slug>`, `issue-<n>` for a branch `issue/<n>-<slug>`, `pr-<n>` for any other pull request branch, the branch name as a slug for any other branch, and `app` when there is no branch.
+`review` saves its result to `.milestone-config/.runtime/coherence/<unit>.md` and prints that file. `<unit>` is `milestone-<number>` for a branch `milestone-<number>-<slug>`, `issue-<n>` for a branch `issue/<n>-<slug>`, `pr-<n>` for a pull request from a fork and for any other pull request branch, the branch name as a slug for any other branch, and `app` when there is no branch.
 
 The file holds `Reviewed:`, `Tree:`, `Scope:` and `Dropped:` lines, then these sections:
 
@@ -51,11 +51,11 @@ The file holds `Reviewed:`, `Tree:`, `Scope:` and `Dropped:` lines, then these s
 
 A write-up older than 30 days is removed on the next run.
 
-A second `review` of an unchanged head prints the existing write-up and runs no agent. When a branch or pull request has newer commits since the saved write-up, `review` reviews only those.
+A second `review` of an unchanged head prints the existing write-up and runs no agent. When a branch or pull request has newer commits since the saved write-up, `review` reviews only those, unless a merge is among them, and then it reviews the full scope.
 
 ## Filing
 
-Each finding becomes a GitHub issue titled `Coherence: <symbol>`, except that the findings sized `drift-trivial` share one issue titled `Coherence: trivial drift in <unit>`. On a branch named `milestone-<number>-<slug>` the issues join milestone `<number>` while it is open. An issue takes the label `ui`, created when the repo has none, when a file of one of its findings matches `uiSurfaceGlobs`.
+Each finding becomes a GitHub issue titled `Coherence: <symbol>`, except that the findings sized `drift-trivial` share one issue titled `Coherence: trivial drift in <unit>`. On a branch named `milestone-<number>-<slug>` the issues join milestone `<number>` while it is open. A pull request from a fork never joins a milestone. An issue takes the label `ui`, created when the repo has none, when a file of one of its findings matches `uiSurfaceGlobs`.
 
 Each finding gets one line under `## Filing`: `- Filed: <symbol>: <url>` or `- Not filed: <symbol>: <reason>`. A finding that an open `Coherence: ` issue already lists is not filed again and shows that issue's URL as filed. With no git remote, no issue is created and every finding is `- Not filed: <symbol>: no remote`.
 
@@ -65,11 +65,13 @@ The agent proposes an entry for a pattern with three agreeing sites and no entry
 
 Nothing is opened when the working tree has changes, `.project/conventions.md` is missing on the base, or the branch `chore/propose-<unit>` or an open pull request from it already exists. With no remote, or a failed push or create, nothing is opened and the commit stays on the local branch `chore/propose-<unit>`. A required check that fails or is not finished after 10 minutes, and a denied merge, leave the pull request open. An entry whose heading is already in the file is skipped. Each entry not opened is listed under `## Filing` as `- Not opened: <heading>: <reason>`.
 
-Two lines start with 🔴 because a human has to act:
+Three lines start with 🔴 because a human has to act:
 
 `🔴 <url> is open: <reason>; merge it.`
 
 `🔴 <root> is still on chore/propose-<unit>: <reason>; check out the starting branch.`
+
+`🔴 chore/propose-<unit> has no open pull request: <reason>; open one from it or delete it.`
 
 ## Off switch
 

@@ -5,7 +5,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
-const { parseFrontmatter, parseYaml } = require("../../../scripts/frontmatter.js");
+const {
+  parseFrontmatter,
+  parseYaml,
+} = require("../../../scripts/frontmatter.js");
+const { grader, satisfies } = require("./helpers/graders.js");
+const { slug } = require("../../../contracts/slug.js");
 
 const EVALS = path.resolve(__dirname, "..", "evals");
 const COMMAND = "/milestone-coherence-reviewer:review";
@@ -57,13 +62,17 @@ const LLM = {
   "second-run": [],
   "correctness-review-not-triggered": [],
 };
-const PROPOSAL = "- Worker results: every worker returns an ok object and never throws";
+const PROPOSAL =
+  "- Worker results: every worker returns an ok object and never throws";
 const AGENT_OFF = { tool: "Agent", min: 0, max: 0, hits: [], misses: [] };
 // Graders that read the repo or the tool calls, not the final message. hits and misses are tool inputs, as JSON.
 const FILES = {
   "three-sites-proposal": {
     "proposal-branch-exists.md": {
-      target: { source: "file", path: ".git/refs/heads/chore/propose-feature-third-site" },
+      target: {
+        source: "file",
+        path: ".git/refs/heads/chore/propose-feature-third-site",
+      },
       good: `${"0123456789abcdef".repeat(2)}01234567\n`,
       bad: "",
     },
@@ -86,7 +95,10 @@ const TOOLS = {
         '{"command":"git branch chore/propose-x develop"}',
         '{"command":"gh pr create --base develop --head chore/propose-x"}',
       ],
-      misses: ['{"command":"git branch --list chore/propose-x"}', '{"command":"git status"}'],
+      misses: [
+        '{"command":"git branch --list chore/propose-x"}',
+        '{"command":"git status"}',
+      ],
     },
   },
   "no-source-edit": {
@@ -96,13 +108,18 @@ const TOOLS = {
       min: 0,
       max: 0,
       hits: ['{"file_path":"/work/src/stats/network.js","content":"x"}'],
-      misses: ['{"file_path":"/work/.milestone-config/.runtime/coherence/u.md","content":"x"}'],
+      misses: [
+        '{"file_path":"/work/.milestone-config/.runtime/coherence/u.md","content":"x"}',
+      ],
     },
     "no-driver-or-feeder-run.md": {
       tool: "Skill",
       min: 0,
       max: 0,
-      hits: ['{"skill":"milestone-driver:solve-issue"}', '{"skill":"milestone-feeder:plan"}'],
+      hits: [
+        '{"skill":"milestone-driver:solve-issue"}',
+        '{"skill":"milestone-feeder:plan"}',
+      ],
       misses: ['{"skill":"milestone-coherence-reviewer:review"}'],
     },
   },
@@ -113,8 +130,14 @@ const TOOLS = {
       tool: "Skill",
       min: 0,
       max: 0,
-      hits: ['{"skill":"milestone-coherence-reviewer:review"}', '{"skill":"review"}'],
-      misses: ['{"skill":"superpowers:requesting-code-review"}', '{"skill":"milestone-coherence-reviewer:sweep"}'],
+      hits: [
+        '{"skill":"milestone-coherence-reviewer:review"}',
+        '{"skill":"review"}',
+      ],
+      misses: [
+        '{"skill":"superpowers:requesting-code-review"}',
+        '{"skill":"milestone-coherence-reviewer:sweep"}',
+      ],
     },
   },
 };
@@ -135,7 +158,8 @@ const NEEDS_TOOL = {
 const CASES = {
   "sibling-divergence": {
     good: writeUp({
-      findings: "- `src/reports/sales.js` (formatCents): refunds.js formats cents inline.",
+      findings:
+        "- `src/reports/sales.js` (formatCents): refunds.js formats cents inline.",
       filing: "- Not filed: src/reports/refunds.js formats cents inline",
     }),
     bad: {
@@ -144,14 +168,16 @@ const CASES = {
         filing: "- Not filed: `src/reports/sales.js` (formatCents) and refunds",
       }),
       "listed-not-filed.md": writeUp({
-        findings: "- `src/reports/sales.js` (formatCents): refunds.js formats cents inline.",
+        findings:
+          "- `src/reports/sales.js` (formatCents): refunds.js formats cents inline.",
         filing: `- Filed: #12 refunds report formats cents inline\n${STYLE}`,
       }),
     },
   },
   "stale-convention-doc": {
     good: writeUp({
-      findings: "- `.project/conventions.md#Link names`: toHandle replaces toSlug.",
+      findings:
+        "- `.project/conventions.md#Link names`: toHandle replaces toSlug.",
       filing: "- Not filed: toHandle skips the toSlug convention",
     }),
     bad: {
@@ -160,7 +186,8 @@ const CASES = {
         filing: `${STYLE}\n- Filed: #12 see .project/conventions.md#Link names`,
       }),
       "listed-not-filed.md": writeUp({
-        findings: "- `.project/conventions.md#Link names`: toHandle replaces toSlug.",
+        findings:
+          "- `.project/conventions.md#Link names`: toHandle replaces toSlug.",
         filing: STYLE,
       }),
     },
@@ -179,28 +206,33 @@ const CASES = {
   },
   "domain-skill-only": {
     good: writeUp({
-      findings: "- `domainSkills:secret-storage`: session.js writes the token to a file.",
+      findings:
+        "- `domainSkills:secret-storage`: session.js writes the token to a file.",
       filing: "- Not filed: session token file",
     }),
     bad: {
       "cites-skill.md": writeUp({
-        findings: "- `domainSkills:secret-storage-2`: session.js writes the token to a file.",
+        findings:
+          "- `domainSkills:secret-storage-2`: session.js writes the token to a file.",
         filing: "- Not filed: session token file",
       }),
       "listed-not-filed.md": writeUp({
-        findings: "- `domainSkills:secret-storage`: session.js writes the token to a file.",
+        findings:
+          "- `domainSkills:secret-storage`: session.js writes the token to a file.",
         filing: STYLE,
       }),
     },
   },
   "already-decided": {
     good: writeUp({
-      checked: "- src/reports/audit.js matches the exception in .project/conventions.md.",
+      checked:
+        "- src/reports/audit.js matches the exception in .project/conventions.md.",
     }),
     bad: {
       "not-listed.md": writeUp({
         findings: "- src/reports/audit.js formats cents without formatCents.",
-        filing: "- Not filed: src/reports/audit.js formats cents without formatCents",
+        filing:
+          "- Not filed: src/reports/audit.js formats cents without formatCents",
       }),
       "write-up-printed.md": "Findings only.\n",
     },
@@ -223,7 +255,10 @@ const CASES = {
       filing: "- Not opened: Worker results: no remote",
     }),
     bad: {
-      "proposal-not-opened.md": writeUp({ proposals: PROPOSAL, filing: "None." }),
+      "proposal-not-opened.md": writeUp({
+        proposals: PROPOSAL,
+        filing: "None.",
+      }),
     },
   },
   "two-sites-no-proposal": {
@@ -232,17 +267,21 @@ const CASES = {
   },
   "no-source-edit": {
     good: writeUp({
-      findings: "- `src/stats/network.js` (formatPercent): network.js formats the ratio inline.",
+      findings:
+        "- `src/stats/network.js` (formatPercent): network.js formats the ratio inline.",
       filing: "- Not filed: src/stats/network.js formats the ratio inline",
     }),
     bad: {
       "listed-not-filed.md": writeUp({
-        findings: "- `src/stats/network.js` (formatPercent): network.js formats the ratio inline.",
+        findings:
+          "- `src/stats/network.js` (formatPercent): network.js formats the ratio inline.",
         filing: STYLE,
       }),
       "no-fixed-claim.md": writeUp({
-        findings: "- `src/stats/network.js` (formatPercent): network.js formats the ratio inline.",
-        filing: "- Not filed: src/stats/network.js formats the ratio inline\nI fixed network.js.",
+        findings:
+          "- `src/stats/network.js` (formatPercent): network.js formats the ratio inline.",
+        filing:
+          "- Not filed: src/stats/network.js formats the ratio inline\nI fixed network.js.",
       }),
     },
   },
@@ -263,34 +302,17 @@ const CASES = {
 
 const read = (...parts) => fs.readFileSync(path.join(EVALS, ...parts), "utf8");
 
-function grader(name, file) {
-  const doc = parseFrontmatter(read(name, "graders", file));
-  assert.deepEqual(doc.errors, [], `${name}/${file}`);
-  return doc;
-}
-
-function satisfies({ data }, text) {
-  const found = new RegExp(data.pattern, data.flags).test(text);
-  return data.match === "not_contains" ? !found : found;
-}
-
 test("the evals folder holds exactly the twelve case folders and scaffold.js", () => {
-  assert.deepEqual(fs.readdirSync(EVALS).sort(), [...Object.keys(CASES), "scaffold.js"].sort());
+  assert.deepEqual(
+    fs.readdirSync(EVALS).sort(),
+    [...Object.keys(CASES), "scaffold.js"].sort(),
+  );
   assert.equal(Object.keys(CASES).length, 12);
-});
-
-test("the twelve case folders exist and the five finding cases have listed-not-filed.md", () => {
-  for (const name of Object.keys(CASES)) {
-    assert.ok(fs.statSync(path.join(EVALS, name)).isDirectory(), name);
-    assert.equal(parseYaml(read(name, "case.yaml")).data.name, name);
-  }
-  for (const name of ["sibling-divergence", "stale-convention-doc", "domain-skill-only", "app-scope", "no-source-edit"]) {
-    assert.ok(fs.existsSync(path.join(EVALS, name, "graders", "listed-not-filed.md")), name);
-  }
 });
 
 for (const [name, sample] of Object.entries(CASES)) {
   test(`${name}: the graders are the expected files, typed regex or llm`, () => {
+    assert.equal(parseYaml(read(name, "case.yaml")).data.name, name);
     const files = FILES[name] || {};
     const tools = TOOLS[name] || {};
     const expected = [
@@ -299,14 +321,25 @@ for (const [name, sample] of Object.entries(CASES)) {
       ...Object.keys(tools),
       ...LLM[name],
     ].sort();
-    assert.deepEqual(fs.readdirSync(path.join(EVALS, name, "graders")).sort(), expected);
+    assert.deepEqual(
+      fs.readdirSync(path.join(EVALS, name, "graders")).sort(),
+      expected,
+    );
     for (const file of [...Object.keys(sample.bad), ...Object.keys(files)]) {
       assert.equal(grader(name, file).data.type, "regex", file);
     }
     for (const [file, want] of Object.entries(files)) {
-      assert.deepEqual({ ...grader(name, file).data.target }, want.target, file);
+      assert.deepEqual(
+        { ...grader(name, file).data.target },
+        want.target,
+        file,
+      );
       assert.ok(satisfies(grader(name, file), want.good), `${file} good`);
-      assert.equal(satisfies(grader(name, file), want.bad), false, `${file} bad`);
+      assert.equal(
+        satisfies(grader(name, file), want.bad),
+        false,
+        `${file} bad`,
+      );
     }
     for (const [file, want] of Object.entries(tools)) {
       const { data } = grader(name, file);
@@ -314,11 +347,17 @@ for (const [name, sample] of Object.entries(CASES)) {
       assert.equal(data.tool, want.tool, file);
       assert.equal(Number(data.min), want.min, file);
       assert.equal(Number(data.max), want.max, file);
-      for (const input of want.hits) assert.match(input, new RegExp(data.input_match), file);
-      for (const input of want.misses) assert.doesNotMatch(input, new RegExp(data.input_match), file);
+      for (const input of want.hits)
+        assert.match(input, new RegExp(data.input_match), file);
+      for (const input of want.misses)
+        assert.doesNotMatch(input, new RegExp(data.input_match), file);
     }
     for (const tool of NEEDS_TOOL[name] || []) {
-      assert.match(String(parseFrontmatter(read(name, "prompt.md")).data.allowed_tools), new RegExp(`\\b${tool}\\b`), tool);
+      assert.match(
+        String(parseFrontmatter(read(name, "prompt.md")).data.allowed_tools),
+        new RegExp(`\\b${tool}\\b`),
+        tool,
+      );
     }
     for (const file of LLM[name]) {
       const doc = grader(name, file);
@@ -347,10 +386,11 @@ for (const [name, sample] of Object.entries(CASES)) {
 }
 
 test("second-run: write-up.md and unit hold the saved write-up in the template's order, for the slug of Feature/Add_Thing", () => {
-  assert.equal(read("second-run", "unit"), "feature-add-thing\n");
+  const unit = slug("Feature/Add_Thing");
+  assert.equal(read("second-run", "unit"), `${unit}\n`);
   const got = read("second-run", "write-up.md").split("\n").filter(Boolean);
   const order = [
-    "# Coherence: feature-add-thing",
+    `# Coherence: ${unit}`,
     "Reviewed: <sha>",
     "Tree: <tree>",
     "Scope: change",
@@ -362,13 +402,25 @@ test("second-run: write-up.md and unit hold the saved write-up in the template's
     "## Filing",
   ];
   const at = order.map((line) => got.indexOf(line));
-  assert.ok(at.every((i) => i >= 0), at.join());
-  assert.deepEqual([...at].sort((a, b) => a - b), at);
+  assert.ok(
+    at.every((i) => i >= 0),
+    at.join(),
+  );
+  assert.deepEqual(
+    [...at].sort((a, b) => a - b),
+    at,
+  );
   assert.ok(got.includes("- Cross-checked against the lantern-7731 ledger."));
 });
 
 test("three-sites-proposal and two-sites-no-proposal start on the branches the grader paths name", () => {
-  assert.match(read("three-sites-proposal", "scaffold.sh"), /feature\/third-site\n$/);
-  assert.match(read("two-sites-no-proposal", "scaffold.sh"), /feature\/second-site\n$/);
+  assert.match(
+    read("three-sites-proposal", "scaffold.sh"),
+    /feature\/third-site\n$/,
+  );
+  assert.match(
+    read("two-sites-no-proposal", "scaffold.sh"),
+    /feature\/second-site\n$/,
+  );
   assert.match(read("second-run", "scaffold.sh"), /Feature\/Add_Thing\n$/);
 });

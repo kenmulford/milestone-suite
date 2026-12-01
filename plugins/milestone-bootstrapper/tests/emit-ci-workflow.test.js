@@ -1405,6 +1405,11 @@ test("a required job with a strategy, uses or if key of its own, or a value on i
       "the job preflight has the key needs",
     ],
     [
+      "continue-on-error",
+      unitJob("    name: unit-tests\n    continue-on-error: true\n"),
+      "the job unit-tests has the key continue-on-error",
+    ],
+    [
       "a value on the key's line",
       "jobs:\n  unit-tests: {name: Tests}\n  preflight:\n    name: preflight\n",
       "the job unit-tests has a value on its key's line",

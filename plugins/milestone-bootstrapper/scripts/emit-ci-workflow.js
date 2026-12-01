@@ -387,7 +387,7 @@ function renamedJobs(entries) {
   return renamed;
 }
 
-// A required job whose own keys or key line the reader cannot judge: a strategy, uses or if key changes the name GitHub reports or skips the job, a needs key skips it when the needed job fails and a skipped job passes the required check, and a value on the key's line hides its keys.
+// A required job whose own keys or key line the reader cannot judge: a strategy, uses or if key changes the name GitHub reports or skips the job, a needs key skips it when the needed job fails and a skipped job passes the required check, a continue-on-error key makes a failing job pass, and a value on the key's line hides its keys.
 function jobReasons(entries) {
   const jobs = topLevel(entries, "jobs");
   if (jobs < 0) return [];
@@ -399,7 +399,13 @@ function jobReasons(entries) {
       reasons.push(`the job ${job} has a value on its key's line`);
       continue;
     }
-    for (const key of ["strategy", "uses", "if", "needs"]) {
+    for (const key of [
+      "strategy",
+      "uses",
+      "if",
+      "needs",
+      "continue-on-error",
+    ]) {
       if (childKey(entries, at, key) >= 0) {
         reasons.push(`the job ${job} has the key ${key}`);
       }

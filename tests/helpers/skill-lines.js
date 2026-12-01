@@ -1,0 +1,139 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+
+// A command or a pattern stands alone on its line as one code span, so a test reads it from there.
+const SPAN = /^\s*`([^`]+)`\s*$/;
+
+function spansOf(text) {
+  return text
+    .split("\n")
+    .map((line) => SPAN.exec(line))
+    .filter(Boolean)
+    .map((m) => m[1]);
+}
+
+// Splits a command line the way a POSIX shell reads quotes, so no test depends on the host shell.
+function tokenize(line) {
+  const tokens = [];
+  let cur = null;
+  let quote = null;
+  for (const ch of line) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur ??= "";
+    } else if (/\s/.test(ch)) {
+      if (cur !== null) tokens.push(cur);
+      cur = null;
+    } else {
+      cur = (cur ?? "") + ch;
+    }
+  }
+  assert.equal(quote, null, `unclosed quote in ${line}`);
+  if (cur !== null) tokens.push(cur);
+  return tokens;
+}
+
+function fill(token, values) {
+  return token.replace(/<([^<>]+)>/g, (whole, name) => {
+    assert.ok(name in values, `no value for ${whole} in ${token}`);
+    return values[name];
+  });
+}
+
+// A bare `...` token repeats the token before it once per glob; ${CLAUDE_PLUGIN_ROOT} is replaced by pluginRoot when one is given.
+function argvOf(line, values, { globs = [], pluginRoot } = {}) {
+  const read =
+    pluginRoot === undefined
+      ? line
+      : line.replaceAll("${CLAUDE_PLUGIN_ROOT}", () => pluginRoot);
+  const tokens = tokenize(read);
+  const out = [];
+  tokens.forEach((token, i) => {
+    if (token === "...") return;
+    if (tokens[i + 1] === "...") {
+      for (const glob of globs) out.push(fill(token, { ...values, glob }));
+    } else {
+      out.push(fill(token, values));
+    }
+  });
+  return out;
+}
+
+// `node` runs as the test's own node; a `gh` line runs through the stub in opts.gh.
+function runLine(line, values, { cwd, env, globs = [], gh, pluginRoot } = {}) {
+  const [cmd, ...args] = argvOf(line, values, { globs, pluginRoot });
+  const file = cmd === "node" ? process.execPath : cmd;
+  const out =
+    cmd === "gh"
+      ? gh.run(file, args, { cwd, env: gh.env(env) })
+      : spawnSync(file, args, { cwd, env, encoding: "utf8" });
+  // A command that never started has a null status, which reads as a plain failure.
+  if (out.error) throw new Error(`${line}: ${out.error.message}`);
+  return { status: out.status, stdout: out.stdout, stderr: out.stderr, args };
+}
+
+// The plugin root defaults to the folder two levels above the SKILL.md, which is where ${CLAUDE_PLUGIN_ROOT} points.
+function skillLines(
+  skillFile,
+  { pluginRoot = path.resolve(path.dirname(skillFile), "..", "..") } = {},
+) {
+  let cached;
+  const text = () => (cached ??= fs.readFileSync(skillFile, "utf8"));
+
+  function only(predicate, what) {
+    const found = spansOf(text()).filter(predicate);
+    assert.equal(found.length, 1, `${what}: ${found.length} lines in SKILL.md`);
+    return found[0];
+  }
+
+  function loopSteps() {
+    return [
+      ...text()
+        .slice(text().indexOf("## Loop"))
+        .matchAll(/^(\d+)\. \*\*(.+?)\.\*\*/gm),
+    ].map((m) => [Number(m[1]), m[2]]);
+  }
+
+  // The text of one loop step, from its bold name to the next step.
+  function stepText(name) {
+    const loop = text().slice(text().indexOf("## Loop"));
+    const chunk = loop
+      .split(/^(?=\d+\. \*\*)/m)
+      .find((c) => c.startsWith(`${/^\d+/.exec(c)?.[0]}. **${name}.**`));
+    assert.ok(chunk, `step ${name}`);
+    return chunk;
+  }
+
+  function stepLine(predicate, what, step) {
+    const found = spansOf(stepText(step)).filter(predicate);
+    assert.equal(
+      found.length,
+      1,
+      `${what}: ${found.length} lines in the ${step} step`,
+    );
+    return found[0];
+  }
+
+  return {
+    text,
+    spansOf,
+    only,
+    stepText,
+    stepLine,
+    loopSteps,
+    tokenize,
+    argvOf: (line, values, opts = {}) =>
+      argvOf(line, values, { pluginRoot, ...opts }),
+    runLine: (line, values, opts = {}) =>
+      runLine(line, values, { pluginRoot, ...opts }),
+  };
+}
+
+module.exports = { skillLines, spansOf, tokenize, argvOf, runLine };
