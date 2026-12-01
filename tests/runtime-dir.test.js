@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { makeTemp } = require("./helpers/temp.js");
+const { repoPool } = require("./helpers/repo.js");
 const { spawnSync } = require("node:child_process");
 
 const script = path.resolve(__dirname, "..", "contracts", "runtime-dir.js");
@@ -522,6 +523,107 @@ test(
       assert.deepEqual(fs.readdirSync(dir), []);
       assert.deepEqual(fs.readdirSync(target), ["keep.txt"]);
       assert.equal(run(root, "driver").status, 0);
+      assert.deepEqual(fs.readdirSync(target), ["keep.txt"]);
+    });
+  },
+);
+
+const repoOf = repoPool();
+
+function track(repo, rel, mode = "100644", sha) {
+  const id = sha || repo.git(["hash-object", "-w", "README.md"]).trim();
+  repo.git(["update-index", "--add", "--cacheinfo", `${mode},${id},${rel}`]);
+}
+
+test("a runtime folder that holds a tracked file throws and writes nothing", () => {
+  const repo = repoOf();
+  const file = path.join(runtime(repo.root), "coherence", "x.md");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "forged\n");
+  repo.git(["add", "-f", ".milestone-config/.runtime/coherence/x.md"]);
+  assert.throws(
+    () => runtimeDir("coherence", repo.root),
+    /\.milestone-config\/\.runtime\/coherence\/x\.md is tracked by git; a runtime folder holds no tracked file/,
+  );
+  assert.equal(fs.existsSync(path.join(runtime(repo.root), ".gitignore")), false);
+});
+
+test(
+  "a runtime folder that holds a tracked link throws before the link is read",
+  linkSkip,
+  () => {
+    const repo = repoOf();
+    const dir = path.join(runtime(repo.root), "coherence");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.symlinkSync(path.join(repo.root, "README.md"), path.join(dir, "range.diff"));
+    repo.git(["add", "-f", ".milestone-config/.runtime/coherence/range.diff"]);
+    assert.throws(
+      () => runtimeDir("coherence", repo.root),
+      /range\.diff is tracked by git; a runtime folder holds no tracked file/,
+    );
+  },
+);
+
+test("a tracked entry under another letter case of the runtime folder throws", () => {
+  const repo = repoOf();
+  track(repo, ".Milestone-Config/.RUNTIME/x");
+  assert.throws(
+    () => runtimeDir("driver", repo.root),
+    /\.Milestone-Config\/\.RUNTIME\/x is tracked by git; a runtime folder holds no tracked file/,
+  );
+});
+
+test("a gitlink at the runtime folder throws", () => {
+  const repo = repoOf();
+  track(
+    repo,
+    ".milestone-config/.runtime",
+    "160000",
+    repo.git(["rev-parse", "HEAD"]).trim(),
+  );
+  assert.throws(
+    () => runtimeDir("driver", repo.root),
+    /\.milestone-config\/\.runtime is tracked by git; a runtime folder holds no tracked file/,
+  );
+});
+
+test("driver.json and a .gitignore tracked beside the runtime folder do not stop it", () => {
+  const repo = repoOf();
+  const config = path.join(repo.root, ".milestone-config");
+  fs.mkdirSync(config);
+  fs.writeFileSync(path.join(config, "driver.json"), "{}\n");
+  fs.writeFileSync(path.join(config, ".gitignore"), "local\n");
+  repo.git(["add", "-f", ".milestone-config/driver.json", ".milestone-config/.gitignore"]);
+  const dir = runtimeDir("driver", repo.root);
+  assert.equal(dir, path.join(runtime(repo.root), "driver"));
+  assert.ok(fs.statSync(dir).isDirectory());
+});
+
+test(
+  "a link in the folder that is not older than 30 days throws, for designer too, and an old one is still removed",
+  linkSkip,
+  () => {
+    withRoot((root) => {
+      const target = outsideTarget(root);
+      for (const name of ["driver", "designer"]) {
+        const dir = path.join(runtime(root), name);
+        fs.mkdirSync(dir, { recursive: true });
+        const link = path.join(dir, "range.diff");
+        fs.symlinkSync(target, link);
+        assert.throws(
+          () => runtimeDir(name, root),
+          (err) => err.message === `${link} must not be a link`,
+          name,
+        );
+      }
+      const dir = path.join(runtime(root), "coherence");
+      fs.mkdirSync(dir, { recursive: true });
+      const old = path.join(dir, "old");
+      fs.symlinkSync(target, old);
+      const t = new Date(Date.now() - 40 * DAY);
+      fs.lutimesSync(old, t, t);
+      assert.equal(runtimeDir("coherence", root), dir);
+      assert.deepEqual(fs.readdirSync(dir), []);
       assert.deepEqual(fs.readdirSync(target), ["keep.txt"]);
     });
   },

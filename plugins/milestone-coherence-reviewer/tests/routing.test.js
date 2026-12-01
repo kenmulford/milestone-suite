@@ -84,12 +84,17 @@ test(
         "--paginate",
         "repos/{owner}/{repo}/issues?state=all&per_page=100",
         "--jq",
-        '.[] | select(.pull_request == null and (.state == "open" or .state_reason == "not_planned") and (.title | startswith("Coherence: "))) | {html_url, body}',
+        '.[] | select(.pull_request == null and (.state == "open" or .state_reason == "not_planned") and (.title | startswith("Coherence: ")) and (.user.type == "Bot" or (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")))) | {html_url, body}',
       ],
     ]);
     assert.ok(
       stepText("Route").includes(
         "A closed one is listed only when it was closed as not planned, because a person declined it.",
+      ),
+    );
+    assert.ok(
+      stepText("Route").includes(
+        "Only an issue opened by an owner, a member, a collaborator or a bot is read, because an outside account could open an issue that hides a finding.",
       ),
     );
     assert.match(
@@ -104,7 +109,7 @@ const jqMissing = spawnSync("jq", ["--version"]).error
   : false;
 
 test(
-  "the already-filed filter keeps an open issue, a reopened one and one closed as not planned, and drops a completed or duplicate one, a pull request and another title",
+  "the already-filed filter keeps an open issue, a reopened one and one closed as not planned that an owner, a member, a collaborator or a bot opened, and drops a completed or duplicate one, a pull request, another title and an outside author",
   { skip: jqMissing },
   () => {
     const argv = skill.tokenize(L.filed());
@@ -114,6 +119,8 @@ test(
       body: "- s at a.js: x",
       title: "Coherence: s",
       pull_request: null,
+      user: { type: "User" },
+      author_association: "OWNER",
       ...extra,
     });
     const rows = [
@@ -124,6 +131,12 @@ test(
       row("duplicate", { state: "closed", state_reason: "duplicate" }),
       row("pull", { state: "open", pull_request: { url: "u" } }),
       row("other", { state: "open", title: "Other: s" }),
+      row("none", { state: "open", author_association: "NONE" }),
+      row("contributor", { state: "open", author_association: "CONTRIBUTOR" }),
+      row("owner", { state: "open", author_association: "OWNER" }),
+      row("member", { state: "open", author_association: "MEMBER" }),
+      row("collaborator", { state: "open", author_association: "COLLABORATOR" }),
+      row("bot", { state: "open", user: { type: "Bot" }, author_association: "NONE" }),
     ];
     const out = spawnSync("jq", ["-c", expr], {
       input: JSON.stringify(rows),
@@ -136,7 +149,7 @@ test(
         .split("\n")
         .filter(Boolean)
         .map((l) => JSON.parse(l).html_url.split("/").pop()),
-      ["open", "reopened", "not-planned"],
+      ["open", "reopened", "not-planned", "owner", "member", "collaborator", "bot"],
     );
   },
 );

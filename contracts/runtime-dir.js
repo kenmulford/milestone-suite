@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 // Lower case only: Designer and designer. name the designer folder on some file systems, and the prune skip compares the exact name.
@@ -58,6 +59,28 @@ function ensureDir(p) {
   }
 }
 
+// A committed link would take a write outside the repo and a committed file would pass for an earlier run's output, so a tracked entry stops the run. A folder outside a repo, or no git, has nothing tracked.
+function assertNothingTracked(root) {
+  const out = spawnSync(
+    "git",
+    ["-C", root, "ls-files", "-z", "--", ":(icase).milestone-config"],
+    { encoding: "utf8" },
+  );
+  if (out.error || out.status !== 0) return;
+  for (const entry of out.stdout.split("\0")) {
+    const lower = entry.toLowerCase();
+    if (
+      lower === ".milestone-config" ||
+      lower === ".milestone-config/.runtime" ||
+      lower.startsWith(".milestone-config/.runtime/")
+    ) {
+      throw new Error(
+        `${entry} is tracked by git; a runtime folder holds no tracked file`,
+      );
+    }
+  }
+}
+
 function runtimeDir(name, root = process.cwd(), now = Date.now()) {
   if (!validName(name)) throw new Error(USAGE);
   const realRoot = fs.realpathSync(root);
@@ -69,6 +92,7 @@ function runtimeDir(name, root = process.cwd(), now = Date.now()) {
   }
   if (fs.realpathSync(dir) !== dir)
     throw new Error(`${dir} resolves elsewhere`);
+  assertNothingTracked(realRoot);
 
   const ignore = path.join(path.dirname(dir), ".gitignore");
   const ignoreStat = lstatOrNull(ignore);
@@ -95,6 +119,18 @@ function runtimeDir(name, root = process.cwd(), now = Date.now()) {
         if (err.code === "ENOENT") continue;
         process.stderr.write(`could not remove ${full}: ${err.message}\n`);
       }
+    }
+  }
+  // A link left after the prune is younger than the age limit, and designer is never pruned, so a link in either would be followed by the next write.
+  for (const entry of fs.readdirSync(dir)) {
+    const full = path.join(dir, entry);
+    const st = lstatOrNull(full);
+    if (
+      st !== null &&
+      st.isSymbolicLink() &&
+      now - st.mtimeMs <= MAX_AGE_MS
+    ) {
+      throw new Error(`${full} must not be a link`);
     }
   }
   return dir;

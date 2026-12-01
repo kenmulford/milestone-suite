@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 |---|---|---|
 | Milestone-end findings | #166 | `emit-ci-workflow.js --check` names a required job with a `continue-on-error` key other than `false`, because a failing job would pass its check. |
 | Milestone-end findings | #166 | `contracts/coherence-result.json` accepts a path that holds a space in a `path (anchor)` citation. |
+| Milestone-end findings | #166 | `contracts/runtime-dir.js` refuses a runtime folder that holds a tracked file or a link, because a committed link would take a write outside the repo and a committed write-up would forge an earlier review. |
 
 ### Consumer notes
 
@@ -41,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Judgment-call PRs: none.
 
-- The milestone end used all three fix dispatches and all three `/code-review` runs. The last four fix commits were built by the third dispatch's agent, continued, and checked by tests that fail on the commit before them. Reviewer agents checked all but the last one, which was read on the main thread.
+- The milestone end used all three fix dispatches and all three `/code-review` runs. The last five fix commits were built by the third dispatch's agent, continued, and checked by tests that fail on the commit before them. Reviewer agents checked all but the last two, which were read on the main thread. The last one answers a security scan of the pushed branch.
 - The issue text of #95, #98 and #99 was amended during the milestone end. A comment on each holds the old and the new lines.
 - The proposal's merge sends an empty commit body, so no agent text reaches a commit message. The source of `gh` shows that it sends the empty body. No live run has confirmed that GitHub keeps it.
 - A proposal merges itself when the repo requires no check, as the brief says. A review of an open pull request from an outside account can therefore merge a convention entry that its code led to.
