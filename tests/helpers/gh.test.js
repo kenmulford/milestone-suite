@@ -5,11 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { makeTemp } = require("./temp.js");
-const { createGhStub } = require("./gh.js");
+const { createGhStub, skip } = require("./gh.js");
 const { createRepo } = require("./repo.js");
-
-const skip =
-  process.platform === "win32" ? "the gh stub is a POSIX executable" : false;
 
 test("env() adds no trailing separator when the base has no PATH or an empty one", () => {
   const stub = createGhStub([]);
@@ -25,8 +22,8 @@ test("env() adds no trailing separator when the base has no PATH or an empty one
   }
 });
 
-function runGh(stub, args) {
-  return stub.run("gh", args);
+function runGh(stub, args, opts) {
+  return stub.run("gh", args, opts);
 }
 
 test(
@@ -177,6 +174,123 @@ test(
     } finally {
       stub.dispose();
       fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "calls() holds the stdin of a --input - call and an empty string for any other call",
+  { skip },
+  () => {
+    const stub = createGhStub([{ match: ["api"], stdout: "{}" }]);
+    try {
+      const put = ["api", "-X", "PUT", "repos/o/r", "--input", "-"];
+      runGh(stub, put, { input: '{"a":1}' });
+      runGh(stub, ["api", "repos/o/r"], { input: "ignored" });
+      runGh(stub, ["api", "repos/o/r", "--input", "body.json"], {
+        input: "ignored",
+      });
+      assert.deepEqual(stub.calls(), [
+        { argv: put, stdin: '{"a":1}' },
+        { argv: ["api", "repos/o/r"], stdin: "" },
+        { argv: ["api", "repos/o/r", "--input", "body.json"], stdin: "" },
+      ]);
+      assert.deepEqual(
+        stub.argv(),
+        stub.calls().map((c) => c.argv),
+      );
+    } finally {
+      stub.dispose();
+    }
+  },
+);
+
+test(
+  "of two rows with the same match, a first row with once answers one call and the second the rest",
+  { skip },
+  () => {
+    const stub = createGhStub([
+      { match: ["api", "x"], once: true, stdout: "first", status: 1 },
+      { match: ["api", "x"], stdout: "rest" },
+      { match: ["api", "y"], stdout: "other" },
+    ]);
+    try {
+      const first = runGh(stub, ["api", "x"]);
+      assert.equal(first.stdout, "first");
+      assert.equal(first.status, 1);
+      assert.equal(runGh(stub, ["api", "y"]).stdout, "other");
+      assert.equal(runGh(stub, ["api", "x"]).stdout, "rest");
+      assert.equal(runGh(stub, ["api", "x"]).stdout, "rest");
+    } finally {
+      stub.dispose();
+    }
+  },
+);
+
+for (const host of [
+  "ghe.example.com:8443",
+  "a b",
+  "",
+  "h_t",
+  "ghe/x",
+  "$(id)",
+]) {
+  test(
+    `a --hostname of ${JSON.stringify(host)} exits 1 naming it, is logged and spends no row`,
+    { skip },
+    () => {
+      const stub = createGhStub([{ match: ["api"], stdout: "ok", once: true }]);
+      try {
+        const out = runGh(stub, ["api", "x", "--hostname", host]);
+        assert.equal(out.status, 1);
+        assert.equal(out.stdout, "");
+        assert.equal(out.stderr, `gh stub: invalid hostname ${host}\n`);
+        assert.deepEqual(stub.argv(), [["api", "x", "--hostname", host]]);
+        const next = runGh(stub, ["api", "x", "--hostname", "github.com"]);
+        assert.equal(next.stdout, "ok");
+        assert.equal(next.status, 0);
+      } finally {
+        stub.dispose();
+      }
+    },
+  );
+}
+
+for (const host of ["ghe.example.com:8443", "a b", "", "h_t", "$(id)"]) {
+  test(
+    `a --hostname=${JSON.stringify(host)} exits 1 naming it, is logged and spends no row`,
+    { skip },
+    () => {
+      const stub = createGhStub([{ match: ["api"], stdout: "ok", once: true }]);
+      try {
+        const out = runGh(stub, ["api", "x", `--hostname=${host}`]);
+        assert.equal(out.status, 1);
+        assert.equal(out.stdout, "");
+        assert.equal(out.stderr, `gh stub: invalid hostname ${host}\n`);
+        assert.deepEqual(stub.argv(), [["api", "x", `--hostname=${host}`]]);
+        const next = runGh(stub, ["api", "x", "--hostname=github.com"]);
+        assert.equal(next.stdout, "ok");
+        assert.equal(next.status, 0);
+      } finally {
+        stub.dispose();
+      }
+    },
+  );
+}
+
+test(
+  "a --hostname that is letters, digits, dots and hyphens reaches the table",
+  { skip },
+  () => {
+    const stub = createGhStub([{ match: ["api"], stdout: "ok" }]);
+    try {
+      for (const host of ["github.com", "ghe-1.example.com", "10.0.0.1"]) {
+        const out = runGh(stub, ["api", "x", "--hostname", host]);
+        assert.equal(out.stdout, "ok", host);
+        assert.equal(out.status, 0, host);
+      }
+    } finally {
+      stub.dispose();
     }
   },
 );

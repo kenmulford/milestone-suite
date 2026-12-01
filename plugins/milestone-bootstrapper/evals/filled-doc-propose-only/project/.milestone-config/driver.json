@@ -1,0 +1,11 @@
+{
+  "integrationBranch": "develop",
+  "protectedBranch": "main",
+  "sourceGlobs": [
+    "src/**"
+  ],
+  "unitTestCmd": "npm test",
+  "protectedBranchProtection": "none",
+  "integrationBranchProtection": "none",
+  "permissionRules": "declined"
+}

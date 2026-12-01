@@ -5,6 +5,44 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Rewrite 2: Bootstrapper
+
+**Theme:** One confirmed plan file now drives a repo's setup: `plan` proposes it, `apply` writes it in nine steps, and `update` shows the difference before it writes.
+
+### ✨ Bootstrapper plugin
+
+| Issue | PR | What |
+|---|---|---|
+| #80 Create the bootstrapper plugin and its seven evals | #165 | `plugins/milestone-bootstrapper/` holds the manifest, icon, license and seven evals. Every eval's scaffold starts `evals/scaffold.js`. |
+| #81 Add write-config.js, the one config writer | #165 | `write-config.js <driver\|feeder\|designer>` sets and unsets keys of one config file, checks them against its schema and keeps every other key. It refuses a number a rewrite would change, a file that is not UTF-8 and a path that leaves the repo. |
+| #82 Add create-only label and branch provisioning | #165 | `provision-labels.js` creates the missing labels of the nine and edits none. `provision-branches.js` creates the missing branches and leaves the default branch as it is. A repo with no label gets all nine. |
+| #83 Add the standing-doc templates and write-project-docs.js | #165 | Six doc templates and `tokens.json` seed `.project/`. `write-project-docs.js` fills `[TBD]` blocks, and changes a filled block only with `--replace`. It refuses a block or a text with a line that could start a section of its own, because a replace would delete that section. |
+| #84 Add emit-ci-workflow.js | #165 | `emit-ci-workflow.js` writes `.github/workflows/ci.yml` when it is absent. `--check` reports whether the file reports the checks `unit-tests` and `preflight` on a pull request, and reads a file it cannot parse as not generated. |
+| #85 Add add-permission-rules.js | #165 | `add-permission-rules.js` adds the allow and deny rules to `.claude/settings.local.json`, keeps the file ignored through `info/exclude`, and prints a line when a later rule re-includes it. |
+| #86 Add provision-protection.js with probe and floor | #165 | `--probe` reports what a plan and a token allow. A run applies the floor to each branch whose answer is `floor`, keeps every field the branch already has, and reads the result back. `--only` limits it to one branch. |
+| #87 Add the bootstrapper plan skill with its entries table and plan template | #165 | `plan` reads the repo, proposes an entry for each row of `entries.md`, asks the six answers it never guesses and writes `.milestone-config/bootstrap-plan.md`. A re-run keeps setup answers and derives the other rows again. |
+| #88 Add the bootstrapper apply skill and its shared step list | #165 | `apply` runs the nine steps of `steps.md` in order and stops at the first failed step. A section with no `captured` row writes nothing, except docs. |
+| #89 Add the bootstrapper update skill | #165 | `update` previews the same nine steps, asks one yes for the diff and one for each filled heading or retired key, and never runs a step it could not read. |
+| #90 Write the bootstrapper's README, CHANGELOG entry and live check | #165 | The plugin's README and CHANGELOG describe the three skills, and `docs/live-check.md` has the commands for a live run. |
+
+### Consumer notes
+
+- No plugin version and no catalog entry changes: `plugin.json` is `0.0.0` and `marketplace.json` is untouched until item 7.1.
+- `integrationProtection` becomes `integrationBranchProtection` with `floor`, `none` or `external`. `update` removes the old key only after a yes.
+- The labels `in progress` and `logic` are no longer created. An existing one is left in place.
+- The `check` skill, `detect-stack`, the update state file, the PowerShell twins and the Codex layer are not carried over.
+- `contracts/driver.schema.json` holds `maxParallelWorkers` to 1 to 8, so a value outside that range is refused. No key is added or removed.
+
+### ⚖️ Post-run audit trail
+
+Judgment-call PRs: none.
+
+- The third milestone-end fix was checked by two reviewer agents and by tests that fail on the commit before it. The three `/code-review` runs of the milestone were spent before it.
+- `write-project-docs.js --replace` still misses an underlined heading directly below a numbered item other than 1 that opens a fence, below a fence line that holds only a no-break space, and it stops with a stack trace on one unbroken run of 2,000 numbered items. None occurs in 4,001 markdown files.
+- Six of the seven evals cannot pass as `scripts/evals.js` runs them, because the runner grants no `Bash`, `Write` or `Edit`.
+- GitHub's docs name `contexts` as required in the protection call, and `provision-protection.js` sends `checks` alone. The read-back names a missing check. No live run has confirmed it.
+- `develop` and `main` do not yet require the `unit-tests` and `preflight` checks.
+
 ## Rewrite 1: Foundation
 
 **Theme:** The repo gains its house rules, shared contract files with a copier, test helpers, preflight, evals tooling and CI, so the plugin rewrites build on a checked base.

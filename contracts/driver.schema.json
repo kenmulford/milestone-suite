@@ -55,6 +55,8 @@
     },
     "maxParallelWorkers": {
       "type": "integer",
+      "min": 1,
+      "max": 8,
       "default": 4,
       "meaning": "Concurrent agents per Wave when parallel is true, from 1 to 8."
     },
