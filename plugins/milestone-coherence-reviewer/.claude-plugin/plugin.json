@@ -1,0 +1,17 @@
+{
+  "name": "milestone-coherence-reviewer",
+  "version": "0.0.0",
+  "description": "checks that a built change fits how the app is already built",
+  "author": { "name": "Ken Mulford" },
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "plugin",
+    "github",
+    "milestone",
+    "code-review",
+    "coherence",
+    "automation"
+  ],
+  "icon": "./.claude-plugin/icon.png"
+}
