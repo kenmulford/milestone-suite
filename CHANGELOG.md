@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Judgment-call PRs: none.
 
-- The milestone end used all three fix dispatches and all three `/code-review` runs. The last three fix commits were built by the third dispatch's agent, continued, and checked by reviewer agents and by tests that fail on the commit before them.
+- The milestone end used all three fix dispatches and all three `/code-review` runs. The last four fix commits were built by the third dispatch's agent, continued, and checked by tests that fail on the commit before them. Reviewer agents checked all but the last one, which was read on the main thread.
 - The issue text of #95, #98 and #99 was amended during the milestone end. A comment on each holds the old and the new lines.
 - The proposal's merge sends an empty commit body, so no agent text reaches a commit message. The source of `gh` shows that it sends the empty body. No live run has confirmed that GitHub keeps it.
 - A proposal merges itself when the repo requires no check, as the brief says. A review of an open pull request from an outside account can therefore merge a convention entry that its code led to.
