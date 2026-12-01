@@ -18,7 +18,7 @@ const DIGESTS = {
   "skills/review/propose.md":
     "58c137f6065aa910b76d3cb06d9a9009fc95535daacbb00a6acae7675d8e7327",
   "skills/review/route.md":
-    "405a308fea89f89b25e93210cbc02a0070aeccd5b9b160443df861280f358a2b",
+    "dd5bdf37d78c8fa93a969262743d3da25f69d8295e461f645d857265129780af",
   "skills/review/write-up.md":
     "4b0032f7d960386346ffec5ea1baf28539aa9d1d9fe524f9db89bbf345290f72",
 };

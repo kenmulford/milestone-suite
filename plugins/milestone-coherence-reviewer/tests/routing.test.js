@@ -38,6 +38,8 @@ const L = {
   labelCreate: () =>
     line((s) => s.startsWith("gh label create"), "label create"),
   create: () => line((s) => s.includes("--input"), "create"),
+  permission: () =>
+    line((s) => s.includes("/collaborators/"), "permission"),
 };
 
 const skipGh = { skip: ghSkip };
@@ -84,7 +86,7 @@ test(
         "--paginate",
         "repos/{owner}/{repo}/issues?state=all&per_page=100",
         "--jq",
-        '.[] | select(.pull_request == null and (.state == "open" or .state_reason == "not_planned") and (.title | startswith("Coherence: ")) and (.user.type == "Bot" or (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")))) | {html_url, body}',
+        '.[] | select(.pull_request == null and (.state == "open" or .state_reason == "not_planned") and (.title | startswith("Coherence: "))) | {html_url, body, login: .user.login}',
       ],
     ]);
     assert.ok(
@@ -94,7 +96,7 @@ test(
     );
     assert.ok(
       stepText("Route").includes(
-        "Only an issue opened by an owner, a member, a collaborator or a bot is read, because an outside account could open an issue that hides a finding.",
+        "Only an issue opened by an account with write access counts, because any other account could open one that hides a finding.",
       ),
     );
     assert.match(
@@ -109,7 +111,7 @@ const jqMissing = spawnSync("jq", ["--version"]).error
   : false;
 
 test(
-  "the already-filed filter keeps an open issue, a reopened one and one closed as not planned that an owner, a member, a collaborator or a bot opened, and drops a completed or duplicate one, a pull request, another title and an outside author",
+  "the already-filed filter keeps an open issue, a reopened one and one closed as not planned whoever opened it, drops a completed or duplicate one, a pull request and another title, and prints each opener's login",
   { skip: jqMissing },
   () => {
     const argv = skill.tokenize(L.filed());
@@ -119,8 +121,7 @@ test(
       body: "- s at a.js: x",
       title: "Coherence: s",
       pull_request: null,
-      user: { type: "User" },
-      author_association: "OWNER",
+      user: { login: `login-${name}` },
       ...extra,
     });
     const rows = [
@@ -131,12 +132,12 @@ test(
       row("duplicate", { state: "closed", state_reason: "duplicate" }),
       row("pull", { state: "open", pull_request: { url: "u" } }),
       row("other", { state: "open", title: "Other: s" }),
-      row("none", { state: "open", author_association: "NONE" }),
-      row("contributor", { state: "open", author_association: "CONTRIBUTOR" }),
-      row("owner", { state: "open", author_association: "OWNER" }),
-      row("member", { state: "open", author_association: "MEMBER" }),
-      row("collaborator", { state: "open", author_association: "COLLABORATOR" }),
-      row("bot", { state: "open", user: { type: "Bot" }, author_association: "NONE" }),
+      row("outside", {
+        state: "open",
+        author_association: "NONE",
+        user: { login: "stranger", type: "Bot" },
+      }),
+      row("ghost", { state: "open", user: null }),
     ];
     const out = spawnSync("jq", ["-c", expr], {
       input: JSON.stringify(rows),
@@ -148,11 +149,79 @@ test(
         .replaceAll("\r\n", "\n")
         .split("\n")
         .filter(Boolean)
-        .map((l) => JSON.parse(l).html_url.split("/").pop()),
-      ["open", "reopened", "not-planned", "owner", "member", "collaborator", "bot"],
+        .map((l) => {
+          const o = JSON.parse(l);
+          return [o.html_url.split("/").pop(), o.login];
+        }),
+      [
+        ["open", "login-open"],
+        ["reopened", "login-reopened"],
+        ["not-planned", "login-not-planned"],
+        ["outside", "stranger"],
+        ["ghost", null],
+      ],
     );
   },
 );
+
+test(
+  "the permission line looks the opener up by login and prints the permission, and a failure gives its first stderr line",
+  skipGh,
+  () => {
+    const gh = makeStub([
+      {
+        match: ["api", "repos/{owner}/{repo}/collaborators/octo/permission"],
+        stdout: "write\n",
+      },
+      {
+        match: ["api", "repos/{owner}/{repo}/collaborators/ghost/permission"],
+        status: 1,
+        stderr: "gh: Not Found\nmore\n",
+      },
+    ]);
+    const ok = runLine(
+      L.permission(),
+      { login: "octo" },
+      { cwd: ROOT, env: process.env, gh },
+    );
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(ok.stdout, "write\n");
+    assert.deepEqual(gh.argv()[0], [
+      "api",
+      "repos/{owner}/{repo}/collaborators/octo/permission",
+      "--jq",
+      ".permission",
+    ]);
+    const bad = runLine(
+      L.permission(),
+      { login: "ghost" },
+      { cwd: ROOT, env: process.env, gh },
+    );
+    assert.equal(bad.status, 1);
+    assert.equal(bad.stderr.split("\n")[0], "gh: Not Found");
+  },
+);
+
+test("the step counts an issue only for a login of the pattern that has write access, and calls no line for another login", () => {
+  const step = stepText("Route");
+  const pattern = /`\^(\[A-Za-z0-9_-\]\+)\$`/.exec(step);
+  assert.ok(pattern, "the step names the login pattern");
+  const login = new RegExp(`^${pattern[1]}$`);
+  for (const good of ["octo", "a-b_c", "A1"]) assert.ok(login.test(good), good);
+  for (const bad of ["", "app[bot]", 'a"b', "a b", "a$(x)", "a\nb"]) {
+    assert.ok(!login.test(bad), JSON.stringify(bad));
+  }
+  for (const words of [
+    "A matching line counts only when the issue's `login` matches `^[A-Za-z0-9_-]+$` and the line below, run at most once per login and only for an issue with a matching line, prints `admin` or `write`.",
+    "`<login>` enters the command only in the double quotes shown.",
+    "Any other output means the issue is not counted.",
+    "A login that does not match the pattern, or none, means the issue is not counted and no call is made.",
+    "A nonzero exit lists the finding as `- Not filed: <symbol>: <first stderr line>` and creates nothing for it, because a create without the check could file it twice.",
+    "When two issues match, the first in printed order that counts is the one named.",
+  ]) {
+    assert.ok(step.includes(words), words);
+  }
+});
 
 test("the Route step names its issue contract by its plugin-root path", () => {
   assert.ok(
@@ -311,11 +380,11 @@ test(
 
 test("only the digits, the folder, the unit, the counter and the root enter a command of the step", () => {
   const spans = spansOf(stepText("Route"));
-  assert.equal(spans.length, 6);
+  assert.equal(spans.length, 7);
   for (const span of spans) {
     for (const [, name] of span.matchAll(/<([^<>]+)>/g)) {
       assert.ok(
-        ["root", "number", "folder", "unit", "k"].includes(name),
+        ["root", "number", "folder", "unit", "k", "login"].includes(name),
         `${name} in ${span}`,
       );
     }
