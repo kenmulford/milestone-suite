@@ -226,12 +226,12 @@ test("the last step is Print, after Save and Check the return, and nothing follo
   const text = skillText();
   const steps = [...text.slice(text.indexOf("## Loop")).matchAll(/^(\d+)\. \*\*(.+?)\.\*\*/gm)].map((m) => [Number(m[1]), m[2]]);
   assert.deepEqual(steps.slice(-4), [
-    [9, "Dispatch"],
     [10, "Check the return"],
     [11, "Save"],
-    [12, "Print"],
+    [12, "Route"],
+    [13, "Print"],
   ]);
-  const save = text.slice(text.indexOf("11. **Save.**"), text.indexOf("12. **Print.**"));
+  const save = text.slice(text.indexOf("11. **Save.**"), text.indexOf("12. **Route.**"));
   assert.ok(save.includes("[write-up.md](${CLAUDE_PLUGIN_ROOT}/skills/review/write-up.md)"));
   for (const words of [
     "each run of whitespace and line breaks folded to one space, because a field with a line break could open a section of its own",
@@ -239,14 +239,14 @@ test("the last step is Print, after Save and Check the return, and nothing follo
   ]) {
     assert.ok(save.includes(words), words);
   }
-  const print = text.slice(text.indexOf("12. **Print.**"));
+  const print = text.slice(text.indexOf("13. **Print.**"));
   for (const words of [
     "outside any code fence, because the reader reads plain lines",
     "a run where every entry was dropped included",
   ]) {
     assert.ok(print.includes(words), words);
   }
-  assert.ok(print.trimEnd().split("\n").every((l) => !/^\d+\. \*\*/.test(l) || l.startsWith("12. ")));
+  assert.ok(print.trimEnd().split("\n").every((l) => !/^\d+\. \*\*/.test(l) || l.startsWith("13. ")));
 });
 
 test("a filled template passes the graders of the finding, proposal and clean-fit cases", () => {

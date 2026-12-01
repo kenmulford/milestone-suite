@@ -186,7 +186,7 @@ test("the file is plain UTF-8 with no dash, no BOM, no CR and fewer than 500 lin
   assert.ok(text.endsWith("\n"));
 });
 
-test("the stop rules and the loop come first, and the loop is twelve bold-led numbered steps", () => {
+test("the stop rules and the loop come first, and the loop is thirteen bold-led numbered steps", () => {
   const text = skillText();
   const headings = text.split("\n").filter((l) => l.startsWith("#"));
   assert.deepEqual(headings, ["# review", "## Stop rules", "## Loop"]);
@@ -207,7 +207,8 @@ test("the stop rules and the loop come first, and the loop is twelve bold-led nu
       [9, "Dispatch"],
       [10, "Check the return"],
       [11, "Save"],
-      [12, "Print"],
+      [12, "Route"],
+      [13, "Print"],
     ],
   );
 });
@@ -600,7 +601,7 @@ test("the dispatch names the agent once and lists the inputs the agent's brief n
   assert.ok(text.includes("Leave out the `Pattern` line for every scope but `app`"));
 });
 
-test("the skill holds no size name and no lens name, which only the agent file describes", () => {
+test("the skill holds no size name but drift-trivial, once, and no lens name, which only the agent file describes", () => {
   const contract = JSON.parse(fs.readFileSync(RESULT_CONTRACT, "utf8"));
   const sizes = contract.properties.findings.items.properties.size.enum;
   assert.equal(sizes.length, 4);
@@ -609,5 +610,6 @@ test("the skill holds no size name and no lens name, which only the agent file d
   const lenses = [...lensSection.matchAll(/^- `([a-z-]+)`:/gm)].map((m) => m[1]);
   assert.equal(lenses.length, 6);
   const text = skillText();
-  for (const name of [...sizes, ...lenses]) assert.ok(!text.includes(name), name);
+  assert.equal(text.split("drift-trivial").length - 1, 1);
+  for (const name of [...sizes.filter((s) => s !== "drift-trivial"), ...lenses]) assert.ok(!text.includes(name), name);
 });

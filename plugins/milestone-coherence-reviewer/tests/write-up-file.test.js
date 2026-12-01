@@ -146,7 +146,7 @@ const B = "b".repeat(40);
 const C = "c".repeat(64);
 const saved = (lines) => `# Coherence: u\n\n${lines.join("\n")}\nDropped: 0\n\n## Checked\n\n- x: y\n`;
 
-test("the loop is twelve bold-led steps, the lookup before the diff file and the save before the print", () => {
+test("the loop is thirteen bold-led steps, the lookup before the diff file and the save and the route before the print", () => {
   const steps = [...skillText().slice(skillText().indexOf("## Loop")).matchAll(/^(\d+)\. \*\*(.+?)\.\*\*/gm)];
   assert.deepEqual(
     steps.map((m) => [Number(m[1]), m[2]]),
@@ -162,7 +162,8 @@ test("the loop is twelve bold-led steps, the lookup before the diff file and the
       [9, "Dispatch"],
       [10, "Check the return"],
       [11, "Save"],
-      [12, "Print"],
+      [12, "Route"],
+      [13, "Print"],
     ],
   );
 });
@@ -418,7 +419,7 @@ test("the save writes the filled template with the Write tool before the print, 
     assert.ok(save.includes(words), words);
   }
   const print = stepText("Print");
-  assert.ok(print.includes("Print the text the Save step wrote, unchanged, because the saved file and the printed text must never differ"));
+  assert.ok(print.includes("Print the text of `<folder>/<unit>.md` as last written, unchanged, because the saved file and the printed text must never differ"));
   assert.ok(print.includes("outside any code fence"));
   assert.ok(print.includes("a run where every entry was dropped included"));
 });
