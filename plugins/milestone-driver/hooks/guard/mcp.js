@@ -100,19 +100,15 @@ function block(profile) {
 // Where a profile exists, an unreadable payload or a throw ends in a non-zero exit, which the hooks.json entry's onFailure turns into a block. With none, the call passes without output.
 function main(args, env = process.env) {
   const input = readInput();
-  const payloadDir = input && typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : null;
-  // The payload cwd's own profile decides where it has one, and CLAUDE_PROJECT_DIR's where it has none, so a session that moved to a folder without a profile stays guarded.
-  const dirs = [payloadDir, env.CLAUDE_PROJECT_DIR].filter((d) => typeof d === "string" && d !== "");
-  if (dirs.length === 0) dirs.push(process.cwd());
-  const folders = [...new Set(dirs)];
+  // The profile of the repo the session started in, CLAUDE_PROJECT_DIR, alone decides, because a person keeps different settings in different repos. The payload cwd stands in only where CLAUDE_PROJECT_DIR is unset or empty, then the process cwd.
+  let dir = process.cwd();
+  if (typeof env.CLAUDE_PROJECT_DIR === "string" && env.CLAUDE_PROJECT_DIR !== "") dir = env.CLAUDE_PROJECT_DIR;
+  else if (input && typeof input.cwd === "string" && input.cwd !== "") dir = input.cwd;
   const name = input && typeof input.tool_name === "string" ? input.tool_name : null;
   if (name !== null && !TOOL.test(name)) return 0;
   let profile = null;
   try {
-    for (const dir of folders) {
-      profile = readProfile(dir);
-      if (profile !== null) break;
-    }
+    profile = readProfile(dir);
     if (profile === null) return 0;
     if (name === null) return block(profile);
     const toolInput = isObject(input.tool_input) ? input.tool_input : {};

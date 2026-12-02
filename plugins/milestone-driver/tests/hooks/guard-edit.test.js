@@ -160,7 +160,7 @@ test("a NotebookEdit call is judged on notebook_path", () => {
   denied(run({ tool_name: "NotebookEdit", tool_input: { file_path: path.join(root, "docs", "n.ipynb"), notebook_path: path.join(root, "plugins", "n.ipynb") }, cwd: root }));
 });
 
-test("a folder in .claude/worktrees/ is a checkout of its own and its profile is read from it", () => {
+test("a folder in .claude/worktrees/ is judged below its own top level by the start repo's profile", () => {
   const repo = repoWith();
   const { root } = repo;
   const wt = path.join(root, ".claude", "worktrees", "run");
@@ -174,9 +174,66 @@ test("a folder in .claude/worktrees/ is a checkout of its own and its profile is
   passes(run(write(root, path.join(wt, "plugins", "a.js"), { agent_id: "a1", agent_type: IMPLEMENTER })));
   denied(run(write(wt, "plugins/a.js")));
   writeProfile(wt, { ...PROFILE, sourceGlobs: ["lib/**"] });
-  denied(run(write(root, path.join(wt, "lib", "a.js"))));
-  passes(run(write(root, path.join(wt, "plugins", "a.js"))));
+  passes(run(write(root, path.join(wt, "lib", "a.js"))));
+  denied(run(write(root, path.join(wt, "plugins", "a.js"))));
   denied(run(write(root, path.join(root, "plugins", "a.js"))));
+});
+
+test("a checkout in .claude/worktrees/ never supplies the profile: the start repo's decides, whatever that checkout holds", () => {
+  const repo = repoWith({ ...PROFILE, sourceGlobs: ["lib/**"] });
+  repo.git(["add", ".milestone-config/driver.json"]);
+  repo.git(["commit", "-m", "profile"]);
+  const wt = path.join(repo.root, ".claude", "worktrees", "run");
+  repo.git(["worktree", "add", "-b", "run", wt]);
+  writeProfile(repo.root, { ...PROFILE, sourceGlobs: ["plugins/**"] });
+  const env = envOf({ CLAUDE_PROJECT_DIR: repo.root });
+  denied(run(write(wt, path.join(wt, "plugins", "a.js")), { env }));
+  passes(run(write(wt, path.join(wt, "lib", "a.js")), { env }));
+  passes(run(write(wt, path.join(wt, "docs", "a.md")), { env }));
+  const clone = path.join(repo.root, ".claude", "worktrees", "clone");
+  fs.mkdirSync(clone, { recursive: true });
+  git(clone, ["init", "--initial-branch=main"]);
+  denied(run(write(clone, path.join(clone, "plugins", "a.js")), { env }));
+  passes(run(write(clone, path.join(clone, "docs", "a.md")), { env }));
+  writeProfile(clone, { ...PROFILE, sourceGlobs: ["**"] });
+  passes(run(write(clone, path.join(clone, "notes", "a.js")), { env }));
+  denied(run(write(clone, path.join(clone, "plugins", "a.js")), { env }));
+});
+
+test("a linked worktree of the start repo outside its folder is judged by the start repo's profile below the worktree's top level", () => {
+  const repo = repoWith();
+  const env = envOf({ CLAUDE_PROJECT_DIR: repo.root });
+  for (const cwd of [repo.worktree, temp("guard-edit-away-")]) {
+    denied(run(write(cwd, path.join(repo.worktree, "plugins", "a.js")), { env }));
+    passes(run(write(cwd, path.join(repo.worktree, "docs", "a.md")), { env }));
+    passes(run(write(cwd, path.join(repo.worktree, "notes", "a.js")), { env }));
+    passes(run(write(cwd, path.join(repo.worktree, "plugins", "a.js"), { agent_id: "a1", agent_type: IMPLEMENTER }), { env }));
+  }
+  denied(run(write(repo.worktree, "plugins/a.js"), { env }));
+  writeProfile(repo.worktree, { ...PROFILE, sourceGlobs: ["notes/**"] });
+  denied(run(write(repo.worktree, path.join(repo.worktree, "plugins", "a.js")), { env }));
+  passes(run(write(repo.worktree, path.join(repo.worktree, "notes", "a.js")), { env }));
+});
+
+test("a link cycle in a checkout under .claude/worktrees/ is judged as source by the start repo's profile", POSIX, () => {
+  const { root } = repoWith();
+  const clone = path.join(root, ".claude", "worktrees", "clone");
+  fs.mkdirSync(path.join(clone, "docs"), { recursive: true });
+  git(clone, ["init", "--initial-branch=main"]);
+  fs.symlinkSync("c2", path.join(clone, "docs", "c1"));
+  fs.symlinkSync("c1", path.join(clone, "docs", "c2"));
+  const env = envOf({ CLAUDE_PROJECT_DIR: root });
+  denied(run(write(clone, path.join(clone, "docs", "c1")), { env }));
+  passes(run(write(clone, path.join(clone, "docs", "c1"), { agent_id: "a1", agent_type: IMPLEMENTER }), { env }));
+});
+
+test("a relative path from a payload cwd in another repo lands there and is not judged", () => {
+  const start = repoWith();
+  const other = repoWith({ ...PROFILE, sourceGlobs: ["**"] });
+  const env = envOf({ CLAUDE_PROJECT_DIR: start.root });
+  passes(run(write(other.root, "plugins/a.js"), { env }));
+  passes(run(write(other.root, "lib/a.js"), { env }));
+  denied(run(write(other.root, path.join(start.root, "plugins", "a.js")), { env }));
 });
 
 test("a path through a link into source is denied by its real folder, and one through a link out of source is judged by both", POSIX, () => {
@@ -226,7 +283,29 @@ test("a link that points at a file or folder that does not exist yet is followed
   passes(run(write(bare.root, "docs/c1")));
 });
 
-test("a payload cwd outside the project does not hide it: the git top level of CLAUDE_PROJECT_DIR is a root too", () => {
+test("the profile of the start repo CLAUDE_PROJECT_DIR alone decides, whatever repo the payload cwd is in", () => {
+  const start = repoWith({ ...PROFILE, sourceGlobs: ["plugins/**"] });
+  const other = repoWith({ ...PROFILE, sourceGlobs: ["**"] });
+  const bare = repoWith(null);
+  const env = envOf({ CLAUDE_PROJECT_DIR: start.root });
+  for (const cwd of [other.root, bare.root]) {
+    denied(run(write(cwd, path.join(start.root, "plugins", "a.js")), { env }));
+    passes(run(write(cwd, path.join(start.root, "notes", "a.js")), { env }));
+    passes(run(write(cwd, path.join(cwd, "lib", "a.js")), { env }));
+  }
+  const inner = path.join(start.root, "vendor", "inner");
+  fs.mkdirSync(inner, { recursive: true });
+  git(inner, ["init", "--initial-branch=main"]);
+  writeProfile(inner, { ...PROFILE, sourceGlobs: ["**"] });
+  passes(run(write(inner, path.join(inner, "lib", "a.js")), { env }));
+  denied(run(write(inner, path.join(start.root, "plugins", "a.js")), { env }));
+  const wt = path.join(start.root, ".claude", "worktrees", "run");
+  start.git(["worktree", "add", "-b", "run", wt]);
+  denied(run(write(wt, path.join(wt, "plugins", "a.js")), { env }));
+  passes(run(write(wt, path.join(wt, "plugins", "a.js"), { agent_id: "a1", agent_type: IMPLEMENTER }), { env }));
+});
+
+test("a payload cwd outside the project does not hide it: the git top level of CLAUDE_PROJECT_DIR is the root", () => {
   const { root } = repoWith();
   const plain = temp("guard-edit-plain-");
   const otherRepo = repoWith(null).root;
@@ -244,19 +323,22 @@ test("a payload cwd outside the project does not hide it: the git top level of C
   }
 });
 
-test("where one root lies inside the other and both contain the path, only the innermost root judges it", () => {
+test("a repo with a profile inside the start repo is judged by the start repo's profile, and as the start repo it judges only its own paths", () => {
   const { root } = repoWith({ ...PROFILE, sourceGlobs: ["**"] });
   const inner = path.join(root, "sub");
   fs.mkdirSync(inner);
   git(inner, ["init", "--initial-branch=main"]);
-  writeProfile(inner, { ...PROFILE, sourceGlobs: ["**"] });
+  writeProfile(inner, { ...PROFILE, sourceGlobs: ["lib/**"] });
   const env = envOf({ CLAUDE_PROJECT_DIR: root });
-  passes(run(write(inner, path.join(inner, "docs", "a.js")), { env }));
-  passes(run(write(inner, path.join(inner, ".claude", "settings.json")), { env }));
-  denied(run(write(inner, path.join(inner, "lib", "a.js")), { env }));
+  denied(run(write(inner, path.join(inner, "docs", "a.js")), { env }));
+  denied(run(write(inner, path.join(inner, ".claude", "settings.json")), { env }));
+  denied(run(write(inner, path.join(inner, "other", "a.js")), { env }));
   denied(run(write(inner, path.join(root, "other", "a.js")), { env }));
-  passes(run(write(root, path.join(inner, "docs", "a.js")), { env: envOf({ CLAUDE_PROJECT_DIR: inner }) }));
-  denied(run(write(root, path.join(inner, "lib", "a.js")), { env: envOf({ CLAUDE_PROJECT_DIR: inner }) }));
+  const innerEnv = envOf({ CLAUDE_PROJECT_DIR: inner });
+  passes(run(write(root, path.join(inner, "docs", "a.js")), { env: innerEnv }));
+  passes(run(write(root, path.join(inner, "other", "a.js")), { env: innerEnv }));
+  denied(run(write(root, path.join(inner, "lib", "a.js")), { env: innerEnv }));
+  passes(run(write(root, path.join(root, "other", "a.js")), { env: innerEnv }));
 });
 
 function nestedRepo() {
@@ -267,7 +349,7 @@ function nestedRepo() {
   return { root, nested };
 }
 
-test("a plugins/ cwd with no profile of its own does not displace the project that CLAUDE_PROJECT_DIR names", () => {
+test("a plugins/ cwd does not displace the project that CLAUDE_PROJECT_DIR names, with or without a profile of its own", () => {
   const project = temp("guard-edit-plain-project-");
   writeProfile(project);
   const cwd = path.join(project, "plugins");
@@ -279,21 +361,23 @@ test("a plugins/ cwd with no profile of its own does not displace the project th
   passes(run(write(cwd, source, { agent_id: "a1", agent_type: IMPLEMENTER }), { env }));
   passes(run(write(cwd, path.join(project, "notes", "a.js")), { env }));
   writeProfile(cwd, { ...PROFILE, sourceGlobs: ["lib/**"] });
-  passes(run(write(cwd, source), { env }));
+  denied(run(write(cwd, source), { env }));
+  passes(run(write(cwd, source), { env: envOf() }));
 });
 
-test("a nested repo without a profile does not displace the outer root, in either order of cwd and CLAUDE_PROJECT_DIR", () => {
+test("a nested repo is judged by the outer start repo whether or not it has a profile, and as the start repo without one it judges nothing", () => {
   const { root, nested } = nestedRepo();
   const file = path.join(nested, "x.js");
-  const orders = [[nested, root], [root, nested]];
-  for (const [cwd, project] of orders) {
-    const env = envOf({ CLAUDE_PROJECT_DIR: project });
-    denied(run(write(cwd, file), { env }));
-    passes(run(write(cwd, file, { agent_id: "a1", agent_type: IMPLEMENTER }), { env }));
-    passes(run(write(cwd, path.join(root, "notes", "a.js")), { env }));
-  }
+  const env = envOf({ CLAUDE_PROJECT_DIR: root });
+  const nestedEnv = envOf({ CLAUDE_PROJECT_DIR: nested });
+  denied(run(write(nested, file), { env }));
+  passes(run(write(nested, file, { agent_id: "a1", agent_type: IMPLEMENTER }), { env }));
+  passes(run(write(nested, path.join(root, "notes", "a.js")), { env }));
+  passes(run(write(root, file), { env: nestedEnv }));
+  passes(run(write(root, path.join(root, "plugins", "a.js")), { env: nestedEnv }));
   writeProfile(nested, { ...PROFILE, sourceGlobs: ["lib/**"] });
-  for (const [cwd, project] of orders) passes(run(write(cwd, file), { env: envOf({ CLAUDE_PROJECT_DIR: project }) }));
+  denied(run(write(nested, file), { env }));
+  passes(run(write(root, file), { env: nestedEnv }));
 });
 
 test("a link cycle in a nested repo without a profile is judged as source by the outer root", POSIX, () => {

@@ -12,10 +12,10 @@ const SAFE_BRANCH = /^[^\s'"`\\\x00-\x1f\x7f]+$/u;
 
 const stripBom = (text) => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
 
-// The cwd field of the hook's stdin, then CLAUDE_PROJECT_DIR, as the old session hook did.
+// The repo the session started in, CLAUDE_PROJECT_DIR, because a person keeps different settings in different repos. The cwd field of the hook's stdin stands in only where CLAUDE_PROJECT_DIR is unset or empty, then the process cwd.
 function projectDir(input, env) {
-  if (typeof input.cwd === "string" && input.cwd !== "") return input.cwd;
   if (env.CLAUDE_PROJECT_DIR) return env.CLAUDE_PROJECT_DIR;
+  if (typeof input.cwd === "string" && input.cwd !== "") return input.cwd;
   return process.cwd();
 }
 

@@ -26,12 +26,13 @@ const newRepo = repoPool();
 // The PermissionRequest entry exactly as hooks.json holds it, with the one variable Claude Code fills in.
 const promptCommand = (pluginRoot = PLUGIN) => support.hookCommand("PermissionRequest", undefined, pluginRoot);
 
-const envOf = (repo) => support.envOf(repo.env);
+// CLAUDE_PROJECT_DIR is removed unless a case sets it, because the session that runs the tests sets its own.
+const envOf = (repo, extra = {}) => support.envOf(repo.env, { CLAUDE_PROJECT_DIR: undefined, ...extra });
 
 // `stdin` is the raw text sent, so a case can send what is not JSON.
-function prompt(repo, stdin, { pluginRoot } = {}) {
+function prompt(repo, stdin, { pluginRoot, env } = {}) {
   const { command, args } = promptCommand(pluginRoot);
-  return spawnSync(command, args, { cwd: temp("guard-prompt-cwd-"), env: envOf(repo), input: stdin, encoding: "utf8" });
+  return spawnSync(command, args, { cwd: temp("guard-prompt-cwd-"), env: envOf(repo, env), input: stdin, encoding: "utf8" });
 }
 
 const withInput = (repo, input, opts) => prompt(repo, JSON.stringify(input), opts);
@@ -83,6 +84,17 @@ test("a cwd below the checkout root and a linked worktree still find the profile
   }
 });
 
+test("the profile of the start repo CLAUDE_PROJECT_DIR alone decides, whatever repo the payload cwd is in", () => {
+  const start = profiled();
+  const bare = newRepo();
+  const at = (input, cpd) => withInput(start, { ...AUTO, ...input }, { env: { CLAUDE_PROJECT_DIR: cpd } });
+  assert.equal(at({ cwd: bare.root }, start.root).stdout, DENY("Bash"));
+  assert.equal(at({ cwd: temp("guard-prompt-away-") }, start.root).stdout, DENY("Bash"));
+  assert.equal(at({}, start.root).stdout, DENY("Bash"));
+  assertSilent(at({ cwd: start.root }, bare.root), "start repo without a profile");
+  assert.equal(at({ cwd: start.root }, "").stdout, DENY("Bash"));
+});
+
 test("with no profile for the cwd, the input that is denied with one prints nothing", () => {
   const repo = newRepo();
   assertSilent(withInput(repo, { ...AUTO, cwd: repo.root }), "no profile");
@@ -114,7 +126,7 @@ test("empty stdin, stdin that is not JSON and JSON that is not an object print n
   }
 });
 
-test("a cwd that is missing or not a string prints nothing", () => {
+test("with CLAUDE_PROJECT_DIR unset, a cwd that is missing or not a string prints nothing", () => {
   const repo = profiled();
   const { cwd: _unused, ...noCwd } = { ...AUTO, cwd: repo.root };
   assertSilent(withInput(repo, noCwd), "missing cwd");
