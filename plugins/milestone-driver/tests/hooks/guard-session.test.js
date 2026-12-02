@@ -24,6 +24,8 @@ const temp = tempPool();
 const newRepo = repoPool();
 const gitVersion = spawnSync("git", ["--version"], { encoding: "utf8" }).stdout;
 const CONFIG_HOOKS = supportsConfigHooks(gitVersion);
+// The hook writes the data path with forward slashes on Windows, because the sh of Windows git takes them.
+const slashed = (data) => (process.platform === "win32" ? data.replace(/\\/g, "/") : data);
 
 // The SessionStart entry exactly as hooks.json holds it, with the one variable Claude Code fills in.
 const sessionCommand = (pluginRoot = PLUGIN) => support.hookCommand("SessionStart", undefined, pluginRoot);
@@ -186,7 +188,7 @@ test("session appends the env lines once per file, only when <data>/shim/gh exis
   for (let i = 0; i < 2; i++) assert.equal(session(repo, { env, pluginRoot: plugin }).status, 0);
   assert.equal(
     fs.readFileSync(envFile, "utf8"),
-    `export PATH='${data}/shim':"$PATH"\nunalias gh 2>/dev/null || true\nfunction gh { "${data}/shim/gh" "$@"; }\n`,
+    `export PATH='${slashed(data)}/shim':"$PATH"\nunalias gh 2>/dev/null || true\nfunction gh { "${slashed(data)}/shim/gh" "$@"; }\n`,
   );
   const unset = session(repo, { env: envOf(repo, { CLAUDE_PLUGIN_DATA: data, CLAUDE_ENV_FILE: undefined }), pluginRoot: plugin });
   assert.equal(unset.status, 0);

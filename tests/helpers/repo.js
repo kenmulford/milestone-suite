@@ -103,9 +103,9 @@ function templateBase() {
   return template;
 }
 
-// git writes the folder with the separators of its own platform or with slashes, so both spellings are replaced and none may remain.
+// git writes the folder with the separators of its own platform or with slashes, and in `.git/config` a backslash is the escape character of a value, so a Windows path is stored with each backslash doubled. All three spellings are replaced, the doubled one first, and the unique folder name of the template may remain in none of the files.
 function repoint(base, from) {
-  const spellings = (dir) => [dir, dir.replaceAll("\\", "/")];
+  const spellings = (dir) => [dir.replaceAll("\\", "\\\\"), dir, dir.replaceAll("\\", "/")];
   const [fromSpellings, toSpellings] = [spellings(from), spellings(base)];
   for (const rel of PATH_FILES) {
     const file = path.join(base, rel);
@@ -113,7 +113,7 @@ function repoint(base, from) {
     fromSpellings.forEach((old, i) => {
       text = text.replaceAll(old, toSpellings[i]);
     });
-    if (fromSpellings.some((old) => text.includes(old))) {
+    if (text.includes(path.basename(from))) {
       throw new Error(`createRepo left the template folder in ${rel}`);
     }
     // Git for Windows hides `.git`, and Node opens a hidden file with the flag w only to fail with EPERM, so the file opens with r+ and is cut to zero first because the new text can be shorter.
