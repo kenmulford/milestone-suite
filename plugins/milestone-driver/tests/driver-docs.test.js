@@ -303,7 +303,11 @@ test("live-check section forces the conflict, the prompt and the killed agent", 
   has(section, "The forced fold conflict");
   has(section, "`module.exports = {};`");
   has(section, "The command that prompts");
-  has(section, '"ask": ["Bash(node --test test/status.test.js)"]');
+  has(section, '"ask": ["Bash(node --test *test/status.test.js*)"]');
+  assert.ok(!section.includes('"ask": ["Bash(node --test test/status.test.js)"]'), "wrong: an exact-string ask rule misses an absolute path or added flags");
+  has(section, "The wildcards catch a relative path, an absolute path and trailing flags.");
+  has(section, "`` `test/status.test.js` (new), run with `node --test test/status.test.js` ``");
+  has(section, "If the transcript holds no deny line and no prompt reached the terminal, the command never ran, so the step fails and is rerun, never counted as a pass.");
   has(section, "the implementer of issue 3 runs `node --test test/status.test.js`");
   assert.ok(!section.includes("curl"), "the prompting command is one the implementer runs anyway, not a `curl` an issue tells it to run");
   has(section, "The killed agent");
