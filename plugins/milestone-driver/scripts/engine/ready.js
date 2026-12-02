@@ -278,12 +278,8 @@ function check(ctx, branch, canaries, stop) {
     merged.push(ref);
   }
 
-  // The write-up is stamped only after the one merge that lets finish.json move. A merge of the run branch brings in commits no review saw, so stamping after it would record a review that never happened.
+  // finish.json moves, and the write-up is stamped, only after the one merge of the integration branch that matched before it. A merge of the run branch brings in commits no review saw, so stamping after it would record a review that never happened.
   const moves = merged.length === 1 && merged[0] === intRef && matchedBefore;
-  if (moves) {
-    const stamped = stamp(ctx, branch);
-    if (stamped !== null) return stop(stamped);
-  }
 
   const head = shaOf(ctx, "HEAD^{commit}");
   const tree = shaOf(ctx, "HEAD^{tree}");
@@ -303,7 +299,19 @@ function check(ctx, branch, canaries, stop) {
   }
   if (!usable) return step9("finish.json is missing, unreadable or for another tree: review the tree again");
   if (!plainFolder(repo, folder)) return stop("the run folder is missing or holds a link");
-  if (rewrite !== null) writeAtomic(path.join(folder, "finish.json"), `${JSON.stringify(rewrite, null, 2)}\n`);
+  const finishFile = path.join(folder, "finish.json");
+  const prior = rewrite !== null ? fs.readFileSync(finishFile, "utf8") : null;
+  if (rewrite !== null) writeAtomic(finishFile, `${JSON.stringify(rewrite, null, 2)}\n`);
+  // The stamp follows the rewrite, so a rewrite that fails leaves the write-up as it was. A failed stamp puts the old finish.json back, so the two files move together or not at all.
+  if (moves) {
+    let stamped = "finish.js stamp did not finish";
+    try {
+      stamped = stamp(ctx, branch);
+    } finally {
+      if (stamped !== null && prior !== null) writeAtomic(finishFile, prior);
+    }
+    if (stamped !== null) return stop(stamped);
+  }
   const reviewed = rewrite ?? finish;
   const open = openMustFix(reviewed.findings);
   if (open.length > 0) return step9(`${open.length} must-fix findings are open: review again`);

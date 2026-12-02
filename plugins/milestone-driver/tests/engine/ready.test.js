@@ -707,14 +707,46 @@ test("a merge of origin/<run branch> stamps nothing, because its commits were re
   }
 });
 
-test("a finish.json that is not JSON makes the merge of origin/<integration> return step9 and not stop, with the write-up as it was", () => {
+test("a finish.json that is not JSON makes the merge of origin/<integration> return step9, runs no finish.js stamp, and leaves the write-up as it was", () => {
   const w = setup();
   settled(w);
   S.writeFile(finishPath(w), "{ nope\n");
   S.writeFile(writeUpOf(w), WRITE_UP);
   pushed(w, "main", "origin/main", "i.txt", "i\n");
-  const r = go(w);
+  const rec = recorder();
+  const r = go(w, { rec });
   assert.equal(r.action, "step9", JSON.stringify(r));
+  assert.equal(rec.children().filter((c) => c.args[0] === FINISH_JS).length, 0);
+  assert.equal(read(writeUpOf(w)), WRITE_UP);
+});
+
+test("a finish.json that ready accepts and finish.js rejects (an extra key) stops after the integration merge, naming the file, and finish.json and the write-up stay", () => {
+  const w = setup();
+  settled(w);
+  writeFinish(w, { coherence: { findings: [], proposals: [] }, extra: true });
+  S.writeFile(writeUpOf(w), WRITE_UP);
+  const finishBefore = read(finishPath(w));
+  pushed(w, "main", "origin/main", "i.txt", "i\n");
+  const r = go(w);
+  assert.equal(r.action, "stop", JSON.stringify(r));
+  assert.match(r.stop, /^finish\.js stamp failed: finish\.json is not the known shape/);
+  assert.equal(read(finishPath(w)), finishBefore);
+  assert.equal(read(writeUpOf(w)), WRITE_UP);
+});
+
+test("a finish.json that cannot be rewritten stops before the stamp, so the write-up keeps its Reviewed: and Tree: lines", () => {
+  const w = setup();
+  settled(w);
+  writeFinish(w, { coherence: { findings: [], proposals: [] } });
+  S.writeFile(writeUpOf(w), WRITE_UP);
+  const finishBefore = read(finishPath(w));
+  pushed(w, "main", "origin/main", "i.txt", "i\n");
+  // writeAtomic opens <file>.<pid>.tmp with the flag wx, so a file already there fails the rewrite.
+  S.writeFile(`${finishPath(w)}.${process.pid}.tmp`, "in the way\n");
+  const r = go(w);
+  assert.equal(r.action, "stop", JSON.stringify(r));
+  assert.match(r.stop, /finish\.json: could not be written/);
+  assert.equal(read(finishPath(w)), finishBefore);
   assert.equal(read(writeUpOf(w)), WRITE_UP);
 });
 

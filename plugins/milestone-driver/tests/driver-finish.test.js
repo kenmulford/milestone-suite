@@ -689,16 +689,19 @@ test("stamp: no write-up changes nothing and creates none", () => {
   assert.ok(!fs.existsSync(writeUpOf(s)));
 });
 
-test("stamp: a finish.json that is not JSON or not the known shape records no coherence run, so nothing is stamped and the write-up stays", () => {
+test("stamp: a finish.json that is not JSON or not the known shape is a stop that names the file, and the write-up stays", () => {
   const sha = "a".repeat(40);
   const writeUp = `# Coherence: U\n\nReviewed: ${sha}\nTree: ${sha}\n\n## Findings\n\nNone.\n`;
-  for (const [name, finish] of Object.entries({ "not JSON": "{ nope", "an array": "[]", "wrong keys": JSON.stringify({ commit: sha }) })) {
+  const known = { commit: sha, tree: sha, round: 1, findings: [], coherence: { findings: [], proposals: [] }, notices: [] };
+  const cases = { "not JSON": "{ nope", "an array": "[]", "wrong keys": JSON.stringify({ commit: sha }), "an extra key": JSON.stringify({ ...known, extra: 1 }) };
+  for (const [name, finish] of Object.entries(cases)) {
     const s = scenario();
     put(s, writeUp);
     putFinish(s, finish);
     const r = stamp(s);
-    assert.equal(r.status, 0, name);
-    assert.deepEqual(r.json, { stamped: false, writeUp: null }, name);
+    assert.equal(r.status, 1, name);
+    assert.deepEqual(Object.keys(r.json), ["stop"], name);
+    assert.match(r.json.stop, /^finish\.json is /, name);
     assert.equal(bytes(s), writeUp, name);
   }
 });
