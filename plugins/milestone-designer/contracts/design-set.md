@@ -30,13 +30,20 @@ An open question is a `Gap resolutions` row reading `parked, needs input: <quest
 
 `check` fails, naming the problem, on:
 
+- a staging folder with no `spec.md`
+- a `spec.md` that starts with a BOM
+- a `Status:` line that does not read `Status: approved <YYYY-MM-DD>`
 - a missing heading
 - a missing `Brief:` line
 - a renamed heading
+- headings present but out of order
 - a listed screen with no file
 - a file with no listed screen
+- a screen named in backticks in a `parked, needs input:` row that has a file
 - a script or an external reference in a screen
+- an `Affordances` section with no table, no separator row or no `Control` column
 - an `Affordances` row whose `Control` cell is empty
+- a `Control` cell that is neither one backticked name nor a `custom:` form
 - a `custom:` with none of the three reasons
 - a `(DESTRUCTIVE)` affordance with no confirm step
 

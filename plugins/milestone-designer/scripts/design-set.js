@@ -3,6 +3,7 @@
 // design-set.js <start|check|review|approve|discard> ...
 // start <brief>: prints one JSON line {slug, staging, design, briefRef, briefPath, domainSkills, uiSurfaceGlobs, designDocs}.
 // Exit 0 is success, 1 a usage, config, gh, git or slug error, 3 the design-doc gate and 4 a name collision. Each failure is one stderr line, and a refusal writes nothing. Each later subcommand records its own codes.
+// check <slug>: prints ok on stdout for a staged set that meets contracts/design-set.md, else one "<rule>: <detail>" stderr line per failure. Exit 0 is a pass, 1 a rule failure or a runtime folder that is linked or tracked, 2 a usage error or no staged set.
 // The slug source, the Brief: line and the real paths are read as milestone-feeder's find-design-set.js reads them, so both scripts find one set for one brief.
 
 const fs = require("node:fs");
@@ -300,13 +301,18 @@ function assertNoCollision(ctx) {
   }
 }
 
-function makeStaging(root, name) {
+function runtimeFolder(root) {
   const out = spawnTool(process.execPath, [RUNTIME_DIR, "designer"], root);
   if (!out.ok) throw new Stop(1, out.problem);
   const real = fs.realpathSync(out.stdout.split(/\r?\n/)[0]);
   if (fold(path.relative(root, real)) !== RUNTIME_REL) {
     throw new Stop(1, `the runtime folder is ${fold(real)}, not ${RUNTIME_REL}`);
   }
+  return real;
+}
+
+function makeStaging(root, name) {
+  const real = runtimeFolder(root);
   const dir = path.join(real, name);
   try {
     fs.mkdirSync(dir);
@@ -378,7 +384,236 @@ function start(args, cwd) {
   return { status: 0, stdout: `${JSON.stringify(result)}\n`, stderr: notice };
 }
 
-const commands = { start };
+// The cell readers below are milestone-feeder's check-issue-body.js (fenceMask, splitCells, parseCell, controlCells), because a set that check passes has to be one the feeder reads. A plugin cannot read another's folder, so the logic is held here.
+const FENCE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+
+function fenceMask(lines) {
+  const mask = [];
+  let open = null;
+  for (const line of lines) {
+    const m = FENCE.exec(line);
+    if (open !== null) {
+      mask.push(true);
+      if (m !== null && m[1][0] === open.ch && m[1].length >= open.len && /^[ \t]*$/.test(m[2])) open = null;
+    } else if (m !== null && !(m[1][0] === "`" && m[2].includes("`"))) {
+      mask.push(true);
+      open = { ch: m[1][0], len: m[1].length };
+    } else {
+      mask.push(false);
+    }
+  }
+  return mask;
+}
+
+function splitCells(line) {
+  let s = line.trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
+  return s
+    .replace(/\\\|/g, "\u0000")
+    .split("|")
+    .map((cell) => cell.replace(/\u0000/g, "|").trim());
+}
+
+function parseCell(cell) {
+  if (/^`([^`]+)`$/.test(cell)) return true;
+  const m = /^custom: (.*)$/.exec(cell);
+  if (m === null) return false;
+  const reason = /none found:|recorded:|asked:/.exec(m[1]);
+  if (reason === null) return false;
+  if (m[1].slice(0, reason.index).replace(/^\s+/, "").replace(/[ ,;-]+$/, "") === "") return false;
+  const value = m[1].slice(reason.index + reason[0].length).trim();
+  return value !== "" && (reason[0] !== "asked:" || /^".+"$/.test(value));
+}
+
+// undefined when there is no Affordances heading (missing-heading reports it), null when the feeder's controlCells would return null, else the rows of the first table with their line numbers.
+function affordanceRows(lines, fenced) {
+  let level = 0;
+  let at = -1;
+  for (let i = 0; i < lines.length && at < 0; i += 1) {
+    const m = fenced[i] ? null : /^(#{1,6}) Affordances[ \t]*$/.exec(lines[i]);
+    if (m !== null) {
+      level = m[1].length;
+      at = i;
+    }
+  }
+  if (at < 0) return undefined;
+  for (let j = at + 1; j < lines.length; j += 1) {
+    if (fenced[j]) continue;
+    const h = /^(#{1,6}) /.exec(lines[j]);
+    if (h !== null && h[1].length <= level) return null;
+    if (!/^[ \t]*\|/.test(lines[j])) continue;
+    const sep = lines[j + 1];
+    if (sep === undefined || fenced[j + 1] || !/^[ \t]*\|?[ \t:|-]*-[ \t:|-]*$/.test(sep)) return null;
+    const col = splitCells(lines[j]).indexOf("Control");
+    if (col < 0) return null;
+    const rows = [];
+    for (let k = j + 2; k < lines.length && !fenced[k] && /^[ \t]*\|/.test(lines[k]); k += 1) {
+      const cells = splitCells(lines[k]);
+      rows.push({ line: k + 1, cells, control: cells[col] || "" });
+    }
+    return rows;
+  }
+  return null;
+}
+
+const SLUG = /^[a-z0-9][a-z0-9-]*$/;
+const CHECK_USAGE = "usage: design-set.js check <slug>";
+const EXPECTED = ["Flows", "Per-screen layout", "Required states", "Affordances", "Pattern to mirror", "Gap resolutions"];
+const TAG = /<[a-z](?:"[^"]*"|'[^']*'|[^>"'])*>/gi;
+const ATTR = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+const REFERENCING = new Set(["src", "href", "srcset", "action"]);
+const isExternal = (target) => !/^(#|data:)/i.test(target);
+const bare = (target) => target.replace(/[\s"']/g, "");
+
+function headingFailures(lines, fenced) {
+  const heads = [];
+  lines.forEach((line, i) => {
+    if (!fenced[i] && line.startsWith("## ")) heads.push({ text: line.slice(3), line: i + 1 });
+  });
+  const texts = heads.map((h) => h.text);
+  const at = (name) => texts.indexOf(name);
+  const out = [];
+  const pos = EXPECTED.map(at).filter((p) => p >= 0);
+  const copy = at("Copy");
+  const gap = at("Gap resolutions");
+  if (pos.some((p, i) => i > 0 && p < pos[i - 1]) || (copy >= 0 && gap >= 0 && copy < gap)) {
+    out.push(`heading-order: spec.md headings are not in the order ${[...EXPECTED, "Copy"].join(", ")}`);
+  }
+  // An unlisted heading standing between the nearest present expected headings on either side takes the place of a missing one.
+  const listed = new Set([...EXPECTED, "Copy"]);
+  const taken = new Set();
+  let prev = -1;
+  EXPECTED.forEach((name, k) => {
+    if (at(name) >= 0) {
+      prev = at(name);
+      return;
+    }
+    const next = EXPECTED.slice(k + 1).map(at).find((p) => p >= 0) ?? texts.length;
+    const stand = texts.findIndex((t, i) => i > prev && i < next && !listed.has(t) && !taken.has(i));
+    if (stand >= 0) {
+      taken.add(stand);
+      out.push(`renamed-heading: spec.md line ${heads[stand].line} has "## ${texts[stand]}" where "## ${name}" belongs`);
+    } else {
+      out.push(`missing-heading: spec.md has no "## ${name}" heading`);
+    }
+  });
+  return out;
+}
+
+function sectionRange(lines, fenced, name) {
+  const from = lines.findIndex((l, i) => !fenced[i] && l === `## ${name}`);
+  if (from < 0) return [];
+  const to = lines.findIndex((l, i) => i > from && !fenced[i] && l.startsWith("## "));
+  return lines.slice(from + 1, to < 0 ? lines.length : to).map((l, i) => ({ text: l, fenced: fenced[from + 1 + i] }));
+}
+
+function affordanceFailures(lines, fenced) {
+  const rows = affordanceRows(lines, fenced);
+  if (rows === undefined) return [];
+  if (rows === null) return ["missing-control-column: spec.md Affordances has no table with a separator row and a Control column"];
+  const out = [];
+  for (const { line, cells, control } of rows) {
+    const where = `spec.md line ${line}`;
+    if (control === "") out.push(`empty-control: ${where} has an empty Control cell`);
+    else if (/^[ `]*custom:/.test(control)) {
+      // parseCell reads a backticked cell as a plain name, so a backticked custom: cell is rejected here.
+      if (!control.startsWith("custom:") || !parseCell(control)) out.push(`custom-no-reason: ${where} has "${control}", which is not custom: <component> then none found:, recorded: or asked: "<words>"`);
+    } else if (!parseCell(control)) {
+      out.push(`unnamed-control: ${where} has "${control}", which is not one backticked name or a custom: form`);
+    }
+    if (cells.some((c) => c.includes("(DESTRUCTIVE)")) && !cells.some((c) => /confirm/i.test(c))) {
+      out.push(`destructive-no-confirm: ${where} is (DESTRUCTIVE) and no cell of the row names a confirm step`);
+    }
+  }
+  return out;
+}
+
+function screenFailures(html, file) {
+  const out = [];
+  let script = /<script/i.test(html);
+  const refs = [];
+  for (const tag of html.match(TAG) ?? []) {
+    for (const m of tag.slice(1).replace(/^[^\s/>]+/, "").matchAll(ATTR)) {
+      const name = m[1].toLowerCase();
+      const value = m[2] ?? m[3] ?? m[4];
+      if (value === undefined) continue;
+      if (/^on[a-z]+$/.test(name)) script = true;
+      else if (REFERENCING.has(name) && isExternal(value.trim())) refs.push(`${name}="${value}"`);
+    }
+  }
+  for (const m of html.matchAll(/url\(([^)]*)\)/gi)) if (isExternal(bare(m[1]))) refs.push(`url(${bare(m[1])})`);
+  for (const m of html.matchAll(/@import\s*(["'])([^"']*)\1/gi)) if (isExternal(bare(m[2]))) refs.push(`@import ${bare(m[2])}`);
+  if (script) out.push(`screen-script: ${file} holds a script tag or an on<event> attribute`);
+  if (refs.length > 0) out.push(`screen-external-reference: ${file} loads ${refs[0].slice(0, 80)}`);
+  return out;
+}
+
+// The staged set is read after the runtime-dir.js copy found no link or tracked file below the runtime folder, and readStaged still refuses a link, so a committed set is reachable only through its staged copy.
+function check(args, cwd) {
+  if (args.length !== 1) throw new Stop(2, CHECK_USAGE);
+  const name = args[0];
+  if (!SLUG.test(name)) throw new Stop(2, `${CHECK_USAGE}, where slug matches ${SLUG.source}`);
+  const { root } = findRoot(cwd);
+  const dir = path.join(runtimeFolder(root), name);
+  const shown = `${RUNTIME_REL}/${name}`;
+  const st = lstatOrNull(dir);
+  if (st === null) throw new Stop(2, `no staged set at ${shown}`);
+  if (st.isSymbolicLink() || !st.isDirectory()) throw new Stop(1, `${shown} must be a real folder`);
+
+  const screensDir = path.join(dir, "screens");
+  const sst = lstatOrNull(screensDir);
+  if (sst !== null && (sst.isSymbolicLink() || !sst.isDirectory())) throw new Stop(1, `${shown}/screens must be a real folder`);
+  const screens = [];
+  for (const file of sst === null ? [] : fs.readdirSync(screensDir).sort()) {
+    const bytes = file.endsWith(".html") ? readStaged(path.join(screensDir, file)) : null;
+    if (bytes !== null) screens.push({ stem: file.slice(0, -".html".length), file: `screens/${file}`, html: bytes.toString("utf8") });
+  }
+
+  const failures = [];
+  const raw = readStaged(path.join(dir, "spec.md"));
+  if (raw === null) {
+    failures.push(`missing-spec: ${shown} has no spec.md`);
+  } else {
+    const whole = raw.toString("utf8");
+    if (whole.startsWith(BOM)) failures.push("spec-bom: spec.md starts with a byte order mark");
+    const lines = stripBom(whole).split(/\r?\n/);
+    const fenced = fenceMask(lines);
+    // The header ends at the first line starting "## ", fenced or not, as find-design-set.js reads it.
+    const first = lines.findIndex((l) => l.startsWith("## "));
+    const header = lines.slice(0, first < 0 ? lines.length : first);
+    const status = header.find((l) => l.startsWith("Status:"));
+    if (status !== undefined && !/^Status: approved \d{4}-\d{2}-\d{2}$/.test(status)) {
+      failures.push(`bad-status-line: spec.md has "${status}", not "Status: approved <YYYY-MM-DD>"`);
+    }
+    const brief = header.map((l) => /^Brief:(.*)$/.exec(l)).find((m) => m !== null);
+    if (brief === undefined || brief[1].trim() === "") failures.push("missing-brief-line: spec.md has no Brief: line with a value");
+    failures.push(...headingFailures(lines, fenced), ...affordanceFailures(lines, fenced));
+
+    const listed = sectionRange(lines, fenced, "Per-screen layout")
+      .filter((l) => !l.fenced && l.text.startsWith("### "))
+      .map((l) => l.text.slice(4).trim());
+    const parked = new Set();
+    for (const l of sectionRange(lines, fenced, "Gap resolutions")) {
+      if (l.fenced || !/^[ \t]*\|/.test(l.text) || !splitCells(l.text).some((c) => c.startsWith("parked, needs input:"))) continue;
+      for (const m of l.text.matchAll(/`([^`]+)`/g)) parked.add(m[1].trim());
+    }
+    const stems = new Set(screens.map((s) => s.stem));
+    for (const screen of listed) {
+      if (!stems.has(screen)) failures.push(`listed-screen-no-file: spec.md lists "${screen}" and screens/${screen}.html does not exist`);
+    }
+    for (const s of screens) {
+      if (parked.has(s.stem)) failures.push(`parked-screen-drawn: ${s.file} is drawn for "${s.stem}", which a parked, needs input: row names`);
+      else if (!listed.includes(s.stem)) failures.push(`screen-file-not-listed: ${s.file} has no "### ${s.stem}" heading under Per-screen layout`);
+    }
+  }
+  for (const s of screens) failures.push(...screenFailures(s.html, s.file));
+
+  if (failures.length === 0) return { status: 0, stdout: "ok\n", stderr: "" };
+  return { status: 1, stdout: "", stderr: `${failures.map(oneLine).join("\n")}\n` };
+}
+
+const commands = { start, check };
 
 function run(argv, cwd = process.cwd()) {
   const name = argv[0];
