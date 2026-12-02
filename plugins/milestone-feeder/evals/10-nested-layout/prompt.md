@@ -7,6 +7,8 @@ Plan this brief, then print the plan file in full.
 
 # Brief: Export-status banner on the dashboard
 
+Milestone: Export status banner v0.1.0
+
 The dashboard should tell a user when their last export is still running.
 
 In scope:

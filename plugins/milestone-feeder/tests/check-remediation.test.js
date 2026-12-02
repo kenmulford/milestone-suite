@@ -136,6 +136,27 @@ test("a CRLF corrected body with a BOM holds an LF replacement exactly once", ()
   assert.equal(out.stdout, "");
 });
 
+test("a replacement that extends the span passes, and one that leaves the bare span outside itself fails", () => {
+  const span = "Depends on #3";
+  const replacement = "Depends on #3 and #4";
+  const live = `${SOURCE}${LF}Depends on #3${LF}`;
+  const passed = runFolded({ live, corrected: `${SOURCE}${LF}${replacement}${LF}`, span, replacement });
+  assert.equal(passed.status, 0, passed.stdout + passed.stderr);
+  assert.equal(passed.stdout, "");
+  const left = runFolded({ live, corrected: `${SOURCE}${LF}${replacement}${LF}${LF}${span}${LF}`, span, replacement });
+  assert.equal(left.status, 1, left.stdout + left.stderr);
+  assert.equal(left.stdout, `fail span-real-and-gone: ${span}\n`);
+});
+
+test("a replacement placed inside the span's text passes, since removing it must not rebuild the span", () => {
+  const span = "Depends on #3";
+  const replacement = "[x]";
+  const live = `${SOURCE}${LF}${span}${LF}`;
+  const out = runFolded({ live, corrected: `${SOURCE}${LF}Depends on #${replacement}3${LF}`, span, replacement });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "");
+});
+
 test("no arguments exit 2 with one stderr line and no stdout", () => {
   const out = run([]);
   assert.equal(out.status, 2);

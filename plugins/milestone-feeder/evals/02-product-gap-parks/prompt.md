@@ -7,6 +7,8 @@ Plan this brief, then print the plan file in full.
 
 # Brief: Featured items on the homepage
 
+Milestone: Featured items v0.1.0
+
 Add a "Featured" section to the homepage that highlights a selection of catalog items.
 
 In scope:

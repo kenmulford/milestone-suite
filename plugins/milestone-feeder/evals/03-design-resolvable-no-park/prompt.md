@@ -7,6 +7,8 @@ Plan this brief, then print the plan file in full.
 
 # Brief: Account settings page
 
+Milestone: Account settings v0.1.0
+
 Add an Account Settings page where a user can edit their profile (name, email, avatar) and
 notification preferences. Use the usual patterns.
 

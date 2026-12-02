@@ -109,8 +109,10 @@ function fiveChecks(liveText, correctedText, allRows) {
   const fail = (id, what) => fails.push(`fail ${id}: ${oneLine(what)}`);
   const corrections = rows.filter((r) => r.status === "CORRECTED");
   const applied = rows.filter((r) => r.status === "ALREADY_APPLIED");
+  // A replacement may extend its span ("Depends on #3" to "Depends on #3 and #4"), so the span is gone when it does not occur once every copy of the replacement is removed; a NUL stands where each was, so the neighbours of a copy do not join into the span.
   for (const r of corrections)
-    if (!live.includes(r.superseded_span) || corrected.includes(r.superseded_span)) fail("span-real-and-gone", r.superseded_span);
+    if (!live.includes(r.superseded_span) || corrected.split(r.replacement).join("\u0000").includes(r.superseded_span))
+      fail("span-real-and-gone", r.superseded_span);
   for (const r of corrections)
     if (occurrences(corrected, r.replacement) !== 1) fail("replacement-once", r.superseded_span);
   const liveHeads = headings(live);

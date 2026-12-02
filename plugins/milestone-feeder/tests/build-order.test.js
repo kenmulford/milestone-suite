@@ -96,12 +96,21 @@ test("a shared edit makes the later tag wait and lists the paths in edit order",
   );
 });
 
-test("an edge reason is optional and a tag may use _ and -", () => {
+test("an edge reason is optional", () => {
   const res = runInput({
-    candidates: [{ tag: "#a_1" }, { tag: "#b-2" }],
-    edges: ["#b-2 depends_on #a_1"],
+    candidates: [{ tag: "#a1" }, { tag: "#b2" }],
+    edges: ["#b2 depends_on #a1"],
   });
-  assert.equal(res.stdout, "- Wave 1: #a_1\n- Wave 2: #b-2 (depends on #a_1)\n");
+  assert.equal(res.stdout, "- Wave 1: #a1\n- Wave 2: #b2 (depends on #a1)\n");
+});
+
+test("a tag with _ or - is refused, the tag pattern deploy.js applies", () => {
+  for (const tag of ["#a_b", "#a-b"])
+    assertMalformed(runInput({ candidates: [{ tag }] }), "malformed input: candidate tag must match #[A-Za-z0-9]+");
+  assertMalformed(
+    runInput({ candidates: [{ tag: "#a" }, { tag: "#b" }], edges: ["#a depends_on #a_b"] }),
+    "malformed input: edge is not a depends_on edge: #a depends_on #a_b",
+  );
 });
 
 test("malformed input exits 2 with one stderr line naming the problem", () => {
@@ -113,11 +122,11 @@ test("malformed input exits 2 with one stderr line naming the problem", () => {
   );
   assertMalformed(
     runInput({ candidates: [{ tag: "A" }] }),
-    "malformed input: candidate tag must match #[A-Za-z0-9_-]+",
+    "malformed input: candidate tag must match #[A-Za-z0-9]+",
   );
   assertMalformed(
     runInput({ candidates: ["#A"] }),
-    "malformed input: candidate tag must match #[A-Za-z0-9_-]+",
+    "malformed input: candidate tag must match #[A-Za-z0-9]+",
   );
   assertMalformed(
     runInput({ candidates: [{ tag: "#A", edits: "x" }] }),

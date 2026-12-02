@@ -55,3 +55,5 @@ build splits along; the split may merge, reorder, or keep them as it sees fit.
 
 ## Out of scope
 - Multi-currency, tax jurisdictions, mobile apps, and a public marketing site.
+
+Split answer: Confirm

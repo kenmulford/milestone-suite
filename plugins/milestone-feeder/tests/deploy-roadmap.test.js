@@ -84,7 +84,7 @@ function scratch(plans, { manifest = {}, text } = {}) {
         JSON.stringify({
           milestone: p.milestone,
           clean: true,
-          issues: Object.fromEntries(p.rows.filter((r) => r.marker !== "parked").map((r) => [r.tag, { number: r.number, body: r.body }])),
+          issues: Object.fromEntries(p.rows.filter((r) => p.carry || r.marker !== "parked").map((r) => [r.tag, { number: r.number, body: r.body }])),
         }),
       );
   }
@@ -336,6 +336,26 @@ test("a run killed at milestone 3 resumes: milestones 1 and 2 write nothing and 
   assert.equal(manifestOf(repo).parentIssue, 900);
 });
 
+test("a parked row's carried record entry is no child: only the unparked issue is linked", { skip }, () => {
+  const plans = [
+    plan(1, 2, {
+      deployed: true,
+      carry: true,
+      waves: "- Wave 1: #T1\n",
+      rows: [
+        { tag: "#T1", title: "Issue 1.1", number: 101, body: "Body.\n" },
+        { tag: "#T2", title: "Issue 1.2", marker: "parked", number: 102, body: "" },
+      ],
+    }),
+  ];
+  const repo = scratch(plans);
+  const stub = newStub(world({ plans }));
+  const out = deploy(repo, stub);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(linksOf(stub), [SUB(900, 101)]);
+  assert.equal(manifestOf(repo).parentIssue, 900);
+});
+
 test("a milestone whose record lists no issues still gets the parent body and block, makes no link and prints no left-out line", { skip }, () => {
   const plans = [plan(1, 1, { rows: [{ tag: "#T1", title: "Parked thing", marker: "parked", number: 101, body: "" }] })];
   const repo = scratch(plans);
@@ -538,6 +558,27 @@ test("pending lists a manifest with a receipt when a plan file it names is undep
   const unreceipted = scratch(plans);
   for (const p of plans) fs.writeFileSync(path.join(unreceipted.dir, ".milestone-feeder", `deploy-${p.slug}.json`), JSON.stringify(record(p)));
   assert.deepEqual(lines(pending(unreceipted).stdout).map(fold), [MANIFEST], "full records and no receipt is a run killed before the parent");
+});
+
+test("pending lists no manifest whose name create refuses", () => {
+  const repo = scratch([plan(1, 2, { deployed: true })], { manifest: { parentIssue: 900 } });
+  const dir = path.join(repo.dir, ".milestone-feeder");
+  for (const name of ["roadmap-My Plan.md", "roadmap-a_b.md", "roadmap--a.md"]) fs.writeFileSync(path.join(dir, name), "not a manifest\n");
+  assert.deepEqual(lines(pending(repo).stdout), []);
+});
+
+test("a manifest whose receipt names a deleted issue creates a new parent", { skip }, () => {
+  const plans = [plan(1)];
+  const repo = scratch(plans, { manifest: { parentIssue: 900 } });
+  const rows = [
+    ...world({ plans, parentCreate: 901 }),
+    { match: ["api", `${API}issues/900`], status: 1, stderr: "gh: Not Found (HTTP 404)\n" },
+  ];
+  const stub = newStub(rows);
+  const out = deploy(repo, stub);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.ok(out.stdout.endsWith("parent\t901\tcreated\nclean\n"), out.stdout);
+  assert.equal(manifestOf(repo).parentIssue, 901);
 });
 
 test("pending lists a manifest whose entry has no plan file yet", () => {

@@ -8,8 +8,9 @@ const { stripBom, lf, foldPath: fold, isObject, readText: readFile, writeAtomic:
 
 const USAGE =
   "usage: plan-file parse <file> | plan-file render <input.json> [--out <file> | --out-dir <dir>]";
-const TAG = /^#[A-Za-z0-9_-]+$/;
-const ISSUE_HEADING = /^### (#[A-Za-z0-9_-]+) - (.*)$/;
+const TAG = /^#[A-Za-z0-9]+$/;
+const ISSUE_HEADING = /^### (#[A-Za-z0-9]+) - (.*)$/;
+const TAG_HEADING = /^### #\S* - /;
 const GROUP = /^(.*) {3}\[([^[\]]*)\]$/;
 const IMPLIED = "implied - review / trim / augment";
 const PARKED = "parked - needs product input";
@@ -137,8 +138,12 @@ function parsePlan(source) {
   }
   const issuesEnd = advisory === -1 ? grounding : advisory;
   const starts = [];
-  for (let i = issues + 1; i < issuesEnd; i++)
-    if (!inside.has(i) && ISSUE_HEADING.test(lines[i])) starts.push(i);
+  for (let i = issues + 1; i < issuesEnd; i++) {
+    if (inside.has(i)) continue;
+    if (ISSUE_HEADING.test(lines[i])) starts.push(i);
+    // A tag outside the pattern would otherwise read as body text of the issue above it.
+    else if (TAG_HEADING.test(lines[i])) throw fail(`issue heading tag must match #[A-Za-z0-9]+: ${lines[i]}`);
+  }
 
   const preambleEnd = starts.length > 0 ? starts[0] : issuesEnd;
   if (lines.slice(issues + 1, preambleEnd).some((l) => l !== ""))
@@ -219,7 +224,7 @@ function validateInput(data, readBody) {
     const at = `issues[${i}]`;
     if (!isObject(e)) throw fail(`${at} must be an object`);
     if (typeof e.tag !== "string" || !TAG.test(e.tag))
-      throw fail(`${at}.tag must match #[A-Za-z0-9_-]+`);
+      throw fail(`${at}.tag must match #[A-Za-z0-9]+`);
     if (seen.has(e.tag)) throw fail(`duplicate tag ${e.tag}`);
     seen.add(e.tag);
     const title = oneLine(e.title, `${at}.title`);

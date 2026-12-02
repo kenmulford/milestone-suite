@@ -37,11 +37,13 @@ argument-hint: "<bug report> [--milestone <title>]"
    `gh api "repos/{owner}/{repo}/milestones?state=open&per_page=100" --paginate --slurp`
 
    No open milestone is the stop rule for none. The only open milestone is used. With `--milestone <title>` the skill asks nothing and uses the open milestone with that exact title, and a title that names none is the stop rule for an unmatched title. With several open milestones and no `--milestone`, the skill asks once with `AskUserQuestion`, with the milestones as options when four or fewer are open and in the question text when more, and uses the answer, and no answer is the stop rule for several open milestones. A title held by two open milestones names none. Keep the `<number>` of the chosen milestone, which matches `^[1-9][0-9]*$`.
-4. **Check the checkout.** Open the run folder. The first line below prints the feeder folder of the repo and the second the UTC stamp, so reruns never collide. `<outDir>` is the printed folder, a `/` and the stamp, and the Write tool makes it with its first file.
+4. **Check the checkout.** Open the run folder. The first line below prints the feeder folder of the repo and the second the UTC stamp, so reruns never collide. `<outDir>` is the printed folder, a `/` and the stamp, and `mkdir -p` makes it, because the export index below cannot open in a folder that does not exist.
 
    `node "${CLAUDE_PLUGIN_ROOT}/contracts/runtime-dir.js" feeder`
 
    `date -u +%Y%m%dT%H%M%SZ`
+
+   `mkdir -p "<outDir>"`
 
    `git -C "<root>" status --porcelain -uall`
 

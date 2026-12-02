@@ -7,6 +7,8 @@ Plan this brief, then print the plan file in full.
 
 # Brief: Danger button variant
 
+Milestone: Danger button v0.1.0
+
 Add a "danger" variant to the app's button component, for destructive actions like
 delete and remove. It should look like the existing primary button but use the app's
 danger color instead. Wire the new variant into the existing button component.

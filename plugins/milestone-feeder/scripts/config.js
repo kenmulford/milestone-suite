@@ -59,6 +59,9 @@ function check(file, key, value, type) {
   return value;
 }
 
+// An unset list prints as [], because the workflows refuse null for a list and a profile without these keys is the common case.
+const unset = (spec) => (spec.type === "string[]" && spec.default === null ? [] : spec.default);
+
 function readSchema(file) {
   return readJson(path.join(CONTRACTS, `${file}.schema.json`)).keys;
 }
@@ -126,7 +129,7 @@ function readConfig(repoDir) {
       const { found, value } = lookup(file, raw, key);
       if (found) values[key] = check(file, key, value, schema[key].type);
       else if (schema[key].required) throw new ConfigError(`${file}.json: missing ${key}`);
-      else values[key] = schema[key].default;
+      else values[key] = unset(schema[key]);
     }
     for (const key of keys) setPath(out, key, values[key]);
     for (const key of wanted) if (nested(key)) setPath(out, key, values[key]);

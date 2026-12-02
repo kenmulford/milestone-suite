@@ -7,6 +7,8 @@ Plan this brief, then print the plan file in full.
 
 # Brief: Admin list pages
 
+Milestone: Admin list pages v0.1.0
+
 Build the admin list pages. Each page shows a table of its records with the standard
 columns for that entity, plus row actions (view / edit / delete).
 

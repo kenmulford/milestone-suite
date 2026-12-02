@@ -361,6 +361,49 @@ test("the clean-or-dirty check, the export, the .ignore file and the run folder"
   assert.equal(after.stdout, dirty.stdout, "the real index is untouched");
 });
 
+test("the run folder is made by mkdir -p right after the stamp and before the export reads its index", () => {
+  const step = skill.stepText("Check the checkout");
+  assert.ok(!step.includes("the Write tool makes it with its first file"));
+  ascending(step, ["date -u", 'mkdir -p "<outDir>"', "read-tree"]);
+  const line = spanOf('mkdir -p "<outDir>"');
+  assert.equal(line, 'mkdir -p "<outDir>"');
+  if (process.platform !== "win32") {
+    const target = fold(path.join(temp("plan-skill-outdir-"), "feeder", "20260101T000000Z"));
+    const out = skill.runLine(line, { outDir: target });
+    assert.equal(out.status, 0, out.stderr);
+    assert.ok(fs.statSync(target).isDirectory());
+  }
+});
+
+test("an argument whose last line is Explicit title is split before the rest is sorted into issue, path or text", () => {
+  const step = skill.stepText("Read the brief");
+  assert.ok(
+    step.includes(
+      "An argument whose last line is `Explicit title: <title>` has that line taken off and used as the explicit title before the rest is sorted into `#<n>`, a path or text, because a two-line argument would otherwise read as inline text.",
+    ),
+  );
+  assert.ok(step.indexOf("Explicit title:") < step.indexOf("Read the argument as one of three"));
+});
+
+test("the render input sets slugSource to the milestone title, so a re-plan under the kept title finds its deploy record", () => {
+  const step = skill.stepText("Render");
+  assert.ok(
+    step.includes(
+      "`slugSource` as the milestone title, so a re-plan under the same title writes the same plan file and finds its deploy record",
+    ),
+  );
+  assert.ok(step.includes("`versionProvenance`, `slugSource`, `sourceBrief`"));
+});
+
+test("a row that reaches a parked row through a depends_on edge or a shared-file after edge is dropped", () => {
+  const park = skill.stepText("Park");
+  assert.ok(
+    park.includes(
+      "The edges are the `depends_on` strings of `breakdown` and of step 6 and the shared-file `after` lines of step 7, walked nearest first in the order listed, because `deploy.js` skips every row whose `## Dependencies` lines reach a parked row",
+    ),
+  );
+});
+
 test("the run folder line prints the feeder folder of the repo", () => {
   const repo = repoOf();
   const out = skill.runLine(spanOf("runtime-dir.js"), {}, { cwd: repo.root, env: repo.env });

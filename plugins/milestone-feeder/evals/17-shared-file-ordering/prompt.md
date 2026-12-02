@@ -7,6 +7,8 @@ Plan this brief, then print the plan file in full.
 
 # Brief: CSV exports
 
+Milestone: CSV exports v0.1.0
+
 Let a signed-in user export a report as CSV. The user queues an export, the export runs in
 the background, and finished exports are listed back to the user. The report is the user's
 archive listing, one CSV row per archived item with columns `name`, `size_bytes`, `archived_at`,

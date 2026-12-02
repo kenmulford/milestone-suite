@@ -3,9 +3,9 @@
 const fs = require("node:fs");
 
 const USAGE = "usage: build-order <input.json>";
-const TAG = /^#[A-Za-z0-9_-]+$/;
+const TAG = /^#[A-Za-z0-9]+$/;
 const EDGE =
-  /^(#[A-Za-z0-9_-]+) depends_on (#[A-Za-z0-9_-]+)(?: - [^\n]*)?$/;
+  /^(#[A-Za-z0-9]+) depends_on (#[A-Za-z0-9]+)(?: - [^\n]*)?$/;
 
 class BuildOrderError extends Error {
   constructor(message, exitCode) {
@@ -30,7 +30,7 @@ function validate(data) {
     throw malformed("candidates must be an array");
   const candidates = data.candidates;
   if (!candidates.every((c) => isObject(c) && typeof c.tag === "string" && TAG.test(c.tag)))
-    throw malformed("candidate tag must match #[A-Za-z0-9_-]+");
+    throw malformed("candidate tag must match #[A-Za-z0-9]+");
   const badEdits = candidates.find((c) => c.edits != null && !isStrings(c.edits));
   if (badEdits) throw malformed(`edits of ${badEdits.tag} must be an array of strings`);
   const seen = new Set();

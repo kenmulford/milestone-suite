@@ -7,6 +7,8 @@ Plan this brief, then print the plan file in full.
 
 # Brief: CSV export for the Reports page
 
+Milestone: Reports CSV export v0.1.0
+
 Add user-facing CSV export to the existing Reports page.
 
 In scope:

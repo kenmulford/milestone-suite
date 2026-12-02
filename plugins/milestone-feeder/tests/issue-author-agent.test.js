@@ -66,7 +66,16 @@ test("issue-author: a ui body carries Platform source and Controls lines, with t
   assert.ok(text.includes("`Platform source:`"));
   assert.ok(text.includes("`Controls:`"));
   assert.ok(text.includes("`none found: <what was searched>`"));
-  assert.ok(text.includes("`none`"));
+});
+
+test("issue-author: the Controls line is one line per control and platform, or the single none line", () => {
+  const text = agentText();
+  assert.ok(
+    text.includes(
+      "`Controls:` is one `- Controls: <platform>: <cell>` line per control and platform, with `<cell>` a backticked control or `custom: <component>` with one reason",
+    ),
+  );
+  assert.ok(text.includes("the single line `- Controls: none` when the issue adds or replaces no control"));
 });
 
 test("issue-author: labels never include logic, and the dropped inputs are not named as inputs", () => {

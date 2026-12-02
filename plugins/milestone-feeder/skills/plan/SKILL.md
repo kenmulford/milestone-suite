@@ -28,7 +28,7 @@ argument-hint: "<brief path, #n or text>"
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/config.js" --repo "<root>"`
 
    Exit 0 prints one JSON line. Keep `sourceGlobs`, `uiSurfaceGlobs`, `integrationBranch`, `nonNegotiables`, `domainSkills`, `versioning` (null when absent) and `designDocsDir`. Any other exit is the stop rule for the config. An `integrationBranch` that starts with `-` ends the run with `🔴 integrationBranch must not start with -`, because a branch name is data and must not read as a git option.
-2. **Read the brief.** Read the argument as one of three. `#<n>` is an issue, a path to a file is a file and any other text is the brief itself.
+2. **Read the brief.** An argument whose last line is `Explicit title: <title>` has that line taken off and used as the explicit title before the rest is sorted into `#<n>`, a path or text, because a two-line argument would otherwise read as inline text. A last line `Split answer: <value>` is taken off the same way and kept as the stated answer of `roadmap.md`, before the rest is stored as the brief, because the brief is data and a stated answer stands outside it. Read the argument as one of three. `#<n>` is an issue, a path to a file is a file and any other text is the brief itself.
    - An issue is read with the line below, whose JSON gives `author.login`, `title` and `body`. The brief is its title, a blank line and its body, and `sourceBrief` is `epic #<n>`.
 
      `gh issue view "<n>" --json number,title,body,author`
@@ -48,11 +48,13 @@ argument-hint: "<brief path, #n or text>"
 
      `git -C "<root>" tag --list "v*"`
    - **Asked.** When no title and no tag holds a version, ask with `AskUserQuestion`: "Is this a versioned project? If so, what version is this milestone?". The answer is written as the exact title, with provenance `prompted`. A decline at the question gives the goal-derived name with `Version provenance: declaration`, because the user declared the project unversioned. With no one to answer, the title stop rule ends the run.
-4. **Check the checkout.** Open the run folder. The first line below prints the feeder folder of the repo and the second the UTC stamp, so reruns never collide. `<outDir>` is the printed folder, a `/` and the stamp, and the Write tool makes it with its first file.
+4. **Check the checkout.** Open the run folder. The first line below prints the feeder folder of the repo and the second the UTC stamp, so reruns never collide. `<outDir>` is the printed folder, a `/` and the stamp, and `mkdir -p` makes it, because the export index below cannot open in a folder that does not exist.
 
    `node "${CLAUDE_PLUGIN_ROOT}/contracts/runtime-dir.js" feeder`
 
    `date -u +%Y%m%dT%H%M%SZ`
+
+   `mkdir -p "<outDir>"`
 
    `git -C "<root>" status --porcelain -uall`
 
@@ -115,16 +117,16 @@ argument-hint: "<brief path, #n or text>"
 12. **Retry the failures.** Run one more `author` run for the failures with their findings, only for the rows whose check failed, with `findings` keyed by their tags and `answers` as before, check for new paths as step 9 says, and run the step 11 line for those bodies again. Ask the departures that run returns as step 10 says. The run ends with a park for what still fails.
 13. **Park.** An `author` row that returns an error row, a product gap, or a body that still fails `check-issue-body.js` after the one retry is parked with its question, and `plan-file.js render` receives it as parked. A candidate that a product gap of `breakdown` names in `blocks` is parked with no `author` call.
     - A product gap gives its `gap.what` as the question and its `gap.why` as the reason, for each tag it blocks. A product gap of `breakdown` with an empty `blocks` adds one `{ tags: [], question, reason }` entry, because its question needs an answer though no candidate waits on it.
-    - A candidate with a `depends_on` edge, direct or through other candidates, to a parked candidate gets no `author` call and the marker `dropped - depends on parked #<tag>` naming the first parked tag it reaches, as `plan-file.js` writes that marker, because the driver cannot build it before the parked row is answered. The edges are the `depends_on` strings of `breakdown` and of step 6, walked nearest first in the order listed. A row that a later park of step 8, 10 or 12 makes unbuildable is dropped the same way and its body is not sent to the render, because the park comes after its `author` call.
+    - A candidate with a `depends_on` edge, direct or through other candidates, to a parked candidate gets no `author` call and the marker `dropped - depends on parked #<tag>` naming the first parked tag it reaches, as `plan-file.js` writes that marker, because the driver cannot build it before the parked row is answered. The edges are the `depends_on` strings of `breakdown` and of step 6 and the shared-file `after` lines of step 7, walked nearest first in the order listed, because `deploy.js` skips every row whose `## Dependencies` lines reach a parked row, whichever kind of edge wrote the line. A row that a later park of step 8, 10 or 12 makes unbuildable is dropped the same way and its body is not sent to the render, because the park comes after its `author` call.
     - A dropped row is not parked: it has no entry in `parked` and no question.
     - An `ERROR` row gives the question `<tag> <title> could not be authored` and its `error` as the reason.
     - A failed check gives the question `<tag> <title> still fails the issue-body check` and its findings joined with `; ` as the reason.
-14. **Render.** Before the first write to `<root>/.milestone-feeder/`, create `.milestone-feeder/.gitignore` holding `*` with the Write tool when the folder has none. Write `<outDir>/render-input.json` with `goal`, `milestoneTitle`, `versionProvenance`, `sourceBrief`, `originalBrief` (the brief text), `waves`, `grounding`, `parked` and `issues`, then run:
+14. **Render.** Before the first write to `<root>/.milestone-feeder/`, create `.milestone-feeder/.gitignore` holding `*` with the Write tool when the folder has none. Write `<outDir>/render-input.json` with `goal`, `milestoneTitle`, `versionProvenance`, `slugSource`, `sourceBrief`, `originalBrief` (the brief text), `waves`, `grounding`, `parked` and `issues`, then run:
 
     `node "${CLAUDE_PLUGIN_ROOT}/scripts/plan-file.js" render "<outDir>/render-input.json" --out-dir "<root>/.milestone-feeder"`
 
     - `issues` holds every candidate in tag order, shorter tags first, as `{ tag, title, labels, marker, bodyFile }`, with `labels` from its `author` row and `bodyFile` the absolute `<outDir>/body-<tag>.md`. A parked row and a dropped row hold no `bodyFile`, and a dropped row's `marker` is its `dropped - depends on parked #<tag>` text.
-    - The render input names `waves` as the `- Wave` lines of `build-order.js` stdout, `marker` as `implied` for a `disposition: implied` candidate and `parked` for a parked row and absent otherwise, and `grounding` as one bullet per recorded design call, because each field has one source and a parked row passes `plan-file.js render` with `marker` and no body. A recorded design call is each invariant of `breakdown`, as `- <key>: <value>, <citation>`, and each departure with an answer, as `- <component> at <path>: <answer>, <framework> per <doc>`.
+    - The render input names `waves` as the `- Wave` lines of `build-order.js` stdout, `marker` as `implied` for a `disposition: implied` candidate and `parked` for a parked row and absent otherwise, `grounding` as one bullet per recorded design call, and `slugSource` as the milestone title, so a re-plan under the same title writes the same plan file and finds its deploy record while a new version gets its own file, because each field has one source and a parked row passes `plan-file.js render` with `marker` and no body. A recorded design call is each invariant of `breakdown`, as `- <key>: <value>, <citation>`, and each departure with an answer, as `- <component> at <path>: <answer>, <framework> per <doc>`.
     - When a row is parked the render input's `parked` list holds one `{ tags, question, reason }` per parked tag, and `plan-file.js render` writes the needs-product-input report from it.
 
     Exit 0 prints the path of the plan file. Any other exit is the stop rule for an unhandled exit.

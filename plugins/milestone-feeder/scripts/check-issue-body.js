@@ -157,10 +157,25 @@ function makeDoc(lines) {
   return { lines, inFence: fenceMask(lines) };
 }
 
-// The label is the line minus leading whitespace and one "- " or "* " bullet.
+// The label is the line minus leading whitespace and one "- " bullet, the form the issue body contract states and the triage reads.
 function lineLabel(line) {
   const s = line.replace(/^[ \t]+/, "");
-  return s.startsWith("- ") || s.startsWith("* ") ? s.slice(2) : s;
+  return s.startsWith("- ") ? s.slice(2) : s;
+}
+
+// The label of each line a check reads, with the prefix its findings carry. A "* " bullet in front of one would make that check skip the line, so it is a finding.
+const BULLET_LABELS = { "Edits:": "Edits", "Sites searched:": "sites searched", [PLATFORM_LABEL]: "platform source", "Controls:": "controls" };
+
+function checkBullets(ctx) {
+  const { lines, inFence } = ctx.doc;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (inFence[i]) continue;
+    const s = lines[i].replace(/^[ \t]+/, "");
+    if (!s.startsWith("* ")) continue;
+    for (const [label, prefix] of Object.entries(BULLET_LABELS)) {
+      if (s.slice(2).startsWith(label)) ctx.add(`${prefix}: expected a "- " bullet, found "* "`);
+    }
+  }
 }
 
 // The section is the lines after the first heading outside a fence up to the next "## " line outside a fence, empty when there is no heading.
@@ -757,6 +772,7 @@ function check(argv) {
       checkControls,
       checkEdges,
       checkEdits,
+      checkBullets,
     ]) {
       stage(ctx);
     }

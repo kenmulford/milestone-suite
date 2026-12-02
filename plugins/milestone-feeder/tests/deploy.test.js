@@ -15,7 +15,14 @@ const {
 } = require("./helpers/deploy-world.js");
 
 const SCRIPT = path.join(__dirname, "..", "scripts", "deploy.js");
-const SOURCE = fs.readFileSync(SCRIPT, "utf8");
+const SOURCE = [
+  SCRIPT,
+  path.join(__dirname, "..", "scripts", "deploy-roadmap.js"),
+  path.join(__dirname, "..", "scripts", "deploy-reconcile.js"),
+  path.join(__dirname, "..", "scripts", "lib", "deploy-core.js"),
+]
+  .map((file) => fs.readFileSync(file, "utf8"))
+  .join("\n");
 const LABELS = JSON.parse(
   fs.readFileSync(path.join(__dirname, "..", "contracts", "labels.json"), "utf8"),
 );
@@ -123,7 +130,10 @@ test("a plan with no milestone creates it and every issue, rewrites the tags and
   assert.deepEqual(recordOf(repo), {
     milestone: 7,
     clean: true,
-    issues: { "#A": { number: 11, body: "Needs #12 and `#A`.\n" }, "#B": { number: 12, body: "After #11.\n" } },
+    issues: {
+      "#A": { number: 11, body: "Needs #12 and `#A`.\n", title: "First thing" },
+      "#B": { number: 12, body: "After #11.\n", title: "Second thing" },
+    },
   });
 });
 
@@ -141,7 +151,7 @@ test("a run that fails at the fourth create keeps three creates in the record an
     milestone: 7,
     clean: false,
     issues: Object.fromEntries(
-      repo.plan.issues.slice(0, 3).map((r, i) => [r.tag, { number: 11 + i, body: r.body }]),
+      repo.plan.issues.slice(0, 3).map((r, i) => [r.tag, { number: 11 + i, body: r.body, title: r.title }]),
     ),
   });
 
@@ -228,7 +238,7 @@ test("a closed match is printed as closed and is never recreated, reopened or ed
   assert.equal(callsTo(stub, "issues", "POST").length, 1);
   assert.equal(callsTo(stub, "issues/21", "PATCH").length, 0);
   assert.deepEqual(bodyOf(callsTo(stub, "issues/22", "PATCH")[0]), { body: "After #21.\n" });
-  assert.deepEqual(recordOf(repo).issues["#A"], { number: 21, body: null });
+  assert.deepEqual(recordOf(repo).issues["#A"], { number: 21, body: null, title: "First thing" });
 });
 
 test("an issue with a planned title whose author has no write access is not matched", { skip }, () => {
@@ -354,7 +364,7 @@ test("a failed write prints gh's error and the name of the write, exits 4 and ke
   assert.equal(descOut.status, 4);
   assert.match(descOut.stderr, /description patch/);
   assert.match(descOut.stderr, /HTTP 500: patch refused/);
-  assert.deepEqual(recordOf(descRepo).issues["#B"], { number: 12, body: "After #11.\n" });
+  assert.deepEqual(recordOf(descRepo).issues["#B"], { number: 12, body: "After #11.\n", title: "Second thing" });
   assert.equal(recordOf(descRepo).clean, false);
 });
 
@@ -406,9 +416,9 @@ test("a live body that matches neither the record nor the plan is kept; an equal
     [`${API}issues/43`],
   );
   assert.deepEqual(recordOf(repo).issues, {
-    "#A": { number: 41, body: "recorded A\n" },
-    "#B": { number: 42, body: "See #41.\n" },
-    "#C": { number: 43, body: "Plain.\n" },
+    "#A": { number: 41, body: "recorded A\n", title: "Alpha" },
+    "#B": { number: 42, body: "See #41.\n", title: "Beta" },
+    "#C": { number: 43, body: "Plain.\n", title: "Gamma" },
   });
 });
 
@@ -574,6 +584,239 @@ test("read-body exits 6 without a write for an outside issue and 4 on a failed g
   const failed = failing.run(process.execPath, [SCRIPT, "read-body", "53", file], { cwd: repo.dir });
   assert.equal(failed.status, 4, failed.stdout + failed.stderr);
   assert.equal(fs.existsSync(file), false);
+});
+
+test("read-body makes the folder of its output file", { skip }, () => {
+  const repo = scratch(AB);
+  const stub = newStub(table({ issues: { 7: [{ number: 51, title: "T", body: "Live\n" }] } }));
+  const file = path.join(repo.dir, "not-made", "brief.md");
+  const out = stub.run(process.execPath, [SCRIPT, "read-body", "51", file], { cwd: repo.dir });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(fs.readFileSync(file, "utf8"), "Live\n");
+});
+
+// ---- end-of-milestone fixes
+
+const EXPORT_ROWS = [
+  { tag: "#A", title: "Add export button", body: "Plain A.\n" },
+  { tag: "#B", title: "Add audit log", body: "Plain B.\n" },
+];
+const EXPORT_RECORD = {
+  milestone: 7,
+  clean: false,
+  issues: { "#A": { number: 10, body: "Plain A.\n" }, "#B": { number: 11, body: "Plain B.\n" } },
+};
+const EXPORT_ISSUES = [
+  { number: 10, title: "Add export helper", body: "Helper.\n" },
+  { number: 11, title: "Add export button", body: "Plain A.\n" },
+];
+
+test("a recorded tag match whose issue has another title falls through to the title match, in deploy", { skip }, () => {
+  const repo = scratch(EXPORT_ROWS, { record: EXPORT_RECORD });
+  const stub = newStub(table({ milestones: [milestone(7, "x")], issues: { 7: EXPORT_ISSUES }, creates: [12] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t11\tmatched\n#B\t12\tcreated\nclean\n");
+  assert.equal(callsTo(stub, "issues/10", "PATCH").length, 0);
+  assert.equal(callsTo(stub, "issues/11", "PATCH").length, 0);
+  assert.deepEqual(recordOf(repo).issues["#A"], { number: 11, body: "Plain A.\n", title: "Add export button" });
+});
+
+// #A is re-lettered onto the issue the record holds under #B.
+const RELETTER_ROWS = [
+  { tag: "#A", title: "Add export button", body: "Button v2.\n" },
+  { tag: "#B", title: "Add audit log", body: "Log.\n" },
+];
+const RELETTER_WORLD = {
+  milestones: [milestone(7, "x")],
+  issues: {
+    7: [
+      { number: 10, title: "Add export helper", body: "Helper.\n" },
+      { number: 11, title: "Add export button", body: "Button v1.\n" },
+    ],
+  },
+  creates: [12],
+};
+const relettered = () =>
+  scratch(RELETTER_ROWS, {
+    record: { milestone: 7, clean: false, issues: { "#A": { number: 10, body: "Helper.\n" }, "#B": { number: 11, body: "Button v1.\n" } } },
+  });
+
+test("a re-lettered match takes its base body from the record entry with the same number, so deploy edits the live body", { skip }, () => {
+  const repo = relettered();
+  const stub = newStub(table(RELETTER_WORLD));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t11\tmatched\n#B\t12\tcreated\nclean\n");
+  assert.deepEqual(callsTo(stub, "issues/11", "PATCH").map(bodyOf), [{ body: "Button v2.\n" }]);
+  assert.equal(recordOf(repo).issues["#A"].body, "Button v2.\n");
+});
+
+test("a re-lettered match takes its base body from the record entry with the same number, so reconcile patches the live body", { skip }, () => {
+  const repo = relettered();
+  const stub = newStub(table(RELETTER_WORLD));
+  const out = stub.run(process.execPath, [SCRIPT, "reconcile", repo.planPath], { cwd: repo.dir });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.ok(out.stdout.startsWith("#A\t11\tpatched\n"), out.stdout);
+  assert.deepEqual(callsTo(stub, "issues/11", "PATCH").map(bodyOf), [{ body: "Button v2.\n" }]);
+});
+
+test("an issue renamed on GitHub stays matched through its recorded title: no duplicate, no stray line", { skip }, () => {
+  const rows = [{ tag: "#A", title: "Add export button", body: "Plain A.\n" }];
+  const repo = scratch(rows);
+  const first = deploy(newStub(table({ creates: [10] })), repo);
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  assert.equal(recordOf(repo).issues["#A"].title, "Add export button");
+  const world = {
+    milestones: [milestone(7, "- Wave 1: #10\n")],
+    issues: { 7: [{ number: 10, title: "Add CSV export button", body: "Plain A.\n" }] },
+  };
+  const stub = newStub(table(world));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t10\tmatched\nclean\n");
+  assert.equal(callsTo(stub, "issues", "POST").length, 0);
+  const again = newStub(table(world)).run(process.execPath, [SCRIPT, "reconcile", repo.planPath], { cwd: repo.dir });
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.equal(again.stdout, "#A\t10\tmatched\n");
+});
+
+test("a parked row's carried record entry is dropped when a matched row holds the same number", { skip }, () => {
+  const rows = [
+    { tag: "#B", title: "Add SSO", marker: "parked", body: "" },
+    { tag: "#C", title: "Add audit log", body: "Log.\n" },
+  ];
+  const repo = scratch(rows, { record: { milestone: 7, clean: false, issues: { "#B": { number: 12, body: "Log.\n" } } } });
+  const stub = newStub(
+    table({ milestones: [milestone(7, "- Wave 1: #B, #12\n")], issues: { 7: [{ number: 12, title: "Add audit log", body: "Log.\n" }] } }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "🔴 #B Add SSO: no question recorded\n#B\t\tparked\n#C\t12\tmatched\nclean\n");
+  const issues = recordOf(repo).issues;
+  assert.deepEqual(Object.keys(issues), ["#C"]);
+  assert.equal(issues["#C"].number, 12);
+});
+
+test("a recorded tag match whose issue has another title falls through to the title match, in reconcile", { skip }, () => {
+  const repo = scratch(EXPORT_ROWS, { record: EXPORT_RECORD });
+  const stub = newStub(table({ milestones: [milestone(7, "x")], issues: { 7: EXPORT_ISSUES }, creates: [12] }));
+  const out = stub.run(process.execPath, [SCRIPT, "reconcile", repo.planPath], { cwd: repo.dir });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.ok(out.stdout.startsWith("#A\t11\tmatched\n#B\t12\tcreated\n"), out.stdout);
+  assert.equal(callsTo(stub, "issues/10", "PATCH").length, 0);
+});
+
+test("a tag after a letter, a digit or an underscore is no plan tag, and one after a slash or a dot is, in the rewrite and in findTags", () => {
+  const numbers = new Map([
+    ["#A", 11],
+    ["#2", 12],
+    ["#B", 13],
+  ]);
+  const tags = new Set(numbers.keys());
+  const rows = [
+    ["acme/lib#2", "acme/lib#2", 0],
+    ["acme/lib#A", "acme/lib#A", 0],
+    ["spec.md#A", "spec.md#A", 0],
+    ["guide#A", "guide#A", 0],
+    ["https://x.dev/guide#A", "https://x.dev/guide#A", 0],
+    ["(#A)", "(#11)", 1],
+    ["#A,", "#11,", 1],
+    ["see\n#2 and (#2)", "see\n#12 and (#12)", 2],
+    ["#A", "#11", 1],
+    ["#A/#B", "#11/#13", 2],
+    ["docs/#A and v1.#B", "docs/#11 and v1.#13", 2],
+    ["_#A", "_#A", 0],
+  ];
+  for (const [input, expected, count] of rows) {
+    assert.equal(rewriteTags(input, numbers), expected, JSON.stringify(input));
+    assert.equal(findTags(input, tags).length, count, JSON.stringify(input));
+  }
+});
+
+test("a closed matched issue that still holds a plan tag ends clean with one warning line", { skip }, () => {
+  const repo = scratch(AB, { record: { milestone: 7, clean: false, issues: {} } });
+  const stub = newStub(
+    table({
+      milestones: [milestone(7, "x")],
+      issues: { 7: [{ number: 21, title: "First thing", state: "closed", body: "Needs #B still\n" }] },
+      labels: ["ui"],
+      creates: [22],
+    }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t21\tclosed\n#B\t22\tcreated\nclean\n");
+  assert.equal(out.stderr, "deploy: issue #21 is closed and still holds plan tag #B\n");
+  assert.equal(recordOf(repo).clean, true);
+  assert.equal(callsTo(stub, "issues/21", "PATCH").length, 0);
+});
+
+test("--adopt-milestone naming another number than the one the record resolves exits 2 with no write, and the same number deploys", { skip }, () => {
+  const repo = scratch(AB, { record: { milestone: 4, clean: false, issues: {} } });
+  const stub = newStub(
+    table({ milestones: [milestone(4, repo.plan.waves), milestone(9, "other")], issues: { 4: [] }, labels: ["ui"], creates: [11, 12] }),
+  );
+  const refused = deploy(stub, repo, ["--adopt-milestone", "9"]);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.equal(lines(refused.stderr).length, 1, refused.stderr);
+  assert.match(refused.stderr, /\b4\b.*\b9\b|\b9\b.*\b4\b/);
+  assert.deepEqual(writesOf(stub), []);
+  const same = deploy(stub, repo, ["--adopt-milestone", "4"]);
+  assert.equal(same.status, 0, same.stdout + same.stderr);
+  assert.equal(callsTo(stub, "milestones", "POST").length, 0);
+  assert.deepEqual(
+    callsTo(stub, "issues", "POST").map((c) => bodyOf(c).milestone),
+    [4, 4],
+  );
+});
+
+test("--adopt-milestone naming the milestone the record resolves deploys even when GitHub renamed it", { skip }, () => {
+  const repo = scratch(AB, { record: { milestone: 4, clean: false, issues: {} } });
+  const stub = newStub(
+    table({ milestones: [milestone(4, repo.plan.waves, { title: "Renamed on GitHub" })], issues: { 4: [] }, labels: ["ui"], creates: [11, 12] }),
+  );
+  const out = deploy(stub, repo, ["--adopt-milestone", "4"]);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(callsTo(stub, "milestones", "POST").length, 0);
+});
+
+test("a second deploy that parks a row keeps its record entry, so reconcile lists it parked with no red line", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "Alpha", body: "Plain.\n" },
+    { tag: "#B", title: "Beta", body: "Other.\n" },
+  ];
+  const repo = scratch(rows);
+  const first = deploy(newStub(table({ creates: [11, 12] })), repo);
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  fs.writeFileSync(
+    path.join(repo.dir, repo.planPath),
+    planText([rows[0], { tag: "#B", title: "Beta", marker: "parked", body: "" }]),
+  );
+  const world = {
+    milestones: [milestone(7, "- Wave 1: #11, #12\n")],
+    issues: { 7: [{ number: 11, title: "Alpha", body: "Plain.\n" }, { number: 12, title: "Beta", body: "Other.\n" }] },
+  };
+  const second = deploy(newStub(table(world)), repo);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.deepEqual(Object.keys(recordOf(repo).issues), ["#A", "#B"]);
+  const out = newStub(table(world)).run(process.execPath, [SCRIPT, "reconcile", repo.planPath], { cwd: repo.dir });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t11\tmatched\n#B\t12\tparked\n");
+});
+
+test("a kill recovery adopts an empty milestone whose description lacks the plan's final newline", { skip }, () => {
+  const repo = scratch(AB, { record: { milestone: null, clean: false, issues: {} } });
+  const stub = newStub(
+    table({ milestones: [milestone(5, repo.plan.waves.replace(/\n+$/, ""))], issues: { 5: [] }, labels: ["ui"], creates: [11, 12] }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(callsTo(stub, "milestones", "POST").length, 0);
+  assert.deepEqual(
+    callsTo(stub, "issues", "POST").map((c) => bodyOf(c).milestone),
+    [5, 5],
+  );
 });
 
 // ---- pending

@@ -300,6 +300,16 @@ test("a parked entry holds no body and renders its heading as the old template d
   assertExit2(withBody);
 });
 
+test("a tag with _ or - is refused at parse and at render, the pattern deploy.js applies", () => {
+  const rendered = renderInput({}).res;
+  assert.equal(rendered.status, 0, rendered.stderr);
+  const dir = temp("plan-file-");
+  for (const tag of ["#login-form", "#a_b"]) {
+    assertExit2(cli(["parse", put(dir, "plan.md", rendered.stdout.split("#A").join(tag))]));
+    assertExit2(renderInput({ waves: `- Wave 1: ${tag}\n`, issues: [{ tag, title: "T", labels: [], body: "x\n" }] }).res, "tag");
+  }
+});
+
 test("render input with a missing or mistyped field exits 2 naming it", () => {
   const cases = [
     [{ goal: undefined }, "goal"],

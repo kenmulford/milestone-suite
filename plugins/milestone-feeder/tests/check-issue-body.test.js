@@ -90,6 +90,38 @@ for (const [label, root] of [
   }
 }
 
+test("a ui body whose Platform source and Controls lines use a * bullet fails both as missing", () => {
+  const dir = tmp("cib-star-");
+  fs.writeFileSync(
+    path.join(dir, "body.md"),
+    "## Acceptance criteria\n\n- [ ] Rows load.\n* Platform source: the framework list page\n* Controls: none\n",
+  );
+  fs.writeFileSync(path.join(dir, "sections.txt"), "");
+  const run = spawnSync(
+    process.execPath,
+    [SCRIPT, path.join(dir, "body.md"), dir, "--sections", path.join(dir, "sections.txt"), "--surface", "ui"],
+    { encoding: "utf8" },
+  );
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.deepEqual(run.stdout.split("\n").filter(Boolean).sort(), [
+    'controls: expected a "- " bullet, found "* "',
+    'controls: expected a "Controls:" line, found none',
+    'platform source: expected a "- " bullet, found "* "',
+    'platform source: expected a "Platform source:" line, found none',
+  ]);
+});
+
+test("a * bullet in front of an Edits line is a finding, not a skipped check", () => {
+  const dir = tmp("cib-star-edits-");
+  fs.writeFileSync(path.join(dir, "body.md"), "## Acceptance criteria\n\n- [ ] Rows load.\n\n## Design\n\n* Edits: none\n");
+  fs.writeFileSync(path.join(dir, "sections.txt"), "");
+  const run = spawnSync(process.execPath, [SCRIPT, path.join(dir, "body.md"), dir, "--sections", path.join(dir, "sections.txt")], {
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.deepEqual(run.stdout.split("\n").filter(Boolean), ['Edits: expected a "- " bullet, found "* "']);
+});
+
 test("the added folder holds every named fixture", () => {
   const have = folders(ADDED);
   assert.deepEqual(

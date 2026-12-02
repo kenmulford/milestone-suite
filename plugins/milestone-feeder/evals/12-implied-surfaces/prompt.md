@@ -7,6 +7,8 @@ Plan this brief, then print the plan file in full.
 
 # Brief: Admin → member messaging
 
+Milestone: Member messaging v0.1.0
+
 Let admins send an email message to members. An admin composes a message
 (a subject and a body) and sends it to a selected set of members.
 

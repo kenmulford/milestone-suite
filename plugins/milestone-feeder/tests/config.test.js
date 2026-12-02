@@ -97,8 +97,9 @@ test("an absent feeder.json and designer.json print the schema defaults and crea
   assert.equal(out.designDocsDir, schema("designer").designDocsDir.default);
   assert.deepEqual(
     [out.uiSurfaceGlobs, out.nonNegotiables, out.domainSkills],
-    [null, null, null],
+    [[], [], []],
   );
+  assert.match(res.stdout, /"uiSurfaceGlobs":\[\],"integrationBranch":"[^"]*","nonNegotiables":\[\],"domainSkills":\[\]/);
   assert.deepEqual(out.integrations, {
     trello: {
       boardId: null,

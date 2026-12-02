@@ -35,7 +35,7 @@ function spawnTool(cmd, args, { cwd, input = "" } = {}) {
     if (had) process.env[NO_CWD_EXE] = saved;
     else delete process.env[NO_CWD_EXE];
   }
-    const stderr = (r.stderr || "").replace(/\r/g, "");
+  const stderr = (r.stderr || "").replace(/\r/g, "");
   return {
     ok: !r.error && r.status === 0,
     status: r.error ? null : r.status,

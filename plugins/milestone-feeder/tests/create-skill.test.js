@@ -172,6 +172,13 @@ test("the handoff, the Trello step and the autoHandoff rule are written as the c
   assert.ok(steps.includes("Trello: <step> skipped: <error>"));
 });
 
+test("the plugin root is stated as CLAUDE_PLUGIN_ROOT for the printed adopt command and for trello.md", () => {
+  const sentence =
+    "`<plugin root>` in the printed command of an exit 3 line and in `trello.md` is `${CLAUDE_PLUGIN_ROOT}`, which the skill puts in its place, because only this file is substituted.";
+  assert.equal(raw().split(sentence).length - 1, 1);
+  assert.ok(sectionOf(raw(), "Stop rules").includes(sentence));
+});
+
 test("on a manifest the handoff starts solve-issue with the number of the parent row, Trello runs once per milestone line and an exit 3 names the plan file to adopt first", () => {
   const handoff = skill.stepText("Hand off");
   assert.ok(handoff.includes("On a manifest the same conditions hold over every milestone's rows, and the skill calls the Skill tool with the skill `milestone-driver:solve-issue` and the number of the `parent` row as its argument, in double quotes, instead of `solve-milestone`"));

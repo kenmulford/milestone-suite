@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { stubPool, skip } = require("../../../tests/helpers/gh.js");
-const { skillLines, readText, assertSkillFile, sectionOf } = require("../../../tests/helpers/skill-lines.js");
+const { skillLines, readText, assertSkillFile, sectionOf, ascending } = require("../../../tests/helpers/skill-lines.js");
 const { API, TITLE, pages, write, isWrite, writesOf, scratchConsumer, factsRows, permissionRows } = require("./helpers/deploy-world.js");
 
 const PLUGIN = path.join(__dirname, "..");
@@ -101,7 +101,7 @@ test("a paragraph fixed on GitHub and another changed in the plan are both in th
   const patches = patchesOf(stub);
   assert.equal(patches.length, 1);
   assert.deepEqual(JSON.parse(patches[0].stdin), { body: merged });
-  assert.deepEqual(recordOf(repo), record({ "#A": { number: 11, body: planBody } }));
+  assert.deepEqual(recordOf(repo), record({ "#A": { number: 11, body: planBody, title: "First" } }));
   assertSafe(stub);
 });
 
@@ -221,7 +221,7 @@ test("with no deploy record every differing live body is kept and a record is st
   assert.equal(out.status, 0, out.stdout + out.stderr);
   assert.equal(out.stdout, "#A\t11\tmatched\n#B\t12\tkept\n");
   assert.deepEqual(writesOf(stub), []);
-  assert.deepEqual(recordOf(repo), record({ "#A": { number: 11, body: "Same.\n" }, "#B": { number: 12, body: "Plan text.\n" } }));
+  assert.deepEqual(recordOf(repo), record({ "#A": { number: 11, body: "Same.\n", title: "First" }, "#B": { number: 12, body: "Plan text.\n", title: "Second" } }));
   const again = newStub(table(world));
   assert.equal(reconcile(again, repo).stdout, "#A\t11\tmatched\n#B\t12\tkept\n");
   assert.deepEqual(writesOf(again), []);
@@ -238,7 +238,7 @@ test("with no record a live body equal to the plan body before the tag rewrite i
   assert.ok(out.stdout.startsWith("#A\t11\tpatched\n"), out.stdout);
   assert.ok(out.stdout.includes("#B\t12\tmatched\n"), out.stdout);
   assert.deepEqual(patchesOf(stub).map((c) => [c.argv[1], JSON.parse(c.stdin)]), [[`${API}issues/11`, { body: "Needs #12.\n" }]]);
-  assert.deepEqual(recordOf(repo), record({ "#A": { number: 11, body: "Needs #12.\n" }, "#B": { number: 12, body: "Last.\n" } }));
+  assert.deepEqual(recordOf(repo), record({ "#A": { number: 11, body: "Needs #12.\n", title: "First" }, "#B": { number: 12, body: "Last.\n", title: "Second" } }));
 });
 
 test("with no record a row is created only when no issue of any state in the milestone holds its title", { skip }, () => {
@@ -272,7 +272,7 @@ test("a missing row is created before the three-way pass, so a sibling's tag rew
   const order = writesOf(stub).map((a) => `${a[3]} ${a[1].replace(API, "")}`);
   assert.deepEqual(order, ["POST issues", "PATCH issues/11"]);
   assert.deepEqual(JSON.parse(patchesOf(stub)[0].stdin), { body: "Needs #12.\n" });
-  assert.deepEqual(recordOf(repo), record({ "#A": { number: 11, body: "Needs #12.\n" }, "#B": { number: 12, body: "Last.\n" } }));
+  assert.deepEqual(recordOf(repo), record({ "#A": { number: 11, body: "Needs #12.\n", title: "First" }, "#B": { number: 12, body: "Last.\n", title: "Second" } }));
 });
 
 test("a matched issue that is closed is listed and receives no write", { skip }, () => {
@@ -281,6 +281,30 @@ test("a matched issue that is closed is listed and receives no write", { skip },
   const out = reconcile(stub, repo);
   assert.equal(out.status, 0, out.stdout + out.stderr);
   assert.equal(out.stdout, "#A\t11\tclosed\n");
+  assert.deepEqual(writesOf(stub), []);
+});
+
+test("a closed matched issue that still holds a plan tag ends clean with one warning line", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "First", body: "Plan.\n" },
+    { tag: "#B", title: "Second", body: "Plan B.\n" },
+  ];
+  const repo = scratch(rows, {
+    record: record({ "#A": { number: 11, body: "Plan.\n" }, "#B": { number: 12, body: "Plan B.\n" } }, { clean: false }),
+  });
+  const stub = newStub(
+    table({
+      issues: [
+        { number: 11, title: "First", state: "closed", body: "Waits on #B\n" },
+        { number: 12, title: "Second", body: "Plan B.\n" },
+      ],
+    }),
+  );
+  const out = reconcile(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t11\tclosed\n#B\t12\tmatched\n");
+  assert.equal(out.stderr, "deploy: issue #11 is closed and still holds plan tag #B\n");
+  assert.equal(recordOf(repo).clean, true);
   assert.deepEqual(writesOf(stub), []);
 });
 
@@ -444,7 +468,7 @@ test("a run with no difference writes no run folder", { skip }, () => {
 });
 
 test("reconcile sets the variable that stops Windows from running a git.exe or gh.exe of the checkout", () => {
-  const source = fs.readFileSync(SCRIPT, "utf8");
+  const source = fs.readFileSync(path.join(path.dirname(SCRIPT), "deploy-reconcile.js"), "utf8");
   const start = source.indexOf("function runReconcile");
   assert.ok(start > 0);
   assert.ok(/const startGit = [^\n]*spawnTool\("git"/.test(source));
@@ -480,6 +504,31 @@ test("the loop runs in the order the issue gives, and its commands stand alone a
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/plan-file.js" render "<input file>" --out "<new plan file>"',
   ])
     assert.ok(commands.includes(want), want);
+});
+
+test("update makes the run folder with mkdir -p before read-body writes into it", () => {
+  const skill = skillLines(SKILL_FILE);
+  const step = skill.stepText("Compare the brief");
+  assert.ok(!step.includes("the Write tool makes it with its first file"));
+  ascending(step, ["date -u", 'mkdir -p "<outDir>"', 'deploy.js" read-body']);
+  const line = skill.only((s) => s === 'mkdir -p "<outDir>"', "the mkdir line");
+  if (process.platform !== "win32") {
+    const target = path.join(temp("update-outdir-"), "feeder", "20260101T000000Z").replaceAll("\\", "/");
+    const out = skill.runLine(line, { outDir: target });
+    assert.equal(out.status, 0, out.stderr);
+    assert.ok(fs.statSync(target).isDirectory());
+  }
+});
+
+test("update hands plan the title as a last line Explicit title, and says why the new plan file keeps its name", () => {
+  const skill = skillLines(SKILL_FILE);
+  const step = skill.stepText("Plan again");
+  assert.ok(step.includes("a second line `Explicit title: <milestoneTitle>` with the title step 3 kept"));
+  assert.ok(
+    step.includes(
+      "because `update` no longer renames the milestone, and the same title gives the same slug, so the new plan file keeps its name and its deploy record",
+    ),
+  );
 });
 
 test("the reconcile line fills and runs, and exits 2 for a plan file that does not exist", () => {

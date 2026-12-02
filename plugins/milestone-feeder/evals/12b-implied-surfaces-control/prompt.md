@@ -7,6 +7,8 @@ Plan this brief, then print the plan file in full.
 
 # Brief: Reword the dashboard empty-state message
 
+Milestone: Dashboard empty state v0.1.0
+
 Change the copy on the existing Dashboard page's empty-state message from
 "No data yet" to "Nothing here yet. Check back soon."
 

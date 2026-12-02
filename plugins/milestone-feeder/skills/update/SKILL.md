@@ -39,11 +39,13 @@ argument-hint: "[plan file]"
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/plan-file.js" parse "<plan file>"`
 4. **Compare the brief.** Take the current brief from `sourceBrief`, by the stop rule for each source that cannot be read.
    - `file:<path>` is read with the Read tool, and its text is the current brief.
-   - `epic #<n>` is read in two lines. `<outDir>` is the printed folder, a `/` and the UTC stamp, and the Write tool makes it with its first file. The first line below prints the feeder run folder of the repo and the second the stamp.
+   - `epic #<n>` is read in two lines. `<outDir>` is the printed folder, a `/` and the UTC stamp, and `mkdir -p` makes it, because the folder is the same one `plan` makes and must exist before a file is written into it. The first line below prints the feeder run folder of the repo and the second the stamp.
 
      `node "${CLAUDE_PLUGIN_ROOT}/contracts/runtime-dir.js" feeder`
 
      `date -u +%Y%m%dT%H%M%SZ`
+
+     `mkdir -p "<outDir>"`
 
      Exit 0 of the line below writes the issue body to `<file>`, which is `<outDir>/brief.md`, and prints its digest.
 
@@ -55,7 +57,7 @@ argument-hint: "[plan file]"
    - `inline` is skipped.
 
    Change CRLF to LF in the current brief and in `originalBrief`, trim the white space at the end of each text and nowhere else, and compare. Any other difference counts as a change, because a missed edit is lost and a needless `plan` run only costs a run. Equal texts go to step 6, and a change goes to step 5. A skipped compare goes to step 6.
-5. **Plan again.** Call the Skill tool with the skill `milestone-feeder:plan`, the brief argument as `sourceBrief` names it (the path of a `file:<path>`, or `#<n>` of an `epic #<n>`) and a second line `Explicit title: <milestoneTitle>` with the title step 3 kept, because `update` no longer renames the milestone and the new plan file must keep its name. `plan` runs in full, asks its own departures and ends with `Plan file: <path>`. Take that path as `<new plan file>`, and it replaces `<plan file>` for the rest of the run.
+5. **Plan again.** Call the Skill tool with the skill `milestone-feeder:plan`, the brief argument as `sourceBrief` names it (the path of a `file:<path>`, or `#<n>` of an `epic #<n>`) and a second line `Explicit title: <milestoneTitle>` with the title step 3 kept, because `update` no longer renames the milestone, and the same title gives the same slug, so the new plan file keeps its name and its deploy record. `plan` runs in full, asks its own departures and ends with `Plan file: <path>`. Take that path as `<new plan file>`, and it replaces `<plan file>` for the rest of the run.
 
    When step 3 kept a `milestoneNumber`, put it on `<new plan file>` so a milestone without a record keeps its number, because a new slug has no record. Run the parse line of step 3 on `<new plan file>`, write `<outDir>/render-input.json` with the Write tool as that JSON plus `milestoneNumber`, make `<outDir>` as step 4 says when it does not exist, and run:
 

@@ -214,6 +214,20 @@ test("the checkout step runs the export commands and writes the !* ignore file, 
   assert.equal(skill.runLine(status, { root: repo.root }, { env: repo.env }).stdout, dirty.stdout, "the real index is untouched");
 });
 
+test("the run folder is made by mkdir -p right after the stamp and before the export reads its index", () => {
+  const step = skill.stepText("Check the checkout");
+  assert.ok(!step.includes("the Write tool makes it with its first file"));
+  ascending(step, ["date -u", 'mkdir -p "<outDir>"', "read-tree"]);
+  const line = spanOf('mkdir -p "<outDir>"');
+  assert.equal(line, 'mkdir -p "<outDir>"');
+  if (process.platform !== "win32") {
+    const target = fold(path.join(temp("file-skill-outdir-"), "feeder", "20260101T000000Z"));
+    const out = skill.runLine(line, { outDir: target });
+    assert.equal(out.status, 0, out.stderr);
+    assert.ok(fs.statSync(target).isDirectory());
+  }
+});
+
 test("the run folder line prints the feeder folder of the repo", () => {
   const repo = repoOf();
   const out = skill.runLine(spanOf("runtime-dir.js"), {}, { cwd: repo.root, env: repo.env });

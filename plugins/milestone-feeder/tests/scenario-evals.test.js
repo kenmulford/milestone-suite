@@ -182,7 +182,10 @@ for (const name of NAMES) {
     assert.equal(driver.protectedBranch, "main");
     assert.equal(driver.integrationBranch, "develop");
     assert.ok(Array.isArray(driver.sourceGlobs) && driver.sourceGlobs.length > 0);
-    assert.ok(!fs.existsSync(path.join(dir, "project", ".milestone-config", "feeder.json")));
+    assert.equal(
+      fs.existsSync(path.join(dir, "project", ".milestone-config", "feeder.json")),
+      name === "11-roadmap-fan-out",
+    );
     if (/^(18|19|20)-/.test(name)) assert.deepEqual(driver.sourceGlobs, ["App/**"]);
   });
 
@@ -309,6 +312,22 @@ test("13 control seeds the alternate conventions and requires no Layer line and 
   assert.ok(!edgeRe.test(trace("- Depends on #B - the service calls the slug helper")));
 });
 
+test("11 declares versioning none in a feeder.json its scaffold writes, so no title needs a GitHub read", { skip: process.platform === "win32" }, () => {
+  const dir = path.join(EVALS, "11-roadmap-fan-out");
+  const declared = JSON.parse(read(path.join(dir, "project", ".milestone-config", "feeder.json")));
+  assert.deepEqual(declared, { versioning: "none" });
+  const schema = JSON.parse(read(path.join(__dirname, "..", "contracts", "feeder.schema.json")));
+  assert.ok(schema.keys.versioning.enum.includes(declared.versioning));
+  const base = makeTemp("scenario-11-");
+  try {
+    const cwd = fs.mkdtempSync(path.join(base, "work-"));
+    assert.equal(runScaffold(path.join(dir, "scaffold.sh"), "11", cwd, base), null);
+    assert.deepEqual(JSON.parse(read(path.join(cwd, ".milestone-config", "feeder.json"))), { versioning: "none" });
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test("14 requires a Config pointers line naming both docs and 14 control requires none, no hex and the Button citation", () => {
   const pointers = grader("14-config-pointers", "config-pointers-line.md");
   const re = new RegExp(pointers.data.pattern, pointers.data.flags || "");
@@ -339,4 +358,38 @@ test("the case with the llm judgment and every regex pattern read back from the 
   const re = new RegExp(marker.data.pattern, marker.data.flags || "");
   assert.ok(re.test(trace("### #B - Delivery log   [implied - review / trim / augment]")));
   assert.ok(!re.test(trace("Candidates carry [implied - review / trim / augment] only when ...")));
+});
+
+test("every scenario prompt except the roadmap case states an explicit Milestone title line, because a scaffolded repo has no GitHub remote to infer one from", () => {
+  const titled = NAMES.filter((n) => n !== "11-roadmap-fan-out");
+  assert.equal(titled.length, NAMES.length - 1);
+  for (const name of titled) {
+    const body = bodyOf(read(path.join(EVALS, name, "prompt.md")));
+    const lines = body.split("\n").filter((l) => /^Milestone: .+ v\d+\.\d+\.\d+$/.test(l));
+    assert.deepEqual(lines.length, 1, `${name}: one Milestone line`);
+    assert.match(lines[0], / v0\.1\.0$/, `${name}: version`);
+    assert.ok(body.indexOf(lines[0]) > body.indexOf("# Brief:"), `${name}: the line sits in the brief`);
+  }
+});
+
+test("11 states the split answer in its prompt and grades that the stated answer was used, with the three manifest graders kept", () => {
+  const dir = path.join(EVALS, "11-roadmap-fan-out");
+  const body = bodyOf(read(path.join(dir, "prompt.md")));
+  assert.equal(body.split("\n").filter((l) => l === "Split answer: Confirm").length, 1);
+  // The shape test fixes the brief heading at body line 3, so the line stands last, after a blank line, where plan step 2 takes it off the argument.
+  assert.ok(body.endsWith("\n\nSplit answer: Confirm\n"));
+  assert.ok(body.indexOf("# Brief:") < body.indexOf("Split answer: Confirm"));
+  const used = grader("11-roadmap-fan-out", "stated-answer-used.md");
+  assert.equal(used.data.type, "regex");
+  assert.equal(used.data.target, "trace");
+  const re = new RegExp(used.data.pattern, used.data.flags || "");
+  assert.ok(re.test(trace("done.\nSplit confirmed by the stated answer.\nnext")));
+  assert.ok(!re.test(trace("Split declined. Edit the brief and run /milestone-feeder:plan again.")));
+  assert.ok(!re.test(trace("Plan these 6 milestones in this order?")));
+  const present = graders(dir).map((g) => g.file);
+  for (const kept of ["roadmap-manifest-written.md", "manifest-confirmed.md", "two-milestone-entries.md"])
+    assert.ok(present.includes(kept), kept);
+  assert.ok(!present.includes("split-question-asked.md"));
+  for (const name of NAMES.filter((n) => n !== "11-roadmap-fan-out"))
+    assert.ok(!read(path.join(EVALS, name, "prompt.md")).includes("Split answer:"), name);
 });
