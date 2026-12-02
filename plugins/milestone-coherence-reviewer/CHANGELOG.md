@@ -7,5 +7,4 @@
 - Each finding is filed as a GitHub issue: one issue for the `drift-trivial` findings and one for each other finding. It joins the milestone of a `milestone-<number>-<slug>` branch and takes the label `ui` when it touches a `uiSurfaceGlobs` file.
 - One proposal pull request from `chore/propose-<unit>` adds every proposed entry to `.project/conventions.md`. It is squash-merged once the required checks pass, or the repo requires no check or reports none, and `review` checks the starting branch out again.
 - `sweep [pattern]` is replaced by `review app [pattern]`.
-- `contracts/coherence-result.json` has no `$schema` key, because the driver passes it as an agent schema and the Workflow runtime rejects that meta-schema.
 - Removed: `coherenceReviewAgent`, `resolve-config`, `memory-mirror`, the size budgets, the citation checkers, the old `docs/` folder and the Codex layer.
