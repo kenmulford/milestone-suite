@@ -194,7 +194,9 @@ test("on git older than 2.54, a repo reached through a link still sees its track
   ]);
 });
 
-const PATH_LINE = (data) => `export PATH='${data}/shim':"$PATH"`;
+// install writes the data path with forward slashes on Windows, because the sh of Windows git takes them.
+const slashed = (data) => (process.platform === "win32" ? data.replace(/\\/g, "/") : data);
+const PATH_LINE = (data) => `export PATH='${slashed(data)}/shim':"$PATH"`;
 
 test("install appends the three env lines once per file, only when shim/gh exists", () => {
   const { hooks } = fakePlugin();
@@ -205,7 +207,7 @@ test("install appends the three env lines once per file, only when shim/gh exist
   for (let i = 0; i < 2; i++) run({ dir, data, source: hooks, envFile });
   assert.equal(
     fs.readFileSync(envFile, "utf8"),
-    `export KEEP=1\n${PATH_LINE(data)}\nunalias gh 2>/dev/null || true\nfunction gh { "${data}/shim/gh" "$@"; }\n`,
+    `export KEEP=1\n${PATH_LINE(data)}\nunalias gh 2>/dev/null || true\nfunction gh { "${slashed(data)}/shim/gh" "$@"; }\n`,
   );
   const second = path.join(path.dirname(envFile), "second.sh");
   run({ dir, data, source: hooks, envFile: second });

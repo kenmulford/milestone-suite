@@ -116,7 +116,14 @@ function repoint(base, from) {
     if (fromSpellings.some((old) => text.includes(old))) {
       throw new Error(`createRepo left the template folder in ${rel}`);
     }
-    fs.writeFileSync(file, text);
+    // Git for Windows hides `.git`, and Node opens a hidden file with the flag w only to fail with EPERM, so the file opens with r+ and is cut to zero first because the new text can be shorter.
+    const fd = fs.openSync(file, "r+");
+    try {
+      fs.ftruncateSync(fd, 0);
+      fs.writeFileSync(fd, text);
+    } finally {
+      fs.closeSync(fd);
+    }
   }
 }
 

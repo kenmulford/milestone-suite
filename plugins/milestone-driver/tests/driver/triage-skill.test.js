@@ -41,8 +41,9 @@ function section(name) {
 }
 
 const VALUES = { title: "Rewrite: Driver!", n: "113", root: "/work/repo" };
-const ENGINE = path.join(PLUGIN, "scripts", "engine.js");
-const CONFIG = path.join(PLUGIN, "scripts", "read-config.js");
+// The skill line holds ${CLAUDE_PLUGIN_ROOT}/scripts/..., so the substituted path keeps a forward slash after the root on Windows too.
+const ENGINE = `${PLUGIN}/scripts/engine.js`;
+const CONFIG = `${PLUGIN}/scripts/read-config.js`;
 
 const L = {
   root: () => only((s) => s.startsWith("git rev-parse"), "root"),
