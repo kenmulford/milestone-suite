@@ -2,19 +2,15 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { stubPool, skip } = require("../../../tests/helpers/gh.js");
-const { QUERY } = require("../scripts/deploy.js");
+const { sha, factsRows, permissionRows } = require("./helpers/deploy-world.js");
 
 const SCRIPT = path.join(__dirname, "..", "scripts", "deploy.js");
 const temp = tempPool();
 const newStub = stubPool();
-const API = "repos/{owner}/{repo}/";
-const sha = (text) => crypto.createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
-const pages = (items) => JSON.stringify([items]);
 
 const T1 = "2026-01-01T01:00:00Z";
 const T2 = "2026-01-01T02:00:00Z";
@@ -23,18 +19,9 @@ const T4 = "2026-01-01T04:00:00Z";
 
 // One gh stub table for issue 51: every read the script makes is a row, so an unexpected call exits 99.
 function table({ author = "ken", body = "Live body\n", comments = [], commentsFail = false } = {}) {
-  const n = 51;
-  const graphql = ["api", "graphql", "-f", `query=${QUERY}`, "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${n}`];
   return [
-    { match: ["api", `${API}issues/${n}`], stdout: JSON.stringify({ number: n, state: "open", title: "T", user: { login: author }, created_at: "2026-01-01T00:00:00Z" }) },
-    { match: graphql, stdout: JSON.stringify({ data: { repository: { issue: { title: "T", body, lastEditedAt: null, editor: null } } } }) },
-    commentsFail
-      ? { match: ["api", `${API}issues/${n}/comments?per_page=100`, "--paginate", "--slurp"], status: 1, stderr: "HTTP 500: comments failed\n" }
-      : { match: ["api", `${API}issues/${n}/comments?per_page=100`, "--paginate", "--slurp"], stdout: pages(comments) },
-    { match: ["api", `${API}issues/${n}/events?per_page=100`, "--paginate", "--slurp"], stdout: "[[]]" },
-    { match: ["api", `${API}collaborators/ken/permission`], stdout: JSON.stringify({ permission: "write" }) },
-    { match: ["api", `${API}collaborators/lead/permission`], stdout: JSON.stringify({ permission: "admin" }) },
-    { match: ["api", `${API}collaborators/stranger/permission`], stdout: JSON.stringify({ permission: "none" }) },
+    ...factsRows({ number: 51 }, { body, author, comments, commentsFail, issueRow: true }),
+    ...permissionRows({ ken: "write", lead: "admin", stranger: "none" }),
   ];
 }
 

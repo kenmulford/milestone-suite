@@ -7,6 +7,8 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { fenceMask } = require("./lib/markdown.js");
+const { stripBom, readText, readJson } = require("./lib/text.js");
 
 const USAGE =
   "usage: check-issue-body <body-file> <repo-root> [--invariants <file>] [--sections <file>] [--mode plan|bug] [--edges <file>] [--surface ui|logic]";
@@ -64,7 +66,7 @@ function splitLines(text) {
   if (lines[lines.length - 1] === "") lines.pop();
   return lines.map((line, i) => {
     const bare = line.endsWith("\r") ? line.slice(0, -1) : line;
-    return i === 0 ? bare.replace(/^﻿/, "") : bare;
+    return i === 0 ? stripBom(bare) : bare;
   });
 }
 
@@ -80,7 +82,7 @@ function readableFile(file) {
 
 function fileLines(file) {
   try {
-    return splitLines(fs.readFileSync(file, "utf8"));
+    return splitLines(readText(file));
   } catch {
     return null;
   }
@@ -138,7 +140,7 @@ function readInvariants(file) {
     new InputError(`invariants file is not a JSON array of entries carrying a string value: ${file}`);
   let data;
   try {
-    data = JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, ""));
+    data = readJson(file);
   } catch {
     throw bad();
   }
@@ -150,39 +152,9 @@ function readInvariants(file) {
 
 // ---- the body
 
-// inFence[i] is true for a fence line and every line inside a fence: 3 or more backticks (none after the run) or tildes open, the same character at least as long with only whitespace after it closes.
-function scanFences(lines) {
-  const inFence = [];
-  let open = "";
-  let openLen = 0;
-  for (const line of lines) {
-    const s = line.replace(/^[ \t]+/, "");
-    let ch = "";
-    let run = 0;
-    let rest = "";
-    if (s.startsWith("```")) ch = "`";
-    else if (s.startsWith("~~~")) ch = "~";
-    if (ch !== "") {
-      while (s[run] === ch) run += 1;
-      rest = s.slice(run);
-      if (ch === "`" && rest.includes("`")) ch = "";
-    }
-    if (open !== "") {
-      inFence.push(true);
-      if (ch !== "" && ch === open && run >= openLen && /^[ \t]*$/.test(rest)) open = "";
-    } else if (ch !== "") {
-      inFence.push(true);
-      open = ch;
-      openLen = run;
-    } else {
-      inFence.push(false);
-    }
-  }
-  return inFence;
-}
-
+// inFence[i] is true for a fence line and every line inside a fence.
 function makeDoc(lines) {
-  return { lines, inFence: scanFences(lines) };
+  return { lines, inFence: fenceMask(lines) };
 }
 
 // The label is the line minus leading whitespace and one "- " or "* " bullet.
@@ -421,6 +393,23 @@ function toRegExp(pattern) {
   return new RegExp(source, "s");
 }
 
+// The lines of a file as the search sees them, read once per run for every `Sites searched:` command; null for a binary or unreadable file.
+const searched = new Map();
+
+function searchLines(abs) {
+  if (!searched.has(abs)) {
+    let lines = null;
+    try {
+      const buf = fs.readFileSync(abs);
+      if (!buf.includes(0)) lines = buf.toString("utf8").split("\n");
+    } catch {
+      lines = null;
+    }
+    searched.set(abs, lines);
+  }
+  return searched.get(abs);
+}
+
 function collectMatches(abs, parts, regex, found) {
   let st;
   try {
@@ -440,14 +429,8 @@ function collectMatches(abs, parts, regex, found) {
     return;
   }
   if (!st.isFile()) return;
-  let buf;
-  try {
-    buf = fs.readFileSync(abs);
-  } catch {
-    return;
-  }
-  if (buf.includes(0)) return;
-  if (buf.toString("utf8").split("\n").some((line) => regex.test(line))) found.add(parts.join("/"));
+  const lines = searchLines(abs);
+  if (lines !== null && lines.some((line) => regex.test(line))) found.add(parts.join("/"));
 }
 
 function sitesOne(ctx, cmd) {
@@ -467,13 +450,14 @@ function sitesOne(ctx, cmd) {
       return ctx.add(`sites searched: expected a path inside the repo root, found "${p}"`);
     }
   }
-  const clean = [];
+  const hits = [];
   for (const raw of paths) {
     const p = raw.replace(/\/+$/, "");
-    if (lstatUnder(ctx.repoRoot, p) === null) {
+    const hit = lstatUnder(ctx.repoRoot, p);
+    if (hit === null) {
       return ctx.add(`sites searched: expected an existing path, found "${p}"`);
     }
-    clean.push(p);
+    hits.push(hit);
   }
   if (!inSubset(pattern)) {
     return ctx.add(`sites searched: expected a pattern in the shared ERE subset, found "${pattern}"`);
@@ -485,10 +469,7 @@ function sitesOne(ctx, cmd) {
     return ctx.add(`sites searched: expected a valid pattern, found "${pattern}"`);
   }
   const found = new Set();
-  for (const p of clean) {
-    const hit = lstatUnder(ctx.repoRoot, p);
-    collectMatches(hit.abs, hit.parts, regex, found);
-  }
+  for (const hit of hits) collectMatches(hit.abs, hit.parts, regex, found);
   for (const f of [...found].sort()) {
     if (!ctx.bodyText.includes(f)) ctx.add(`sites searched: expected "${f}" in the body, found none`);
   }
@@ -752,6 +733,7 @@ function checkEdits(ctx) {
 // ---- run
 
 function check(argv) {
+  searched.clear();
   try {
     const opts = validate(parseArgs(argv));
     const lines = fileLines(opts.bodyFile) || [];

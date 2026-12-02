@@ -8,8 +8,11 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { stubPool, skip } = require("../../../tests/helpers/gh.js");
-const { parsePlan, renderPlan } = require("../scripts/plan-file.js");
-const { QUERY, rewriteTags, findTags } = require("../scripts/deploy.js");
+const { parsePlan } = require("../scripts/plan-file.js");
+const { rewriteTags, findTags } = require("../scripts/deploy.js");
+const {
+  API, TITLE, pages, write, isWrite, writesOf, bodyOf, callsTo, planText, scratchConsumer, factsRows, permissionRows,
+} = require("./helpers/deploy-world.js");
 
 const SCRIPT = path.join(__dirname, "..", "scripts", "deploy.js");
 const SOURCE = fs.readFileSync(SCRIPT, "utf8");
@@ -18,48 +21,9 @@ const LABELS = JSON.parse(
 );
 const temp = tempPool();
 const newStub = stubPool();
-const API = "repos/{owner}/{repo}/";
-const TITLE = "v1 - Test milestone";
 const BACKLINK = "<!-- trello: https://trello.com/c/abc123 -->";
 
-const pages = (items) => JSON.stringify([items]);
-const write = (p, method) => ["api", API + p, "--method", method, "--input", "-"];
-const isWrite = (argv) => argv.includes("--method") || argv[0] === "label";
-const writesOf = (stub) => stub.argv().filter(isWrite);
-const bodyOf = (call) => JSON.parse(call.stdin);
-const callsTo = (stub, p, method) =>
-  stub.calls().filter((c) => JSON.stringify(c.argv) === JSON.stringify(write(p, method)));
-
-function planText(rows, over = {}) {
-  return renderPlan({
-    goal: "Test goal",
-    milestoneTitle: TITLE,
-    versionProvenance: "explicit",
-    sourceBrief: "inline",
-    originalBrief: "Brief.\n",
-    waves: `- Wave 1: ${rows.map((r) => r.tag).join(", ")}\n`,
-    issues: rows.map((r) => ({ labels: ["logic"], marker: "", ...r })),
-    grounding: "- Degradations: none\n",
-    needsHumanInput: "none\n",
-    ...over,
-  });
-}
-
-// A scratch consumer repo: a driver.json, a plan file and, when given, a deploy record.
-function scratch(rows, { record, name = "plan-test.md", over, driver = true } = {}) {
-  const dir = temp("deploy-");
-  fs.mkdirSync(path.join(dir, ".milestone-feeder"));
-  fs.mkdirSync(path.join(dir, ".milestone-config"));
-  if (driver)
-    fs.writeFileSync(
-      path.join(dir, ".milestone-config", "driver.json"),
-      JSON.stringify({ integrationBranch: "develop", protectedBranch: "main", sourceGlobs: ["src/**"] }),
-    );
-  const text = planText(rows, over);
-  fs.writeFileSync(path.join(dir, ".milestone-feeder", name), text);
-  if (record) fs.writeFileSync(path.join(dir, ".milestone-feeder", "deploy-test.json"), JSON.stringify(record));
-  return { dir, planPath: `.milestone-feeder/${name}`, plan: parsePlan(text) };
-}
+const scratch = (rows, opts) => scratchConsumer(rows, { temp, ...opts });
 
 const recordOf = (repo) =>
   JSON.parse(fs.readFileSync(path.join(repo.dir, ".milestone-feeder", "deploy-test.json"), "utf8"));
@@ -91,25 +55,16 @@ function table(w = {}) {
     });
   }
   for (const i of all) {
-    const at = `${API}issues/${i.number}`;
-    const graphql = ["api", "graphql", "-f", `query=${QUERY}`, "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${i.number}`];
     rows.push(
-      (w.graphqlFail ?? []).includes(i.number)
-        ? { match: graphql, status: 1, stderr: "HTTP 500: graphql failed\n" }
-        : {
-            match: graphql,
-            stdout: JSON.stringify({ data: { repository: { issue: { title: i.title, body: i.body ?? "", lastEditedAt: null, editor: null } } } }),
-          },
+      ...factsRows(i, {
+        graphqlFail: (w.graphqlFail ?? []).includes(i.number),
+        comments: (i.comments ?? []).map((c) => ({ created_at: "2026-01-02T00:00:00Z", body: c.body, user: { login: c.author ?? "ken" } })),
+        issueRow: true,
+      }),
     );
-    rows.push({
-      match: ["api", `${at}/comments?per_page=100`, "--paginate", "--slurp"],
-      stdout: pages((i.comments ?? []).map((c) => ({ created_at: "2026-01-02T00:00:00Z", body: c.body, user: { login: c.author ?? "ken" } }))),
-    });
     rows.push({ match: write(`issues/${i.number}/comments`, "POST"), stdout: "{}" });
-    rows.push({ match: ["api", `${at}/events?per_page=100`, "--paginate", "--slurp"], stdout: "[[]]" });
   }
-  for (const [login, permission] of Object.entries(perms))
-    rows.push({ match: ["api", `${API}collaborators/${login}/permission`], stdout: JSON.stringify({ permission }) });
+  rows.push(...permissionRows(perms));
   rows.push({
     match: ["api", `${API}labels?per_page=100`, "--paginate", "--slurp"],
     stdout: pages((w.labels ?? []).map((name) => ({ name }))),
@@ -130,11 +85,6 @@ function table(w = {}) {
     if (w.descriptionFail) rows.push({ match: write(`milestones/${m}`, "PATCH"), status: 1, stderr: "HTTP 500: patch refused\n" });
     rows.push({ match: write(`milestones/${m}`, "PATCH"), stdout: "{}" });
   }
-  for (const i of all)
-    rows.push({
-      match: ["api", `${API}issues/${i.number}`],
-      stdout: JSON.stringify({ number: i.number, state: i.state ?? "open", title: i.title, user: { login: i.author ?? "ken" }, created_at: "2026-01-01T00:00:00Z" }),
-    });
   return rows;
 }
 
@@ -849,6 +799,15 @@ test("an epic issue from an account without write access gets no post, one print
   assert.equal(lines(out.stderr).length, 1, out.stderr);
   assert.match(out.stderr, /#42/);
   assert.equal(recordOf(repo).clean, true);
+});
+
+test("the outside-epic line prints on stderr when a later create fails, beside gh's error", { skip }, () => {
+  const repo = epicRepo();
+  const stub = newStub(table({ issues: { none: [{ ...EPIC, author: "stranger" }] }, creates: [11, { fail: "HTTP 500: create refused" }] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.match(out.stderr, /deploy: epic #42 holds text from an account without write access; no comment is posted\n/);
+  assert.match(out.stderr, /HTTP 500: create refused/);
 });
 
 test("a failed comment post exits 4 with gh's error and leaves the record unclean", { skip }, () => {

@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
-const { skillLines, spansOf, argvOf, readText, ascending } = require("../../../tests/helpers/skill-lines.js");
+const { skillLines, spansOf, argvOf, readText, assertSkillFile, ascending } = require("../../../tests/helpers/skill-lines.js");
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { spawnSync } = require("node:child_process");
 
@@ -57,7 +57,7 @@ test("a roadmap brief passes the same designSet to the breakdown and author runs
 
 test("SKILL.md stays under 500 lines and names skills/plan/roadmap.md once, after the clean-or-dirty check and before the breakdown step", () => {
   const text = readText(SKILL_FILE);
-  assert.ok(text.split("\n").length - 1 < 500, "line count");
+  assertSkillFile(SKILL_FILE);
   assert.equal(text.split("skills/plan/roadmap.md").length - 1, 1);
   const check = skill.stepText("Check the checkout");
   assert.ok(check.includes("skills/plan/roadmap.md"));
@@ -90,13 +90,10 @@ test("step 3 skips a several-release brief because roadmap.md resolves each titl
 });
 
 test("roadmap.md is clean text under 500 lines, holds no plugin-root variable and names every script and reference by the plugin root", () => {
-  const bytes = fs.readFileSync(ROADMAP_FILE);
-  assert.notEqual(bytes[0], 0xef, "BOM");
-  const text = bytes.toString("utf8");
-  assert.ok(!text.includes("\r") && text.endsWith("\n") && !text.endsWith("\n\n"));
-  assert.ok(text.split("\n").length - 1 < 500);
+  assertSkillFile(ROADMAP_FILE);
+  const text = readText(ROADMAP_FILE);
+  assert.ok(!text.endsWith("\n\n"));
   assert.ok(!text.includes("${CLAUDE_PLUGIN_ROOT}"));
-  assert.ok(!/[–—]/.test(text));
   assert.ok(!/\b(?:NEVER|ALWAYS|MUST|CRITICAL|IMPORTANT)\b/.test(text));
   for (const m of text.matchAll(/scripts\/[a-z-]+\.js|references\/[a-z-]+\.md/g)) {
     assert.equal(text.slice(Math.max(0, m.index - 14), m.index), "<plugin root>/", `${m[0]} is named by the plugin root`);

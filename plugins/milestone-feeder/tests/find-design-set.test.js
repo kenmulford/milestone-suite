@@ -473,7 +473,7 @@ test("a GIT_DIR and GIT_INDEX_FILE of the caller do not change the repo the scri
   assertHit(lookup(repo, ["Pay"], { env }), "slug-dir", "docs/designs/pay");
 });
 
-test("git runs with no GIT_ variable and with NoDefaultCurrentDirectoryInExePath=1", { skip: process.platform === "win32" && "the git stub is a POSIX executable" }, () => {
+test("git runs with no repo-locating GIT_ variable and with NoDefaultCurrentDirectoryInExePath=1", { skip: process.platform === "win32" && "the git stub is a POSIX executable" }, () => {
   const repo = repoOf();
   makeSet(repo.root, "docs/designs/pay");
   const dir = temp("find-design-gitstub-");
@@ -488,18 +488,18 @@ test("git runs with no GIT_ variable and with NoDefaultCurrentDirectoryInExePath
   const seen = JSON.parse(fs.readFileSync(log, "utf8"));
   assert.deepEqual(seen.args, ["-C", repo.root, "rev-parse", "--show-toplevel"]);
   assert.equal(seen.exe, "1");
-  assert.deepEqual(seen.git, []);
+  assert.deepEqual(seen.git.filter((k) => k === "GIT_DIR" || k === "GIT_INDEX_FILE"), []);
 });
 
 test("tool sets NoDefaultCurrentDirectoryInExePath for the call and restores the parent's value after it", () => {
-  const { tool } = require(SCRIPT);
+  const { spawnTool: tool } = require(path.join(path.dirname(SCRIPT), "lib", "spawn.js"));
   const key = "NoDefaultCurrentDirectoryInExePath";
   const before = Object.hasOwn(process.env, key) ? process.env[key] : undefined;
   try {
     for (const start of [undefined, "0"]) {
       if (start === undefined) delete process.env[key];
       else process.env[key] = start;
-      const out = tool(process.execPath, ["--version"], undefined);
+      const out = tool(process.execPath, ["--version"]);
       assert.equal(out.status, 0);
       assert.equal(process.env[key], start);
       assert.equal(Object.hasOwn(process.env, key), start !== undefined);

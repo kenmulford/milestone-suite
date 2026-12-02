@@ -5,22 +5,18 @@
 // Output is one line per result: `fail <check-id>: <span or heading>`, `fail body-check: <finding>` or `pre-existing: <finding>`.
 
 const fs = require("node:fs");
-const path = require("node:path");
-const { spawnSync } = require("node:child_process");
+const { check: checkBody } = require("./check-issue-body.js");
+const { fenceMask } = require("./lib/markdown.js");
+const { stripBom, foldBody, oneLine, isObject } = require("./lib/text.js");
 
 const USAGE =
   "usage: check-remediation <live-file> <corrected-file> <findings-file> <repo-root> [--surface ui|logic] [--mode bug]";
-const BODY_CHECK = path.join(__dirname, "check-issue-body.js");
 const STATUSES = new Set(["CORRECTED", "ALREADY_APPLIED", "NEEDS_HUMAN"]);
 const CORRECTION_WORDS = /correction|addendum|update|erratum|clarification/i;
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(\S.*?)[ \t]*$/;
-const CONTROL = new RegExp(`[\\p{Cc}${String.fromCharCode(0x2028)}${String.fromCharCode(0x2029)}]+`, "gu");
-const BOM = String.fromCharCode(0xfeff);
 
 class InputError extends Error {}
 
-const oneLine = (text) => String(text).replace(CONTROL, " ").trim();
-const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const nonEmpty = (v) => typeof v === "string" && v !== "";
 
 // ---- input
@@ -71,7 +67,7 @@ function readFindings(file) {
   const text = readText(file, "findings file");
   let rows;
   try {
-    rows = JSON.parse(text.startsWith(BOM) ? text.slice(1) : text);
+    rows = JSON.parse(stripBom(text));
   } catch {
     rows = undefined;
   }
@@ -85,29 +81,13 @@ function readFindings(file) {
 
 // Headings of a body outside code fences, as `<hashes> <text>`.
 function headings(text) {
+  const lines = text.split(/\r?\n/);
+  const inFence = fenceMask(lines);
   const found = [];
-  let open = "";
-  let openLen = 0;
-  for (const raw of text.split(/\r?\n/)) {
-    const s = raw.replace(/^[ \t]+/, "");
-    let ch = s.startsWith("```") ? "`" : s.startsWith("~~~") ? "~" : "";
-    let run = 0;
-    let rest = "";
-    if (ch !== "") {
-      while (s[run] === ch) run += 1;
-      rest = s.slice(run);
-      if (ch === "`" && rest.includes("`")) ch = "";
-    }
-    if (open !== "") {
-      if (ch === open && run >= openLen && /^[ \t]*$/.test(rest)) open = "";
-    } else if (ch !== "") {
-      open = ch;
-      openLen = run;
-    } else {
-      const m = HEADING.exec(raw);
-      if (m !== null) found.push({ key: `${m[1]} ${m[2]}`, text: m[2] });
-    }
-  }
+  lines.forEach((raw, i) => {
+    const m = inFence[i] ? null : HEADING.exec(raw);
+    if (m !== null) found.push({ key: `${m[1]} ${m[2]}`, text: m[2] });
+  });
   return found;
 }
 
@@ -118,14 +98,12 @@ function occurrences(text, needle) {
   return count;
 }
 
-// GitHub returns what the web editor wrote, so a leading BOM and CRLF are not a difference; `deploy.js` folds the same way when it compares bodies.
-const fold = (text) => (text.startsWith(BOM) ? text.slice(1) : text).replace(/\r\n/g, "\n");
-
+// A leading BOM and CRLF are not a difference, and trailing newlines stay: a span or replacement may end in one.
 function fiveChecks(liveText, correctedText, allRows) {
-  const live = fold(liveText);
-  const corrected = fold(correctedText);
+  const live = foldBody(liveText);
+  const corrected = foldBody(correctedText);
   const rows = allRows.map((r) =>
-    r.status === "NEEDS_HUMAN" ? r : { ...r, superseded_span: fold(r.superseded_span), replacement: fold(r.replacement) },
+    r.status === "NEEDS_HUMAN" ? r : { ...r, superseded_span: foldBody(r.superseded_span), replacement: foldBody(r.replacement) },
   );
   const fails = [];
   const fail = (id, what) => fails.push(`fail ${id}: ${oneLine(what)}`);
@@ -150,21 +128,12 @@ function fiveChecks(liveText, correctedText, allRows) {
 // ---- body check
 
 function bodyFindings(file, repoRoot, forward) {
-  const r = spawnSync(process.execPath, [BODY_CHECK, file, repoRoot, ...forward], {
-    encoding: "utf8",
-    input: "",
-    maxBuffer: Infinity,
-    windowsHide: true,
-  });
-  const lines = (r.stdout || "").split(/\r?\n/).filter((l) => l !== "");
-  const named = path.basename(BODY_CHECK);
-  if (r.error) throw new InputError(`check-remediation: ${named} did not start: ${oneLine(r.error.message)}`);
+  const r = checkBody([file, repoRoot, ...forward]);
+  const lines = r.stdout.split(/\r?\n/).filter((l) => l !== "");
   if (r.status === 0 && lines.length === 0) return [];
   if (r.status === 1 && lines.length > 0) return lines;
-  const said = (r.stderr || "").split(/\r?\n/).find((l) => l.trim() !== "");
-  throw new InputError(
-    `check-remediation: ${named} exited ${r.status === null ? `on signal ${r.signal}` : r.status}${said ? `: ${oneLine(said)}` : ""}`,
-  );
+  const said = r.stderr.split(/\r?\n/).find((l) => l.trim() !== "");
+  throw new InputError(`check-remediation: check-issue-body.js exited ${r.status}${said ? `: ${oneLine(said)}` : ""}`);
 }
 
 // An edit shifts line numbers, so a finding is compared with any trailing ` on line <N>` removed.

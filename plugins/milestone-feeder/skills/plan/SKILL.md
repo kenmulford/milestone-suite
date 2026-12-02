@@ -62,7 +62,7 @@ argument-hint: "<brief path, #n or text>"
 
    `GIT_INDEX_FILE="<outDir>/export.index" git -C "<root>" checkout-index -a --prefix="<outDir>/export/"`
 
-   Then write `<outDir>/export/.ignore` with the Write tool as an `.ignore` file holding `!*`, because Grep finds nothing in a gitignored folder without one. The export is the whole of it: the skill runs no `git worktree` command.
+   Then write `<outDir>/export/.ignore` with the Write tool as an `.ignore` file holding `!*`, because Grep finds nothing in a gitignored folder without one.
 
    Then look for the approved design set once per run, after the checkout check and before `breakdown`, because each `ui` issue cites it and copies its `Controls:`. The `plan` skill passes `#<n>` in double quotes for an issue, a file path in double quotes only when it holds no double quote, backtick, dollar sign, backslash or line break, and inline text as `--inline <file>`, a file it writes in the run folder with the Write tool that the script reads as inline text, because brief text enters a command only as a value that passes its pattern. A file path that holds one of those characters ends the run with `🔴 The brief file path holds a character that cannot stand in a command line`, and an inline brief is written to `<outDir>/brief-inline.md` first.
 
@@ -93,7 +93,7 @@ argument-hint: "<brief path, #n or text>"
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/build-order.js" "<outDir>/order-input.json"`
 
    Exit 0 prints `after` lines and `- Wave` lines. Each `after` line `<first tag> after <second tag> - <text>` is kept as the edge string `<first tag> depends_on <second tag> - <text after the dash>`. The `- Wave` lines are kept for `waves`. Any other exit is the stop rule for an unhandled exit, because a cycle needs a human to cut it.
-8. **Author.** Take the status line of step 4 taken before the first `author` run and keep its output as `<before>`. A candidate that a product gap of `breakdown` names in `blocks` is parked with no `author` call, and so is a candidate that step 13 drops for such a parked candidate. Call the Workflow tool with the workflow `milestone-feeder:author` and one `args` object, with no `resumeFromRunId`:
+8. **Author.** Take the status line of step 4 taken before the first `author` run and keep its output as `<before>`. A candidate that step 13 parks or drops gets no `author` call. Call the Workflow tool with the workflow `milestone-feeder:author` and one `args` object, with no `resumeFromRunId`:
    - `rows` holds one `{ candidate, siblings, edges, invariants }` per candidate that is not parked. `candidate` is the object of `breakdown`, `siblings` is every other candidate as `{ tag, title, sketch }`, `edges` is every edge string whose first tag is the row's tag (the `depends_on` strings of `breakdown` and the strings of step 7), and `invariants` is every invariant whose `applies_to` holds the tag.
    - `outDir` absolute, `readRoot` absolute, and `nonNegotiables` and `domainSkills` as read in step 1.
    - `findings` keyed by the row's tag, holding the checker's stdout lines as one string, or its one stderr line on exit 2. A first run has none.
@@ -102,7 +102,7 @@ argument-hint: "<brief path, #n or text>"
 
    The result holds one `{ tag, status, labels, gap, departures }` per row, with `status` `AUTHORED`, `PRODUCT_GAP` or `ERROR`, and each body in `<outDir>/body-<tag>.md` with no leading `#` on `<tag>`. A `PRODUCT_GAP` row has its `gap`, and an `ERROR` row has an `error`.
 9. **Check for new paths.** Run the status line of step 4 again after every `author` run of steps 8, 10 and 12 and compare its paths with `<before>`. A path the first output lacks ends the run by the stop rule for a new path. A path in both is not new, because an earlier edit of the user is not the author's.
-10. **Ask the authors' departures.** Collect the `departures` of every returned row that `answers` does not hold yet, and ask them as step 6 does, before that body goes to `check-issue-body.js`. Record each answer. An Align answer adds its candidate, edges and re-authored rows as step 6 says, and `build-order.js` runs again before the next `author` run. An author's departures are asked about before that body goes to `check-issue-body.js`, with that author run once more with the answer: one `author` run holds each row that returned a departure, the new row and each row that step 6 re-authors, and a check for new paths follows as step 9 says. That run happens once, and a departure it returns is asked like the others, with its answer recorded in `answers` and no row authored again for it beyond the rows that an Align answer re-authors, because one retry is the bound. With no one to answer, it stays `unanswered` for the last message.
+10. **Ask the authors' departures.** Collect the `departures` of every returned row that `answers` does not hold yet, and ask them as step 6 does. Record each answer. An Align answer adds its candidate, edges and re-authored rows as step 6 says, and `build-order.js` runs again before the next `author` run. An author's departures are asked about before that body goes to `check-issue-body.js`, with that author run once more with the answer: one `author` run holds each row that returned a departure, the new row and each row that step 6 re-authors, and a check for new paths follows as step 9 says. That run happens once, and a departure it returns is asked like the others, with its answer recorded in `answers` and no row authored again for it beyond the rows that an Align answer re-authors, because one retry is the bound. With no one to answer, it stays `unanswered` for the last message.
 11. **Check the bodies.** For each row with status `AUTHORED`, write `<outDir>/edges-<tag>.txt` and, when the row has invariants, `<outDir>/invariants-<tag>.json` as a JSON array of those invariants, then run:
 
     `node "${CLAUDE_PLUGIN_ROOT}/scripts/check-issue-body.js" "<outDir>/body-<tag>.md" "<root>" --edges "<outDir>/edges-<tag>.txt"`
@@ -128,7 +128,7 @@ argument-hint: "<brief path, #n or text>"
     - When a row is parked the render input's `parked` list holds one `{ tags, question, reason }` per parked tag, and `plan-file.js render` writes the needs-product-input report from it.
 
     Exit 0 prints the path of the plan file. Any other exit is the stop rule for an unhandled exit.
-15. **End.** The last message is one line naming the plan file, followed by one 🔴 line per departure question left unanswered, and an invocation that asks to build goes straight to `create` with that plan file.
+15. **End.** The last message is:
     - The first line is `Plan file: <path>`, with the path that step 14 printed.
     - Each 🔴 line is the departure question of step 6 with its values filled, once per component and path whose answer is `unanswered`.
     - An invocation that asks to build, deploy or create the milestone then runs the skill `milestone-feeder:create` with that path as its argument.

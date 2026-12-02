@@ -175,5 +175,5 @@ test("check-remediation.js requires only Node built-ins and files of the plugin"
   const specifiers = [...source.matchAll(/require\("([^"]+)"\)/g)].map((m) => m[1]);
   assert.ok(specifiers.length > 0);
   for (const s of specifiers) assert.ok(s.startsWith("node:") || s.startsWith("."), s);
-  assert.match(source, /process\.execPath/);
+  assert.match(source, /require\("\.\/check-issue-body\.js"\)/);
 });

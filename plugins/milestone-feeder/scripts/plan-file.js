@@ -3,6 +3,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { slug } = require("../contracts/slug.js");
+const { fenceMask } = require("./lib/markdown.js");
+const { stripBom, lf, foldPath: fold, isObject, readText: readFile, writeAtomic: writeFileAtomic } = require("./lib/text.js");
 
 const USAGE =
   "usage: plan-file parse <file> | plan-file render <input.json> [--out <file> | --out-dir <dir>]";
@@ -41,9 +43,6 @@ class PlanFileError extends Error {
 }
 
 const fail = (message) => new PlanFileError(message);
-const fold = (text) => text.replace(/\\/g, "/");
-const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-const lf = (text) => text.replace(/\r\n/g, "\n");
 
 // A free-text field is its lines, each with its newline, so an empty field and a single blank line stay apart.
 const toLines = (text) =>
@@ -64,18 +63,9 @@ const isMarkOnly = (marker) => marker === "parked" || marker.startsWith("dropped
 // Lines inside a code fence, fence lines included, can never start an issue or a section.
 function fenced(lines, from, to) {
   const inside = new Set();
-  let open = null;
-  for (let i = from; i < to; i++) {
-    const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(lines[i]);
-    if (open) {
-      inside.add(i);
-      if (m && m[1][0] === open.ch && m[1].length >= open.len && m[2].trim() === "")
-        open = null;
-    } else if (m && !(m[1][0] === "`" && m[2].includes("`"))) {
-      open = { ch: m[1][0], len: m[1].length };
-      inside.add(i);
-    }
-  }
+  fenceMask(lines.slice(from, to)).forEach((is, k) => {
+    if (is) inside.add(from + k);
+  });
   return inside;
 }
 
@@ -101,7 +91,7 @@ function parseHeading(rest, line) {
 }
 
 function parsePlan(source) {
-  const lines = lf(source.replace(/^﻿/, "")).split("\n");
+  const lines = lf(stripBom(source)).split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
   const goal = /^# Milestone plan: (.+)$/.exec(lines[0] ?? "");
   if (!goal) throw fail("missing header line # Milestone plan:");
@@ -251,7 +241,7 @@ function validateInput(data, readBody) {
     } else if (typeof e.body === "string") {
       body = lf(e.body);
     } else if (typeof e.bodyFile === "string" && e.bodyFile !== "") {
-      body = lf(readBody(e.bodyFile)).replace(/^﻿/, "");
+      body = stripBom(lf(readBody(e.bodyFile)));
     } else {
       throw fail(`${at} holds neither body nor bodyFile`);
     }
@@ -329,23 +319,16 @@ function renderNeeds(goal, parked) {
 }
 
 function writeAtomic(target, text) {
-  const tmp = `${target}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(tmp, text, { flag: "wx" });
-    fs.renameSync(tmp, target);
-  } catch {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      // The temp file was never created.
-    }
-    throw fail(`cannot write ${fold(target)}`);
+    writeFileAtomic(target, text);
+  } catch (err) {
+    throw fail(err.message);
   }
 }
 
 function readText(file, what) {
   try {
-    return fs.readFileSync(file, "utf8");
+    return readFile(file);
   } catch {
     throw fail(`cannot read ${what} ${fold(file)}`);
   }
@@ -383,7 +366,7 @@ function run(argv) {
   }
   let data;
   try {
-    data = JSON.parse(readText(file, "input").replace(/^﻿/, ""));
+    data = JSON.parse(stripBom(readText(file, "input")));
   } catch (err) {
     if (err instanceof PlanFileError) throw err;
     throw fail(`input is not valid JSON: ${fold(file)}`);
@@ -429,6 +412,6 @@ function main(argv) {
   }
 }
 
-module.exports = { parsePlan, renderPlan };
+module.exports = { parsePlan, renderPlan, PlanFileError };
 
 if (require.main === module) main(process.argv.slice(2));

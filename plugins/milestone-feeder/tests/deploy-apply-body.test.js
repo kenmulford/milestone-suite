@@ -2,34 +2,23 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { stubPool, skip } = require("../../../tests/helpers/gh.js");
-const { QUERY } = require("../scripts/deploy.js");
+const { sha, factsRows, permissionRows } = require("./helpers/deploy-world.js");
 
 const SCRIPT = path.join(__dirname, "..", "scripts", "deploy.js");
 const temp = tempPool();
 const newStub = stubPool();
-const API = "repos/{owner}/{repo}/";
 const BOM = String.fromCharCode(0xfeff);
-const sha = (text) => crypto.createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
-const pages = (items) => JSON.stringify([items]);
 
 // One gh stub table for a single issue: every read the script makes is a row, so an unexpected call exits 99.
 function table({ n = 51, body = "Old body\n", author = "ken", graphqlFail = false, editFail = false, file } = {}) {
-  const graphql = ["api", "graphql", "-f", `query=${QUERY}`, "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${n}`];
   return [
-    { match: ["api", `${API}issues/${n}`], stdout: JSON.stringify({ number: n, state: "open", title: "T", user: { login: author }, created_at: "2026-01-01T00:00:00Z" }) },
-    graphqlFail
-      ? { match: graphql, status: 1, stderr: "HTTP 500: graphql failed\n" }
-      : { match: graphql, stdout: JSON.stringify({ data: { repository: { issue: { title: "T", body, lastEditedAt: null, editor: null } } } }) },
-    { match: ["api", `${API}issues/${n}/comments?per_page=100`, "--paginate", "--slurp"], stdout: pages([]) },
-    { match: ["api", `${API}issues/${n}/events?per_page=100`, "--paginate", "--slurp"], stdout: "[[]]" },
-    { match: ["api", `${API}collaborators/ken/permission`], stdout: JSON.stringify({ permission: "write" }) },
-    { match: ["api", `${API}collaborators/stranger/permission`], stdout: JSON.stringify({ permission: "none" }) },
+    ...factsRows({ number: n }, { body, author, graphqlFail, issueRow: true }),
+    ...permissionRows({ ken: "write", stranger: "none" }),
     editFail
       ? { match: ["issue", "edit", String(n), "--body-file", file], status: 1, stderr: "HTTP 500: edit refused\n" }
       : { match: ["issue", "edit", String(n), "--body-file", file], stdout: "" },

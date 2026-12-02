@@ -7,19 +7,15 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { stubPool, skip } = require("../../../tests/helpers/gh.js");
-const { QUERY } = require("../scripts/deploy.js");
+const { API, write, isWrite, writesOf, factsRows, permissionRows } = require("./helpers/deploy-world.js");
 
 const SCRIPT = path.join(__dirname, "..", "scripts", "deploy.js");
 const LABELS = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "contracts", "labels.json"), "utf8"));
 const temp = tempPool();
 const newStub = stubPool();
-const API = "repos/{owner}/{repo}/";
 const TITLE = "Return an empty CSV when the report has no rows";
 const BODY = "## Summary\n\nThe CSV export returns HTTP 500 for zero rows.\n";
 
-const write = (p, method) => ["api", API + p, "--method", method, "--input", "-"];
-const isWrite = (argv) => argv.includes("--method") || argv[0] === "label";
-const writesOf = (stub) => stub.argv().filter(isWrite);
 const issuePosts = (stub) => stub.calls().filter((c) => JSON.stringify(c.argv) === JSON.stringify(write("issues", "POST")));
 
 // One gh stub table for a described world: `pages` are the pages of the milestone's issues, and every read the script makes is a row, so an unexpected call exits 99.
@@ -45,17 +41,8 @@ function table(w = {}) {
       ),
     ),
   });
-  for (const i of issues.filter((x) => !x.pr)) {
-    const at = `${API}issues/${i.number}`;
-    rows.push({
-      match: ["api", "graphql", "-f", `query=${QUERY}`, "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${i.number}`],
-      stdout: JSON.stringify({ data: { repository: { issue: { title: i.title, body: "", lastEditedAt: null, editor: null } } } }),
-    });
-    rows.push({ match: ["api", `${at}/comments?per_page=100`, "--paginate", "--slurp"], stdout: "[[]]" });
-    rows.push({ match: ["api", `${at}/events?per_page=100`, "--paginate", "--slurp"], stdout: "[[]]" });
-  }
-  for (const [login, permission] of Object.entries(perms))
-    rows.push({ match: ["api", `${API}collaborators/${login}/permission`], stdout: JSON.stringify({ permission }) });
+  for (const i of issues.filter((x) => !x.pr)) rows.push(...factsRows(i, { body: "" }));
+  rows.push(...permissionRows(perms));
   rows.push({
     match: ["api", `${API}labels?per_page=100`, "--paginate", "--slurp"],
     stdout: JSON.stringify([(w.labels ?? []).map((name) => ({ name }))]),

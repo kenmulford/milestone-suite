@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
-const { skillLines, tokenize, argvOf, readText, sectionOf, ascending, ruleMatches } = require("./skill-lines.js");
+const { skillLines, tokenize, argvOf, readText, fold, gitLine, assertSkillFile, sectionOf, ascending, ruleMatches } = require("./skill-lines.js");
 const { tempPool } = require("./temp.js");
 
 const tmp = tempPool();
@@ -244,4 +244,32 @@ test("ruleMatches reads * as any text and every other character as itself, with 
   assert.equal(ruleMatches("Bash(gh issue close *)", "gh issue view 7"), false);
   assert.equal(ruleMatches("Bash(git log.*)", "git logx"), false);
   assert.ok(ruleMatches("Bash(git log.*)", "git log.anything"));
+});
+
+test("fold turns Windows separators into /", () => {
+  assert.equal(fold("a\\b/c"), "a/b/c");
+});
+
+test("assertSkillFile accepts a clean file and rejects a BOM, a CR, a missing final newline, a long file and a dash glyph", () => {
+  const dir = tmp("skill-file-");
+  const bad = (name, text) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, text);
+    return file;
+  };
+  assertSkillFile(bad("ok.md", "one\ntwo\n"));
+  assert.throws(() => assertSkillFile(bad("bom.md", `${String.fromCharCode(0xfeff)}x\n`)), /BOM/);
+  assert.throws(() => assertSkillFile(bad("cr.md", `x${String.fromCharCode(13)}\n`)), /CR/);
+  assert.throws(() => assertSkillFile(bad("end.md", "x")), /final newline/);
+  assert.throws(() => assertSkillFile(bad("long.md", "x\n".repeat(3)), { maxLines: 3 }), /line count/);
+  assertSkillFile(bad("cap.md", "x\n".repeat(2)), { maxLines: 3 });
+  for (const code of [0x2013, 0x2014])
+    assert.throws(() => assertSkillFile(bad(`dash${code}.md`, `a ${String.fromCharCode(code)} b\n`)), /dash glyph/);
+});
+
+test("gitLine runs a GIT_INDEX_FILE line as git with that variable set", () => {
+  const skill = { argvOf: (line, values) => argvOf(line, values) };
+  const out = gitLine(skill, 'GIT_INDEX_FILE="<index>" git rev-parse --git-path index', { index: "/tmp/x-index" }, { PATH: process.env.PATH });
+  assert.equal(typeof out.status, "number");
+  assert.throws(() => gitLine(skill, "git status", {}, {}), /GIT_INDEX_FILE/);
 });

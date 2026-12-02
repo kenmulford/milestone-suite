@@ -6,12 +6,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { tempPool } = require("../../../tests/helpers/temp.js");
+const { readText, fold } = require("../../../tests/helpers/skill-lines.js");
 
 const SCRIPT = path.join(__dirname, "..", "scripts", "plan-file.js");
 const FIXTURES = path.join(__dirname, "fixtures", "plan-file");
-const fold = (text) => text.replace(/\\/g, "/");
-const fixture = (name) =>
-  fs.readFileSync(path.join(FIXTURES, name), "utf8").replace(/\r\n/g, "\n");
+const fixture = (name) => readText(path.join(FIXTURES, name));
 
 const temp = tempPool();
 

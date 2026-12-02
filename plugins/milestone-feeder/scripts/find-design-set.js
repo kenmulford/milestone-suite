@@ -7,14 +7,13 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
 const { slug } = require("../contracts/slug.js");
+const { ConfigError, readKey } = require("./config.js");
+const { spawnTool } = require("./lib/spawn.js");
+const { stripBom, foldPath: fold } = require("./lib/text.js");
 
-const NO_CWD_EXE = "NoDefaultCurrentDirectoryInExePath";
 const USAGE = "usage: find-design-set #<n> | <brief file> | --inline <file>";
 const DESIGNER_FILE = ".milestone-config/designer.json";
-const SCHEMA_FILE = path.join(__dirname, "..", "contracts", "designer.schema.json");
-const BOM = String.fromCharCode(0xfeff);
 const EDGE_CHARS = "`'\"“”‘’()[]{}<>,;";
 
 class Stop extends Error {
@@ -25,57 +24,24 @@ class Stop extends Error {
   }
 }
 
-// GIT_DIR, GIT_INDEX_FILE and GIT_LITERAL_PATHSPECS change what git reads and a pre-commit hook sets them, so the child gets none of them. Windows would start a git.exe or gh.exe found in the current folder, so the child gets the variable that stops that search, and the parent holds it for the call because the search reads the parent's value.
-function tool(cmd, args, cwd) {
-  const env = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.toUpperCase().startsWith("GIT_")) env[key] = value;
-  }
-  env[NO_CWD_EXE] = "1";
-  const had = Object.hasOwn(process.env, NO_CWD_EXE);
-  const saved = process.env[NO_CWD_EXE];
-  process.env[NO_CWD_EXE] = "1";
-  try {
-    return spawnSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: Infinity, env });
-  } finally {
-    if (had) process.env[NO_CWD_EXE] = saved;
-    else delete process.env[NO_CWD_EXE];
-  }
-}
-
-const fold = (p) => p.replaceAll("\\", "/");
-
 function repoRootOf(cwd) {
-  const out = tool("git", ["-C", cwd, "rev-parse", "--show-toplevel"], undefined);
-  const top = out.error || out.status !== 0 ? "" : out.stdout.replace(/[\r\n]+$/, "");
+  const out = spawnTool("git", ["-C", cwd, "rev-parse", "--show-toplevel"]);
+  const top = out.ok ? out.stdout.replace(/[\r\n]+$/, "") : "";
   if (top === "") throw new Stop(2, `${cwd} is not inside a git repository`);
   return fs.realpathSync.native(path.resolve(top));
 }
 
-// The default is the one in the schema, so it has one definition.
+// The value, or the default the schema holds, is read by config.js, so the default has one definition.
 function designDocsDir(root) {
-  const file = path.join(root, ".milestone-config", "designer.json");
   const bad = (why) => new Stop(3, `${DESIGNER_FILE}: designDocsDir ${why}`);
-  let text;
+  const reasons = { json: "the file is not valid JSON", shape: "the file is not a JSON object" };
+  let value;
   try {
-    text = fs.readFileSync(file, "utf8");
+    value = readKey(root, "designer", "designDocsDir");
   } catch (err) {
-    if (err.code !== "ENOENT") throw bad(`cannot be read, because ${DESIGNER_FILE} is unreadable (${err.code})`);
-    return path.resolve(root, JSON.parse(fs.readFileSync(SCHEMA_FILE, "utf8")).keys.designDocsDir.default);
+    if (!(err instanceof ConfigError) || err.kind === undefined) throw err;
+    throw bad(`cannot be read, because ${reasons[err.kind] ?? `${DESIGNER_FILE} is unreadable (${err.code})`}`);
   }
-  let config;
-  try {
-    config = JSON.parse(text.startsWith(BOM) ? text.slice(1) : text);
-  } catch {
-    throw bad("cannot be read, because the file is not valid JSON");
-  }
-  if (typeof config !== "object" || config === null || Array.isArray(config)) {
-    throw bad("cannot be read, because the file is not a JSON object");
-  }
-  if (!Object.hasOwn(config, "designDocsDir")) {
-    return path.resolve(root, JSON.parse(fs.readFileSync(SCHEMA_FILE, "utf8")).keys.designDocsDir.default);
-  }
-  const value = config.designDocsDir;
   if (typeof value !== "string" || value.trim() === "") throw bad("must be a non-empty string");
   const dir = path.resolve(root, value);
   const rel = fold(path.relative(root, dir));
@@ -173,9 +139,9 @@ function claims(brief, set, value) {
 }
 
 function readIssue(n, cwd) {
-  const out = tool("gh", ["issue", "view", n, "--json", "title,body"], cwd);
-  if (out.error || out.status !== 0) {
-    const why = out.error ? out.error.message : out.stderr.trim();
+  const out = spawnTool("gh", ["issue", "view", n, "--json", "title,body"], { cwd });
+  if (!out.ok) {
+    const why = out.status === null ? out.problem : out.stderr.trim();
     throw new Stop(1, why || `gh issue view ${n} exited with ${out.status}`);
   }
   let issue;
@@ -202,7 +168,7 @@ function readBrief(shape, root) {
   } catch (err) {
     throw new Stop(1, `cannot read the brief ${fold(shape.file)} (${err.code})`);
   }
-  const text = bytes.toString("utf8").replace(new RegExp(`^${BOM}`), "");
+  const text = stripBom(bytes.toString("utf8"));
   if (shape.kind === "inline") {
     return { kind: "inline", key: null, text, bytes, slugSource: text.split(/\r?\n/)[0], file: null };
   }
@@ -303,6 +269,6 @@ function main() {
   process.exitCode = out.status;
 }
 
-module.exports = { run, tool, tokensOf, stripEdges };
+module.exports = { run, tokensOf, stripEdges };
 
 if (require.main === module) main();

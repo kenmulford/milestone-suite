@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readText, assertSkillFile } = require("../../../tests/helpers/skill-lines.js");
 
 const PLUGIN = path.resolve(__dirname, "..");
 const ROOT = path.resolve(PLUGIN, "..", "..");
@@ -23,8 +24,7 @@ const SKILLS = ["plan", "file", "update", "remediate"];
 const FRONTMATTER =
   "---\nmax_turns: 30\ntimeout_seconds: 600\nallowed_tools: [Skill, Read, Glob, Grep]\n---\n";
 
-const read = (...parts) =>
-  fs.readFileSync(path.join(PLUGIN, ...parts), "utf8").replace(/\r\n/g, "\n");
+const read = (...parts) => readText(path.join(PLUGIN, ...parts));
 
 function folders(...parts) {
   return fs
@@ -139,4 +139,10 @@ test("each trigger case has a prompt.md with the frontmatter and one grader", ()
     }
   }
   assert.deepEqual(problems, []);
+});
+
+test("every skills/*/SKILL.md keeps the file shape, so a new skill gets the check", () => {
+  const skills = folders("skills");
+  assert.ok(skills.length >= SKILLS.length + 1, "the skills folder lists every skill");
+  for (const name of skills) assertSkillFile(path.join(PLUGIN, "skills", name, "SKILL.md"));
 });

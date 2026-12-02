@@ -7,27 +7,22 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { stubPool, skip } = require("../../../tests/helpers/gh.js");
-const { renderPlan } = require("../scripts/plan-file.js");
+const { fold } = require("../../../tests/helpers/skill-lines.js");
 const { parseManifest, renderManifest, normalize } = require("../scripts/roadmap.js");
-const { QUERY, rewriteTags } = require("../scripts/deploy.js");
+const { rewriteTags } = require("../scripts/deploy.js");
+const {
+  API, pages, write, isWrite, writesOf, bodyOf, callsTo, planText: worldPlanText, factsRows, permissionRows,
+} = require("./helpers/deploy-world.js");
 const epic = require("../contracts/md-epic-order.js");
 
 const SCRIPT = path.join(__dirname, "..", "scripts", "deploy.js");
 const ROADMAP = path.join(__dirname, "..", "scripts", "roadmap.js");
 const temp = tempPool();
 const newStub = stubPool();
-const API = "repos/{owner}/{repo}/";
 const INTRO = "Roadmap of the thing, built in the order shown.";
 const PARENT_TITLE = "Build the thing";
 const MANIFEST = ".milestone-feeder/roadmap-test.md";
-const fold = (text) => text.replaceAll("\\", "/");
 
-const pages = (items) => JSON.stringify([items]);
-const write = (p, method) => ["api", API + p, "--method", method, "--input", "-"];
-const isWrite = (argv) => argv.includes("--method") || argv[0] === "label";
-const writesOf = (stub) => stub.argv().filter(isWrite);
-const bodyOf = (call) => JSON.parse(call.stdin);
-const callsTo = (stub, p, method) => stub.calls().filter((c) => JSON.stringify(c.argv) === JSON.stringify(write(p, method)));
 const linksOf = (stub) => stub.argv().filter((a) => a.includes("--method") && /\/sub_issues$/.test(a[1]));
 const SUB = (parent, child) => ["api", `${API}issues/${parent}/sub_issues`, "--method", "POST", "-F", `sub_issue_id=${1000 + child}`];
 const expectedBody = (numbers, intro = INTRO) => `${intro}\n\n${epic.render(numbers)}`;
@@ -46,17 +41,10 @@ function plan(i, count = 2, over = {}) {
 }
 
 const planText = (p) =>
-  renderPlan({
-    goal: "Test goal",
-    milestoneTitle: p.title,
-    versionProvenance: "explicit",
-    sourceBrief: "inline",
-    originalBrief: "Brief.\n",
-    waves: p.waves,
-    issues: p.rows.map((r) => ({ labels: ["logic"], marker: "", ...r, body: r.marker === "parked" ? "" : r.body })),
-    grounding: "- Degradations: none\n",
-    needsHumanInput: "none\n",
-  });
+  worldPlanText(
+    p.rows.map((r) => ({ ...r, body: r.marker === "parked" ? "" : r.body })),
+    { milestoneTitle: p.title, waves: p.waves },
+  );
 
 function manifestText(plans, over = {}) {
   return renderManifest(
@@ -123,15 +111,7 @@ function world(w) {
   const parents = w.parents ?? [];
   const parentCreate = w.parentCreate ?? 900;
   const children = plans.flatMap((p) => p.rows.filter((r) => r.marker !== "parked"));
-  const facts = (i, body, events = []) => {
-    const at = `${API}issues/${i.number}`;
-    rows.push({
-      match: ["api", "graphql", "-f", `query=${QUERY}`, "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${i.number}`],
-      stdout: JSON.stringify({ data: { repository: { issue: { title: i.title, body, lastEditedAt: null, editor: null } } } }),
-    });
-    rows.push({ match: ["api", `${at}/comments?per_page=100`, "--paginate", "--slurp"], stdout: pages([]) });
-    rows.push({ match: ["api", `${at}/events?per_page=100`, "--paginate", "--slurp"], stdout: pages(events) });
-  };
+  const facts = (i, body, events = []) => rows.push(...factsRows(i, { body, events }));
   rows.push({
     match: ["api", `${API}milestones?state=all&per_page=100`, "--paginate", "--slurp"],
     stdout: pages(
@@ -152,8 +132,7 @@ function world(w) {
     });
     for (const r of p.rows.filter((x) => x.marker !== "parked")) facts(r, r.body);
   }
-  for (const [login, permission] of Object.entries({ ken: "write", stranger: "none" }))
-    rows.push({ match: ["api", `${API}collaborators/${login}/permission`], stdout: JSON.stringify({ permission }) });
+  rows.push(...permissionRows({ ken: "write", stranger: "none" }));
   for (const p of plans.filter((x) => !x.deployed)) {
     rows.push({ match: write("milestones", "POST"), once: true, stdout: JSON.stringify({ number: p.milestone }) });
     rows.push({ match: write(`milestones/${p.milestone}`, "PATCH"), stdout: "{}" });
@@ -163,7 +142,7 @@ function world(w) {
       rows.push({
         match: write("issues", "POST"),
         once: true,
-        ...(r.failCreate ? { status: 1, stderr: "HTTP 500: create refused\n" } : { stdout: JSON.stringify({ number: r.number }) }),
+        ...(r.failCreate ? { status: 1, stderr: "HTTP 500: create refused\n" } : { stdout: JSON.stringify({ number: r.number, id: 1000 + r.number }) }),
       });
   rows.push({
     match: write("issues", "POST"),
@@ -566,4 +545,12 @@ test("pending lists a manifest whose entry has no plan file yet", () => {
   const listed = lines(pending(repo).stdout).map(fold);
   assert.ok(listed.includes(MANIFEST));
   assert.ok(!listed.includes(".milestone-feeder/plan-a.md"), "a plan file the manifest names is not listed");
+});
+
+test("an entry whose deploy throws something other than a DeployError is a DeployError with exit 4 and the position prefix", () => {
+  const { deployEntry } = require(SCRIPT);
+  assert.throws(
+    () => deployEntry({ position: 3, planFile: 42 }, {}),
+    (err) => err.name === "DeployError" && err.code === 4 && err.message.startsWith("deploy: build-order position 3: "),
+  );
 });

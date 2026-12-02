@@ -399,7 +399,7 @@ test("the script is CommonJS with strict mode, Node built-ins and the slug contr
   assert.ok(!text.includes("\r") && text.endsWith("\n") && !text.endsWith("\n\n"));
   assert.notEqual(text.charCodeAt(0), 0xfeff);
   const mods = [...text.matchAll(/require\("([^"]+)"\)/g)].map((m) => m[1]);
-  for (const m of mods) assert.ok(m.startsWith("node:") || m === "../contracts/slug.js", m);
+  for (const m of mods) assert.ok(m.startsWith("node:") || m === "../contracts/slug.js" || m === "./lib/text.js", m);
   assert.ok(text.includes("require.main === module"));
   assert.ok(!/[–—]/.test(text));
   const api = require(SCRIPT);

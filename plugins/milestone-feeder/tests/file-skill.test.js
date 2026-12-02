@@ -4,8 +4,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
-const { skillLines, readText, sectionOf, ascending } = require("../../../tests/helpers/skill-lines.js");
+const { skillLines, readText, fold, gitLine, assertSkillFile, sectionOf, ascending } = require("../../../tests/helpers/skill-lines.js");
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { repoPool, commitFile } = require("../../../tests/helpers/repo.js");
 const { stubPool, skip } = require("../../../tests/helpers/gh.js");
@@ -19,7 +18,6 @@ const repoOf = repoPool();
 const newStub = stubPool();
 const raw = () => readText(SKILL_FILE);
 const skill = skillLines(SKILL_FILE);
-const fold = (p) => p.replaceAll("\\", "/");
 const spanOf = (needle) => skill.only((s) => s.includes(needle), `the line with ${needle}`);
 
 const LOOP = [
@@ -40,23 +38,8 @@ const DEPARTURE_QUESTION =
   "We noticed this existing component isn't in line with <framework> <component name>. Do you want to align to the framework's convention or keep it custom?";
 const NO_ONE_TO_ANSWER = `With no one to answer (a print-mode or scheduled run, or a driver run), new work uses the framework's own answer, the existing component is not touched, and the last message asks each question after a ${RED}`;
 
-// A line that starts with a GIT_INDEX_FILE assignment runs as git with that variable set.
-function gitLine(line, values, env) {
-  const argv = skill.argvOf(line, values);
-  const [assign, cmd, ...args] = argv;
-  assert.match(assign, /^GIT_INDEX_FILE=/);
-  assert.equal(cmd, "git");
-  return spawnSync("git", args, { encoding: "utf8", env: { ...env, GIT_INDEX_FILE: assign.slice("GIT_INDEX_FILE=".length) } });
-}
-
-test("SKILL.md stays under 500 lines and has no BOM, no CR and a final newline", () => {
-  const bytes = fs.readFileSync(SKILL_FILE);
-  assert.notEqual(bytes[0], 0xef, "BOM");
-  const text = bytes.toString("utf8");
-  assert.ok(!text.includes("\r"));
-  assert.ok(text.endsWith("\n"));
-  assert.ok(text.split("\n").length - 1 < 500, "line count");
-  assert.ok(!text.includes("—") && !text.includes("–"), "no dash glyph");
+test("SKILL.md stays under 500 lines and has no BOM, no CR, no dash glyph and a final newline", () => {
+  assertSkillFile(SKILL_FILE);
 });
 
 test("the frontmatter holds name file, a quoted argument-hint and no disable-model-invocation", () => {
@@ -89,7 +72,7 @@ test("the lines that need a human, and the rule for them, are carried byte for b
   const stops = sectionOf(raw(), "Stop rules");
   for (const needle of [
     `A line that needs a human starts with ${RED} and no other line does, because a reader scans for that mark.`,
-    `An absent \`driver.json\` stops the run with one line, \`${RED} \` followed by the stderr line of \`config.js\`, which names \`/milestone-bootstrapper:plan\`, because a line that needs a human starts with ${RED}.`,
+    `An absent \`driver.json\` stops the run with one line, \`${RED} \` followed by the stderr line of \`config.js\`, which names \`/milestone-bootstrapper:plan\`.`,
     `\`${RED} What is the bug report?\``,
     `\`${RED} No open milestone to file into.\``,
     `\`${RED} Several open milestones, name one with --milestone "<title>": <title>, <title>\``,
@@ -112,11 +95,13 @@ test("a value from the report, an issue, an agent or the user enters a command o
     "`<number>` after it matches `^[1-9][0-9]*$`",
     "`<label>` is one of `ui`, `risk:light` and `risk:heavy`",
     "text from the report, a title or a finding reaches a file only through the Write tool and a workflow only as an `args` value",
-    "GitHub is read with `gh api` and written only by the one `deploy.js file` call",
-    "runs no `git worktree` command",
+    "GitHub is read with `gh api` and written only by the one `deploy.js file` call, because that script alone adopts an issue of the same title instead of duplicating it.",
+    "The skill runs no `git worktree` command, because the export of step 4 leaves no worktree or branch behind.",
   ]) {
     assert.ok(stops.includes(needle), needle);
   }
+  assert.equal(raw().split("git worktree").length - 1, 1, "the git worktree rule is stated once");
+  assert.equal(raw().split("the only GitHub write").length - 1, 0, "the GitHub write rule is stated once");
   const spans = skill.spansOf(raw());
   assert.ok(!spans.some((s) => s.includes("git worktree")));
   for (const s of spans.filter((l) => l.startsWith("gh "))) {
@@ -130,7 +115,6 @@ test("a body that fails the check goes back once, a product gap and a failed ret
   for (const needle of [
     "A product gap writes nothing and ends the run with that one line",
     "A body that fails `check-issue-body.js` goes back to the author once with the findings, and a body that still fails writes nothing and ends the run with that one line",
-    "so the only GitHub write is the one `deploy.js file` call",
   ]) {
     assert.ok(stops.includes(needle), needle);
   }
@@ -172,10 +156,11 @@ test("the report step takes a trailing --milestone, keeps the report word for wo
   const step = skill.stepText("Read the report");
   for (const needle of [
     "A trailing `--milestone <title>` is the title, and everything before it is the report, kept word for word",
-    `${RED} What is the bug report?`,
+    "A report with no text is the stop rule for an empty report.",
   ]) {
     assert.ok(step.includes(needle), needle);
   }
+  assert.equal(raw().split(`${RED} What is the bug report?`).length - 1, 1, "the empty-report line is stated once, in the stop rules");
 });
 
 test("the milestone step lists open milestones over every page, and asks, or stops, by the rules of the issue", () => {
@@ -188,12 +173,15 @@ test("the milestone step lists open milestones over every page, and asks, or sto
     "The only open milestone is used.",
     "With `--milestone <title>` the skill asks nothing and uses the open milestone with that exact title",
     "With several open milestones and no `--milestone`, the skill asks once with `AskUserQuestion`, with the milestones as options when four or fewer are open and in the question text when more",
-    "With no one to answer, or a call of `AskUserQuestion` that returns no answer, the run ends with the several-milestones line of the stop rules",
+    "no answer is the stop rule for several open milestones",
     "A title held by two open milestones names none",
     "`<number>` of the chosen milestone",
   ]) {
     assert.ok(step.includes(needle), needle);
   }
+  assert.ok(
+    sectionOf(raw(), "Stop rules").includes("Several open milestones with no one to answer, or a call of `AskUserQuestion` that returns no answer, end the run with"),
+  );
 });
 
 test("the checkout step runs the export commands and writes the !* ignore file, and the real index stays", () => {
@@ -217,9 +205,9 @@ test("the checkout step runs the export commands and writes the !* ignore file, 
   const dirty = skill.runLine(status, { root: repo.root }, { env: repo.env });
   assert.deepEqual(dirty.stdout.split(/\r?\n/).filter(Boolean).map((l) => l.slice(3)).sort(), ["new/deep/y.txt", "src/x.txt"]);
   const values = { root: repo.root, outDir: fold(outDir), integrationBranch: "main" };
-  const read = gitLine(spanOf("read-tree"), values, repo.env);
+  const read = gitLine(skill, spanOf("read-tree"), values, repo.env);
   assert.equal(read.status, 0, read.stderr);
-  const checkout = gitLine(spanOf("checkout-index"), values, repo.env);
+  const checkout = gitLine(skill, spanOf("checkout-index"), values, repo.env);
   assert.equal(checkout.status, 0, checkout.stderr);
   assert.equal(fs.readFileSync(path.join(outDir, "export", "src", "x.txt"), "utf8"), "committed\n");
   assert.ok(!fs.existsSync(path.join(outDir, "export", "new")));

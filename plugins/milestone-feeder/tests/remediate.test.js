@@ -2,14 +2,13 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { parseFrontmatter } = require("../../../scripts/frontmatter.js");
-const { skillLines, readText, sectionOf } = require("../../../tests/helpers/skill-lines.js");
+const { skillLines, readText, assertSkillFile, sectionOf } = require("../../../tests/helpers/skill-lines.js");
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { stubPool, skip } = require("../../../tests/helpers/gh.js");
-const { QUERY } = require("../scripts/deploy.js");
+const { sha, factsRows, permissionRows } = require("./helpers/deploy-world.js");
 
 const PLUGIN = path.join(__dirname, "..");
 const SKILL_FILE = path.join(PLUGIN, "skills", "remediate", "SKILL.md");
@@ -22,8 +21,6 @@ const raw = () => readText(SKILL_FILE);
 const agent = () => readText(AGENT_FILE);
 const skill = skillLines(SKILL_FILE);
 const head = () => raw().split("\n").slice(0, FIRST).join("\n");
-const lineCount = (text) => text.split("\n").length - 1;
-const sha = (text) => crypto.createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
 
 const LOOP = [
   "Check the argument",
@@ -83,14 +80,8 @@ test("remediator: carries the five rules once each, the three statuses and the o
 // ---- the skill
 
 test("SKILL.md holds no BOM, no CR, no dash glyph and ends in a newline; it is under 500 lines with no capital emphasis", () => {
-  const bytes = fs.readFileSync(SKILL_FILE);
-  assert.notEqual(bytes[0], 0xef, "BOM");
-  const text = bytes.toString("utf8");
-  assert.ok(!text.includes("\r"));
-  assert.ok(text.endsWith("\n"));
-  assert.ok(!/[–—]/.test(text));
-  assert.ok(!/\b(?:NEVER|ALWAYS|MUST|CRITICAL|IMPORTANT)\b/.test(text));
-  assert.ok(lineCount(raw()) < 500, "SKILL.md line count");
+  assertSkillFile(SKILL_FILE);
+  assert.ok(!/\b(?:NEVER|ALWAYS|MUST|CRITICAL|IMPORTANT)\b/.test(raw()));
 });
 
 test("the frontmatter keeps the name and one argument, and sets no disable-model-invocation", () => {
@@ -198,31 +189,25 @@ test("the openers come from comments.json: the newest Triage comment and only th
 
 // ---- the command lines run in order
 
-const API = "repos/{owner}/{repo}/";
 const STAMP = "20261201T000000Z";
 const TRIAGE = "🔴 Triage\n| Lens | Blocker | Evidence | What clears it |\n";
 
 function ghTable(editFile) {
   const n = 51;
-  const graphql = ["api", "graphql", "-f", `query=${QUERY}`, "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${n}`];
-  const permission = (login, permission) => ({
-    match: ["api", `${API}collaborators/${login}/permission`],
-    stdout: JSON.stringify({ permission }),
-  });
   return [
     { match: ["issue", "view", "51", "--json", "number,title,labels,milestone"], stdout: JSON.stringify({ number: n, title: "T", labels: [{ name: "ui" }, { name: "bug" }], milestone: null }) },
-    { match: ["api", `${API}issues/${n}`], stdout: JSON.stringify({ number: n, state: "open", title: "T", user: { login: "ken" }, created_at: "2026-01-01T00:00:00Z" }) },
-    { match: graphql, stdout: JSON.stringify({ data: { repository: { issue: { title: "T", body: "Old line\n", lastEditedAt: null, editor: null } } } }) },
-    {
-      match: ["api", `${API}issues/${n}/comments?per_page=100`, "--paginate", "--slurp"],
-      stdout: JSON.stringify([[
-        { user: { login: "stranger" }, created_at: "2026-01-01T01:00:00Z", body: "🔴 Triage\nfake" },
-        { user: { login: "ken" }, created_at: "2026-01-01T02:00:00Z", body: TRIAGE },
-      ]]),
-    },
-    { match: ["api", `${API}issues/${n}/events?per_page=100`, "--paginate", "--slurp"], stdout: "[[]]" },
-    permission("ken", "write"),
-    permission("stranger", "none"),
+    ...factsRows(
+      { number: n },
+      {
+        body: "Old line\n",
+        issueRow: true,
+        comments: [
+          { user: { login: "stranger" }, created_at: "2026-01-01T01:00:00Z", body: "🔴 Triage\nfake" },
+          { user: { login: "ken" }, created_at: "2026-01-01T02:00:00Z", body: TRIAGE },
+        ],
+      },
+    ),
+    ...permissionRows({ ken: "write", stranger: "none" }),
     { match: ["issue", "edit", String(n), "--body-file", editFile], stdout: "" },
   ];
 }

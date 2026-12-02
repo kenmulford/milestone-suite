@@ -3,11 +3,11 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { slug } = require("../contracts/slug.js");
+const { stripBom, lf, foldPath: fold, isObject, readText: readFile, writeAtomic: writeFileAtomic } = require("./lib/text.js");
 
 const USAGE =
   "usage: roadmap parse <manifest> | roadmap render <input.json> [--out <file> | --out-dir <dir>] | roadmap path <goal line>";
 const ARROW = ` ${String.fromCharCode(0x2192)} `;
-const BOM = String.fromCharCode(0xfeff);
 const PENDING = "pending";
 const TOP = "# Milestone roadmap:";
 const FOOTER =
@@ -43,9 +43,6 @@ class RoadmapError extends Error {
 }
 
 const fail = (message) => new RoadmapError(message);
-const fold = (text) => text.replace(/\\/g, "/");
-const lf = (text) => text.replace(/\r\n/g, "\n");
-const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
 // A free-text field is its lines, each with its newline, so an empty field and a single blank line stay apart.
 const toLines = (text) =>
@@ -143,7 +140,7 @@ function renderManifest(model) {
 }
 
 function parseManifest(source, file) {
-  const lines = lf(source.startsWith(BOM) ? source.slice(1) : source).split("\n");
+  const lines = lf(stripBom(source)).split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
   const goal = lines[0] !== undefined && lines[0].startsWith(`${TOP} `) ? lines[0].slice(TOP.length + 1) : "";
   if (goal === "") throw fail(`missing header line ${TOP}`);
@@ -233,17 +230,10 @@ function parseManifest(source, file) {
 }
 
 function writeAtomic(target, text) {
-  const tmp = `${target}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(tmp, text, { flag: "wx" });
-    fs.renameSync(tmp, target);
-  } catch {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      // The temporary file was never created.
-    }
-    throw fail(`cannot write ${fold(target)}`);
+    writeFileAtomic(target, text);
+  } catch (err) {
+    throw fail(err.message);
   }
 }
 
@@ -260,7 +250,7 @@ function ensureFolder(dir) {
 
 function readText(file, what) {
   try {
-    return fs.readFileSync(file, "utf8");
+    return readFile(file);
   } catch {
     throw fail(`cannot read ${what} ${fold(file)}`);
   }
@@ -310,7 +300,7 @@ function run(argv) {
   }
   let data;
   try {
-    data = JSON.parse(readText(arg, "input").replace(new RegExp(`^${BOM}`), ""));
+    data = JSON.parse(stripBom(readText(arg, "input")));
   } catch (err) {
     if (err instanceof RoadmapError) throw err;
     throw fail(`input is not valid JSON: ${fold(arg)}`);

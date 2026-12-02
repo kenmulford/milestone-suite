@@ -4,14 +4,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
+const { readText } = require("../../../tests/helpers/skill-lines.js");
 
 const NAME = "milestone-feeder";
 const PLUGIN = path.resolve(__dirname, "..");
 const ROOT = path.resolve(PLUGIN, "..", "..");
 
-// LF whatever the checkout wrote, so a Windows clone reads the same text.
-const read = (...parts) =>
-  fs.readFileSync(path.join(...parts), "utf8").replace(/\r\n/g, "\n");
+const read = (...parts) => readText(path.join(...parts));
 const readme = () => read(PLUGIN, "README.md");
 const changelog = () => read(PLUGIN, "CHANGELOG.md");
 const liveCheck = () => read(ROOT, "docs", "live-check.md");

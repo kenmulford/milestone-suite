@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { stripBom, isObject, readJson } = require("./lib/text.js");
 
 const USAGE = "usage: node config.js [--repo <dir>]";
 const EXIT_PROFILE = 3;
@@ -9,8 +10,6 @@ const EXIT_USAGE = 2;
 const MISSING_DRIVER =
   "No .milestone-config/driver.json. Run /milestone-bootstrapper:plan.";
 const CONTRACTS = path.join(__dirname, "..", "contracts");
-
-const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
 // Each schema type is one test and the words that follow `<key> must be` in the failure line.
 const TYPES = {
@@ -41,11 +40,14 @@ const SOURCES = [
   },
 ];
 
+// `kind` (unreadable, json or shape) and `code` let a caller word a file failure in its own text.
 class ConfigError extends Error {
-  constructor(message) {
+  constructor(message, kind, code) {
     super(message);
     this.name = "ConfigError";
     this.exitCode = EXIT_PROFILE;
+    this.kind = kind;
+    this.code = code;
   }
 }
 
@@ -58,9 +60,7 @@ function check(file, key, value, type) {
 }
 
 function readSchema(file) {
-  return JSON.parse(
-    fs.readFileSync(path.join(CONTRACTS, `${file}.schema.json`), "utf8"),
-  ).keys;
+  return readJson(path.join(CONTRACTS, `${file}.schema.json`)).keys;
 }
 
 function readRaw(repoDir, file, optional) {
@@ -73,16 +73,15 @@ function readRaw(repoDir, file, optional) {
       if (optional) return {};
       throw new ConfigError(MISSING_DRIVER);
     }
-    throw new ConfigError(`${file}.json: cannot read it (${err.code || "error"})`);
+    throw new ConfigError(`${file}.json: cannot read it (${err.code || "error"})`, "unreadable", err.code);
   }
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   let raw;
   try {
-    raw = JSON.parse(text);
+    raw = JSON.parse(stripBom(text));
   } catch {
-    throw new ConfigError(`${file}.json: invalid JSON`);
+    throw new ConfigError(`${file}.json: invalid JSON`, "json");
   }
-  if (!isObject(raw)) throw new ConfigError(`${file}.json: must be a JSON object`);
+  if (!isObject(raw)) throw new ConfigError(`${file}.json: must be a JSON object`, "shape");
   return raw;
 }
 
@@ -103,6 +102,12 @@ function setPath(target, key, value) {
   let node = target;
   for (const part of parts.slice(0, -1)) node = node[part] ??= {};
   node[parts[parts.length - 1]] = value;
+}
+
+// One key of one config file, unchecked: the file's own value, else the schema default. An absent file is an empty one, and driver.json is not read.
+function readKey(repoDir, file, key) {
+  const { found, value } = lookup(file, readRaw(repoDir, file, true), key);
+  return found ? value : readSchema(file)[key].default;
 }
 
 function readConfig(repoDir) {
@@ -168,6 +173,6 @@ function main(argv) {
   }
 }
 
-module.exports = { readConfig };
+module.exports = { readConfig, readKey, ConfigError };
 
 if (require.main === module) main(process.argv.slice(2));

@@ -4,10 +4,12 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
 const {
   skillLines,
   readText,
+  fold,
+  gitLine,
+  assertSkillFile,
   sectionOf,
   ascending,
   ruleMatches,
@@ -24,7 +26,6 @@ const temp = tempPool();
 const repoOf = repoPool();
 const raw = () => readText(SKILL_FILE);
 const skill = skillLines(SKILL_FILE);
-const fold = (p) => p.replaceAll("\\", "/");
 
 const LOOP = [
   "Read the config",
@@ -54,33 +55,14 @@ const ALIGN =
   "An Align answer on a component that `Grep` finds named in a file under `readRoot` other than the one at its `path` adds one candidate with the next unused tag and the title `Align <component> with <framework>`, gives every candidate whose `sketch` or `edits` names the component a `depends_on` edge to it, authors again each such row that already has a body, and makes the skill run `build-order.js` again over the full set and one `author` run for the new row before `plan-file.js render`.";
 const PARK =
   "An `author` row that returns an error row, a product gap, or a body that still fails `check-issue-body.js` after the one retry is parked with its question, and `plan-file.js render` receives it as parked. A candidate that a product gap of `breakdown` names in `blocks` is parked with no `author` call.";
-const FINAL = `The last message is one line naming the plan file, followed by one ${RED} line per departure question left unanswered, and an invocation that asks to build goes straight to \`create\` with that plan file.`;
 const TITLE_ORDER =
   "An explicit title wins, then a `versioning` declaration in `feeder.json`, then the inferred title, then the question.";
 
 const spanOf = (needle) =>
   skill.only((s) => s.includes(needle), `the line with ${needle}`);
 
-// A line that starts with a GIT_INDEX_FILE assignment runs as git with that variable set.
-function gitLine(line, values, env) {
-  const argv = skill.argvOf(line, values);
-  const [assign, cmd, ...args] = argv;
-  assert.match(assign, /^GIT_INDEX_FILE=/);
-  assert.equal(cmd, "git");
-  return spawnSync("git", args, {
-    encoding: "utf8",
-    env: { ...env, GIT_INDEX_FILE: assign.slice("GIT_INDEX_FILE=".length) },
-  });
-}
-
-test("SKILL.md stays under 500 lines and has no BOM, no CR and a final newline", () => {
-  const bytes = fs.readFileSync(SKILL_FILE);
-  assert.notEqual(bytes[0], 0xef, "BOM");
-  const text = bytes.toString("utf8");
-  assert.ok(!text.includes("\r"));
-  assert.ok(text.endsWith("\n"));
-  assert.ok(text.split("\n").length - 1 < 500, "line count");
-  assert.ok(!text.includes("—") && !text.includes("–"), "no dash glyph");
+test("SKILL.md stays under 500 lines and has no BOM, no CR, no dash glyph and a final newline", () => {
+  assertSkillFile(SKILL_FILE);
 });
 
 test("the frontmatter holds name plan, a quoted argument-hint and no disable-model-invocation", () => {
@@ -333,10 +315,10 @@ test("the clean-or-dirty check, the export, the .ignore file and the run folder"
     "A checkout is dirty when `git status --porcelain -uall` lists any path",
     "A clean checkout is read in place with no export",
     "an `.ignore` file holding `!*`",
-    "runs no `git worktree` command",
   ]) {
     assert.ok(step.includes(needle), needle);
   }
+  assert.ok(!step.includes("git worktree"), "the no-worktree rule is stated in the stop rules only");
   ascending(step, [
     "runtime-dir.js",
     "status --porcelain -uall",
@@ -369,9 +351,9 @@ test("the clean-or-dirty check, the export, the .ignore file and the run folder"
   );
 
   const values = { root: repo.root, outDir: fold(outDir), integrationBranch: "main" };
-  const read = gitLine(spanOf("read-tree"), values, repo.env);
+  const read = gitLine(skill, spanOf("read-tree"), values, repo.env);
   assert.equal(read.status, 0, read.stderr);
-  const checkout = gitLine(spanOf("checkout-index"), values, repo.env);
+  const checkout = gitLine(skill, spanOf("checkout-index"), values, repo.env);
   assert.equal(checkout.status, 0, checkout.stderr);
   assert.equal(fs.readFileSync(path.join(outDir, "export", "src", "x.txt"), "utf8"), "committed\n");
   assert.ok(!fs.existsSync(path.join(outDir, "export", "new")));
@@ -423,7 +405,7 @@ test("the author step names the rows, the baseline status and the parks of its f
   const step = skill.stepText("Author");
   for (const needle of [
     "the status line of step 4 taken before the first `author` run",
-    "A candidate that a product gap of `breakdown` names in `blocks` is parked with no `author` call",
+    "A candidate that step 13 parks or drops gets no `author` call",
     "`AUTHORED`",
     "`PRODUCT_GAP`",
     "`ERROR`",
@@ -470,7 +452,7 @@ test("a failed body gets one more author run with its findings, then a park", ()
   ]) {
     assert.ok(park.includes(needle), needle);
   }
-  assert.ok(skill.stepText("Author").includes("and so is a candidate that step 13 drops for such a parked candidate"));
+  assert.equal(raw().split("is parked with no `author` call").length - 1, 1, "the breakdown park sentence is stated once, in step 13");
 });
 
 test("a departure that the retry run returns is asked like the others, or left for the last message", () => {
@@ -603,7 +585,7 @@ test("find-design-set.js runs once after the clean-or-dirty check, its set goes 
 
 test("the last message names the plan file, then one 🔴 line per unanswered departure, and a build goes to create", () => {
   const step = skill.stepText("End");
-  assert.ok(step.includes(FINAL));
+  assert.ok(step.includes(`Each ${RED} line is the departure question of step 6 with its values filled, once per component and path whose answer is \`unanswered\`.`));
   assert.ok(step.includes("`Plan file: <path>`"));
   assert.ok(step.includes("`milestone-feeder:create`"));
 });

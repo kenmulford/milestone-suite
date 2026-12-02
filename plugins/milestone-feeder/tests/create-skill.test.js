@@ -4,7 +4,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { skillLines, readText, sectionOf } = require("../../../tests/helpers/skill-lines.js");
+const { skillLines, assertSkillFile, readText, sectionOf } = require("../../../tests/helpers/skill-lines.js");
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { renderPlan } = require("../scripts/plan-file.js");
 
@@ -18,7 +18,6 @@ const temp = tempPool();
 const raw = () => readText(SKILL_FILE);
 const skill = skillLines(SKILL_FILE);
 const head = () => raw().split("\n").slice(0, FIRST).join("\n");
-const lineCount = (text) => text.split("\n").length - 1;
 
 const LOOP = ["Read the config", "Choose the plan file", "Check the plan file", "Deploy", "Mirror to Trello", "Hand off"];
 
@@ -41,16 +40,8 @@ function plan(dir, name) {
 }
 
 test("SKILL.md and trello.md hold no BOM, no CR, no dash glyph and end in a newline; SKILL.md is under 500 lines and trello.md under 60", () => {
-  for (const file of [SKILL_FILE, TRELLO_FILE]) {
-    const bytes = fs.readFileSync(file);
-    assert.notEqual(bytes[0], 0xef, `BOM in ${file}`);
-    const text = bytes.toString("utf8");
-    assert.ok(!text.includes("\r"), file);
-    assert.ok(text.endsWith("\n"), file);
-    assert.ok(!text.includes("—") && !text.includes("–"), `dash glyph in ${file}`);
-  }
-  assert.ok(lineCount(raw()) < 500, "SKILL.md line count");
-  assert.ok(lineCount(readText(TRELLO_FILE)) < 60, "trello.md line count");
+  assertSkillFile(SKILL_FILE);
+  assertSkillFile(TRELLO_FILE, { maxLines: 60 });
   assert.ok(!readText(TRELLO_FILE).includes("${CLAUDE_PLUGIN_ROOT}"), "a supporting file names no variable a shell does not hold");
 });
 

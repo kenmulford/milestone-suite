@@ -6,58 +6,24 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { stubPool, skip } = require("../../../tests/helpers/gh.js");
-const { skillLines, readText, sectionOf } = require("../../../tests/helpers/skill-lines.js");
-const { parsePlan, renderPlan } = require("../scripts/plan-file.js");
-const { QUERY } = require("../scripts/deploy.js");
+const { skillLines, readText, assertSkillFile, sectionOf } = require("../../../tests/helpers/skill-lines.js");
+const { API, TITLE, pages, write, isWrite, writesOf, scratchConsumer, factsRows, permissionRows } = require("./helpers/deploy-world.js");
 
 const PLUGIN = path.join(__dirname, "..");
 const SCRIPT = path.join(PLUGIN, "scripts", "deploy.js");
 const SKILL_FILE = path.join(PLUGIN, "skills", "update", "SKILL.md");
 const temp = tempPool();
 const newStub = stubPool();
-const API = "repos/{owner}/{repo}/";
-const TITLE = "v1 - Test milestone";
 const RED = "🔴";
 
-const pages = (items) => JSON.stringify([items]);
-const write = (p, method) => ["api", API + p, "--method", method, "--input", "-"];
-const isWrite = (argv) => argv.includes("--method") || argv[0] === "label";
-const writesOf = (stub) => stub.argv().filter(isWrite);
 const patchesOf = (stub) => stub.calls().filter((c) => isWrite(c.argv) && c.argv[3] === "PATCH");
 const postsOf = (stub) => stub.calls().filter((c) => JSON.stringify(c.argv) === JSON.stringify(write("issues", "POST")));
 const lines = (text) => text.split("\n").filter(Boolean);
 const redLines = (text) => lines(text).filter((l) => l.startsWith(RED));
 
-function planText(rows, over = {}) {
-  return renderPlan({
-    goal: "Test goal",
-    milestoneTitle: TITLE,
-    versionProvenance: "explicit",
-    sourceBrief: "inline",
-    originalBrief: "Brief.\n",
-    waves: `- Wave 1: ${rows.map((r) => r.tag).join(", ")}\n`,
-    issues: rows.map((r) => ({ labels: ["logic"], marker: "", ...r })),
-    grounding: "- Degradations: none\n",
-    needsHumanInput: "none\n",
-    milestoneNumber: 7,
-    ...over,
-  });
-}
-
-// A scratch consumer repo: a driver.json, a plan file and, when given, a deploy record.
-function scratch(rows, { record, over, name = "plan-test.md" } = {}) {
-  const dir = temp("reconcile-");
-  fs.mkdirSync(path.join(dir, ".milestone-feeder"));
-  fs.mkdirSync(path.join(dir, ".milestone-config"));
-  fs.writeFileSync(
-    path.join(dir, ".milestone-config", "driver.json"),
-    JSON.stringify({ integrationBranch: "develop", protectedBranch: "main", sourceGlobs: ["src/**"] }),
-  );
-  fs.writeFileSync(path.join(dir, ".milestone-feeder", name), planText(rows, over));
-  const recordFile = path.join(dir, ".milestone-feeder", "deploy-test.json");
-  if (record) fs.writeFileSync(recordFile, `${JSON.stringify(record, null, 2)}\n`);
-  return { dir, planPath: `.milestone-feeder/${name}`, recordFile };
-}
+// The plan carries milestone 7, which the record and the stub table name.
+const scratch = (rows, { record, over, name } = {}) =>
+  scratchConsumer(rows, { temp, prefix: "reconcile-", record, name, pretty: true, over: { milestoneNumber: 7, ...over } });
 
 const recordOf = (repo) => JSON.parse(fs.readFileSync(repo.recordFile, "utf8"));
 const record = (issues, over = {}) => ({ milestone: 7, clean: true, issues, ...over });
@@ -86,17 +52,8 @@ function table(w = {}) {
       })),
     ),
   });
-  for (const i of issues) {
-    const at = `${API}issues/${i.number}`;
-    rows.push({
-      match: ["api", "graphql", "-f", `query=${QUERY}`, "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${i.number}`],
-      stdout: JSON.stringify({ data: { repository: { issue: { title: i.title, body: i.body ?? "", lastEditedAt: null, editor: null } } } }),
-    });
-    rows.push({ match: ["api", `${at}/comments?per_page=100`, "--paginate", "--slurp"], stdout: pages([]) });
-    rows.push({ match: ["api", `${at}/events?per_page=100`, "--paginate", "--slurp"], stdout: "[[]]" });
-  }
-  for (const [login, permission] of Object.entries(perms))
-    rows.push({ match: ["api", `${API}collaborators/${login}/permission`], stdout: JSON.stringify({ permission }) });
+  for (const i of issues) rows.push(...factsRows(i));
+  rows.push(...permissionRows(perms));
   rows.push({ match: ["api", `${API}labels?per_page=100`, "--paginate", "--slurp"], stdout: pages([]) });
   rows.push({ match: ["label", "create"], stdout: "" });
   for (const c of w.creates ?? [])
@@ -146,6 +103,19 @@ test("a paragraph fixed on GitHub and another changed in the plan are both in th
   assert.deepEqual(JSON.parse(patches[0].stdin), { body: merged });
   assert.deepEqual(recordOf(repo), record({ "#A": { number: 11, body: planBody } }));
   assertSafe(stub);
+});
+
+test("a lone CR in a body survives the three-way merge into the printed and patched body", { skip }, () => {
+  const base = "One.\n\nTwo\rtwo.\n\nThree.\n";
+  const planBody = "One.\n\nTwo\rtwo.\n\nThree changed.\n";
+  const live = "One fixed.\n\nTwo\rtwo.\n\nThree.\n";
+  const merged = "One fixed.\n\nTwo\rtwo.\n\nThree changed.\n";
+  const repo = scratch([{ tag: "#A", title: "First", body: planBody }], { record: record({ "#A": { number: 11, body: base } }) });
+  const stub = newStub(table({ issues: [{ number: 11, title: "First", body: live }] }));
+  const out = reconcile(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `#A\t11\tmerged\n${merged}`);
+  assert.deepEqual(JSON.parse(patchesOf(stub)[0].stdin), { body: merged });
 });
 
 test("when only the live body changed, reconcile keeps it, lists it and makes no write", { skip }, () => {
@@ -477,15 +447,15 @@ test("reconcile sets the variable that stops Windows from running a git.exe or g
   const source = fs.readFileSync(SCRIPT, "utf8");
   const start = source.indexOf("function runReconcile");
   assert.ok(start > 0);
-  assert.ok(source.includes('process.env.NoDefaultCurrentDirectoryInExePath = "1"'));
-  assert.ok(/function startGit[\s\S]*?NoDefaultCurrentDirectoryInExePath/.test(source));
+  assert.ok(/const startGit = [^\n]*spawnTool\("git"/.test(source));
+  const spawn = fs.readFileSync(path.join(path.dirname(SCRIPT), "lib", "spawn.js"), "utf8");
+  assert.ok(spawn.includes('const NO_CWD_EXE = "NoDefaultCurrentDirectoryInExePath"'));
+  assert.ok(spawn.includes('process.env[NO_CWD_EXE] = "1"'));
 });
 
 test("the update SKILL.md is under 500 lines, has no disable-model-invocation key and puts the stop rules and the loop first", () => {
   const raw = readText(SKILL_FILE);
-  assert.ok(raw.split("\n").length - 1 < 500, "line count");
-  assert.ok(raw.endsWith("\n"));
-  assert.ok(!raw.includes("\r"));
+  assertSkillFile(SKILL_FILE);
   const m = /^---\n([\s\S]*?)\n---\n/.exec(raw);
   assert.ok(m, "frontmatter");
   assert.ok(m[1].split("\n").includes("name: update"));
@@ -528,8 +498,7 @@ test("the stop rules hold the lines the issue names, word for word", () => {
     "An exit 3 of `deploy.js reconcile` is the end of the run",
     "`update` never closes, deletes, moves or reopens an issue and never creates a milestone",
     "whose `read-body` exit is 6 skips the compare",
-    "With no one to answer (a print-mode or scheduled run, or a driver run), new work uses the framework's own answer, the existing component is not touched, and the last message asks each question after a 🔴",
-    "We noticed this existing component isn't in line with <framework> <component name>. Do you want to align to the framework's convention or keep it custom?",
+    "The departures the `plan` run returns are asked by `plan`",
   ])
     assert.ok(stops.includes(rule), rule);
 });

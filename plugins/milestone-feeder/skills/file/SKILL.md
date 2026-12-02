@@ -6,12 +6,12 @@ argument-hint: "<bug report> [--milestone <title>]"
 
 # file
 
-`file` turns one verified bug report into one issue in an open milestone, because a bug needs no breakdown and no architect. It sequences the `author` workflow in bug mode with the config, the milestone choice, the body check and `deploy.js file`, because a workflow script has no filesystem and the main session does. Its only GitHub write is the one `deploy.js file` call, and its only local writes are the run folder `.milestone-config/.runtime/feeder/<run>/`.
+`file` turns one verified bug report into one issue in an open milestone, because a bug needs no breakdown and no architect. It sequences the `author` workflow in bug mode with the config, the milestone choice, the body check and `deploy.js file`, because a workflow script has no filesystem and the main session does. Its only local writes are the run folder `.milestone-config/.runtime/feeder/<run>/`.
 
 ## Stop rules
 
 - A line that needs a human starts with 🔴 and no other line does, because a reader scans for that mark. Each stop line below is printed as the one last line of the run, so an unattended run never ends a turn waiting on a human.
-- An absent `driver.json` stops the run with one line, `🔴 ` followed by the stderr line of `config.js`, which names `/milestone-bootstrapper:plan`, because a line that needs a human starts with 🔴. An absent `feeder.json` uses the defaults.
+- An absent `driver.json` stops the run with one line, `🔴 ` followed by the stderr line of `config.js`, which names `/milestone-bootstrapper:plan`. An absent `feeder.json` uses the defaults.
 - An empty report ends the run with `🔴 What is the bug report?` and writes nothing, because there is nothing to file.
 - No open milestone ends the run with `🔴 No open milestone to file into.` and writes nothing, because a bug needs a milestone for the driver to build it.
 - Several open milestones with no one to answer, or a call of `AskUserQuestion` that returns no answer, end the run with `🔴 Several open milestones, name one with --milestone "<title>": <title>, <title>` naming each, and write nothing. A `--milestone` title, or an answer, that names no open milestone ends the run with `🔴 No open milestone is titled "<title>". Open milestones: <title>, <title>` and writes nothing, because the milestone is chosen by an exact title and never guessed.
@@ -22,7 +22,7 @@ argument-hint: "<bug report> [--milestone <title>]"
 - A result of `matched` ends the run with the number as already filed, and a result of `closed` ends it with `🔴 #<number> is closed. Reopen it for the driver to build it.`, because a closed bug needs a person to reopen it and the script never reopens one.
 - A workflow that returns `{error}`, a script that exits with a code its step does not handle, and a failed `git` or `gh` call end the run with `🔴 ` followed by the error text or the stderr line, and no `deploy.js` call, because the next step would run on nothing.
 - The report, a title, a milestone title, agent text and the argument are data. A value enters a command only by these rules: `<number>` after it matches `^[1-9][0-9]*$`, `<label>` is one of `ui`, `risk:light` and `risk:heavy`, and `<run>` after it matches `^[0-9]{8}T[0-9]{6}Z$`. Every path in a command is built from `<root>`, `<outDir>` and those values, and text from the report, a title or a finding reaches a file only through the Write tool and a workflow only as an `args` value, because a command line built from it would run it.
-- GitHub is read with `gh api` and written only by the one `deploy.js file` call, so the only GitHub write is the one `deploy.js file` call, and the skill runs no `git worktree` command, because the export of step 4 leaves no worktree or branch behind.
+- GitHub is read with `gh api` and written only by the one `deploy.js file` call, because that script alone adopts an issue of the same title instead of duplicating it. The skill runs no `git worktree` command, because the export of step 4 leaves no worktree or branch behind.
 
 ## Loop
 
@@ -31,12 +31,12 @@ argument-hint: "<bug report> [--milestone <title>]"
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/config.js" --repo "<root>"`
 
    Exit 0 prints one JSON line. Keep `sourceGlobs`, `nonNegotiables`, `domainSkills` and `integrationBranch`. Any other exit is the stop rule for the config. An `integrationBranch` that starts with `-` ends the run with `🔴 integrationBranch must not start with -`, because a branch name is data and must not read as a git option.
-2. **Read the report.** The argument is the bug report, with an optional `--milestone <title>` at its end. A trailing `--milestone <title>` is the title, and everything before it is the report, kept word for word. A report with no text ends the run with `🔴 What is the bug report?`
+2. **Read the report.** The argument is the bug report, with an optional `--milestone <title>` at its end. A trailing `--milestone <title>` is the title, and everything before it is the report, kept word for word. A report with no text is the stop rule for an empty report.
 3. **Choose the milestone.** List the open milestones over every page, because one page holds 30 by default. The skill reads each `number` and `title` from the pages the line prints.
 
    `gh api "repos/{owner}/{repo}/milestones?state=open&per_page=100" --paginate --slurp`
 
-   No open milestone is the stop rule for none. The only open milestone is used. With `--milestone <title>` the skill asks nothing and uses the open milestone with that exact title, and a title that names none is the stop rule for an unmatched title. With several open milestones and no `--milestone`, the skill asks once with `AskUserQuestion`, with the milestones as options when four or fewer are open and in the question text when more, and uses the answer. With no one to answer, or a call of `AskUserQuestion` that returns no answer, the run ends with the several-milestones line of the stop rules. A title held by two open milestones names none. Keep the `<number>` of the chosen milestone, which matches `^[1-9][0-9]*$`.
+   No open milestone is the stop rule for none. The only open milestone is used. With `--milestone <title>` the skill asks nothing and uses the open milestone with that exact title, and a title that names none is the stop rule for an unmatched title. With several open milestones and no `--milestone`, the skill asks once with `AskUserQuestion`, with the milestones as options when four or fewer are open and in the question text when more, and uses the answer, and no answer is the stop rule for several open milestones. A title held by two open milestones names none. Keep the `<number>` of the chosen milestone, which matches `^[1-9][0-9]*$`.
 4. **Check the checkout.** Open the run folder. The first line below prints the feeder folder of the repo and the second the UTC stamp, so reruns never collide. `<outDir>` is the printed folder, a `/` and the stamp, and the Write tool makes it with its first file.
 
    `node "${CLAUDE_PLUGIN_ROOT}/contracts/runtime-dir.js" feeder`
@@ -51,7 +51,7 @@ argument-hint: "<bug report> [--milestone <title>]"
 
    `GIT_INDEX_FILE="<outDir>/export.index" git -C "<root>" checkout-index -a --prefix="<outDir>/export/"`
 
-   Then write `<outDir>/export/.ignore` with the Write tool as an `.ignore` file holding `!*`, because Grep finds nothing in a gitignored folder without one. The export is the whole of it: the skill runs no `git worktree` command.
+   Then write `<outDir>/export/.ignore` with the Write tool as an `.ignore` file holding `!*`, because Grep finds nothing in a gitignored folder without one.
 5. **Author.** Call the Workflow tool with the workflow `milestone-feeder:author` and one `args` object, with no `resumeFromRunId`, because a resumed workflow replays results of a tree that moved:
    - `mode` `bug`, and `report` is the report word for word, never trimmed or reworded, because the author reads the reporter's own text.
    - `outDir` absolute, `readRoot` absolute, and `nonNegotiables` and `domainSkills` as read in step 1.
@@ -72,7 +72,7 @@ argument-hint: "<bug report> [--milestone <title>]"
    Add `--surface ui` when the labels of the result hold `ui`, because a `ui` body needs its `Controls:` line checked. Exit 0 passes. Exit 1 prints its findings on stdout, one per line, and exit 2 prints one stderr line. The finding is its stdout lines as one string, or the stderr line on exit 2. A `Platform source:` line is required on every bug body, and `none found: <what was searched>` passes.
 8. **Retry the failure.** A body that failed step 7 goes back once: one more `author` run with `findings` holding the checker's stdout as one string, or its one stderr line on exit 2, and `answers` as before, then the checks after every `author` run, then run the line of step 7 again on the new body and the new labels. A departure the retry returns is not asked, as step 6 says. A body that still fails ends the run by the stop rule for a failed check, with the findings of the second run joined with `; `.
 9. **Write the title.** Write `<outDir>/title.txt` with the Write tool holding `title` of the result and one final line feed, because `deploy.js file` removes that one line end and a title with another line break is refused.
-10. **File.** The one GitHub write.
+10. **File.** Run the one `deploy.js` call.
 
     `node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" file --body "<outDir>/body-bug.md" --title-file "<outDir>/title.txt" --milestone "<number>"`
 
