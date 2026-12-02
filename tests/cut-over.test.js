@@ -5,9 +5,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { makeTemp } = require("./helpers/temp.js");
+const { tempPool } = require("./helpers/temp.js");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
+const makeDir = tempPool();
+const emptyBin = makeDir("cut-over-bin-");
 const PREFLIGHT = path.join(REPO_ROOT, "scripts", "preflight.js");
 
 // Each description is the plugin's `Job it keeps` cell of the rewrite brief with its first letter capitalized and a final period.
@@ -142,21 +144,16 @@ test("a catalog name, entry name, source or description that differs fails", () 
 
 // Only the FAIL catalog line is read, because the unit-test legs have no `claude` command and the run adds `FAIL root: claude: not found on PATH`.
 function catalogLines(root) {
-  const empty = makeTemp("cut-over-bin-");
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (/^path$/i.test(key)) delete env[key];
-  env.PATH = empty;
-  try {
-    const out = spawnSync(process.execPath, [PREFLIGHT, root], {
-      env,
-      encoding: "utf8",
-    });
-    return out.stdout
-      .split(/\r?\n/)
-      .filter((l) => l.startsWith("FAIL catalog: source: entry "));
-  } finally {
-    fs.rmSync(empty, { recursive: true, force: true });
-  }
+  env.PATH = emptyBin;
+  const out = spawnSync(process.execPath, [PREFLIGHT, root], {
+    env,
+    encoding: "utf8",
+  });
+  return out.stdout
+    .split(/\r?\n/)
+    .filter((l) => l.startsWith("FAIL catalog: source: entry "));
 }
 
 const REJECTED = {
@@ -171,19 +168,15 @@ const REJECTED = {
 
 for (const [name, source] of Object.entries(REJECTED)) {
   test(`preflight rejects a ${source.source} source and names the entry`, () => {
-    const root = makeTemp("cut-over-");
-    try {
-      fs.mkdirSync(path.join(root, ".claude-plugin"));
-      fs.writeFileSync(
-        path.join(root, ".claude-plugin", "marketplace.json"),
-        JSON.stringify({ name: "fixture-suite", plugins: [{ name, source }] }),
-      );
-      assert.deepEqual(catalogLines(root), [
-        `FAIL catalog: source: entry ${name} has a source that is not ./plugins/<name>`,
-      ]);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    const root = makeDir("cut-over-");
+    fs.mkdirSync(path.join(root, ".claude-plugin"));
+    fs.writeFileSync(
+      path.join(root, ".claude-plugin", "marketplace.json"),
+      JSON.stringify({ name: "fixture-suite", plugins: [{ name, source }] }),
+    );
+    assert.deepEqual(catalogLines(root), [
+      `FAIL catalog: source: entry ${name} has a source that is not ./plugins/<name>`,
+    ]);
   });
 }
 

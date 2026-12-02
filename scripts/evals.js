@@ -42,8 +42,8 @@ function parseArgs(argv) {
 }
 
 // Folders under evals/results/ that hold an aggregate-result.json.
-function resultDirs(target) {
-  const dir = path.join(target, "evals", "results");
+function resultDirs(pluginDir) {
+  const dir = path.join(pluginDir, "evals", "results");
   if (!fs.existsSync(dir)) return [];
   return fs
     .readdirSync(dir, { withFileTypes: true })
@@ -201,9 +201,9 @@ function globMatches(glob, name) {
 }
 
 // Reads meta.name from each workflows/*.js, so the allow list follows the scripts.
-function workflowGrants(target, plugin) {
+function workflowGrants(pluginDir, plugin) {
   const args = [];
-  const dir = path.join(target, "workflows");
+  const dir = path.join(pluginDir, "workflows");
   if (fs.existsSync(dir)) {
     for (const file of fs
       .readdirSync(dir)
@@ -219,8 +219,8 @@ function workflowGrants(target, plugin) {
 }
 
 // --allow-tools applies to every case of an invocation, and a case that leaves out Write or Edit must not get them. So cases are grouped by their set of tools outside the read-only set. One group runs as one invocation, with the user's glob or none. Several groups run one invocation per case, because --case takes one glob, each with its own grants. An invocation's cost cap is the plugin's cap times its share of the selected cases, so the plugin's cap holds.
-function planRuns(target, plugin, caseGlob) {
-  const all = caseDirs(path.join(target, "evals")).map(caseOf);
+function planRuns(pluginDir, plugin, caseGlob) {
+  const all = caseDirs(path.join(pluginDir, "evals")).map(caseOf);
   const picked = caseGlob ? all.filter((c) => globMatches(caseGlob, c.name)) : all;
   const groups = new Set(picked.map((c) => c.tools.join("\n")));
   const cap = CAPS[plugin];
@@ -236,11 +236,11 @@ function planRuns(target, plugin, caseGlob) {
   }));
 }
 
-function claudeArgs({ target, plugin, caseGlob, tools, cap }) {
+function claudeArgs({ pluginDir, plugin, caseGlob, tools, cap }) {
   return [
     "plugin",
     "eval",
-    target,
+    pluginDir,
     "--runs",
     "3",
     "--ablation",
@@ -255,7 +255,7 @@ function claudeArgs({ target, plugin, caseGlob, tools, cap }) {
     "--max-cost-usd",
     cap,
     ...(caseGlob ? ["--case", caseGlob] : []),
-    ...workflowGrants(target, plugin),
+    ...workflowGrants(pluginDir, plugin),
     ...tools.flatMap((tool) => ["--allow-tools", tool]),
   ];
 }
@@ -292,7 +292,7 @@ function run({ root, argv, env = process.env }) {
       const before = new Set(resultDirs(pluginDir));
       const spawned = spawnSync(
         "claude",
-        claudeArgs({ target: pluginDir, plugin, ...plan }),
+        claudeArgs({ pluginDir, plugin, ...plan }),
         {
           env,
           stdio: ["ignore", "ignore", "pipe"],

@@ -2,15 +2,15 @@
   <img src="assets/milestone-suite.svg" alt="milestone-suite — AI dev tooling for Claude Code" width="554">
 </p>
 
-Five Claude Code plugins that take a feature from a brief to merged pull requests. This page covers what each does, the order they run in, install, the permission rules, resuming a run and turning a plugin off. Each plugin's README holds its commands, settings and limits.
+Five Claude Code plugins that take a feature from a brief to merged pull requests. Each plugin's README holds its commands, settings and limits.
 
 ## Plugins
 
-- **[milestone-bootstrapper](plugins/milestone-bootstrapper/README.md)** reads a repo and writes its standing docs under `.project/`, its config under `.milestone-config/`, and its labels, branches, CI and branch protection. Commands: `/milestone-bootstrapper:plan`, `/milestone-bootstrapper:apply`, `/milestone-bootstrapper:update`.
-- **[milestone-designer](plugins/milestone-designer/README.md)** turns a feature brief into a `spec.md` and mid-fidelity wireframes that you approve before anything is planned. Command: `/milestone-designer:design`.
-- **[milestone-feeder](plugins/milestone-feeder/README.md)** turns a brief into a reviewed plan, then creates the milestone and its issues on GitHub. Commands: `/milestone-feeder:plan`, `/milestone-feeder:create`, `/milestone-feeder:update`, `/milestone-feeder:remediate`, `/milestone-feeder:file`.
-- **[milestone-driver](plugins/milestone-driver/README.md)** triages each issue of a milestone, builds it test-first, reviews it and merges one pull request when CI is green. Commands: `/milestone-driver:solve-milestone`, `/milestone-driver:solve-issue`, `/milestone-driver:triage`.
-- **[milestone-coherence-reviewer](plugins/milestone-coherence-reviewer/README.md)** checks that a built change fits how the rest of the app is built, and files every finding as an issue. Command: `/milestone-coherence-reviewer:review`.
+- **[milestone-bootstrapper](plugins/milestone-bootstrapper/README.md)** reads a repo and writes its standing docs under `.project/`, its config under `.milestone-config/`, and its labels, branches, CI and branch protection.
+- **[milestone-designer](plugins/milestone-designer/README.md)** turns a feature brief into a `spec.md` and mid-fidelity wireframes that you approve before anything is planned.
+- **[milestone-feeder](plugins/milestone-feeder/README.md)** turns a brief into a reviewed plan, then creates the milestone and its issues on GitHub.
+- **[milestone-driver](plugins/milestone-driver/README.md)** triages each issue of a milestone, builds it test-first, reviews it and merges one pull request when CI is green.
+- **[milestone-coherence-reviewer](plugins/milestone-coherence-reviewer/README.md)** checks that a built change fits how the rest of the app is built, and files every finding as an issue.
 
 ## Order
 
@@ -98,7 +98,7 @@ The allow rules let an unattended run merge its pull request with `gh pr merge -
 
 ## Resume a run
 
-Run the same command again. The driver reads git and GitHub to find the step a run stopped at, and repeats no commit, comment or close. A rerun of the feeder never duplicates the issues it created.
+Run the same command again. The driver reads git and GitHub to find the step a run stopped at, and repeats no commit, comment or close.
 
 ## Turn a plugin off
 

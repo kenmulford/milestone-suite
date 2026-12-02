@@ -105,8 +105,7 @@ function checkCatalog() {
         "source",
         `entry ${name} has a source that is not ./plugins/<name>`,
       );
-    }
-    if (isPath) {
+    } else {
       const manifest = path.join(root, src, ".claude-plugin", "plugin.json");
       if (!fs.existsSync(manifest)) {
         fail(

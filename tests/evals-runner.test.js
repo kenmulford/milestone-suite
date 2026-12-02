@@ -15,17 +15,15 @@ const PLUGIN = "milestone-driver";
 const HEADER =
   "| case | score | arm | model | judge model |\n| --- | --- | --- | --- | --- |\n";
 
-// The stub records its argv and the entries of <target>/evals, then writes one
-// aggregate-result.json for a one-case fixture unless STUB_MODE says otherwise.
+// The stub records its argv, then writes one aggregate-result.json for a
+// one-case fixture unless STUB_MODE says otherwise.
 const STUB_SOURCE = `#!/usr/bin/env node
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
 const argv = process.argv.slice(2);
-const target = argv[2];
-const evalsDir = path.join(target, 'evals');
-const entries = fs.existsSync(evalsDir) ? fs.readdirSync(evalsDir).sort() : [];
-fs.appendFileSync(path.join(__dirname, 'calls.log'), JSON.stringify({ argv, target, entries }) + '\\n');
+const evalsDir = path.join(argv[2], 'evals');
+fs.appendFileSync(path.join(__dirname, 'calls.log'), JSON.stringify({ argv }) + '\\n');
 const mode = process.env.STUB_MODE || 'ok';
 if (mode === 'none') process.exit(3);
 if (mode === 'bigerr') {

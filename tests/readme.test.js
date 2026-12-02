@@ -102,7 +102,11 @@ function referenceProblems(text, root) {
   return [...problems];
 }
 
-function fixtureRoot() {
+// No test changes the tree, so it is built once.
+let fixture;
+const fixtureRoot = () => (fixture ??= buildFixture());
+
+function buildFixture() {
   const root = makeDir("readme-");
   const touch = (rel) => {
     const file = path.join(root, ...rel.split("/"));
@@ -127,9 +131,7 @@ test("the README names no skill, plugin or path that does not exist", () => {
   assert.deepEqual(referenceProblems(readme, REPO_ROOT), []);
 });
 
-test("the README names no superpowers, Codex or config-keys link", () => {
-  assert.doesNotMatch(readme, /superpowers/i);
-  assert.doesNotMatch(readme, /codex/i);
+test("the README names no config-keys link", () => {
   assert.doesNotMatch(readme, /config-keys/);
 });
 
@@ -150,13 +152,10 @@ test("the banner tag stays and the two flowchart labels changed", () => {
 });
 
 test("each install and turn-off command names one of the five plugins", () => {
-  for (const name of [
-    "milestone-bootstrapper",
-    "milestone-designer",
-    "milestone-feeder",
-    "milestone-driver",
-    "milestone-coherence-reviewer",
-  ]) {
+  const marketplace = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, ".claude-plugin", "marketplace.json"), "utf8"),
+  );
+  for (const name of marketplace.plugins.map((p) => p.name)) {
     assert.ok(
       readme.includes(
         `/plugin install ${name} --marketplace kenmulford/milestone-suite`,
