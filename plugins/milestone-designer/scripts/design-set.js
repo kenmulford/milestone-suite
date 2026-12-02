@@ -367,8 +367,23 @@ function start(args, cwd) {
     stagingAbs: path.join(root, ...staging.split("/")),
   });
 
+  const committed = path.join(config.designDir.dir, name);
+  const committedStat = lstatOrNull(committed);
+  if (committedStat !== null && (committedStat.isSymbolicLink() || !committedStat.isDirectory())) {
+    throw new Stop(1, `${design} must be a real folder`);
+  }
+
   const notice = config.designDir.inside ? "" : `designDocsDir is outside the repo: ${config.designDir.shown}. Continuing.\n`;
   const stagingDir = makeStaging(root, name);
+  // An empty staging folder holds no run, so it is seeded; a staged run waiting for review is never overwritten, and discard is the reset.
+  if (committedStat !== null && fs.readdirSync(stagingDir).length === 0) {
+    try {
+      copyTree(committed, stagingDir);
+    } catch (err) {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+      throw err;
+    }
+  }
   if (copied) copyBrief(stagingDir, brief.bytes, staging);
 
   const result = {
@@ -742,7 +757,120 @@ function review(args, cwd, open = startOpener) {
   return { status: 0, stdout: `${target}\n`, stderr: "" };
 }
 
-const commands = { start, check, review };
+// approve <slug>: prints /milestone-feeder:plan <brief> for a staged set that passes check, and replaces the committed set with it. Exit 0 is success, 1 a failed check (its stderr lines), runtime folder, copy or swap, 2 a usage error, an invalid slug or no staged set.
+// discard <slug>: deletes the staged set and prints one line. Exit 0 is success or nothing staged, 1 a failed delete, a runtime folder error or a .<slug>.old left by a killed approve, 2 a usage error or an invalid slug.
+const approveUsage = (name) => `usage: design-set.js ${name} <slug>`;
+
+function slugArg(name, args) {
+  if (args.length !== 1) throw new Stop(2, approveUsage(name));
+  if (!SLUG.test(args[0])) throw new Stop(2, `${approveUsage(name)}, where slug matches ${SLUG.source}`);
+  return args[0];
+}
+
+// The staging folder of a slug, read only after the runtime-dir.js copy found no link below the runtime folder.
+function stagingOf(root, name) {
+  const dir = path.join(runtimeFolder(root), name);
+  const shown = `${RUNTIME_REL}/${name}`;
+  const st = lstatOrNull(dir);
+  if (st !== null && (st.isSymbolicLink() || !st.isDirectory())) throw new Stop(1, `${shown} must be a real folder`);
+  return { dir, shown, present: st !== null };
+}
+
+// Copies regular files and folders only, so a link or any other entry stops the copy and no target outside the set is read. The skip names are matched at the top level only.
+function copyTree(from, to, skip = []) {
+  for (const name of fs.readdirSync(from)) {
+    if (skip.includes(name.toLowerCase())) continue;
+    const src = path.join(from, name);
+    const dst = path.join(to, name);
+    const st = fs.lstatSync(src);
+    if (st.isDirectory()) {
+      fs.mkdirSync(dst);
+      copyTree(src, dst);
+    } else if (st.isFile()) {
+      fs.copyFileSync(src, dst, fs.constants.COPYFILE_EXCL);
+    } else {
+      throw new Stop(1, `${fold(src)} must be a regular file or folder, not a link`);
+    }
+  }
+}
+
+// The header is the lines before the first "## " line, as check reads it. Each line keeps its own CR, so a CRLF spec stays CRLF.
+function withStatus(text, day) {
+  const lines = text.split("\n");
+  const bare = (l) => l.replace(/\r$/, "");
+  const end = lines.findIndex((l) => l.startsWith("## "));
+  const head = end < 0 ? lines.length : end;
+  const stamp = (l) => `Status: approved ${day}${l.endsWith("\r") ? "\r" : ""}`;
+  const has = lines.some((l, i) => i < head && bare(l).startsWith("Status:"));
+  const out = [];
+  let placed = false;
+  lines.forEach((l, i) => {
+    const inHead = i < head;
+    if (inHead && bare(l).startsWith("Status:")) {
+      if (!placed) out.push(stamp(l));
+      placed = true;
+    } else {
+      if (inHead && !has && !placed && /^Brief:/.test(bare(l))) {
+        out.push(stamp(l));
+        placed = true;
+      }
+      out.push(l);
+    }
+  });
+  if (!placed) throw new Stop(1, "spec.md has no Brief: line to put Status: above");
+  return out.join("\n");
+}
+
+function approve(args, cwd) {
+  const name = slugArg("approve", args);
+  const { root } = findRoot(cwd);
+  const staged = stagingOf(root, name);
+  if (!staged.present) throw new Stop(2, `no staged set at ${staged.shown}`);
+  const base = designDirOf(root, readJsonObject(root, "designer")).dir;
+  const design = path.join(base, name);
+  const old = path.join(base, `.${name}.old`);
+  const fresh = path.join(base, `.${name}.new`);
+
+  // A killed run that left the old set at .<slug>.old and no <slug> is undone before check runs, so a failing check leaves the old set in place.
+  if (lstatOrNull(design) === null && lstatOrNull(old) !== null) fs.renameSync(old, design);
+  fs.rmSync(fresh, { recursive: true, force: true });
+  fs.rmSync(old, { recursive: true, force: true });
+
+  const checked = check([name], cwd);
+  if (checked.status !== 0) return { status: 1, stdout: "", stderr: checked.stderr };
+
+  const spec = path.join(staged.dir, "spec.md");
+  const text = withStatus(readStaged(spec).toString("utf8"), new Date().toISOString().slice(0, 10));
+  fs.writeFileSync(spec, text);
+
+  fs.mkdirSync(fresh, { recursive: true });
+  copyTree(staged.dir, fresh, ["review.html"]);
+  // No <slug> exists between the two renames, so a run killed there is repaired by the restore above.
+  if (lstatOrNull(design) !== null) fs.renameSync(design, old);
+  fs.renameSync(fresh, design);
+  fs.rmSync(old, { recursive: true, force: true });
+  fs.rmSync(staged.dir, { recursive: true });
+  return { status: 0, stdout: `/milestone-feeder:plan ${oneLine(briefValueOf(Buffer.from(text, "utf8")))}\n`, stderr: "" };
+}
+
+function discard(args, cwd) {
+  const name = slugArg("discard", args);
+  const { root } = findRoot(cwd);
+  const staged = stagingOf(root, name);
+  if (!staged.present) return { status: 0, stdout: `nothing is staged at ${staged.shown}\n`, stderr: "" };
+  const base = designDirOf(root, readJsonObject(root, "designer")).dir;
+  if (lstatOrNull(path.join(base, name)) === null && lstatOrNull(path.join(base, `.${name}.old`)) !== null) {
+    throw new Stop(1, `.${name}.old holds the committed set of ${name} and ${name} is absent, so staging is kept for the next approve`);
+  }
+  try {
+    fs.rmSync(staged.dir, { recursive: true });
+  } catch (err) {
+    throw new Stop(1, `cannot delete ${staged.shown} (${err.code || "error"})`);
+  }
+  return { status: 0, stdout: `deleted ${staged.shown}\n`, stderr: "" };
+}
+
+const commands = { start, check, review, approve, discard };
 
 function run(argv, cwd = process.cwd()) {
   const name = argv[0];
