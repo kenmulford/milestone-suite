@@ -8,7 +8,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const { slug } = require("../contracts/slug.js");
 
 const RUNTIME_DIR = path.join(__dirname, "..", "contracts", "runtime-dir.js");
@@ -613,7 +613,136 @@ function check(args, cwd) {
   return { status: 1, stdout: "", stderr: `${failures.map(oneLine).join("\n")}\n` };
 }
 
-const commands = { start, check };
+const REVIEW_USAGE = "usage: design-set.js review <slug>";
+const REVIEW_SECTIONS = [
+  ["Flows", "flows"],
+  ["Required states", "required-states"],
+  ["Copy", "copy"],
+];
+// A screen is model output from a brief another account may write, so the page lets it run no script and load nothing even where check missed it. A srcdoc document inherits this policy, per CSP3 section 7.8, and style-src keeps the screen's own inline styles.
+const REVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+const REVIEW_CSS = `body{font:16px/1.5 system-ui,sans-serif;margin:0 auto;max-width:72rem;padding:1rem;color-scheme:light dark}
+h2{margin-top:2rem;border-bottom:1px solid currentColor}
+iframe{width:100%;height:800px;border:1px solid currentColor;background:#fff}
+.text{white-space:pre-wrap;font:inherit}`;
+
+const escapeText = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+// Inside a quoted attribute value only & and " end or alter the text, so this is all a screen needs to decode to its own bytes.
+const escapeAttr = (text) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+
+// The system opener, as the argv spawn takes it. start reads a first quoted argument as the window title, so the win32 row passes an empty one.
+function openerFor(platform, file) {
+  if (platform === "darwin") return ["open", [file]];
+  if (platform === "win32") return ["cmd", ["/c", "start", "", file]];
+  return ["xdg-open", [file]];
+}
+
+// The opener is started detached, with no stdio, and never waited for, so a missing opener or a non-zero exit of one changes neither what review prints nor its exit code.
+function startOpener(file, cwd) {
+  const [cmd, args] = openerFor(process.platform, file);
+  const had = Object.hasOwn(process.env, NO_CWD_EXE);
+  const saved = process.env[NO_CWD_EXE];
+  process.env[NO_CWD_EXE] = "1";
+  try {
+    const child = spawn(cmd, args, { cwd, env: childEnv(), detached: true, stdio: "ignore", windowsHide: true });
+    child.on("error", () => {});
+    child.unref();
+  } catch {
+    // The path is printed either way.
+  } finally {
+    if (had) process.env[NO_CWD_EXE] = saved;
+    else delete process.env[NO_CWD_EXE];
+  }
+}
+
+// null when the heading is absent, as check reads one: an exact "## <name>" line outside a fence, up to the next "## " line outside a fence.
+function reviewSection(lines, fenced, name) {
+  if (!lines.some((l, i) => !fenced[i] && l === `## ${name}`)) return null;
+  const text = sectionRange(lines, fenced, name).map((l) => l.text).join("\n");
+  return text.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
+}
+
+// The row test is check's: a table row with a cell that starts "parked, needs input:".
+function parkedItems(lines, fenced) {
+  return sectionRange(lines, fenced, "Gap resolutions")
+    .filter((l) => !l.fenced && /^[ \t]*\|/.test(l.text))
+    .map((l) => splitCells(l.text))
+    .filter((cells) => cells.some((c) => c.startsWith("parked, needs input:")))
+    .map((cells) => cells.join(" | "));
+}
+
+function reviewPage(name, parked, screens, sections) {
+  const out = [
+    "<!doctype html>",
+    '<html lang="en">',
+    "<head>",
+    `<meta http-equiv="Content-Security-Policy" content="${REVIEW_CSP}">`,
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>Design review: ${escapeText(name)}</title>`,
+    `<style>${REVIEW_CSS}</style>`,
+    "</head>",
+    "<body>",
+    `<h1>Design review: ${escapeText(name)}</h1>`,
+    '<section id="parked">',
+    "<h2>Parked questions</h2>",
+    ...(parked.length === 0 ? ["<p>No parked questions.</p>"] : ["<ul>", ...parked.map((p) => `<li>${escapeText(p)}</li>`), "</ul>"]),
+    "</section>",
+    '<section id="screens">',
+    "<h2>Screens</h2>",
+  ];
+  if (screens.length === 0) out.push("<p>No screens drawn.</p>");
+  for (const s of screens) {
+    out.push(`<h3>${escapeText(s.stem)}</h3>`, `<iframe title="${escapeText(s.stem)}" srcdoc="${escapeAttr(s.html)}" sandbox=""></iframe>`);
+  }
+  out.push("</section>");
+  for (const [heading, id] of REVIEW_SECTIONS) {
+    if (sections[heading] === null) continue;
+    out.push(`<section id="${id}">`, `<h2>${escapeText(heading)}</h2>`, `<pre class="text">${escapeText(sections[heading])}</pre>`, "</section>");
+  }
+  out.push("</body>", "</html>", "");
+  return out.join("\n");
+}
+
+// open is a test seam: commands[name] calls with two arguments, so a run starts the real opener.
+function review(args, cwd, open = startOpener) {
+  if (args.length !== 1) throw new Stop(2, REVIEW_USAGE);
+  const name = args[0];
+  if (!SLUG.test(name)) throw new Stop(2, `${REVIEW_USAGE}, where slug matches ${SLUG.source}`);
+  const { root } = findRoot(cwd);
+  const dir = path.join(runtimeFolder(root), name);
+  const shown = `${RUNTIME_REL}/${name}`;
+  const st = lstatOrNull(dir);
+  if (st === null) throw new Stop(2, `no staged set at ${shown}`);
+  if (st.isSymbolicLink() || !st.isDirectory()) throw new Stop(1, `${shown} must be a real folder`);
+  const raw = readStaged(path.join(dir, "spec.md"));
+  if (raw === null) throw new Stop(2, `no spec.md at ${shown}/spec.md`);
+
+  const screensDir = path.join(dir, "screens");
+  const sst = lstatOrNull(screensDir);
+  if (sst !== null && (sst.isSymbolicLink() || !sst.isDirectory())) throw new Stop(1, `${shown}/screens must be a real folder`);
+  const screens = [];
+  for (const file of sst === null ? [] : fs.readdirSync(screensDir).sort()) {
+    const bytes = file.endsWith(".html") ? readStaged(path.join(screensDir, file)) : null;
+    if (bytes !== null) screens.push({ stem: file.slice(0, -".html".length), html: bytes.toString("utf8") });
+  }
+
+  const lines = stripBom(raw.toString("utf8")).split(/\r?\n/);
+  const fenced = fenceMask(lines);
+  const sections = Object.fromEntries(REVIEW_SECTIONS.map(([heading]) => [heading, reviewSection(lines, fenced, heading)]));
+  const target = path.join(dir, "review.html");
+  const tst = lstatOrNull(target);
+  if (tst !== null && !tst.isFile()) throw new Stop(1, `${shown}/review.html must be a regular file`);
+  try {
+    fs.writeFileSync(target, reviewPage(name, parkedItems(lines, fenced), screens, sections));
+  } catch (err) {
+    throw new Stop(1, `cannot write ${shown}/review.html (${err.code || "error"})`);
+  }
+  open(target, dir);
+  return { status: 0, stdout: `${target}\n`, stderr: "" };
+}
+
+const commands = { start, check, review };
 
 function run(argv, cwd = process.cwd()) {
   const name = argv[0];
@@ -636,6 +765,6 @@ function main(argv) {
   process.exitCode = out.status;
 }
 
-module.exports = { commands, run, spawnTool, Stop };
+module.exports = { commands, run, spawnTool, Stop, openerFor };
 
 if (require.main === module) main(process.argv.slice(2));
