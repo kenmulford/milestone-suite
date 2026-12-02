@@ -44,6 +44,17 @@ const step = (name) => {
   return found;
 };
 
+test("a roadmap brief passes the same designSet to the breakdown and author runs of every entry", () => {
+  const loop = section(roadmapText(), "Loop");
+  const step = (n, next) => loop.slice(loop.indexOf(`${n}. **`), loop.indexOf(`${next}. **`));
+  assert.ok(
+    step(7, 8).includes(
+      "A roadmap brief passes the same `designSet` to the `breakdown` and `author` runs of every entry, because each entry's `ui` issues cite the set. Add it as `plan` step 4 kept it when it kept one, and no key otherwise.",
+    ),
+  );
+  assert.ok(step(10, 11).includes("`designSet` as in step 7, in every call of the `author` run of each milestone"));
+});
+
 test("SKILL.md stays under 500 lines and names skills/plan/roadmap.md once, after the clean-or-dirty check and before the breakdown step", () => {
   const text = readText(SKILL_FILE);
   assert.ok(text.split("\n").length - 1 < 500, "line count");

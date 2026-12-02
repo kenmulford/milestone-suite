@@ -96,6 +96,20 @@ test("implied-surfaces reference: exactly the five section headings, in order", 
   ]);
 });
 
+test("architect: a designSet is read at dir, grounds the ui candidates, parks a Gap resolutions row as a product gap and answers a departure", () => {
+  const text = agentText();
+  for (const clause of [
+    "- `designSet`: present only when `plan` found an approved design set, as `{ step, path, inRepo, dir }`.",
+    "Read the set's `spec.md` and `screens/` at `dir`, never under `readRoot`, because a dirty checkout reads an export that lacks a set `approve` wrote and did not commit.",
+    "**Design set.** With a `designSet` in the prompt, the set's `Flows`, `Per-screen layout`, `Required states` and `Affordances` ground each `ui` candidate's sketch",
+    "A `Gap resolutions` row reading `parked, needs input: <question>` is a product gap whose `what` is that question, whose `why` is the set's `path`, and whose `blocks` are the candidates that build a screen the row names",
+    "A set whose `inRepo` is false is quoted and never cited, because no other clone holds it.",
+    "A departure that the design set answers, by a `Control` cell reading `custom: <component>` with a `recorded:` or `asked:` reason, is not returned, because the set already holds that decision.",
+  ]) {
+    assert.ok(text.includes(clause), `missing: ${clause}`);
+  }
+});
+
 test("implied-surfaces reference: LF only, no BOM, ends with one newline, no dash sentence breaks", () => {
   const text = referenceText();
   assert.ok(!text.includes("\r"));

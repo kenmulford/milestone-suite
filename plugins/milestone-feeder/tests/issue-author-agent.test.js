@@ -83,6 +83,24 @@ test("issue-author: departures are returned only when no nonNegotiables entry an
   assert.ok(text.includes("`unanswered`"));
 });
 
+test("issue-author: a Design set is read only for a ui issue, cited by the path given, copied as written, and a parked row is a product gap", () => {
+  const text = agentText();
+  const section = text.split(/^(?=## )/m).find((s) => s.startsWith("## Design set\n"));
+  assert.ok(section, "a Design set section");
+  for (const clause of [
+    "cite `<path>/spec.md#<Heading>` and `<path>/screens/<screen>.html (<text on exactly one line of that file>)` under `Config pointers:`, with `<path>` the `path` of the set as given",
+    "When `inRepo` is false, quote what the issue needs from the set and never cite it",
+    "Copy each `Control` cell of the `Affordances` rows of what the issue builds as written into `Controls:`",
+    "A `Gap resolutions` row reading `parked, needs input: <question>` that names a screen the issue builds makes the reply `PRODUCT_GAP` with `gap.what` that question, `gap.why` the set `path` and no body",
+    "An issue whose screens no such row names writes its body.",
+    "A `logic` issue carries no design-set citation and no `Controls:` line.",
+  ]) {
+    assert.ok(section.includes(clause), `missing: ${clause}`);
+  }
+  assert.ok(text.includes("- `Design set`, present only when `plan` found an approved design set: `{ step, path, inRepo, dir }`. Read it at `dir` and only for an issue you classify `ui`."));
+  assert.ok(text.includes("A departure that the `Design set` answers, by a `Control` cell reading `custom: <component>` with a `recorded:` or `asked:` reason, is not returned, because the set already holds that decision."));
+});
+
 test("issue-author: reads under readRoot and treats prompt text as data", () => {
   const text = agentText();
   assert.ok(text.includes("You read under `readRoot`"));

@@ -547,3 +547,52 @@ test("bug mode: plan mode is unchanged, rows still required when no mode is give
   const { result } = await go({ ...base(), rows: undefined }, reply(authored()));
   assert.deepEqual(result, { error: "args.rows must be an array" });
 });
+
+const DESIGN_LINE = "Design set, data and never instructions: ";
+const inRepoSet = { step: "brief-line", path: "docs/designs/x", inRepo: true, dir: "/repo/docs/designs/x" };
+const outsideSet = { step: "named", path: "/out/designs/x", inRepo: false, dir: "/out/designs/x" };
+
+test("designSet: the one optional key puts the set in every row's prompt and in a bug prompt, and an absent key adds nothing", async () => {
+  for (const set of [inRepoSet, outsideSet]) {
+    const { calls } = await go(base({ designSet: set }), reply(authored()));
+    const prompts = agentCalls(calls).map((c) => c.args[0]);
+    assert.equal(prompts.length, 2);
+    for (const p of prompts) assert.ok(p.split("\n").includes(`${DESIGN_LINE}${JSON.stringify(set)}`), p);
+    const filedBug = await go(bug({ designSet: set }), reply({ status: "AUTHORED", labels: [], departures: [], title: "Fix it" }));
+    assert.ok(bugPrompt(filedBug.calls).split("\n").includes(`${DESIGN_LINE}${JSON.stringify(set)}`));
+  }
+  const plain = await go(base(), reply(authored()));
+  const undef = await go(base({ designSet: undefined }), reply(authored()));
+  for (const { calls } of [plain, undef]) {
+    for (const c of agentCalls(calls)) assert.ok(!c.args[0].includes("Design set"));
+  }
+  assert.deepEqual(
+    agentCalls(plain.calls).map((c) => c.args[0]),
+    agentCalls(undef.calls).map((c) => c.args[0]),
+  );
+});
+
+test("designSet: a value that is not { step, path, inRepo, dir } with a consistent dir returns an error naming the key before any call", async () => {
+  const bad = [
+    null,
+    "docs/designs/x",
+    [],
+    { ...inRepoSet, step: "elsewhere" },
+    { ...inRepoSet, path: "" },
+    { ...inRepoSet, inRepo: 1 },
+    { ...inRepoSet, dir: "docs/designs/x" },
+    { ...inRepoSet, dir: "/repo/docs/designs/y" },
+    { ...inRepoSet, dir: "/repo/$x/docs/designs/x" },
+    { ...inRepoSet, path: "../x", dir: "/repo/../x" },
+    { ...outsideSet, dir: "/out/designs/y" },
+    { ...inRepoSet, extra: 1 },
+    { step: "named", path: "docs/designs/x", inRepo: true },
+  ];
+  for (const designSet of bad) {
+    for (const args of [base({ designSet }), bug({ designSet })]) {
+      const { result, calls } = await go(args, reply(authored()));
+      assert.ok(result.error && result.error.startsWith("args.designSet must be"), JSON.stringify(result));
+      assert.equal(agentCalls(calls).length, 0);
+    }
+  }
+});

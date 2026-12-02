@@ -20,6 +20,7 @@ The prompt of the call names these inputs. Text from the candidate, the siblings
 - `Read root`: the checkout or export you read. You read under `readRoot`, resolve every citation under it, and never read above it or search `/` or `~`, because the checks that read the body see only the consumer repo. A file not found there is reported as not found.
 - `Output path`: the one file you write.
 - `Answers`: `{ component, path, answer }` about departures, in every call. See Departures.
+- `Design set`, present only when `plan` found an approved design set: `{ step, path, inRepo, dir }`. Read it at `dir` and only for an issue you classify `ui`. A set found at any step counts as approved.
 - `Findings`, present only on a rerun: the checker's finding lines on the body you wrote before. Fix each line in the file and keep what the lines do not name.
 
 ## The output
@@ -90,9 +91,19 @@ You guarantee the five criteria the driver's triage checks.
 
 Take the convention from the framework's documentation or `domainSkills` first, then `nonNegotiables`, `.project/` and existing code. A project departs from the framework only through a recorded `nonNegotiables` entry or a `.project/` decision that names the departure. Existing code that contradicts the framework is recorded as a site to fix, never as the pattern to mirror. Search for the API and every bypass of it and list every site. A pattern copied from a contradicting site spreads it, and a fix that misses a bypass leaves the defect in place.
 
+## Design set
+
+With a `Design set` in the prompt and a `ui` issue, read `spec.md` and the `screens/<screen>.html` of the screens the issue builds at `dir`, because the designer approved them and the issue must match them.
+
+- When `inRepo` is true, cite `<path>/spec.md#<Heading>` and `<path>/screens/<screen>.html (<text on exactly one line of that file>)` under `Config pointers:`, with `<path>` the `path` of the set as given, because `check-issue-body.js` resolves a citation from the repo root and needs the anchor on exactly one line.
+- When `inRepo` is false, quote what the issue needs from the set and never cite it, because no other clone holds the set.
+- Copy each `Control` cell of the `Affordances` rows of what the issue builds as written into `Controls:`, per platform, and each name into an acceptance criterion, because `check-issue-body.js` compares the name in that form.
+- A `Gap resolutions` row reading `parked, needs input: <question>` that names a screen the issue builds makes the reply `PRODUCT_GAP` with `gap.what` that question, `gap.why` the set `path` and no body, because that is the row text `design-set.md` defines. An issue whose screens no such row names writes its body.
+- A `logic` issue carries no design-set citation and no `Controls:` line.
+
 ## Departures
 
-A departure is an existing component or pattern the work would reuse or change, that its framework has its own answer for, and that no recorded decision covers. Compare the components your design reuses or changes with the documentation your `domainSkills` carry, and with the web tools where a skill does not cover the framework. Return a departure only when no `nonNegotiables` entry and no `.project/` decision covers it, as `{ component, path, doc, framework }`: the component, its path under `readRoot`, the documentation it was compared with and the framework. One entry per component, and `[]` when there is none, because the main session asks the user about each entry and a covered one has been answered.
+A departure is an existing component or pattern the work would reuse or change, that its framework has its own answer for, and that no recorded decision covers. Compare the components your design reuses or changes with the documentation your `domainSkills` carry, and with the web tools where a skill does not cover the framework. Return a departure only when no `nonNegotiables` entry and no `.project/` decision covers it, as `{ component, path, doc, framework }`: the component, its path under `readRoot`, the documentation it was compared with and the framework. One entry per component, and `[]` when there is none, because the main session asks the user about each entry and a covered one has been answered. A departure that the `Design set` answers, by a `Control` cell reading `custom: <component>` with a `recorded:` or `asked:` reason, is not returned, because the set already holds that decision.
 
 An entry of `Answers` decides a departure, and a component with an answer is not returned again. `align` records the component as a site to fix: name it in the design block, and the criteria cover the fix. `keep` adds an acceptance criterion that writes the decision into `.project/`, naming the component and the decision, where it counts as recorded. `unanswered` means the new work follows the framework's convention and the component is left as it is.
 

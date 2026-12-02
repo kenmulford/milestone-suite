@@ -163,6 +163,7 @@ test("the script and workflow names run in the order of the issue", () => {
     "scripts/config.js",
     "scripts/runtime-dir.js".replace("scripts", "contracts"),
     "read-tree",
+    "scripts/find-design-set.js",
     "milestone-feeder:breakdown",
     "scripts/build-order.js",
     "milestone-feeder:author",
@@ -172,6 +173,7 @@ test("the script and workflow names run in the order of the issue", () => {
   for (const [step, needle] of [
     ["Read the config", "scripts/config.js"],
     ["Check the checkout", "read-tree"],
+    ["Check the checkout", "scripts/find-design-set.js"],
     ["Break down", "`milestone-feeder:breakdown`"],
     ["Order the build", "scripts/build-order.js"],
     ["Author", "`milestone-feeder:author`"],
@@ -544,6 +546,59 @@ test("the render input names each field from its one source, and plan-file.js re
   assert.ok(needs.includes("| 1 | Which colour? | no convention | #C |"));
   assert.ok(needs.includes("| 2 | Which locale? | no grounding |  |"));
   assert.ok(!needs.includes("#D"), "a dropped row is not in the report");
+});
+
+test("find-design-set.js runs once after the clean-or-dirty check, its set goes to both workflows, no output prints nothing, and a non-zero exit stops the run", () => {
+  const stops = sectionOf(raw(), "Stop rules");
+  assert.ok(
+    stops.includes(
+      "A non-zero exit of `find-design-set.js` ends the run before `breakdown` with one 🔴 line holding the script's stderr lines joined with `; `, and no plan file, because an ambiguous, mismatched or unreadable set cannot be skipped without losing its `Controls:`.",
+    ),
+  );
+  const step = skill.stepText("Check the checkout");
+  ascending(step, ["read-tree", "scripts/find-design-set.js", "roadmap.md"]);
+  for (const needle of [
+    "The `plan` skill passes `#<n>` in double quotes for an issue, a file path in double quotes only when it holds no double quote, backtick, dollar sign, backslash or line break, and inline text as `--inline <file>`, a file it writes in the run folder with the Write tool that the script reads as inline text, because brief text enters a command only as a value that passes its pattern.",
+    "A file path that holds one of those characters ends the run with `🔴 The brief file path holds a character that cannot stand in a command line`, and an inline brief is written to `<outDir>/brief-inline.md` first.",
+    "Exit 0 with no output means no set, and the skill prints no message about design sets.",
+    "keep it as `designSet` with `dir` added, `<root>/<path>` when `inRepo` is true and `path` when it is false",
+    "An in-repo set is read from the working checkout at `dir` and never under `<readRoot>`, because a dirty checkout reads an export of `integrationBranch` that lacks a set `approve` wrote and did not commit.",
+    "Any other exit is the stop rule for the design set.",
+  ]) {
+    assert.ok(step.includes(needle), needle);
+  }
+  assert.ok(skill.stepText("Break down").includes("Add `designSet` as step 4 kept it when it kept one, and no key otherwise, because an absent key means no set."));
+  assert.ok(skill.stepText("Author").includes("`designSet` as step 4 kept it, when it kept one"));
+  assert.ok(
+    skill
+      .stepText("Check the bodies")
+      .includes("A body written with an in-repo `designSet` is checked against `<repo root>`"),
+  );
+
+  const lines = skill.spansOf(raw()).filter((s) => s.includes("find-design-set.js"));
+  assert.deepEqual(lines, [
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/find-design-set.js" "#<n>"',
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/find-design-set.js" "<brief file>"',
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/find-design-set.js" --inline "<outDir>/brief-inline.md"',
+  ]);
+  assert.ok(!raw().includes("'\\''"), "no single-quote form");
+  const repo = repoOf();
+  fs.mkdirSync(path.join(repo.root, "docs", "designs", "pay"), { recursive: true });
+  fs.writeFileSync(path.join(repo.root, "docs", "designs", "pay", "spec.md"), "Status: approved 2026-12-01\n\n## Flows\n");
+  fs.mkdirSync(path.join(repo.root, "briefs"), { recursive: true });
+  fs.writeFileSync(path.join(repo.root, "briefs", "pay.md"), "Pay by card.\n");
+  const file = skill.runLine(lines[1], { "brief file": "briefs/pay.md" }, { cwd: repo.root, env: repo.env, pluginRoot: PLUGIN });
+  assert.equal(file.status, 0, file.stderr);
+  assert.deepEqual(JSON.parse(file.stdout), { step: "slug-dir", path: "docs/designs/pay", inRepo: true });
+  const outDir = temp("plan-skill-inline-");
+  fs.writeFileSync(path.join(outDir, "brief-inline.md"), "Pay!\nMore text.\n");
+  const inline = skill.runLine(lines[2], { outDir: fold(outDir) }, { cwd: repo.root, env: repo.env, pluginRoot: PLUGIN });
+  assert.equal(inline.status, 0, inline.stderr);
+  assert.deepEqual(JSON.parse(inline.stdout), { step: "slug-dir", path: "docs/designs/pay", inRepo: true });
+  fs.writeFileSync(path.join(outDir, "brief-inline.md"), "Something unrelated\n");
+  const none = skill.runLine(lines[2], { outDir: fold(outDir) }, { cwd: repo.root, env: repo.env, pluginRoot: PLUGIN });
+  assert.equal(none.status, 0);
+  assert.equal(none.stdout, "");
 });
 
 test("the last message names the plan file, then one 🔴 line per unanswered departure, and a build goes to create", () => {
