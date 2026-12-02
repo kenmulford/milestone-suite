@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
 - `review` takes one scope: no argument for `<integrationBranch>...HEAD`, a branch, `#<n>` or a pull request URL (open, closed or merged), a range, or `app [pattern]`. It dispatches the coherence-reviewer agent once and prints the write-up.
 - The write-up is one file per unit, `.milestone-config/.runtime/coherence/<unit>.md`. A second `review` of an unchanged head prints it and runs no agent, and newer commits on the same change review only those unless a merge is among them.

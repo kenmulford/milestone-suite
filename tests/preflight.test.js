@@ -130,11 +130,14 @@ test(
 );
 
 test(
-  "a root with no plugins folder and url catalog entries runs only the root validate",
+  "a root with no plugins folder and a catalog entry with no plugin folder runs only the root validate and fails the entry",
   opts,
   () => {
     const r = run(path.join(FIXTURES, "empty"));
-    assert.equal(r.status, 0, r.stdout);
+    assert.equal(r.status, 1, r.stdout);
+    assert.deepEqual(r.fails, [
+      "FAIL catalog: source: entry old-one has a source with no .claude-plugin/plugin.json",
+    ]);
     assert.deepEqual(
       r.calls.map((c) => c.args),
       [["plugin", "validate", "--strict", "."]],
@@ -266,10 +269,13 @@ test(
 );
 
 test(
-  "catalog sources: a ./plugins string and a url object pass, others fail by entry",
+  "catalog sources: a ./plugins string passes, every other form fails by entry",
   opts,
   () => {
-    const good = plugin(
+    const good = plugin({});
+    assert.equal(run(good).status, 0);
+
+    const bad = plugin(
       {},
       {
         catalog: CATALOG([
@@ -278,16 +284,6 @@ test(
             name: "u",
             source: { source: "url", url: "https://example.test/u.git" },
           },
-        ]),
-      },
-    );
-    assert.equal(run(good).status, 0);
-
-    const bad = plugin(
-      {},
-      {
-        catalog: CATALOG([
-          { name: "p", source: "./plugins/p" },
           { name: "git", source: { source: "github", repo: "a/b" } },
           { name: "nourl", source: { source: "url" } },
           { name: "path", source: "./elsewhere/x" },
@@ -307,11 +303,11 @@ test(
     assert.equal(r.status, 1);
     assert.deepEqual(
       r.fails.map((l) => l.split(":")[1].trim()),
-      ["source", "source", "source", "source", "source", "source"],
+      ["source", "source", "source", "source", "source", "source", "source"],
     );
-    for (const name of ["git", "nourl", "path", "ssh", "http", "empty"])
+    for (const name of ["u", "git", "nourl", "path", "ssh", "http", "empty"])
       assert.ok(
-        r.fails.some((l) => l.includes(name)),
+        r.fails.some((l) => l.includes(`entry ${name} `)),
         r.stdout,
       );
   },
@@ -428,7 +424,10 @@ test(
     );
     assert.deepEqual(
       out.stdout.split("\n").filter((l) => l.startsWith("FAIL ")),
-      ["FAIL root: validate: ✘ Found 1 error: plugin.json: author: Required"],
+      [
+        "FAIL root: validate: ✘ Found 1 error: plugin.json: author: Required",
+        "FAIL catalog: source: entry old-one has a source with no .claude-plugin/plugin.json",
+      ],
     );
   },
 );
@@ -1026,7 +1025,7 @@ test(
       assert.deepEqual(
         catalogFails(plugin({}, { catalog })),
         [
-          "FAIL catalog: source: entry p has a source that is not ./plugins/<name> or a url entry",
+          "FAIL catalog: source: entry p has a source that is not ./plugins/<name>",
         ],
         source,
       );

@@ -97,19 +97,13 @@ function checkCatalog() {
     if (!hasName) fail("catalog", "name", `entry #${i} has no name`);
     const name = hasName ? entry.name : `#${i}`;
     const src = entry && entry.source;
-    const isUrl =
-      src &&
-      typeof src === "object" &&
-      src.source === "url" &&
-      typeof src.url === "string" &&
-      src.url.startsWith("https://");
     const isPath =
       typeof src === "string" && /^\.\/plugins\/(?!\.\.?$)[^/]+$/.test(src);
-    if (!isPath && !isUrl) {
+    if (!isPath) {
       fail(
         "catalog",
         "source",
-        `entry ${name} has a source that is not ./plugins/<name> or a url entry`,
+        `entry ${name} has a source that is not ./plugins/<name>`,
       );
     }
     if (isPath) {

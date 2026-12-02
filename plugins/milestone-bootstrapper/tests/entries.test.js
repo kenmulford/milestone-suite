@@ -957,11 +957,10 @@ test("README.md keeps one table of skills and one section on questions", () => {
   assert.equal(README.split("\n## The plan\n").length, 2);
 });
 
-test("plugin.json names the directory icon and keeps version 0.0.0", () => {
+test("plugin.json names the directory icon", () => {
   const manifest = JSON.parse(
     read(path.join(PLUGIN, ".claude-plugin", "plugin.json")),
   );
   assert.equal(manifest.icon, "./.claude-plugin/icon.png");
   assert.ok(fs.existsSync(path.join(PLUGIN, ".claude-plugin", "icon.png")));
-  assert.equal(manifest.version, "0.0.0");
 });

@@ -37,7 +37,7 @@ Old plugin code is not in the tree. Read a file with `git show refs/old/<plugin>
 
 ## Release rule
 
-Until item 7.1, every `plugin.json` stays at `0.0.0` and no issue edits `marketplace.json`. After item 7.1, the last issue of a milestone that changes a plugin sets that plugin's `version` in `plugin.json` and adds its `CHANGELOG.md` entry, because an installed plugin only updates when the version changes and the driver edits no version.
+The last issue of a milestone that changes a plugin sets that plugin's `version` in `plugin.json` and adds its `CHANGELOG.md` entry, because an installed plugin only updates when the version changes and the driver edits no version.
 
 ## Read before writing
 
