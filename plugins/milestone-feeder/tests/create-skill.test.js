@@ -180,3 +180,16 @@ test("the handoff, the Trello step and the autoHandoff rule are written as the c
   assert.ok(steps.includes("no call creates a list"));
   assert.ok(steps.includes("Trello: <step> skipped: <error>"));
 });
+
+test("on a manifest the handoff starts solve-issue with the number of the parent row, Trello runs once per milestone line and an exit 3 names the plan file to adopt first", () => {
+  const handoff = skill.stepText("Hand off");
+  assert.ok(handoff.includes("On a manifest the same conditions hold over every milestone's rows, and the skill calls the Skill tool with the skill `milestone-driver:solve-issue` and the number of the `parent` row as its argument, in double quotes, instead of `solve-milestone`"));
+  assert.ok(handoff.includes('Run /milestone-driver:solve-issue "<parent>" when it is.'));
+  assert.ok(skill.stepText("Mirror to Trello").includes("On a manifest it runs once per `milestone` line of step 4, in that order: that line's plan file"));
+  const stops = sectionOf(raw(), "Stop rules");
+  assert.ok(stops.includes("An exit 3 of `deploy.js deploy` on a manifest prints `deploy: build-order position <p>: milestone #<number> (<state>) has the plan's exact title. Run first: deploy.js deploy <plan file> --adopt-milestone <number>`"));
+  assert.ok(stops.includes("a yes runs the adopt line with the plan file that printed line names and then the deploy line of step 4 on the manifest again"));
+  assert.ok(stops.includes(`With no answer the last message is the same \`${RED} Milestone #<number> (<state>) has the plan's exact title.`));
+  assert.ok(stops.includes("A manifest `.milestone-feeder/roadmap-<slug>.md` takes the place of the plan file in that same position."));
+  assert.ok(stops.includes("`^\\.milestone-feeder/(plan|roadmap)-[a-z0-9]+(-[a-z0-9]+)*\\.md$`"));
+});
