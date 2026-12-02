@@ -14,8 +14,9 @@
 - `deploy.js` exits 4 when a milestone's issue list holds fewer items than the milestone's `open_issues` plus `closed_issues`, which count its pull requests too, because a list GitHub cut short would file a duplicate of the issue it left out.
 - Removed: `setup` and `build-roadmap`, the dispatch probe, the checkpoint, 13 `.ps1` files, the Codex layer and the hook, because the bootstrapper owns setup, one `plan` skill holds the roadmap path, deploy records replace the checkpoint and tool lists replace the probe.
 - Removed: `SPEC.md`, `docs/specs/`, `docs/briefs/`, `architecture.md`, `consumer-setup.md` and `create-deploy-sequence.md`, because they were history, and their rules moved to the file that applies them.
-- Removed: the notice engine, `validate-plugin-structure.py`, `check-contract-strings.sh`, `check-vocabulary.sh` and `RESULTS.md`, because root CI, `contracts/` and the evals replace them.
+- Removed: the notice engine, `validate-plugin-structure.py`, `check-contract-strings.sh`, `check-vocabulary.sh` and `RESULTS.md`, because root CI and `contracts/` replace them.
 - Removed: the file map, grounding digest, incremental re-plan, issue-template translation, the `logic` label and the line `build order: milestone X of N`, because agents read the repo or nothing read them.
 - Removed: the keys `projectDocs`, `architectAgent`, `issueAuthorAgent`, `issueSize`, `agentIssueTemplate` and feeder `sourceGlobs`, because nothing reads them.
+- Removed: the eval suite, because `claude plugin eval` can't run a case that writes with Bash. The live check in `docs/live-check.md` is the release gate.
 - A 1.2.2 plan file parses and renders byte-equal, so an existing user keeps their plan files.
 - Existing users: run `/milestone-bootstrapper:plan` to write the profile this plugin reads, because there is no setup skill, and an absent `driver.json` stops `plan`, `create`, `update` and `file` with one line naming it.

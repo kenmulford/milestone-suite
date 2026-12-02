@@ -45,11 +45,11 @@ const needsClaude = {
   skip: !claudeFound && "the claude command is not on PATH",
 };
 
-// The copy sits in a scratch folder so the real plugin is never edited. It leaves out evals/ and tests/, which validate does not read and which hold most of the files.
+// The copy sits in a scratch folder so the real plugin is never edited. It leaves out tests/, which validate does not read and which holds most of the files.
 function scratchCopy() {
   const root = tmp("designer-skeleton-");
   const dest = path.join(root, "plugins", NAME);
-  const left = new Set(["evals", "tests"]);
+  const left = new Set(["tests"]);
   fs.cpSync(PLUGIN, dest, { recursive: true, filter: (src) => !left.has(path.relative(PLUGIN, src)) });
   return { root, dest, rel: `plugins/${NAME}` };
 }

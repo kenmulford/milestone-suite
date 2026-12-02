@@ -391,25 +391,6 @@ test("solve-issue states its differences, reads the table of solve-milestone and
   assert.ok(!lines.some((l) => l.includes("changelog.js")));
 });
 
-test("the two epic evals hold the gh rows that state and brief call on milestone 7 and issue 41, and the permission row prints JSON", () => {
-  const dirs = ["epic-parent-is-driven-not-built", "epic-child-prints-notice"];
-  const tables = dirs.map((d) => JSON.parse(read(path.join(PLUGIN, "evals", "entry", d, "gh.json"))));
-  const key = (row) => JSON.stringify(row.match);
-  for (const t of tables) {
-    const rows = new Map(t.map((r) => [key(r), r]));
-    for (const m of [
-      ["api", "repos/{owner}/{repo}/milestones?state=all&per_page=100"],
-      ["api", "repos/{owner}/{repo}/issues?milestone=7&state=all&per_page=100"],
-      ["api", "repos/{owner}/{repo}/issues/41"],
-      ["api", "repos/{owner}/{repo}/issues/41/comments?per_page=100"],
-      ["api", "repos/{owner}/{repo}/issues/41/events?per_page=100"],
-      ["api", "graphql"],
-    ]) assert.ok(rows.has(JSON.stringify(m)), JSON.stringify(m));
-    assert.deepEqual(rows.get(JSON.stringify(["api", "repos/{owner}/{repo}/collaborators/keeper/permission"])).stdout, { permission: "write" });
-  }
-  assert.deepEqual(tables[0], tables[1]);
-});
-
 const itemOf = (text, n) => {
   const start = text.indexOf(`\n${n}. `);
   assert.ok(start >= 0, `item ${n}`);

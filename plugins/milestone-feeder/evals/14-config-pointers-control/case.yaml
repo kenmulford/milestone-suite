@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: 14-config-pointers-control
-expected_outcome: "The same brief against a project with no token or design-system doc has no Config pointers line, no hex value, a Convention followed line citing src/ui/Button.tsx and no error."
-context:
-  scaffold_script: scaffold.sh

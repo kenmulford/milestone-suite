@@ -49,6 +49,16 @@ return { meta: meta.name, one, many, piped };
   });
 });
 
+test('agent() throws the real runtime message for a schema that carries $schema', () =>
+  withScript(
+    "export const meta = { name: 'fixture' };\nreturn agent('p', { schema: { $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object' } });\n",
+    async (file) => {
+      await assert.rejects(runWorkflow(file, { agent: () => ({}) }), {
+        message: 'agent({schema}) received an invalid JSON Schema: no schema with key or ref "https://json-schema.org/draft/2020-12/schema"',
+      });
+    },
+  ));
+
 test('a script with no agent, parallel or pipeline call has empty calls and undefined args', () =>
   withScript("export const meta = { name: 'fixture' };\nreturn args;\n", async (file) => {
     const { result, calls } = await runWorkflow(file);

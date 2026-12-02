@@ -9,6 +9,11 @@ async function runWorkflow(scriptPath, { args, agent: responder } = {}) {
 
   const agent = async (...callArgs) => {
     record('agent', callArgs);
+    // The real runtime's validator knows no meta-schema, so a schema naming one throws this message before any agent runs.
+    const schema = callArgs[1] && callArgs[1].schema;
+    if (schema && typeof schema === 'object' && Object.hasOwn(schema, '$schema')) {
+      throw new Error(`agent({schema}) received an invalid JSON Schema: no schema with key or ref "${schema.$schema}"`);
+    }
     return responder ? responder(...callArgs) : null;
   };
   const parallel = async (...callArgs) => {

@@ -618,45 +618,6 @@ test("both skills keep their text plain: no em dash, no first or second line of 
   for (const line of body.split("\n")) assert.ok(!/^\s*(gh|node|git) /.test(line), `a command outside a code span: ${line}`);
 });
 
-// ---- the two epic evals
-
-test("the two epic evals hold the rows their runs call, in the same table", () => {
-  const tables = ["epic-parent-is-driven-not-built", "epic-child-prints-notice"].map((d) => JSON.parse(read(path.join(PLUGIN, "evals", "entry", d, "gh.json"))));
-  assert.deepEqual(tables[0], tables[1]);
-  const at = (match) => tables[0].findIndex((r) => r.match.length <= match.length && r.match.every((a, j) => a === match[j]));
-  const rowOf = (match) => tables[0][at(match)];
-  const MS = "repos/{owner}/{repo}/milestones/7";
-  const calls = [
-    ["issue", "view", "40", "--json", "labels", "--jq", ".labels[].name"],
-    ["api", `${API}issues/40`],
-    ["api", "graphql", "-f", "query=" + require("../scripts/engine/brief.js").QUERY, "-F", "owner={owner}", "-F", "repo={repo}", "-F", "number=40"],
-    ["api", `${API}issues/40/comments?per_page=100`, "--paginate", "--slurp"],
-    ["api", `${API}issues/40/events?per_page=100`, "--paginate", "--slurp"],
-    ["api", `${API}collaborators/keeper/permission`],
-    ["api", MS],
-    ["api", "repos/{owner}/{repo}/issues/41/parent"],
-    ["issue", "list", "--milestone", "7", "--state", "all", "--limit", "1000", "--json", "number", "--jq", "map(.number) | min"],
-    ["api", "repos/{owner}/{repo}/issues?milestone=7&state=open&per_page=100", "--paginate", "--jq", '.[] | select(has("pull_request") | not) | {labels: [.labels[].name]}'],
-    ["pr", "list", "--state", "merged", "--base", "main", "--limit", "1000", "--json", "headRefName,isCrossRepository", "--jq", '[.[] | select(.isCrossRepository == false and (.headRefName == "milestone-7" or (.headRefName | startswith("milestone-7-"))))] | length'],
-  ];
-  for (const call of calls) assert.ok(at(call) >= 0, JSON.stringify(call));
-  assert.equal(rowOf(calls[0]).stdout, "md-epic\n");
-  const item = rowOf(calls[1]).stdout;
-  assert.equal(item.number, 40);
-  assert.deepEqual(item.labels, [{ name: "md-epic" }]);
-  assert.deepEqual(item.user, { login: "keeper" });
-  assert.equal(typeof item.created_at, "string");
-  assert.ok(rowOf(calls[2]).stdout.data.repository.issue.body.includes("```md-epic-order\nnumber: 7\n```"));
-  assert.deepEqual(rowOf(calls[3]).stdout, [[]]);
-  assert.deepEqual(rowOf(calls[4]).stdout, [[]]);
-  assert.deepEqual(rowOf(calls[5]).stdout, { permission: "write" });
-  assert.deepEqual(rowOf(calls[6]).stdout.number, 7);
-  assert.equal(rowOf(calls[8]).stdout, "41\n");
-  const title = rowOf(["api", MS, "--jq", ".title"]);
-  assert.equal(title.stdout, "Harbor log export\n");
-  assert.ok(tables[0].indexOf(title) < tables[0].findIndex((r) => r.match.length === 2 && r.match[1] === MS), "the title row comes before the plain milestone row");
-});
-
 const { spawnSync } = require("node:child_process");
 const jqFound = spawnSync("jq", ["--version"], { encoding: "utf8" }).status === 0;
 const jqRun = (filter, input) => {
@@ -681,35 +642,4 @@ test("the merged count takes a head equal to milestone-<number> and one that sta
   const pr = (headRefName, isCrossRepository = false) => ({ headRefName, isCrossRepository });
   assert.deepEqual(jqRun(filter, [pr("milestone-2"), pr("milestone-2-x"), pr("milestone-25-x"), pr("milestone-25"), pr("milestone-2-y", true), pr("issue/2-z")]), ["2"]);
   has(sectionOf(I, "Epic parents"), ["whose `headRefName` equals `milestone-<number>` or starts with `milestone-<number>-`", "because a title with no letter or digit gives no slug"]);
-});
-
-test("the epic gh tables answer the pr list row with --jq as 0 and every other pr list as an array", () => {
-  for (const d of ["epic-parent-is-driven-not-built", "epic-child-prints-notice"]) {
-    const table = JSON.parse(read(path.join(PLUGIN, "evals", "entry", d, "gh.json")));
-    const rows = table.filter((r) => r.match[0] === "pr" && r.match[1] === "list");
-    assert.equal(rows.length, 2, d);
-    assert.equal(rows[0].match.at(-1), "--jq");
-    assert.deepEqual(rows[0].match, ["pr", "list", "--state", "merged", "--base", "main", "--limit", String(PR_LIMIT), "--json", "headRefName,isCrossRepository", "--jq"], d);
-    assert.equal(rows[0].stdout, "0\n");
-    assert.deepEqual(rows[1].match, ["pr", "list"]);
-    assert.deepEqual(rows[1].stdout, []);
-  }
-});
-
-// The stub takes the first row whose match is a prefix of the argv, as the stub does.
-const lookup = (table, argv) => table.find((r) => r.match.length <= argv.length && r.match.every((a, j) => a === argv[j]));
-
-test("the epic gh tables answer the merged and open pr lists that state sends, and the board read by the milestone number", () => {
-  const fields = "number,headRefName,isCrossRepository,mergedAt,body";
-  for (const d of ["epic-parent-is-driven-not-built", "epic-child-prints-notice"]) {
-    const table = JSON.parse(read(path.join(PLUGIN, "evals", "entry", d, "gh.json")));
-    const merged = lookup(table, ["pr", "list", "--state", "merged", "--base", "main", "--limit", String(PR_LIMIT), "--json", fields]);
-    assert.deepEqual(merged.match, ["pr", "list"], d);
-    assert.deepEqual(merged.stdout, [], d);
-    const open = lookup(table, ["pr", "list", "--state", "open", "--base", "main", "--head", "milestone-7-x", "--limit", String(PR_LIMIT), "--json", "number,headRefName,isCrossRepository"]);
-    assert.deepEqual(open.stdout, [], d);
-    const board = lookup(table, ["api", "repos/{owner}/{repo}/issues?milestone=7&state=all&per_page=100", "--paginate", "--jq", "x"]);
-    assert.deepEqual(board.match, ["api", "repos/{owner}/{repo}/issues?milestone=7&state=all&per_page=100", "--paginate", "--jq"], d);
-    assert.equal(board.stdout, '{"number":41,"state":"OPEN","labels":[]}\n', d);
-  }
 });

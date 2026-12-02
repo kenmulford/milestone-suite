@@ -13,7 +13,7 @@ const newRepo = repoPool();
 const FETCH_SCRIPT = `scripts/${"old"}-${"refs"}.js`;
 const TERMS = [`refs/${"old"}`, `${"old"}-${"refs"}`, `--${"old"}`];
 const BRIEF = "docs/briefs/2026-11-30-suite-rewrite.md";
-const ALLOWED_NAMES = new Set(["CHANGELOG.md", "RESULTS.md"]);
+const ALLOWED_NAMES = new Set(["CHANGELOG.md"]);
 
 const isAllowed = (file) =>
   file === BRIEF || ALLOWED_NAMES.has(file.split("/").pop());
@@ -45,14 +45,6 @@ test("a repo with the old-code fetch script is reported by name", () => {
   assert.deepEqual(findScaffolding(repo.root), [`${FETCH_SCRIPT} exists`]);
 });
 
-test("a repo whose scripts/evals.js names the old-code option is reported by name", () => {
-  const repo = newRepo();
-  commitFile(repo, "scripts/evals.js", `if (arg === "--${"old"}") opts.old = true;\n`);
-  assert.deepEqual(findScaffolding(repo.root), [
-    `scripts/evals.js names --${"old"}`,
-  ]);
-});
-
 test("a tracked file outside the allowed set that names the old-code ref is reported by name", () => {
   const repo = newRepo();
   commitFile(repo, "docs/notes.md", `read it with git show refs/${"old"}/x:y\n`);
@@ -63,14 +55,13 @@ test("a tracked file outside the allowed set that names the old-code ref is repo
   ]);
 });
 
-test("the brief, a CHANGELOG.md and a RESULTS.md at any depth may name the old-code ref", () => {
+test("the brief and a CHANGELOG.md at any depth may name the old-code ref", () => {
   const text = `refs/${"old"} ${"old"}-${"refs"} --${"old"}\n`;
   const repo = newRepo();
   for (const rel of [
     BRIEF,
     "CHANGELOG.md",
     "plugins/p/CHANGELOG.md",
-    "plugins/p/evals/RESULTS.md",
   ])
     commitFile(repo, rel, text);
   assert.deepEqual(findScaffolding(repo.root), []);

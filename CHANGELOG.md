@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Remove the eval suites
+
+**Theme:** The `claude plugin eval` suites, their runner and their tests are removed, and the live checks in `docs/live-check.md` are the release gate, because `claude plugin eval` can't run a case that writes with Bash.
+
+### 🧹 Removed
+
+| Issue | PR | What |
+|---|---|---|
+| Remove the eval suites | this PR | `scripts/evals.js`, its tests and fixtures, each plugin's `evals/` folder and the tests that check an eval file's shape are gone. On macOS the eval sandbox stops `/usr/bin/git` and on Linux it mounts the case workspace read-only, so no recorded score measured the plugins. The cases stay in git history at e8f43e8. |
+| Remove the eval suites | this PR | The case files the live checks seed from and the kept tests read are in `plugins/<name>/tests/fixtures/live-check/`, each brief in its case's `brief.md`. Each live-check step that ran a `scaffold.sh` runs the `node` command that script ran, feeder steps 1 to 18 say what passing is, and the page opens with the release gate. |
+
+### Consumer notes
+
+- The live-check seed files move from each plugin's `evals/` to `tests/fixtures/live-check/`. Skills, agents, hooks, scripts and manifests are unchanged, and no version changes.
+
 ## Rewrite 7: Cut-over
 
 **Theme:** The five plugins are set to their major versions and installed from this one marketplace, the README is one page for the whole suite, and the rewrite scaffolding is removed, so you install from `kenmulford/milestone-suite` and find no leftover of the old repos in the tree.

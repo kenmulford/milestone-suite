@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: 14-config-pointers
-expected_outcome: "The danger variant issue points at the token and design-system docs by path inside the Design block, inlines no hex or token value, and still records Convention followed for src/ui/Button.tsx."
-context:
-  scaffold_script: scaffold.sh

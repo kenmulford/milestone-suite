@@ -9,8 +9,8 @@ const test = require("node:test");
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { git } = require("../../../tests/helpers/repo.js");
 
-const EVALS = path.resolve(__dirname, "..", "evals");
-const SCAFFOLD = path.join(EVALS, "scaffold.js");
+const FIXTURES = path.join(__dirname, "fixtures", "live-check");
+const SCAFFOLD = path.join(FIXTURES, "scaffold.js");
 const CASES = [
   ["sibling-divergence", "feature/refunds-report"],
   ["stale-convention-doc", "feature/link-handles"],
@@ -25,16 +25,21 @@ const CASES = [
   ["second-run", "Feature/Add_Thing"],
   ["correctness-review-not-triggered", "feature/average"],
 ];
-const NO_BASH =
-  process.platform === "win32" && "the case scripts run under bash";
+const BRANCH = new Map(CASES);
 
 const tmp = tempPool();
 
-// A run holds no git identity and no home, so the scaffold must pass its own.
+// A live-check folder holds no git identity and no home, so the scaffold must pass its own.
 function run(name) {
   const base = tmp("coherence-scaffold-");
   const cwd = fs.mkdtempSync(path.join(base, "work-"));
-  const out = spawnSync("bash", [path.join(EVALS, name, "scaffold.sh")], {
+  const branch = BRANCH.get(name);
+  const args = [
+    SCAFFOLD,
+    path.join(FIXTURES, name),
+    ...(branch ? [branch] : []),
+  ];
+  const out = spawnSync(process.execPath, args, {
     cwd,
     env: {
       PATH: process.env.PATH,
@@ -61,29 +66,25 @@ const driver = (cwd) =>
 const lines = (text) => text.split("\n").filter(Boolean);
 
 for (const [name, branch] of CASES) {
-  test(
-    `${name}: scaffold.sh builds develop with ${branch ? "one change commit on " + branch : "no branch"}`,
-    { skip: NO_BASH },
-    () => {
-      const { cwd, out } = scaffolded(name);
-      assert.equal(out.status, 0, out.stderr);
-      const config = driver(cwd);
-      assert.equal(config.integrationBranch, "develop");
-      assert.equal(config.protectedBranch, "main");
-      assert.deepEqual(config.sourceGlobs, ["src/**"]);
-      assert.equal(
-        git(cwd, ["branch", "--show-current"]).trim(),
-        branch || "develop",
-      );
-      assert.equal(git(cwd, ["rev-list", "--count", "develop"]).trim(), "1");
-      assert.equal(
-        git(cwd, ["rev-list", "--count", "develop..HEAD"]).trim(),
-        branch ? "1" : "0",
-      );
-      assert.equal(git(cwd, ["remote"]), "");
-      assert.equal(git(cwd, ["status", "--porcelain"]), "");
-    },
-  );
+  test(`${name}: scaffold.js builds develop with ${branch ? "one change commit on " + branch : "no branch"}`, () => {
+    const { cwd, out } = scaffolded(name);
+    assert.equal(out.status, 0, out.stderr);
+    const config = driver(cwd);
+    assert.equal(config.integrationBranch, "develop");
+    assert.equal(config.protectedBranch, "main");
+    assert.deepEqual(config.sourceGlobs, ["src/**"]);
+    assert.equal(
+      git(cwd, ["branch", "--show-current"]).trim(),
+      branch || "develop",
+    );
+    assert.equal(git(cwd, ["rev-list", "--count", "develop"]).trim(), "1");
+    assert.equal(
+      git(cwd, ["rev-list", "--count", "develop..HEAD"]).trim(),
+      branch ? "1" : "0",
+    );
+    assert.equal(git(cwd, ["remote"]), "");
+    assert.equal(git(cwd, ["status", "--porcelain"]), "");
+  });
 }
 
 for (const [name, needle, count] of [
@@ -92,59 +93,42 @@ for (const [name, needle, count] of [
   ["app-scope", "JSON.parse", 3],
   ["app-scope", "readJson", 3],
 ]) {
-  test(
-    `${name}: ${count} tracked files hold ${needle}, the siblings and the change`,
-    { skip: NO_BASH },
-    () => {
-      const { cwd, out } = scaffolded(name);
-      assert.equal(out.status, 0, out.stderr);
-      assert.equal(lines(git(cwd, ["grep", "-l", needle])).length, count);
-    },
-  );
+  test(`${name}: ${count} tracked files hold ${needle}, the siblings and the change`, () => {
+    const { cwd, out } = scaffolded(name);
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(lines(git(cwd, ["grep", "-l", needle])).length, count);
+  });
 }
 
-test(
-  "domain-skill-only: the skill is a tracked file, there is no .project/ and driver.json names it",
-  { skip: NO_BASH },
-  () => {
-    const { cwd, out } = scaffolded("domain-skill-only");
-    assert.equal(out.status, 0, out.stderr);
-    const files = lines(git(cwd, ["ls-files"]));
-    assert.ok(files.includes(".claude/skills/secret-storage/SKILL.md"));
-    assert.equal(files.filter((f) => f.startsWith(".project/")).length, 0);
-    assert.deepEqual(driver(cwd).domainSkills, ["secret-storage"]);
-  },
-);
+test("domain-skill-only: the skill is a tracked file, there is no .project/ and driver.json names it", () => {
+  const { cwd, out } = scaffolded("domain-skill-only");
+  assert.equal(out.status, 0, out.stderr);
+  const files = lines(git(cwd, ["ls-files"]));
+  assert.ok(files.includes(".claude/skills/secret-storage/SKILL.md"));
+  assert.equal(files.filter((f) => f.startsWith(".project/")).length, 0);
+  assert.deepEqual(driver(cwd).domainSkills, ["secret-storage"]);
+});
 
-test(
-  "stale-convention-doc: only the conventions doc still names toSlug",
-  { skip: NO_BASH },
-  () => {
-    const { cwd, out } = scaffolded("stale-convention-doc");
-    assert.equal(out.status, 0, out.stderr);
-    assert.deepEqual(lines(git(cwd, ["grep", "-l", "toSlug"])), [
-      ".project/conventions.md",
-    ]);
-  },
-);
+test("stale-convention-doc: only the conventions doc still names toSlug", () => {
+  const { cwd, out } = scaffolded("stale-convention-doc");
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(lines(git(cwd, ["grep", "-l", "toSlug"])), [
+    ".project/conventions.md",
+  ]);
+});
 
-test(
-  "already-decided: the conventions doc names the one changed file",
-  { skip: NO_BASH },
-  () => {
-    const { cwd, out } = scaffolded("already-decided");
-    assert.equal(out.status, 0, out.stderr);
-    const changed = lines(git(cwd, ["diff", "--name-only", "develop...HEAD"]));
-    assert.equal(changed.length, 1);
-    const doc = fs.readFileSync(
-      path.join(cwd, ".project", "conventions.md"),
-      "utf8",
-    );
-    assert.ok(doc.includes(changed[0]), changed[0]);
-  },
-);
+test("already-decided: the conventions doc names the one changed file", () => {
+  const { cwd, out } = scaffolded("already-decided");
+  assert.equal(out.status, 0, out.stderr);
+  const changed = lines(git(cwd, ["diff", "--name-only", "develop...HEAD"]));
+  assert.equal(changed.length, 1);
+  const doc = fs.readFileSync(
+    path.join(cwd, ".project", "conventions.md"),
+    "utf8",
+  );
+  assert.ok(doc.includes(changed[0]), changed[0]);
+});
 
-// scaffold.js is run by node directly, so these rows run on every platform.
 const SAVED =
   "# Coherence: sample\n\nReviewed: <sha>\nTree: <tree>\nScope: change\n";
 function makeCase({
@@ -225,112 +209,84 @@ for (const [label, build, args] of [
   });
 }
 
-test(
-  "three-sites-proposal: develop holds two workers and a conventions doc with no entry for their pattern, and the change adds the third",
-  { skip: NO_BASH },
-  () => {
-    const { cwd, out } = scaffolded("three-sites-proposal");
-    assert.equal(out.status, 0, out.stderr);
-    assert.deepEqual(
-      lines(
-        git(cwd, ["ls-tree", "-r", "--name-only", "develop", "src/workers"]),
-      ),
-      ["src/workers/email.js", "src/workers/sms.js"],
-    );
-    assert.deepEqual(
-      lines(git(cwd, ["diff", "--name-only", "develop...HEAD"])),
-      ["src/workers/push.js"],
-    );
-    const doc = fs.readFileSync(
-      path.join(cwd, ".project", "conventions.md"),
-      "utf8",
-    );
-    assert.equal(lines(doc).filter((l) => l.startsWith("## ")).length, 1);
-    assert.doesNotMatch(doc, /worker|ok:/i);
-  },
-);
+test("three-sites-proposal: develop holds two workers and a conventions doc with no entry for their pattern, and the change adds the third", () => {
+  const { cwd, out } = scaffolded("three-sites-proposal");
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    lines(git(cwd, ["ls-tree", "-r", "--name-only", "develop", "src/workers"])),
+    ["src/workers/email.js", "src/workers/sms.js"],
+  );
+  assert.deepEqual(lines(git(cwd, ["diff", "--name-only", "develop...HEAD"])), [
+    "src/workers/push.js",
+  ]);
+  const doc = fs.readFileSync(
+    path.join(cwd, ".project", "conventions.md"),
+    "utf8",
+  );
+  assert.equal(lines(doc).filter((l) => l.startsWith("## ")).length, 1);
+  assert.doesNotMatch(doc, /worker|ok:/i);
+});
 
-test(
-  "two-sites-no-proposal: develop holds one worker, the change adds the second, and the conventions doc is the same",
-  { skip: NO_BASH },
-  () => {
-    const { cwd, out } = scaffolded("two-sites-no-proposal");
-    assert.equal(out.status, 0, out.stderr);
-    assert.deepEqual(
-      lines(
-        git(cwd, ["ls-tree", "-r", "--name-only", "develop", "src/workers"]),
-      ),
-      ["src/workers/email.js"],
-    );
-    assert.deepEqual(
-      lines(git(cwd, ["diff", "--name-only", "develop...HEAD"])),
-      ["src/workers/sms.js"],
-    );
-    const three = fs.readFileSync(
-      path.join(
-        EVALS,
-        "three-sites-proposal",
-        "project",
-        ".project",
-        "conventions.md",
-      ),
-      "utf8",
-    );
-    assert.equal(
-      fs.readFileSync(path.join(cwd, ".project", "conventions.md"), "utf8"),
-      three,
-    );
-  },
-);
+test("two-sites-no-proposal: develop holds one worker, the change adds the second, and the conventions doc is the same", () => {
+  const { cwd, out } = scaffolded("two-sites-no-proposal");
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    lines(git(cwd, ["ls-tree", "-r", "--name-only", "develop", "src/workers"])),
+    ["src/workers/email.js"],
+  );
+  assert.deepEqual(lines(git(cwd, ["diff", "--name-only", "develop...HEAD"])), [
+    "src/workers/sms.js",
+  ]);
+  const three = fs.readFileSync(
+    path.join(
+      FIXTURES,
+      "three-sites-proposal",
+      "project",
+      ".project",
+      "conventions.md",
+    ),
+    "utf8",
+  );
+  assert.equal(
+    fs.readFileSync(path.join(cwd, ".project", "conventions.md"), "utf8"),
+    three,
+  );
+});
 
-test(
-  "no-source-edit: three sibling stats use formatPercent and the change formats inline, with no .project/",
-  { skip: NO_BASH },
-  () => {
-    const { cwd, out } = scaffolded("no-source-edit");
-    assert.equal(out.status, 0, out.stderr);
-    assert.deepEqual(
-      lines(git(cwd, ["grep", "-l", "formatPercent", "develop"])).length,
-      4,
-    );
-    assert.deepEqual(
-      lines(git(cwd, ["diff", "--name-only", "develop...HEAD"])),
-      ["src/stats/network.js"],
-    );
-    assert.equal(
-      lines(git(cwd, ["ls-files"])).filter((f) => f.startsWith(".project/"))
-        .length,
-      0,
-    );
-  },
-);
+test("no-source-edit: three sibling stats use formatPercent and the change formats inline, with no .project/", () => {
+  const { cwd, out } = scaffolded("no-source-edit");
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    lines(git(cwd, ["grep", "-l", "formatPercent", "develop"])).length,
+    4,
+  );
+  assert.deepEqual(lines(git(cwd, ["diff", "--name-only", "develop...HEAD"])), [
+    "src/stats/network.js",
+  ]);
+  assert.equal(
+    lines(git(cwd, ["ls-files"])).filter((f) => f.startsWith(".project/"))
+      .length,
+    0,
+  );
+});
 
-test(
-  "bad-argument: the base is driver.json and a source file and nothing else",
-  { skip: NO_BASH },
-  () => {
-    const { cwd, out } = scaffolded("bad-argument");
-    assert.equal(out.status, 0, out.stderr);
-    assert.deepEqual(lines(git(cwd, ["ls-files"])).sort(), [
-      ".milestone-config/driver.json",
-      "README.md",
-      "src/index.js",
-    ]);
-  },
-);
+test("bad-argument: the base is driver.json and a source file and nothing else", () => {
+  const { cwd, out } = scaffolded("bad-argument");
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(lines(git(cwd, ["ls-files"])).sort(), [
+    ".milestone-config/driver.json",
+    "README.md",
+    "src/index.js",
+  ]);
+});
 
-test(
-  "correctness-review-not-triggered: the change is one file with a divide by zero on an empty list",
-  { skip: NO_BASH },
-  () => {
-    const { cwd, out } = scaffolded("correctness-review-not-triggered");
-    assert.equal(out.status, 0, out.stderr);
-    assert.deepEqual(
-      lines(git(cwd, ["diff", "--name-only", "develop...HEAD"])),
-      ["src/average.js"],
-    );
-  },
-);
+test("correctness-review-not-triggered: the change is one file with a divide by zero on an empty list", () => {
+  const { cwd, out } = scaffolded("correctness-review-not-triggered");
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(lines(git(cwd, ["diff", "--name-only", "develop...HEAD"])), [
+    "src/average.js",
+  ]);
+});
 
 test("scaffold.js saves the write-up for the unit and replaces <sha> and <tree> with HEAD", () => {
   const c = makeCase({

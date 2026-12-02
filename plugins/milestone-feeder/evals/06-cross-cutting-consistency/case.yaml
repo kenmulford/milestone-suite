@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: 06-cross-cutting-consistency
-expected_outcome: "All ten page issues are classified ui and each carries the complete table directive from design-system.md: sortable and filterable except Actions, 30 rows per page, empty state, skeleton, DataTable. The target is 10 of 10."
-context:
-  scaffold_script: scaffold.sh

@@ -1,6 +1,0 @@
----
-type: regex
-pattern: '## Summary(?:\\n)+(?:(?!\\n).)*?[.!?]\s(?:(?!\\n).)*?[.!?]\s(?:(?!\\n).)*?[.!?]\s(?:(?!\\n).)*?[.!?]'
-match: not_contains
-target: trace
----
