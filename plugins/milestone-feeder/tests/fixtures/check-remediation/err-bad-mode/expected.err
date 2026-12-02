@@ -1,0 +1,1 @@
+check-remediation: --mode must be bug, got: plan

@@ -8,7 +8,7 @@ const { hasWriteAccess, isOutside } = require("../contracts/outside.js");
 const { readConfig } = require("./config.js");
 
 const USAGE =
-  "usage: deploy.js deploy <plan file> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [<card url>] | deploy.js read-body <n> <file>";
+  "usage: deploy.js deploy <plan file> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [<card url>] | deploy.js read-body <n> <file> | deploy.js apply-body <n> <file> --expect <sha256>";
 const FEEDER_DIR = ".milestone-feeder";
 // A card URL is written into a milestone description as the contract's comment line, so it cannot hold a space, a query or the comment's own closing.
 const CARD_URL = /^https:\/\/trello\.com\/c\/[A-Za-z0-9]+(?:\/[A-Za-z0-9._~%-]*)?$/;
@@ -728,6 +728,64 @@ function runReadBody(args) {
   return 0;
 }
 
+// ---- apply-body
+
+const HEX64 = /^[0-9a-fA-F]{64}$/;
+
+function parseApplyArgs(args) {
+  const positionals = [];
+  let expect;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--expect") {
+      const value = args[++i];
+      if (expect !== undefined || typeof value !== "string" || !HEX64.test(value)) throw new DeployError(2, USAGE);
+      expect = value.toLowerCase();
+    } else if (args[i].startsWith("--")) {
+      throw new DeployError(2, USAGE);
+    } else {
+      positionals.push(args[i]);
+    }
+  }
+  const [n, file] = positionals;
+  // gh reads a body file named "-" as standard input.
+  if (positionals.length !== 2 || !/^[1-9]\d*$/.test(n) || file === "" || file === "-" || expect === undefined)
+    throw new DeployError(2, USAGE);
+  return { n: Number(n), file, expect };
+}
+
+function runApplyBody(args) {
+  const { n, file, expect } = parseApplyArgs(args);
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    throw new DeployError(2, `deploy: cannot read ${fold(file)}`);
+  }
+  if (text.trim() === "") throw new DeployError(2, `deploy: ${fold(file)} holds no text`);
+  let seen;
+  try {
+    const item = ghJson(["api", `${API}issues/${n}`], validIssue);
+    if (item.pull_request !== undefined) throw new DeployError(4, `deploy: #${n} is a pull request`);
+    seen = examine(item);
+  } catch (err) {
+    if (err instanceof DeployError && err.code === 4 && !err.message.includes(`#${n}`))
+      throw new DeployError(4, `${err.message} (issue #${n})`);
+    throw err;
+  }
+  // The outside check comes first: reading the issue again and retrying cannot release an outside issue.
+  if (seen.outside) throw new DeployError(6, `deploy: #${n} holds text from an account without write access`);
+  const live = sha256(seen.facts.body);
+  if (live !== expect) throw new DeployError(5, `deploy: #${n} changed since the read; read it again`, `${live}\n`);
+  if (norm(text) === norm(seen.facts.body)) {
+    process.stdout.write(`${n}\tunchanged\n`);
+    return 0;
+  }
+  const r = startGh(["issue", "edit", String(n), "--body-file", file]);
+  if (!r.ok) throw new DeployError(4, `deploy: gh issue edit: ${oneLine(r.problem)} (issue #${n})`);
+  process.stdout.write(`${n}\tedited\n`);
+  return 0;
+}
+
 // ---- pending
 
 // A plan file is undeployed when parse rejects it, its record is absent or unreadable or not clean, or a row that is neither parked, dropped nor dependent on one has no issue number.
@@ -799,6 +857,7 @@ const SUBCOMMANDS = {
   pending: runPending,
   backlink: runBacklink,
   "read-body": runReadBody,
+  "apply-body": runApplyBody,
 };
 
 function main(argv) {
