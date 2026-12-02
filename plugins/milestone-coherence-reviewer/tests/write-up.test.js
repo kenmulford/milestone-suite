@@ -7,6 +7,7 @@ const test = require("node:test");
 
 const { repoPool } = require("../../../tests/helpers/repo.js");
 const { skillLines } = require("../../../tests/helpers/skill-lines.js");
+const { slug } = require("../../../contracts/slug.js");
 
 const PLUGIN = path.resolve(__dirname, "..");
 const SKILL_FILE = path.join(PLUGIN, "skills", "review", "SKILL.md");
@@ -380,4 +381,38 @@ test("a clean fit holds a filled Checked section, no proposal and no Filing line
 
 test("the second-run write-up holds its cross-checked line", () => {
   assert.match(fs.readFileSync(SECOND_RUN, "utf8"), PRINTED_LINE);
+});
+
+test("the template keeps one blank line between the Proposals heading and its entry line", () => {
+  assert.match(template(), /^## Proposals\n\n- <heading>: <rule>$/m);
+});
+
+test("second-run: write-up.md and unit hold the saved write-up in the template's order, for the slug of Feature/Add_Thing", () => {
+  const unit = slug("Feature/Add_Thing");
+  assert.equal(
+    fs.readFileSync(path.join(path.dirname(SECOND_RUN), "unit"), "utf8"),
+    `${unit}\n`,
+  );
+  const got = fs.readFileSync(SECOND_RUN, "utf8").split("\n").filter(Boolean);
+  const order = [
+    `# Coherence: ${unit}`,
+    "Reviewed: <sha>",
+    "Tree: <tree>",
+    "Scope: change",
+    "Dropped: 0",
+    "## Checked",
+    "## Reduced grounding",
+    "## Findings",
+    "## Proposals",
+    "## Filing",
+  ];
+  const at = order.map((line) => got.indexOf(line));
+  assert.ok(
+    at.every((i) => i >= 0),
+    at.join(),
+  );
+  assert.deepEqual(
+    [...at].sort((a, b) => a - b),
+    at,
+  );
 });

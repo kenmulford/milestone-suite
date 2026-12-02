@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Consumer notes
 
-- No plugin's skills, agents, hooks, scripts, README or manifest changes, and no version changes.
+- The live-check seed files move from each plugin's `evals/` to `tests/fixtures/live-check/`. Skills, agents, hooks, scripts and manifests are unchanged, and no version changes.
 
 ## Rewrite 7: Cut-over
 
