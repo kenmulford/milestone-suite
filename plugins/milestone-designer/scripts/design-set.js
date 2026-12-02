@@ -375,8 +375,8 @@ function start(args, cwd) {
 
   const notice = config.designDir.inside ? "" : `designDocsDir is outside the repo: ${config.designDir.shown}. Continuing.\n`;
   const stagingDir = makeStaging(root, name);
-  // An empty staging folder holds no run, so it is seeded; a staged run waiting for review is never overwritten, and discard is the reset.
-  if (committedStat !== null && fs.readdirSync(stagingDir).length === 0) {
+  // An empty staging folder holds no run, so it is seeded; a staged run waiting for review is never overwritten, and discard is the reset. A folder that is not a design set is never copied, because designDocsDir may name a folder that is not ours.
+  if (committedStat !== null && isDesignSet(committed) && fs.readdirSync(stagingDir).length === 0) {
     try {
       copyTree(committed, stagingDir);
     } catch (err) {
@@ -846,7 +846,7 @@ function review(args, cwd, open = startOpener) {
   return { status: 0, stdout: `${target}\n`, stderr: "" };
 }
 
-// approve <slug>: prints /milestone-feeder:plan <brief> for a staged set that passes check, and replaces the committed set with it. Exit 0 is success, 1 a failed check (its stderr lines), runtime folder, copy or swap, 2 a usage error, an invalid slug or no staged set.
+// approve <slug>: prints /milestone-feeder:plan <brief> for a staged set that passes check, and replaces the committed set with it. Exit 0 is success, 1 a failed check (its stderr lines), runtime folder, copy or swap or a refusal to touch a folder that is not a design set, 2 a usage error, an invalid slug or no staged set.
 // discard <slug>: deletes the staged set and prints one line. Exit 0 is success or nothing staged, 1 a failed delete, a runtime folder error or a .<slug>.old left by a killed approve, 2 a usage error or an invalid slug.
 const approveUsage = (name) => `usage: design-set.js ${name} <slug>`;
 
@@ -910,15 +910,55 @@ function withStatus(text, day) {
   return out.join("\n");
 }
 
+// designDocsDir comes from the repo's own designer.json and may name any folder, so approve renames or deletes only a folder that holds a design set: a real folder with a regular spec.md whose header has a Brief: value, as briefValueOf reads it.
+function isDesignSet(dir) {
+  const st = lstatOrNull(dir);
+  if (st === null || !st.isDirectory()) return false;
+  const spec = path.join(dir, "spec.md");
+  const sst = lstatOrNull(spec);
+  if (sst === null || !sst.isFile()) return false;
+  const value = briefValueOf(fs.readFileSync(spec));
+  return value !== null && value !== "";
+}
+
+// Windows paths differ in case alone, and git and realpath do not agree on the slash.
+const samePath = (a, b) => (process.platform === "win32" ? fold(a).toLowerCase() === fold(b).toLowerCase() : fold(a) === fold(b));
+
+// The path approve reads is the one designer.json names, resolved from the repo root. designDirOf has already followed every link on it, so a different real path means a link would carry the rename and delete into its target, and the same check on each entry keeps one from leaving the real design folder.
+function assertReplaceable(root, designer, base, entries) {
+  const value = Object.hasOwn(designer, "designDocsDir") ? designer.designDocsDir : DEFAULT_DESIGN_DIR;
+  const asked = path.resolve(root, value);
+  if (!samePath(asked, base)) {
+    throw new Stop(1, `designDocsDir ${fold(asked)} has a link on its path and resolves to ${fold(base)}, so approve leaves it alone`);
+  }
+  let realBase = null;
+  for (const entry of entries) {
+    if (lstatOrNull(entry) === null) continue;
+    realBase ??= fs.realpathSync(base);
+    let real = null;
+    try {
+      real = fs.realpathSync(entry);
+    } catch (err) {
+      if (err.code !== "ENOENT" && err.code !== "ENOTDIR") throw err;
+    }
+    if (real === null || !samePath(real, path.join(realBase, path.basename(entry)))) {
+      throw new Stop(1, `${fold(entry)} is a link or resolves outside ${fold(base)}, so approve leaves it alone`);
+    }
+    if (!isDesignSet(entry)) throw new Stop(1, `${fold(entry)} is not a design set, so approve leaves it alone`);
+  }
+}
+
 function approve(args, cwd) {
   const name = slugArg("approve", args);
   const { root } = findRoot(cwd);
   const staged = stagingOf(root, name);
   if (!staged.present) throw new Stop(2, `no staged set at ${staged.shown}`);
-  const base = designDirOf(root, readJsonObject(root, "designer")).dir;
+  const designer = readJsonObject(root, "designer");
+  const base = designDirOf(root, designer).dir;
   const design = path.join(base, name);
   const old = path.join(base, `.${name}.old`);
   const fresh = path.join(base, `.${name}.new`);
+  assertReplaceable(root, designer, base, [design, old, fresh]);
 
   // A killed run that left the old set at .<slug>.old and no <slug> is undone before check runs, so a failing check leaves the old set in place.
   if (lstatOrNull(design) === null && lstatOrNull(old) !== null) fs.renameSync(old, design);
@@ -933,7 +973,9 @@ function approve(args, cwd) {
   fs.writeFileSync(spec, text);
 
   fs.mkdirSync(fresh, { recursive: true });
-  copyTree(staged.dir, fresh, ["review.html"]);
+  // spec.md goes first, so a run killed in the copy leaves a .<slug>.new that is a design set, which the next approve may remove.
+  fs.copyFileSync(spec, path.join(fresh, "spec.md"), fs.constants.COPYFILE_EXCL);
+  copyTree(staged.dir, fresh, ["review.html", "spec.md"]);
   // No <slug> exists between the two renames, so a run killed there is repaired by the restore above.
   if (lstatOrNull(design) !== null) fs.renameSync(design, old);
   fs.renameSync(fresh, design);
