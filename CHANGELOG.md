@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 |---|---|---|
 | Remove the eval suites | this PR | `scripts/evals.js`, its tests and fixtures, each plugin's `evals/` folder and the tests that check an eval file's shape are gone. On macOS the eval sandbox stops `/usr/bin/git` and on Linux it mounts the case workspace read-only, so no recorded score measured the plugins. The cases stay in git history at e8f43e8. |
 | Remove the eval suites | this PR | The case files the live checks seed from and the kept tests read are in `plugins/<name>/tests/fixtures/live-check/`, each brief in its case's `brief.md`. Each live-check step that ran a `scaffold.sh` runs the `node` command that script ran, feeder steps 1 to 18 say what passing is, and the page opens with the release gate. |
+| Drop the macOS CI leg | this PR | CI's `tests` job runs on Linux and Windows only, because macOS runners were often unassigned and the leg caught nothing the other two missed. |
 
 ### Consumer notes
 
