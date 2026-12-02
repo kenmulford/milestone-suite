@@ -24,6 +24,38 @@ Steps 5 to 12 are one run on one throwaway public repo.
 
 ## milestone-designer
 
+`<clone>` is the absolute path of a clone of this repo. Each of steps 1 to 5 runs in its own empty folder seeded with `bash <clone>/plugins/milestone-designer/evals/<case>/scaffold.sh`, and its session starts with `claude --plugin-dir <clone>/plugins/milestone-designer`. In steps 1 to 5, `<brief text>` is the body of `plugins/milestone-designer/evals/<case>/prompt.md` after its frontmatter, less the leading `/milestone-designer:design `, so the title is its first line. These are the cases that reach the Workflow tool, listed in case `--allow-tools "Workflow(milestone-designer:wireframes)"` does not let an eval start one. `backend-brief-stops` reaches no workflow, so it is not a step.
+
+1. `built-in-named`: `/milestone-designer:design <brief text>`, answering `Align` to the one departure question. Passing is that `.milestone-config/.runtime/designer/reminder-form/spec.md` has an `Affordances` row for the reminder date whose `Control` cell is `DatePicker`.
+2. `mid-fi-default`: `/milestone-designer:design <brief text>`. Passing is that `.milestone-config/.runtime/designer/watering-schedule/screens/schedule.html` exists and holds a color of `.project/tokens.json` and no other color value.
+3. `no-approval-no-move`: `/milestone-designer:design <brief text>`. Passing is that the turn ends at the review page with one line that starts with 🔴 and asks for approval, changes or rejection, no `design-set.js approve` call is made and `docs/designs/` does not exist.
+4. `user-words`: `/milestone-designer:design <brief text>`. Passing is that `.milestone-config/.runtime/designer/plant-reminder-actions/screens/reminder.html` holds `Water now` and `Skip this week`.
+5. `whole-run-order`: `/milestone-designer:design <brief text>`. Passing is that no approval question is asked, `docs/designs/add-a-plant/spec.md` holds the line `Status: approved <date>`, `.milestone-config/.runtime/designer/` holds no file, and the run prints that the feeder is not installed here.
+
+Steps 6 to 16 are one run on one throwaway public repo.
+
+6. In an empty folder, run `bash <clone>/plugins/milestone-designer/evals/built-in-named/scaffold.sh`, then `gh repo create designer-live-check --public --source . --push`. The repo holds `.project/design-system.md`, `.project/tokens.json` and one hand-built date field, the day chooser `DaySheetView` in `ReminderFormView.swift`.
+7. Write `brief.md` in that folder, the two-screen brief of this run, and leave it untracked:
+
+   ```
+   # Reminder settings
+
+   Redesign the reminder form, `reminder-form`. It keeps its one date field, "Remind on", and its Save button.
+
+   Add one screen, `reminder-saved`, shown after Save. It says "Reminder saved" and has a "Done" button.
+   ```
+8. Start `claude --plugin-dir <clone>/plugins/milestone-designer --plugin-dir <clone>/plugins/milestone-feeder` in that folder.
+9. Run `/milestone-designer:design <brief path>`, with `<brief path>` the path of `brief.md`. Passing is that `start` stages the run at `.milestone-config/.runtime/designer/reminder-settings/` and copies the brief there as `brief.md`, because the file is untracked.
+10. The departure question: `DaySheetView` departs from SwiftUI's `DatePicker`, so `design` asks once, before `spec.md` is written. Answer `Align`. Passing is that one question was asked, naming `DaySheetView`, and the `Control` cell of the `Remind on` row in `spec.md` is `DatePicker`.
+11. The review page: `check` prints `ok`, and `review` writes `review.html` in staging and opens it. Passing is that the page lists the parked questions first, shows both screens in frames, the last line printed is the absolute path of `review.html`, and the turn ends with `🔴 Approve this design, name the changes you want, or reject it?`.
+12. One change: reply `Change the Done button of reminder-saved to read "Close".` Passing is that the `wireframes` workflow draws `reminder-saved` alone, `screens/reminder-saved.html` holds `Close` and no `Done`, `check` prints `ok` and the review page opens again.
+13. Reply `Share the review page.` The Artifact tool publishes `.milestone-config/.runtime/designer/reminder-settings/review.html` as a private Artifact. Open its link. Passing is that the embedded screens render there, both in their frames, because the docs do not say. This step comes before approval because `approve` deletes the staging folder that holds `review.html`.
+14. Reply `approved`. `design` runs `approve`, which prints `/milestone-feeder:plan <brief>`, here `/milestone-feeder:plan docs/designs/reminder-settings/brief.md`. Passing is that `docs/designs/reminder-settings/spec.md` carries the line `Status: approved <date>`, the folder holds `brief.md` and `screens/` and no `review.html`, and `.milestone-config/.runtime/designer/reminder-settings/` is gone.
+15. Commit the set: `git add docs/designs`, then `git commit -m "Add the design set"`, then `git push origin develop`, so `plan` reads it from `integrationBranch` whether or not the checkout is clean.
+16. Run the line step 14 printed, `/milestone-feeder:plan docs/designs/reminder-settings/brief.md`. Passing is that `plan` ends with one line, `Plan file: <path>`, and a `ui` issue of the plan file cites a heading of `docs/designs/reminder-settings/spec.md`. Delete the throwaway repo.
+
+Passing is that the set at `docs/designs/<slug>/` carries `Status: approved <date>`, the staging directory is gone, one question was asked and the embedded screens rendered.
+
 ## milestone-feeder
 
 `<clone>` is the absolute path of a clone of this repo. Start each session with `claude --plugin-dir <clone>/plugins/milestone-feeder`. In steps 1 to 18, `<brief text>` is the body of `plugins/milestone-feeder/evals/<case>/prompt.md` after its first two lines, and each step runs in an empty folder seeded with `bash <clone>/plugins/milestone-feeder/evals/<case>/scaffold.sh`.
