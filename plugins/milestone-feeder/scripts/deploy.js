@@ -1,0 +1,665 @@
+"use strict";
+
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const { hasWriteAccess, isOutside } = require("../contracts/outside.js");
+const { readConfig } = require("./config.js");
+
+const USAGE =
+  "usage: deploy.js deploy <plan file> [--adopt-milestone <number>] | deploy.js read-body <n> <file>";
+const API = "repos/{owner}/{repo}/";
+// A login enters an API path only in GitHub's own form: letters, digits and hyphens, with the `[bot]` ending of an app.
+const LOGIN = /^[A-Za-z0-9-]+(?:\[bot\])?$/;
+const PLAN_NAME = /^plan-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
+const DEPLOY_TAG = /^#[A-Za-z0-9]+$/;
+const APPLIED =["ui", "risk:light", "risk:heavy"];
+const OPEN_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const CLOSE_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+const DROPPED_ENV = new Set(["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_LITERAL_PATHSPECS"]);
+const BOM = String.fromCharCode(0xfeff);
+const CONTROL = new RegExp(
+  `[\\p{Cc}${String.fromCharCode(0x2028)}${String.fromCharCode(0x2029)}]+`,
+  "gu",
+);
+// The same query the driver's `loadFacts` reads, so one issue has one set of facts.
+const QUERY =
+  "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){issue(number:$number){title body lastEditedAt editor{__typename login}}}}";
+
+class DeployError extends Error {
+  constructor(code, message, out = "") {
+    super(message);
+    this.name = "DeployError";
+    this.code = code;
+    this.out = out;
+  }
+}
+
+const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+const oneLine = (text) => String(text).replace(CONTROL, " ").trim();
+const fold = (text) => String(text).replace(/\\/g, "/");
+const sha256 = (text) => crypto.createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
+// GitHub returns what the web editor wrote, so a BOM, CRLF and trailing newlines are not a difference.
+const norm = (text) =>
+  (text.startsWith(BOM) ? text.slice(1) : text).replace(/\r\n/g, "\n").replace(/\n+$/, "");
+
+// ---- gh
+
+// The one place the script starts gh. Windows would otherwise run a gh.exe that the checkout holds, and the variables git drops would redirect the git that gh starts.
+function startGh(args, input = "") {
+  process.env.NoDefaultCurrentDirectoryInExePath = "1";
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    const name = process.platform === "win32" ? key.toUpperCase() : key;
+    if (!DROPPED_ENV.has(name)) env[key] = value;
+  }
+  const r = spawnSync("gh", args, {
+    cwd: process.cwd(),
+    env,
+    input,
+    encoding: "utf8",
+    maxBuffer: Infinity,
+    windowsHide: true,
+  });
+  return {
+    ok: !r.error && r.status === 0,
+    stdout: (r.stdout || "").replace(/\r/g, ""),
+    problem: r.error
+      ? r.error.message
+      : (r.stderr || "").replace(/\r/g, "").split("\n").find((l) => l.trim() !== "") || `exit ${r.status}`,
+  };
+}
+
+function probeName(args) {
+  if (args[0] === "api") return `gh api ${args[1].replace(API, "").split("?")[0]}`;
+  return `gh ${args[0]} ${args[1]}`;
+}
+
+// A read counts only on exit 0 and when its output parses to the shape `check` accepts.
+function ghJson(args, check, what = probeName(args)) {
+  const r = startGh(args);
+  if (!r.ok) throw new DeployError(4, `deploy: ${what}: ${oneLine(r.problem)}`);
+  let value;
+  try {
+    value = JSON.parse(r.stdout.startsWith(BOM) ? r.stdout.slice(1) : r.stdout);
+  } catch {
+    throw new DeployError(4, `deploy: ${what}: the output is not JSON`);
+  }
+  if (!check(value)) throw new DeployError(4, `deploy: ${what}: the output is not the expected shape`);
+  return value;
+}
+
+// --paginate --slurp prints one array holding each page.
+function ghPages(args, checkItem, what) {
+  const all = ghJson(args, (v) => Array.isArray(v) && v.every((p) => Array.isArray(p) && p.every(checkItem)), what);
+  return all.flat();
+}
+
+function ghWrite(args, payload, label, check = () => true) {
+  const r = startGh(args, JSON.stringify(payload));
+  if (!r.ok) throw new DeployError(4, `deploy: ${label}: ${oneLine(r.problem)}`);
+  let value;
+  try {
+    value = JSON.parse(r.stdout);
+  } catch {
+    value = null;
+  }
+  if (!check(value)) throw new DeployError(4, `deploy: ${label}: the output is not the expected shape`);
+  return value;
+}
+
+const writeArgs = (endpoint, method) => ["api", API + endpoint, "--method", method, "--input", "-"];
+const hasNumber = (v) => isObject(v) && Number.isSafeInteger(v.number);
+
+// ---- reads
+
+const validMilestone = (m) =>
+  isObject(m) &&
+  Number.isSafeInteger(m.number) &&
+  typeof m.title === "string" &&
+  (m.state === "open" || m.state === "closed") &&
+  (m.description === null || m.description === undefined || typeof m.description === "string");
+
+const validIssue = (i) =>
+  isObject(i) &&
+  Number.isSafeInteger(i.number) &&
+  (i.state === "open" || i.state === "closed") &&
+  typeof i.title === "string" &&
+  typeof i.created_at === "string" &&
+  (i.user === null || (isObject(i.user) && typeof i.user.login === "string"));
+
+const validEdit = (v) => {
+  const issue = isObject(v) && isObject(v.data) && isObject(v.data.repository) ? v.data.repository.issue : undefined;
+  return (
+    isObject(issue) &&
+    typeof issue.title === "string" &&
+    typeof issue.body === "string" &&
+    (issue.lastEditedAt === null || typeof issue.lastEditedAt === "string") &&
+    (issue.editor === null ||
+      (isObject(issue.editor) && typeof issue.editor.__typename === "string" && typeof issue.editor.login === "string"))
+  );
+};
+
+const readMilestones = () =>
+  ghPages(["api", `${API}milestones?state=all&per_page=100`, "--paginate", "--slurp"], validMilestone, "gh api milestones");
+
+// Every page in every state, with pull requests dropped, so no page limit hides a match.
+const readIssues = (milestone) =>
+  ghPages(
+    ["api", `${API}issues?milestone=${milestone}&state=all&per_page=100`, "--paginate", "--slurp"],
+    validIssue,
+    "gh api issues",
+  ).filter((i) => i.pull_request === undefined);
+
+const readLabels = () =>
+  ghPages(["api", `${API}labels?per_page=100`, "--paginate", "--slurp"], (l) => isObject(l) && typeof l.name === "string", "gh api labels").map(
+    (l) => l.name,
+  );
+
+// A User is its login, a Bot is its login with [bot], any other editor is null: a bot's GraphQL login can be a person's.
+function editorLogin(editor) {
+  if (editor === null) return null;
+  if (editor.__typename === "User") return editor.login;
+  if (editor.__typename === "Bot") return `${editor.login}[bot]`;
+  return null;
+}
+
+const loginOf = (u) => (isObject(u) && typeof u.login === "string" ? u.login : null);
+
+// The title, body and edit facts come from one GraphQL read, and it runs first: a rename or an edit after it can only make the issue outside, never unseen.
+function loadFacts(item) {
+  const n = item.number;
+  const edit = ghJson(
+    ["api", "graphql", "-f", `query=${QUERY}`, "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${n}`],
+    validEdit,
+    "gh api graphql",
+  ).data.repository.issue;
+  const validComment = (c) =>
+    isObject(c) &&
+    typeof c.created_at === "string" &&
+    (c.body === null || c.body === undefined || typeof c.body === "string") &&
+    (c.user === null || (isObject(c.user) && typeof c.user.login === "string"));
+  const comments = ghPages(["api", `${API}issues/${n}/comments?per_page=100`, "--paginate", "--slurp"], validComment);
+  const events = ghPages(
+    ["api", `${API}issues/${n}/events?per_page=100`, "--paginate", "--slurp"],
+    (e) => isObject(e) && typeof e.event === "string",
+    `gh api issues/${n}/events`,
+  );
+  return {
+    author: loginOf(item.user),
+    createdAt: item.created_at,
+    comments: comments.map((c) => ({ author: loginOf(c.user), createdAt: c.created_at, body: c.body ?? "" })),
+    renames: events
+      .filter((e) => e.event === "renamed")
+      .map((e) => ({ actor: loginOf(e.actor), createdAt: e.created_at })),
+    title: edit.title,
+    body: edit.body,
+    lastEditedAt: edit.lastEditedAt,
+    editor: editorLogin(edit.editor),
+  };
+}
+
+// One issue's facts and whether it is outside. `permissions` caches one answer per login, and a failed permission read is no access, so it can only make an issue outside.
+function examine(item, permissions = Object.create(null)) {
+  const writes = (login) => {
+    if (login === null || !LOGIN.test(login)) return false;
+    if (!(login in permissions)) {
+      try {
+        permissions[login] = ghJson(
+          ["api", `${API}collaborators/${login}/permission`],
+          (v) => isObject(v) && typeof v.permission === "string",
+        ).permission;
+      } catch (err) {
+        if (!(err instanceof DeployError)) throw err;
+        permissions[login] = "none";
+      }
+    }
+    return hasWriteAccess(permissions[login]);
+  };
+  const facts = loadFacts(item);
+  for (const login of [facts.author, facts.editor, ...facts.renames.map((r) => r.actor), ...facts.comments.map((c) => c.author)])
+    writes(login);
+  const asked = {
+    author: facts.author,
+    createdAt: facts.createdAt,
+    lastEditedAt: facts.lastEditedAt,
+    editor: facts.editor,
+    renames: facts.renames,
+    comments: facts.comments,
+  };
+  return { facts, outside: isOutside(asked, permissions) };
+}
+
+// ---- matching
+
+// A row matches its recorded number when that issue is a candidate and not outside, else the lowest-numbered open candidate with the exact title, else the lowest-numbered closed one, never an issue another row already holds. `inspect` answers { facts, outside } for a candidate and is asked only for one recorded by number or titled like a row.
+function matchRows(rows, recorded, candidates, inspect) {
+  const byNumber = new Map(candidates.map((c) => [c.number, c]));
+  const held = new Set();
+  const found = new Map();
+  const take = (row, candidate) => {
+    const seen = inspect(candidate);
+    if (seen.outside) return false;
+    held.add(candidate.number);
+    found.set(row.tag, { candidate, facts: seen.facts });
+    return true;
+  };
+  for (const row of rows) {
+    const number = Object.hasOwn(recorded, row.tag) ? recorded[row.tag].number : undefined;
+    const candidate = byNumber.get(number);
+    if (candidate !== undefined && !held.has(number)) take(row, candidate);
+  }
+  const rank = (c) => (c.state === "open" ? 0 : 1);
+  for (const row of rows) {
+    if (found.has(row.tag)) continue;
+    const same = candidates
+      .filter((c) => c.title === row.title && !held.has(c.number))
+      .sort((a, b) => rank(a) - rank(b) || a.number - b.number);
+    for (const candidate of same) if (take(row, candidate)) break;
+  }
+  return found;
+}
+
+// ---- tag rewrite
+
+// Walks the text outside fenced blocks and inline code spans and reports each plan tag, replacing the ones `numbers` holds.
+function scan(text, tags, numbers) {
+  const found = [];
+  const out = [];
+  const closer = (from, count, haystack) => {
+    const run = /`+/g;
+    run.lastIndex = from;
+    for (let m = run.exec(haystack); m !== null; m = run.exec(haystack))
+      if (m[0].length === count) return run.lastIndex;
+    return -1;
+  };
+  const plain = (chunk, firstLine) => {
+    const token = /`+|#[A-Za-z0-9_]+/g;
+    let result = "";
+    let last = 0;
+    for (let m = token.exec(chunk); m !== null; m = token.exec(chunk)) {
+      if (m[0][0] === "`") {
+        const end = closer(token.lastIndex, m[0].length, chunk);
+        if (end !== -1) token.lastIndex = end;
+        continue;
+      }
+      if (!tags.has(m[0])) continue;
+      found.push({ tag: m[0], line: firstLine + chunk.slice(0, m.index).split("\n").length });
+      if (numbers.has(m[0])) {
+        result += chunk.slice(last, m.index) + `#${numbers.get(m[0])}`;
+        last = token.lastIndex;
+      }
+    }
+    return result + chunk.slice(last);
+  };
+  let fence = null;
+  let chunk = [];
+  let chunkStart = 0;
+  const flush = () => {
+    if (chunk.length > 0) out.push(plain(chunk.join("\n"), chunkStart));
+    chunk = [];
+  };
+  text.split("\n").forEach((line, i) => {
+    if (fence !== null) {
+      out.push(line);
+      const close = CLOSE_FENCE.exec(line);
+      if (close && close[1][0] === fence.ch && close[1].length >= fence.len) fence = null;
+      return;
+    }
+    const open = OPEN_FENCE.exec(line);
+    if (open && !(open[1][0] === "`" && open[2].includes("`"))) {
+      flush();
+      fence = { ch: open[1][0], len: open[1].length };
+      out.push(line);
+      return;
+    }
+    if (line.trim() === "") {
+      flush();
+      out.push(line);
+      return;
+    }
+    if (chunk.length === 0) chunkStart = i;
+    chunk.push(line);
+  });
+  flush();
+  return { text: out.join("\n"), found };
+}
+
+// A hash followed by the longest run of letters, digits and underscores is rewritten when that run makes exactly a plan tag, so a hex color code or a longer word is left as written.
+const rewriteTags = (text, numbers) => scan(text, new Set(numbers.keys()), numbers).text;
+const findTags = (text, tags) => scan(text, tags, new Map()).found;
+
+function backLinkPattern() {
+  const file = path.join(__dirname, "..", "contracts", "trello.json");
+  const [head, tail] = JSON.parse(fs.readFileSync(file, "utf8")).backLink.split("<card-url>");
+  const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${escape(head)}\\S+${escape(tail)}$`);
+}
+
+// The rewritten plan description, then one blank line and the live description's final line when that line is a Trello back-link.
+function targetDescription(description, numbers, live) {
+  const rewritten = rewriteTags(description, numbers);
+  const liveLines = norm(live).split("\n");
+  const last = liveLines[liveLines.length - 1];
+  if (!backLinkPattern().test(last)) return rewritten;
+  const head = rewritten.replace(/\n+$/, "");
+  return head === "" ? last : `${head}\n\n${last}`;
+}
+
+// ---- record
+
+function validRecord(r) {
+  return (
+    isObject(r) &&
+    (r.milestone === null || (Number.isSafeInteger(r.milestone) && r.milestone > 0)) &&
+    typeof r.clean === "boolean" &&
+    isObject(r.issues) &&
+    Object.values(r.issues).every(
+      (e) => isObject(e) && Number.isSafeInteger(e.number) && e.number > 0 && (e.body === null || typeof e.body === "string"),
+    )
+  );
+}
+
+function readRecord(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw new DeployError(2, `deploy: cannot read ${fold(file)}`);
+  }
+  let record;
+  try {
+    record = JSON.parse(text.startsWith(BOM) ? text.slice(1) : text);
+  } catch {
+    record = undefined;
+  }
+  if (!validRecord(record)) throw new DeployError(2, `deploy: ${fold(file)} is not a deploy record`);
+  return record;
+}
+
+// Written to a temporary file and renamed, so a kill leaves the old file or the new one and never a partial.
+function writeRecord(file, record) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, { flag: "w" });
+    fs.renameSync(tmp, file);
+  } catch {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      // The temporary file was never created.
+    }
+    throw new DeployError(4, `deploy: cannot write ${fold(file)}`);
+  }
+}
+
+// ---- create
+
+const appliedLabels = (row) => row.labels.filter((l) => APPLIED.includes(l));
+
+function createIssue(row, milestone) {
+  const created = ghWrite(
+    writeArgs("issues", "POST"),
+    { title: row.title, body: row.body, labels: appliedLabels(row), milestone },
+    row.tag,
+    (v) => hasNumber(v) && v.number > 0,
+  );
+  return created.number;
+}
+
+function createMilestone(plan) {
+  return ghWrite(
+    writeArgs("milestones", "POST"),
+    { title: plan.milestoneTitle, description: plan.waves },
+    "milestone create",
+    (v) => hasNumber(v) && v.number > 0,
+  ).number;
+}
+
+function createLabel(name) {
+  const entry = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "contracts", "labels.json"), "utf8")).find(
+    (l) => l.name === name,
+  );
+  const r = startGh(["label", "create", name, "--color", entry.color, "--description", entry.description]);
+  if (!r.ok) throw new DeployError(4, `deploy: label create ${name}: ${oneLine(r.problem)}`);
+}
+
+// ---- deploy
+
+function parseDeployArgs(args) {
+  let file;
+  let adopt;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--adopt-milestone") {
+      const value = args[++i];
+      if (adopt !== undefined || typeof value !== "string" || !/^[1-9]\d*$/.test(value)) throw new DeployError(2, USAGE);
+      adopt = Number(value);
+    } else if (args[i].startsWith("--") || file !== undefined) {
+      throw new DeployError(2, USAGE);
+    } else {
+      file = args[i];
+    }
+  }
+  if (file === undefined) throw new DeployError(2, USAGE);
+  return { file, adopt };
+}
+
+function parsePlanFile(file) {
+  const r = spawnSync(process.execPath, [path.join(__dirname, "plan-file.js"), "parse", file], {
+    encoding: "utf8",
+    input: "",
+    maxBuffer: Infinity,
+    windowsHide: true,
+  });
+  const printed = `${r.stderr || ""}${r.stdout || ""}`.replace(/\r/g, "").trimEnd();
+  if (r.error || r.status !== 0) throw new DeployError(2, printed || `deploy: plan-file parse failed for ${fold(file)}`);
+  let plan;
+  try {
+    plan = JSON.parse(r.stdout);
+  } catch {
+    plan = undefined;
+  }
+  if (!isObject(plan) || !Array.isArray(plan.issues) || typeof plan.milestoneTitle !== "string" || typeof plan.waves !== "string")
+    throw new DeployError(2, `deploy: plan-file parse printed no plan for ${fold(file)}`);
+  return plan;
+}
+
+function checkConfig() {
+  try {
+    readConfig(process.cwd());
+  } catch (err) {
+    if (err && err.name === "ConfigError") throw new DeployError(2, err.message);
+    throw err;
+  }
+}
+
+// The recorded number, then the number the plan reports, then the exact title over every milestone in every state; a number that names no milestone falls through.
+function resolveMilestone(plan, record, milestones, adopt) {
+  const adoptee = adopt === undefined ? undefined : milestones.find((m) => m.number === adopt);
+  if (adopt !== undefined && (adoptee === undefined || adoptee.title !== plan.milestoneTitle))
+    throw new DeployError(
+      2,
+      adoptee === undefined
+        ? `deploy: --adopt-milestone ${adopt} names no milestone`
+        : `deploy: --adopt-milestone ${adopt} has a title other than the plan's exact title`,
+    );
+  const byNumber = (n) => (n === null || n === undefined ? undefined : milestones.find((m) => m.number === n));
+  const known = byNumber(record?.milestone) ?? byNumber(plan.milestoneNumber);
+  if (known !== undefined) return { milestone: known, issues: null };
+  const same = milestones.filter((m) => m.title === plan.milestoneTitle);
+  if (same.length === 0) return { milestone: null, issues: [] };
+  if (adoptee !== undefined) return { milestone: adoptee, issues: null };
+  // A kill between the milestone create and its record leaves exactly this milestone: empty, and still described as the plan wrote it.
+  if (record !== null && record.milestone === null && same.length === 1) {
+    const issues = readIssues(same[0].number);
+    if (issues.length === 0 && (same[0].description ?? "") === plan.waves) return { milestone: same[0], issues };
+  }
+  throw new DeployError(
+    3,
+    "",
+    same.map((m) => `milestone #${m.number} (${m.state}) has the plan's exact title; rerun with --adopt-milestone ${m.number} to adopt it\n`).join(""),
+  );
+}
+
+function runDeploy(args) {
+  const { file, adopt } = parseDeployArgs(args);
+  const named = PLAN_NAME.exec(path.basename(file));
+  if (named === null) throw new DeployError(2, `deploy: the plan file must be named plan-<slug>.md: ${fold(file)}`);
+  const plan = parsePlanFile(file);
+  // The rewrite replaces only a hash followed by letters and digits, so any other tag could be neither rewritten nor found left over.
+  const odd = plan.issues.find((i) => !DEPLOY_TAG.test(i.tag));
+  if (odd !== undefined) throw new DeployError(2, `deploy: plan tag ${oneLine(odd.tag)} must match #[A-Za-z0-9]+`);
+  checkConfig();
+  const recordFile = path.join(process.cwd(), ".milestone-feeder", `deploy-${named[1]}.json`);
+  const prior = readRecord(recordFile);
+  // Mark-only rows (parked, or dropped for a parked dependency) carry no body and open no issue here.
+  const rows = plan.issues.filter((i) => i.marker !== "parked" && !i.marker.startsWith("dropped"));
+  const planTags = new Set(plan.issues.map((i) => i.tag));
+
+  // Every read finishes before the first write.
+  const milestones = readMilestones();
+  const resolved = resolveMilestone(plan, prior, milestones, adopt);
+  const candidates = resolved.milestone === null ? [] : (resolved.issues ?? readIssues(resolved.milestone.number));
+  const permissions = Object.create(null);
+  const inspected = new Map();
+  const inspect = (candidate) => {
+    if (!inspected.has(candidate.number)) inspected.set(candidate.number, examine(candidate, permissions));
+    return inspected.get(candidate.number);
+  };
+  const matched = matchRows(rows, prior?.issues ?? {}, candidates, inspect);
+  const toCreate = rows.filter((r) => !matched.has(r.tag));
+  const wanted = APPLIED.filter((name) => toCreate.some((r) => appliedLabels(r).includes(name)));
+  const present = wanted.length > 0 ? readLabels().map((n) => n.toLowerCase()) : [];
+  const missing = wanted.filter((name) => !present.includes(name.toLowerCase()));
+
+  const entries = new Map();
+  for (const [tag, { candidate }] of matched) {
+    const recorded = prior !== null && Object.hasOwn(prior.issues, tag) ? prior.issues[tag] : undefined;
+    entries.set(tag, { number: candidate.number, body: recorded?.number === candidate.number ? recorded.body : null });
+  }
+  let milestoneNumber = resolved.milestone === null ? null : resolved.milestone.number;
+  const persist = (clean = false) =>
+    writeRecord(recordFile, {
+      milestone: milestoneNumber,
+      clean,
+      issues: Object.fromEntries(rows.filter((r) => entries.has(r.tag)).map((r) => [r.tag, entries.get(r.tag)])),
+    });
+
+  // Writes.
+  persist();
+  let liveDescription;
+  if (milestoneNumber === null) {
+    milestoneNumber = createMilestone(plan);
+    liveDescription = plan.waves;
+    persist();
+  } else {
+    liveDescription = resolved.milestone.description ?? "";
+  }
+  for (const name of missing) createLabel(name);
+  const createdTags = new Set();
+  for (const row of toCreate) {
+    entries.set(row.tag, { number: createIssue(row, milestoneNumber), body: row.body });
+    createdTags.add(row.tag);
+    persist();
+  }
+
+  const numbers = new Map(rows.map((r) => [r.tag, entries.get(r.tag).number]));
+  const status = new Map();
+  const holds = [];
+  for (const row of rows) {
+    const entry = entries.get(row.tag);
+    const target = rewriteTags(row.body, numbers);
+    const made = createdTags.has(row.tag);
+    const live = made ? row.body : matched.get(row.tag).facts.body;
+    const where = `issue #${entry.number}`;
+    if (!made && matched.get(row.tag).candidate.state === "closed") {
+      status.set(row.tag, "closed");
+      holds.push({ where, text: live });
+    } else if (norm(live) === norm(target)) {
+      entry.body = target;
+      status.set(row.tag, made ? "created" : "matched");
+      holds.push({ where, text: target });
+    } else if ((entry.body !== null && norm(live) === norm(entry.body)) || norm(live) === norm(row.body)) {
+      ghWrite(writeArgs(`issues/${entry.number}`, "PATCH"), { body: target }, row.tag);
+      entry.body = target;
+      persist();
+      status.set(row.tag, made ? "created" : "matched");
+      holds.push({ where, text: target });
+    } else {
+      status.set(row.tag, "kept");
+      holds.push({ where, text: live });
+    }
+  }
+
+  const description = targetDescription(plan.waves, numbers, liveDescription);
+  if (norm(description) !== norm(liveDescription))
+    ghWrite(writeArgs(`milestones/${milestoneNumber}`, "PATCH"), { description }, "description patch");
+  holds.push({ where: "the milestone description", text: description });
+
+  const remaining = holds.flatMap((h) => findTags(h.text, planTags).map((f) => `deploy: plan tag ${f.tag} is left in ${h.where}, line ${f.line}\n`));
+  persist(remaining.length === 0);
+  process.stdout.write(rows.map((r) => `${r.tag}\t${entries.get(r.tag).number}\t${status.get(r.tag)}\n`).join(""));
+  if (remaining.length > 0) {
+    process.stderr.write(remaining.join(""));
+    return 4;
+  }
+  process.stdout.write("clean\n");
+  return 0;
+}
+
+// ---- read-body
+
+function runReadBody(args) {
+  if (args.length !== 2 || !/^[1-9]\d*$/.test(args[0]) || args[1] === "") throw new DeployError(2, USAGE);
+  const n = Number(args[0]);
+  const item = ghJson(["api", `${API}issues/${n}`], validIssue);
+  if (item.pull_request !== undefined) throw new DeployError(4, `deploy: #${n} is a pull request`);
+  const { facts, outside } = examine(item);
+  if (outside) throw new DeployError(6, `deploy: #${n} holds text from an account without write access`);
+  try {
+    fs.writeFileSync(args[1], facts.body, "utf8");
+  } catch {
+    throw new DeployError(2, `deploy: cannot write ${fold(args[1])}`);
+  }
+  process.stdout.write(`${sha256(facts.body)}\n`);
+  return 0;
+}
+
+// One line per subcommand; later subcommands add theirs here.
+const SUBCOMMANDS = {
+  deploy: runDeploy,
+  "read-body": runReadBody,
+};
+
+function main(argv) {
+  const [sub, ...rest] = argv;
+  try {
+    if (typeof sub !== "string" || !Object.hasOwn(SUBCOMMANDS, sub)) throw new DeployError(2, USAGE);
+    return SUBCOMMANDS[sub](rest);
+  } catch (err) {
+    if (!(err instanceof DeployError)) throw err;
+    if (err.out !== "") process.stdout.write(err.out);
+    if (err.message !== "") process.stderr.write(`${err.message}\n`);
+    return err.code;
+  }
+}
+
+module.exports = {
+  main,
+  SUBCOMMANDS,
+  QUERY,
+  matchRows,
+  createIssue,
+  createMilestone,
+  rewriteTags,
+  findTags,
+  readRecord,
+  writeRecord,
+  loadFacts,
+  examine,
+};
+
+if (require.main === module) process.exitCode = main(process.argv.slice(2));
