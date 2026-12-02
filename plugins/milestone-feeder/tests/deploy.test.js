@@ -92,6 +92,9 @@ function table(w = {}) {
     if (w.descriptionFail) rows.push({ match: write(`milestones/${m}`, "PATCH"), status: 1, stderr: "HTTP 500: patch refused\n" });
     rows.push({ match: write(`milestones/${m}`, "PATCH"), stdout: "{}" });
   }
+  // The milestone read the issue list is compared with. It follows the PATCH rows, because its argv is a prefix of theirs.
+  for (const [m, list] of Object.entries(issues))
+    rows.push({ match: ["api", `${API}milestones/${m}`], stdout: JSON.stringify({ number: Number(m), open_issues: list.length, closed_issues: 0 }) });
   return rows;
 }
 

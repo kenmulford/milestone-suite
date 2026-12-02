@@ -25,6 +25,10 @@ function table(w = {}) {
   const issues = pageList.flat();
   const perms = { ken: "write", stranger: "none", ...(w.perms ?? {}) };
   const listed = ["api", `${API}issues?milestone=3&state=all&per_page=100`, "--paginate", "--slurp"];
+  // `count` is the milestone's open_issues plus closed_issues, pull requests included; null answers the milestone read with a 404.
+  const milestone = ["api", `${API}milestones/3`];
+  if (w.count === null) rows.push({ match: milestone, status: 1, stderr: "gh: Not Found (HTTP 404)\n" });
+  else rows.push({ match: milestone, stdout: JSON.stringify({ number: 3, title: "v1", state: "open", open_issues: w.count ?? issues.length, closed_issues: 0 }) });
   if (w.listFail) rows.push({ match: listed, status: 1, stderr: "HTTP 502: bad gateway\n" });
   rows.push({
     match: listed,
@@ -159,6 +163,19 @@ test("the title is matched exactly over every page, and a pull request or anothe
   const out = file(flags(dir), { stub: second, cwd: dir });
   assert.equal(out.stdout, "77\tmatched\n");
   assert.deepEqual(writesOf(second), []);
+});
+
+test("a list that disagrees with the milestone's count exits 4 and writes nothing, the count holds pull requests, and a missing milestone skips the check", { skip }, () => {
+  const dir = scratch();
+  const short = newStub(table({ count: 3, pages: [[{ number: 5, title: "Another bug" }, { number: 6, title: "Third", state: "closed" }]] }));
+  const r = file(flags(dir), { stub: short, cwd: dir });
+  assert.equal(r.status, 4, r.stdout + r.stderr);
+  assert.equal(r.stderr, "deploy: gh api issues: milestone #3 counts 3 issues and pull requests, but the list returned 2\n");
+  assert.deepEqual(writesOf(short), []);
+  const withPr = newStub(table({ count: 2, pages: [[{ number: 5, title: "Another bug" }, { number: 6, title: TITLE, pr: true }]] }));
+  assert.equal(file(flags(dir), { stub: withPr, cwd: dir }).stdout, "12\tcreated\n");
+  const none = newStub(table({ count: null }));
+  assert.equal(file(flags(dir), { stub: none, cwd: dir }).stdout, "12\tcreated\n");
 });
 
 test("filing the same title twice logs one create", { skip }, () => {

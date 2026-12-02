@@ -52,6 +52,7 @@ function table(w = {}) {
       })),
     ),
   });
+  rows.push({ match: ["api", `${API}milestones/7`], stdout: JSON.stringify({ number: 7, open_issues: issues.length, closed_issues: 0 }) });
   for (const i of issues) rows.push(...factsRows(i));
   rows.push(...permissionRows(perms));
   rows.push({ match: ["api", `${API}labels?per_page=100`, "--paginate", "--slurp"], stdout: pages([]) });
@@ -434,6 +435,7 @@ test("a milestone named only by the plan file's number resolves, and a record is
   const stub = newStub([
     { match: ["api", `${API}milestones?state=all&per_page=100`, "--paginate", "--slurp"], stdout: pages([milestone(9)]) },
     { match: ["api", `${API}issues?milestone=9&state=all&per_page=100`, "--paginate", "--slurp"], stdout: pages([]) },
+    { match: ["api", `${API}milestones/9`], stdout: JSON.stringify({ number: 9, open_issues: 0, closed_issues: 0 }) },
     { match: ["label", "create"], stdout: "" },
     { match: write("issues", "POST"), stdout: JSON.stringify({ number: 40 }) },
   ]);

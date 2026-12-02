@@ -80,7 +80,7 @@
   },
   {
     "match": ["api", "repos/{owner}/{repo}/milestones?state=all&per_page=100"],
-    "stdout": [[{ "number": 7, "title": "Harbor log export", "state": "open" }]]
+    "stdout": [[{ "number": 7, "title": "Harbor log export", "state": "open", "open_issues": 1, "closed_issues": 0 }]]
   },
   {
     "match": ["api", "repos/{owner}/{repo}/issues?milestone=7&state=all&per_page=100", "--paginate", "--jq"],

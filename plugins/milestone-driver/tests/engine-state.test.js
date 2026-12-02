@@ -104,7 +104,7 @@ function table(o = {}) {
   const rows = [...(o.override ?? [])];
   const add = (match, stdout, status = 0) => rows.push({ match, stdout: JSON.stringify(stdout), status });
   rows.push({ match: ["--milestone-guard"], stdout: o.canaryOut ?? "milestone-guard ok\n", status: o.canaryStatus ?? 0 });
-  add(["api", `${API}milestones?state=all&per_page=100`, "--paginate", "--slurp"], [o.milestones ?? [{ number: ms, title: o.title ?? TITLE }]]);
+  add(["api", `${API}milestones?state=all&per_page=100`, "--paginate", "--slurp"], [o.milestones ?? [{ number: ms, title: o.title ?? TITLE, open_issues: (o.issues ?? []).length, closed_issues: 0 }]]);
   add(["api", `${API}issues?milestone=${ms}&state=all&per_page=100`, "--paginate", "--slurp"], [o.issues ?? []]);
   if (o.single) add(["api", `${API}issues/${o.single.number}`], o.single);
   const merged = o.merged ?? [];
@@ -527,10 +527,10 @@ test("--issue is a list of one on issue/<n>-<slug>", T, () => {
 test("a milestone is found by number or by exact title among open and closed ones, and two or none stop", T, () => {
   const w = fresh(B());
   const milestones = [
-    { number: 3, title: "Rewrite: driver!", state: "closed" },
-    { number: 6, title: TITLE, state: "open" },
-    { number: 7, title: "7", state: "open" },
-    { number: 9, title: TITLE, state: "closed" },
+    { number: 3, title: "Rewrite: driver!", state: "closed", open_issues: 0, closed_issues: 0 },
+    { number: 6, title: TITLE, state: "open", open_issues: 0, closed_issues: 0 },
+    { number: 7, title: "7", state: "open", open_issues: 0, closed_issues: 0 },
+    { number: 9, title: TITLE, state: "closed", open_issues: 0, closed_issues: 0 },
   ];
   const run = (key, o = {}) => go(w, { milestones, number: 6, ...o }, { key }).r;
   stopped(run(TITLE), /milestone/);
@@ -541,6 +541,15 @@ test("a milestone is found by number or by exact title among open and closed one
   assert.equal(parsed(run("7", { number: 7 })).runBranch, "milestone-7-7");
   const unique = milestones.slice(0, 2);
   assert.equal(parsed(run(TITLE, { milestones: unique })).runBranch, BASE);
+});
+
+test("an issue list that disagrees with the milestone's count stops, and the count holds the milestone's pull requests", T, () => {
+  const w = fresh(B());
+  const counted = (open, closed) => [{ number: 6, title: TITLE, state: "open", open_issues: open, closed_issues: closed }];
+  const short = go(w, { milestones: counted(2, 1), issues: [issue(5), issue(7, { state: "closed" })] }).r;
+  assert.equal(stopped(short, /counts/), "gh api issues: milestone #6 counts 3 issues and pull requests, but the list returned 2");
+  const withPr = { number: 9, state: "open", title: "a pull request", labels: [], pull_request: {} };
+  assert.equal(stepOf(w, { milestones: counted(2, 0), issues: [issue(5), withPr] }), 2);
 });
 
 test("a title is data: shell text in it never runs, and a title with no letter or digit leaves no trailing dash", T, () => {
