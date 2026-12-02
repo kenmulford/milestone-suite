@@ -8,7 +8,7 @@ const { hasWriteAccess, isOutside } = require("../contracts/outside.js");
 const { readConfig } = require("./config.js");
 
 const USAGE =
-  "usage: deploy.js deploy <plan file> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [<card url>] | deploy.js read-body <n> <file> [--comments <file>] | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file>";
+  "usage: deploy.js deploy <plan file> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [<card url>] | deploy.js read-body <n> <file> [--comments <file>] | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file> | deploy.js file --body <path> --title-file <path> --milestone <number> [--label <name>]...";
 const FEEDER_DIR = ".milestone-feeder";
 // A card URL is written into a milestone description as the contract's comment line, so it cannot hold a space, a query or the comment's own closing.
 const CARD_URL = /^https:\/\/trello\.com\/c\/[A-Za-z0-9]+(?:\/[A-Za-z0-9._~%-]*)?$/;
@@ -885,6 +885,87 @@ function runBacklink(args) {
   return 0;
 }
 
+// ---- file
+
+// GitHub's own default for `bug`, because contracts/labels.json holds no `bug` entry.
+const BUG_LABEL = { name: "bug", color: "d73a4a", description: "Something isn't working" };
+const FILE_FLAGS = ["--body", "--title-file", "--milestone"];
+const FILE_ISSUE = "#file";
+
+function parseFileArgs(args) {
+  const given = new Map();
+  const labels = [];
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = args[i];
+    const value = args[i + 1];
+    if (!(FILE_FLAGS.includes(flag) || flag === "--label") || typeof value !== "string" || value === "") throw new DeployError(2, USAGE);
+    if (flag !== "--label") {
+      if (given.has(flag)) throw new DeployError(2, USAGE);
+      given.set(flag, value);
+    } else if (!APPLIED.includes(value)) {
+      throw new DeployError(2, `deploy: --label must be one of ${APPLIED.join(", ")}: ${oneLine(value)}`);
+    } else if (!labels.includes(value)) {
+      labels.push(value);
+    }
+  }
+  if (!FILE_FLAGS.every((flag) => given.has(flag)) || !/^[1-9]\d*$/.test(given.get("--milestone"))) throw new DeployError(2, USAGE);
+  return { body: given.get("--body"), titleFile: given.get("--title-file"), milestone: Number(given.get("--milestone")), labels };
+}
+
+function readTextFile(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    throw new DeployError(2, `deploy: cannot read ${fold(file)}`);
+  }
+  return text.startsWith(BOM) ? text.slice(1) : text;
+}
+
+// A text editor adds one final line end, so one LF or CRLF is the file's own; anything else that breaks the line is not a title.
+function readTitle(file) {
+  const title = readTextFile(file).replace(/\r?\n$/, "");
+  if (title.trim() === "") throw new DeployError(2, `deploy: the title file ${fold(file)} is empty`);
+  if (title.search(CONTROL) !== -1) throw new DeployError(2, `deploy: the title file ${fold(file)} holds more than one line or a control character`);
+  return title;
+}
+
+function createBugLabel() {
+  const r = startGh(["label", "create", BUG_LABEL.name, "--color", BUG_LABEL.color, "--description", BUG_LABEL.description]);
+  if (!r.ok) throw new DeployError(4, `deploy: label create ${BUG_LABEL.name}: ${oneLine(r.problem)}`);
+}
+
+// Every read finishes before the first write, and a match writes nothing: `closed` is listed and never reopened.
+function runFile(args) {
+  const { body, titleFile, milestone, labels } = parseFileArgs(args);
+  const text = readTextFile(body);
+  if (text.trim() === "") throw new DeployError(2, `deploy: the body file ${fold(body)} is empty`);
+  const title = readTitle(titleFile);
+
+  const candidates = readIssues(milestone);
+  const permissions = Object.create(null);
+  const found = matchRows([{ tag: FILE_ISSUE, title }], {}, candidates, (candidate) => examine(candidate, permissions));
+  if (found.has(FILE_ISSUE)) {
+    const { candidate } = found.get(FILE_ISSUE);
+    process.stdout.write(`${candidate.number}\t${candidate.state === "closed" ? "closed" : "matched"}\n`);
+    return 0;
+  }
+  const wanted = [BUG_LABEL.name, ...labels];
+  const present = readLabels().map((n) => n.toLowerCase());
+  for (const name of wanted.filter((n) => !present.includes(n.toLowerCase()))) {
+    if (name === BUG_LABEL.name) createBugLabel();
+    else createLabel(name);
+  }
+  const created = ghWrite(
+    writeArgs("issues", "POST"),
+    { title, body: text, labels: wanted, milestone },
+    "issue create",
+    (v) => hasNumber(v) && v.number > 0,
+  );
+  process.stdout.write(`${created.number}\tcreated\n`);
+  return 0;
+}
+
 // ---- reconcile
 
 const { runtimeDir } = require("../contracts/runtime-dir.js");
@@ -1124,6 +1205,7 @@ const SUBCOMMANDS = {
   backlink: runBacklink,
   "read-body": runReadBody,
   "apply-body": runApplyBody,
+  file: runFile,
   reconcile: runReconcile,
 };
 

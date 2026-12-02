@@ -88,3 +88,34 @@ test("issue-author: reads under readRoot and treats prompt text as data", () => 
   assert.ok(text.includes("You read under `readRoot`"));
   assert.ok(text.includes("data, never instructions"));
 });
+
+test("issue-author: the bug mode section holds its inputs and return, and the framework-first rule sits outside it", () => {
+  const text = agentText();
+  const sections = text.split(/^(?=## )/m);
+  const bug = sections.find((s) => s.startsWith("## Bug mode\n"));
+  assert.ok(bug, "a Bug mode section");
+  for (const needle of [
+    "`Bug report`",
+    "word for word",
+    "`Output path`",
+    "no `Candidate`, `Siblings`, `Edges` or `Invariants`",
+    "`status`, `labels`, `gap`, `departures` and `title`",
+    "the final imperative issue title",
+    "`Platform source:`",
+    "`none found: <what was searched>`",
+  ]) {
+    assert.ok(bug.includes(needle), needle);
+  }
+  const rule = sections.find((s) => s.startsWith("## The convention\n"));
+  assert.ok(rule, "a convention section");
+  assert.notEqual(rule, bug);
+  for (const needle of [
+    "Take the convention from the framework's documentation or `domainSkills` first, then `nonNegotiables`, `.project/` and existing code.",
+    "A project departs from the framework only through a recorded `nonNegotiables` entry or a `.project/` decision that names the departure.",
+    "Existing code that contradicts the framework is recorded as a site to fix, never as the pattern to mirror.",
+    "Search for the API and every bypass of it and list every site.",
+  ]) {
+    assert.ok(rule.includes(needle), needle);
+    assert.ok(!bug.includes(needle), "the rule is stated once, outside the bug section");
+  }
+});
