@@ -191,13 +191,19 @@ function designDirOf(root, designer) {
     throw bad(`must not be under ${RUNTIME_ROOT}`);
   }
   const shown = inside ? fold(rel) : fold(dir);
-  // A regular file, or a file on the path, would crash the first read below it with ENOTDIR.
+  // A regular file, or a file on the path, would crash the first read below it with ENOTDIR. Windows reports ENOENT, not ENOTDIR, for a path below a regular file, so a missing path is judged by its nearest existing ancestor and not by the error code.
   let st = null;
   try {
     st = fs.lstatSync(dir);
   } catch (err) {
     if (err.code === "ENOTDIR") throw new Stop(1, `${shown} must be a real folder`);
     if (err.code !== "ENOENT") throw err;
+    for (let up = path.dirname(dir); path.dirname(up) !== up; up = path.dirname(up)) {
+      const above = lstatOrNull(up);
+      if (above === null) continue;
+      if (!above.isDirectory()) throw new Stop(1, `${shown} must be a real folder`);
+      break;
+    }
   }
   if (st !== null && !st.isDirectory()) throw new Stop(1, `${shown} must be a real folder`);
   return { dir, asked, shown, inside };

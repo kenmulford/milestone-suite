@@ -455,6 +455,31 @@ test("a designDocsDir that names a regular file, or has one on its path, exits 1
   }
 });
 
+// Windows reports ENOENT, not ENOTDIR, for lstat of a path below a regular file. The test gives lstatSync that answer for the one run, so macOS and Linux take the Windows branch.
+test("a designDocsDir below a regular file exits 1 from start when lstat reports ENOENT for it, as Windows does", () => {
+  const repo = ready();
+  write(repo.root, "designs.txt", "not a folder\n");
+  write(repo.root, ".milestone-config/designer.json", JSON.stringify({ designDocsDir: "designs.txt/sub" }));
+  const before = snapshot(repo.root);
+  const real = fs.lstatSync;
+  fs.lstatSync = (...args) => {
+    try {
+      return real(...args);
+    } catch (err) {
+      if (err.code === "ENOTDIR") err.code = "ENOENT";
+      throw err;
+    }
+  };
+  let out;
+  try {
+    out = start(repo, ["Login flow"]);
+  } finally {
+    fs.lstatSync = real;
+  }
+  assert.equal(refused(out, 1), "designs.txt/sub must be a real folder");
+  assert.equal(snapshot(repo.root), before);
+});
+
 test("a usage, config, gh or slug error exits 1 with one line and writes nothing", () => {
   const cases = [
     ["a missing brief", [], () => {}, /^usage: design-set\.js start <brief>$/],
