@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
-const { skillLines, tokenize, argvOf } = require("./skill-lines.js");
+const { skillLines, tokenize, argvOf, readText, sectionOf, ascending, ruleMatches } = require("./skill-lines.js");
 const { tempPool } = require("./temp.js");
 
 const tmp = tempPool();
@@ -210,4 +210,38 @@ test("runLine throws, naming the line, when the command never started", () => {
       ),
     (err) => err.message.includes(line) && /ENOENT/.test(err.message),
   );
+});
+
+test("readText folds CRLF to LF", () => {
+  const file = path.join(tmp("skill-lines-text-"), "a.md");
+  fs.writeFileSync(file, "a\r\nb\r\n");
+  assert.equal(readText(file), "a\nb\n");
+});
+
+test("sectionOf returns the section from its heading to the next one and fails on a missing name", () => {
+  const text = "intro\n## One\nfirst\n## Two\nsecond\n";
+  assert.equal(sectionOf(text, "One"), "## One\nfirst\n");
+  assert.equal(sectionOf(text, "Two"), "## Two\nsecond\n");
+  assert.throws(() => sectionOf(text, "Three"), /section Three/);
+  assert.throws(() => sectionOf("## OneMore\nx\n", "One"), /section One/);
+});
+
+test("ascending needs every needle after the one before it", () => {
+  ascending("a b c b", ["a", "b", "c", "b"]);
+  assert.throws(() => ascending("a b c", ["b", "a"]), /out of order or missing: a/);
+  assert.throws(() => ascending("a b", ["a", "z"]), /missing: z/);
+});
+
+test("ruleMatches unwraps only a rule that starts with Bash( and ends with ), so a bare pattern keeps its own parentheses", () => {
+  assert.ok(ruleMatches("echo (a)", "echo (a)"));
+  assert.equal(ruleMatches("echo (a)", "echo (a"), false);
+  assert.ok(ruleMatches("Bash(echo (a))", "echo (a)"));
+});
+
+test("ruleMatches reads * as any text and every other character as itself, with or without Bash( )", () => {
+  assert.ok(ruleMatches("Bash(gh issue close * --reason completed)", 'gh issue close "7" --reason completed'));
+  assert.ok(ruleMatches("gh issue close *", "gh issue close 7"));
+  assert.equal(ruleMatches("Bash(gh issue close *)", "gh issue view 7"), false);
+  assert.equal(ruleMatches("Bash(git log.*)", "git logx"), false);
+  assert.ok(ruleMatches("Bash(git log.*)", "git log.anything"));
 });

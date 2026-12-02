@@ -169,4 +169,33 @@ function skillLines(
   };
 }
 
-module.exports = { skillLines, spansOf, tokenize, argvOf, runLine };
+// A file read with Windows line ends folded to LF, so a test pins one text on every platform.
+function readText(file) {
+  return fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
+}
+
+// The `## <name>` section of a text, from its heading to the next `## ` heading.
+function sectionOf(text, name) {
+  const found = text.split(/^(?=## )/m).find((p) => p.startsWith(`## ${name}\n`));
+  assert.ok(found, `section ${name}`);
+  return found;
+}
+
+// Each needle occurs after the one before it.
+function ascending(text, needles) {
+  let at = -1;
+  for (const n of needles) {
+    const i = text.indexOf(n, at + 1);
+    assert.ok(i > at, `out of order or missing: ${n}`);
+    at = i;
+  }
+}
+
+// A permission rule is `Bash(<pattern>)` or the bare pattern; `*` stands for any text and every other character is itself.
+function ruleMatches(rule, line) {
+  const pattern = rule.startsWith("Bash(") && rule.endsWith(")") ? rule.slice(5, -1) : rule;
+  const escaped = pattern.split("*").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`^${escaped.join(".*")}$`).test(line);
+}
+
+module.exports = { skillLines, spansOf, tokenize, argvOf, runLine, readText, sectionOf, ascending, ruleMatches };

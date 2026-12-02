@@ -1,0 +1,353 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+
+const { support, API, BASE, POSIX, T, issue, labels } = require("./support.js");
+const { parseEdges } = require("../../scripts/engine/brief.js");
+const { runWorkflow } = require("../../../../tests/helpers/workflow.js");
+
+const S = support();
+const RUN = ["--run", BASE];
+const comment = (login, body, at = "2026-01-03T00:00:00Z") => ({ user: login === null ? null : { login }, body, created_at: at });
+const fail = (...match) => ({ match, stdout: "", stderr: "gh: boom", status: 1 });
+
+const world = ({ branch = true } = {}) => {
+  const w = S.world();
+  if (branch) w.git("branch", BASE, "origin/main");
+  return w;
+};
+const brief = (w, o = {}, rest = RUN, opts) => S.brief(w, o, rest, opts);
+const ok = (w, o, rest, opts) => S.parsed(brief(w, o, rest, opts).r);
+const folderOf = (w, name = BASE) => path.join(S.runFolder(w, name));
+const triage = (w, n = 6) => path.join(w.root, ".milestone-config", ".runtime", "driver", `triage-${n}`);
+const read = (folder, name) => fs.readFileSync(path.join(folder, name), "utf8");
+const names = (out) => out.files.map((f) => path.basename(f)).sort();
+const dirListing = (folder) => (fs.existsSync(folder) ? fs.readdirSync(folder).sort() : null);
+const hashOf = (text) => crypto.createHash("sha256").update(text).digest("hex");
+
+const FIVE = issue(5, { title: "Five", body: "Body text\r\nline", labels: labels("a", "b"), created_at: "2026-01-01T00:00:00Z" });
+const SIX = issue(6, { body: "Depends on #5\n", user: { login: "stranger" } });
+const BASIC = {
+  issues: [FIVE, SIX],
+  description: "the milestone",
+  perms: { stranger: "read", outsider: "read", writer: "write", triager: "triage" },
+};
+
+test("run mode writes the three files and prints the line with every field", T, () => {
+  const w = world();
+  const comments = {
+    5: [comment("ken", "c1\r\nline"), comment("outsider", "bad"), comment("weird", "no lookup"), comment("a b", "bad login"), comment(null, "ghost"), comment("writer", "w1", "2026-01-04T00:00:00Z")],
+  };
+  const out = ok(w, { ...BASIC, comments });
+  assert.deepEqual(Object.keys(out), ["runFolder", "mode", "files", "issues", "folded", "edges", "changed", "outside", "omitted"]);
+  assert.equal(out.runFolder, folderOf(w));
+  assert.equal(out.mode, "run");
+  assert.deepEqual(names(out), ["issue-5.md", "issue-6.md", "milestone.md", "range.diff"]);
+  assert.ok(out.files.every((f) => path.isAbsolute(f) && path.dirname(f) === out.runFolder));
+  assert.deepEqual(out.issues, [{ number: 5, labels: ["a", "b"] }, { number: 6, labels: [] }]);
+  assert.deepEqual(out.folded, []);
+  assert.deepEqual(out.edges, [{ issue: 6, dependsOn: [5] }]);
+  assert.deepEqual(out.changed, []);
+  assert.deepEqual(out.outside, [{ number: 6, login: "stranger" }]);
+  assert.equal(out.omitted, 4);
+  assert.equal(
+    read(out.runFolder, "issue-5.md"),
+    "# #5 Five\n\nLabels: a, b\n\n## Body\nBody text\r\nline\n\n## Comments\n\n### ken 2026-01-03T00:00:00Z\nc1\r\nline\n\n### writer 2026-01-04T00:00:00Z\nw1\n",
+  );
+  for (const name of ["issue-5.md", "issue-6.md"]) assert.ok(!/bad|ghost|no lookup/.test(read(out.runFolder, name)));
+  assert.equal(read(out.runFolder, "milestone.md"), "the milestone");
+  assert.equal(read(out.runFolder, "range.diff"), "");
+});
+
+test("an account has write access only on admin or write, a failed lookup is no access, and a bad login is never looked up", T, () => {
+  const w = world();
+  const comments = { 5: [comment("writer", "w"), comment("triager", "t"), comment("admin1", "a"), comment("a b", "x"), comment("nolookup", "n")] };
+  const { r, stub } = brief(w, { issues: [FIVE], comments, perms: { writer: "write", triager: "triage", admin1: "admin" } });
+  const out = S.parsed(r);
+  assert.equal(out.omitted, 3);
+  const text = read(out.runFolder, "issue-5.md");
+  assert.ok(text.includes("### writer") && text.includes("### admin1") && !text.includes("### triager"));
+  assert.ok(!stub.argv().some((a) => a.join(" ").includes("a b")));
+});
+
+test("the editor of a body is its login for a User, login[bot] for a Bot and null for any other type", T, () => {
+  const run = (editor) => {
+    const w = world();
+    const o = { issues: [issue(5, { user: { login: "stranger" } })], perms: { stranger: "read", app: "admin", "app[bot]": "write" }, edit: { 5: { lastEditedAt: "2026-01-05T00:00:00Z", editor } } };
+    return ok(w, o).outside.length;
+  };
+  assert.equal(run({ __typename: "Bot", login: "app" }), 0);
+  assert.equal(run({ __typename: "User", login: "app" }), 0);
+  assert.equal(run({ __typename: "Mannequin", login: "app" }), 1);
+  assert.equal(run(null), 1);
+  const w = world();
+  const bot = { issues: [issue(5, { user: { login: "stranger" } })], perms: { stranger: "read", app: "admin" }, edit: { 5: { lastEditedAt: "2026-01-05T00:00:00Z", editor: { __typename: "Bot", login: "app" } } } };
+  assert.equal(ok(w, bot).outside.length, 1);
+});
+
+test("a title rename by an account without write access, or by a deleted account, makes the issue outside", T, () => {
+  for (const actor of [{ login: "stranger" }, null]) {
+    const w = world();
+    const events = { 5: [{ event: "labeled", actor: { login: "ken" }, created_at: "2026-01-01T00:00:00Z" }, { event: "renamed", actor, created_at: "2026-01-06T00:00:00Z" }] };
+    const out = ok(w, { issues: [FIVE], events, perms: { stranger: "read" } });
+    assert.equal(out.outside.length, 1);
+    assert.equal(out.outside[0].number, 5);
+  }
+});
+
+test("a run twice with no change rewrites identical files and reports no changed body; a changed body is reported, a new issue is not", T, () => {
+  const w = world();
+  const tricky = issue(5, { body: "x\n## Comments\nnot a comment\n" });
+  const first = ok(w, { issues: [tricky], description: "d" });
+  const before = Object.fromEntries(fs.readdirSync(first.runFolder).map((n) => [n, read(first.runFolder, n)]));
+  const second = ok(w, { issues: [tricky], description: "d" });
+  assert.deepEqual(second.changed, []);
+  assert.deepEqual(Object.fromEntries(fs.readdirSync(first.runFolder).map((n) => [n, read(first.runFolder, n)])), before);
+  const third = ok(w, { issues: [issue(5, { body: "x\n## Comments\nnot a comment, edited\n" }), issue(7)], description: "d" });
+  assert.deepEqual(third.changed, [5]);
+  const bodies = JSON.parse(read(first.runFolder, "bodies.json"));
+  assert.equal(bodies["5"], hashOf("x\n## Comments\nnot a comment, edited\n"));
+  assert.ok(bodies["7"] !== undefined);
+});
+
+test("a folded issue keeps its file and its recorded hash; a folded outside issue whose file is gone gets the title only", T, () => {
+  const w = world();
+  const first = ok(w, { issues: [FIVE, SIX] });
+  const kept = read(first.runFolder, "issue-5.md");
+  const hash = JSON.parse(read(first.runFolder, "bodies.json"))["5"];
+  S.plantLocal(w, BASE, ["built\n\nIssue: #5"], "origin/main");
+  const edited = issue(5, { title: "Five", body: "an outside edit", user: { login: "stranger" }, labels: labels("a", "b") });
+  const second = ok(w, { issues: [edited, SIX], perms: { stranger: "read" } });
+  assert.deepEqual(second.folded, [5]);
+  assert.deepEqual(second.changed, []);
+  assert.ok(!names(second).includes("issue-5.md"));
+  assert.equal(read(first.runFolder, "issue-5.md"), kept);
+  assert.equal(JSON.parse(read(first.runFolder, "bodies.json"))["5"], hash);
+
+  fs.rmSync(path.join(first.runFolder, "issue-5.md"));
+  const gone = ok(w, { issues: [edited, SIX], perms: { stranger: "read" } });
+  assert.equal(read(gone.runFolder, "issue-5.md"), "# #5 Five\n");
+  assert.deepEqual(gone.outside, [{ number: 5, login: "stranger" }, { number: 6, login: "stranger" }]);
+
+  fs.rmSync(path.join(first.runFolder, "issue-5.md"));
+  const inside = ok(w, { issues: [FIVE, SIX] });
+  assert.ok(read(inside.runFolder, "issue-5.md").includes("## Body\nBody text"));
+});
+
+test("--milestone and --issue write into triage-<number>, no range.diff, read no run branch and fold nothing", T, () => {
+  const w = world({ branch: false });
+  const viaMilestone = ok(w, BASIC, ["--milestone", "6"]);
+  assert.equal(viaMilestone.mode, "milestone");
+  assert.equal(viaMilestone.runFolder, triage(w));
+  assert.deepEqual(names(viaMilestone), ["issue-5.md", "issue-6.md", "milestone.md"]);
+  const bytes = read(triage(w), "issue-6.md");
+  assert.equal(viaMilestone.folded.length, 0);
+
+  const viaTitle = ok(w, BASIC, ["--milestone", "Rewrite: Driver!"]);
+  assert.equal(viaTitle.runFolder, triage(w));
+
+  const viaIssue = ok(w, { ...BASIC, single: SIX }, ["--issue", "6"]);
+  assert.equal(viaIssue.mode, "issue");
+  assert.equal(viaIssue.runFolder, triage(w));
+  assert.deepEqual(names(viaIssue), ["issue-6.md", "milestone.md"]);
+  assert.equal(read(triage(w), "issue-6.md"), bytes);
+  assert.equal(read(triage(w), "milestone.md"), "the milestone");
+  assert.ok(!fs.existsSync(path.join(triage(w), "range.diff")), "neither mode writes range.diff");
+  assert.ok(!S.exists(w, `refs/heads/${BASE}`));
+});
+
+test("--issue rewrites milestone.md to its own milestone's description, and to nothing when the issue has none", T, () => {
+  const w = world({ branch: false });
+  ok(w, BASIC, ["--milestone", "6"]);
+  const other = { match: ["api", `${API}milestones/7`], stdout: JSON.stringify({ number: 7, title: "x", description: "other list" }), status: 0 };
+  ok(w, { single: issue(6, { milestone: { number: 7 } }), override: [other], issues: [] }, ["--issue", "6"]);
+  assert.equal(read(triage(w), "milestone.md"), "other list");
+  ok(w, { single: issue(6, { milestone: null }), issues: [] }, ["--issue", "6"]);
+  assert.equal(read(triage(w), "milestone.md"), "");
+});
+
+test("--run issue/<n>-<slug> briefs that one issue", T, () => {
+  const w = S.world();
+  w.git("branch", "issue/5-five", "origin/main");
+  const out = ok(w, { single: FIVE }, ["--run", "issue/5-five"]);
+  assert.equal(out.mode, "run");
+  assert.equal(out.runFolder, folderOf(w, "issue/5-five"));
+  assert.deepEqual(out.issues, [{ number: 5, labels: ["a", "b"] }]);
+});
+
+test("none of --run, --milestone and --issue, two of them, or a bad value is a usage error", T, () => {
+  const w = world();
+  for (const rest of [[], [...RUN, "--milestone", "6"], ["--issue", "5", "--milestone", "6"], ["--run", "main"], ["--run", "../x"], ["--issue", "x"], ["--issue", "0"], ["--milestone"], ["--run"], [...RUN, "extra"]]) {
+    S.usage(S.exec(w, ["brief", "--repo", w.root, ...rest]), /./);
+  }
+});
+
+test("a run branch that does not exist stops", T, () => {
+  const w = world({ branch: false });
+  S.stopped(brief(w, BASIC).r, /does not exist|run branch/);
+  assert.equal(dirListing(folderOf(w)), null);
+});
+
+test("a milestone with no open issue writes milestone.md and an empty range.diff and prints empty lists", T, () => {
+  const w = world();
+  const out = ok(w, { issues: [issue(5, { state: "closed" })], description: "d" });
+  assert.deepEqual(names(out), ["milestone.md", "range.diff"]);
+  assert.deepEqual([out.issues, out.folded, out.edges, out.changed, out.outside, out.omitted], [[], [], [], [], [], 0]);
+  assert.equal(read(out.runFolder, "range.diff"), "");
+  assert.equal(read(out.runFolder, "milestone.md"), "d");
+});
+
+// A run branch that changes a gitlink, made without a real submodule.
+function gitlinkWorld() {
+  const w = world({ branch: false });
+  w.git("switch", "-c", BASE);
+  w.git("update-index", "--add", "--cacheinfo", `160000,${w.git("rev-parse", "HEAD").trim()},sub`);
+  w.git("commit", "-m", "gitlink");
+  w.git("switch", "main");
+  return w;
+}
+
+for (const [key, value] of [["diff.submodule", "log"], ["diff.ignoreSubmodules", "all"]]) {
+  test(`range.diff holds the header of a changed gitlink under ${key}=${value}`, T, () => {
+    const w = gitlinkWorld();
+    w.git("config", key, value);
+    const diff = read(ok(w, { issues: [] }).runFolder, "range.diff");
+    assert.match(diff, /^diff --git a\/sub b\/sub$/m);
+  });
+}
+
+test("range.diff is origin's integration branch against the run branch, with headers no user setting changes", T, () => {
+  const w = world({ branch: false });
+  w.git("switch", "-c", BASE);
+  fs.writeFileSync(w.file("é.txt"), "new\n");
+  fs.writeFileSync(w.file("README.md"), "scratch two\n");
+  w.git("add", "README.md", "é.txt");
+  w.git("commit", "-m", "work");
+  w.git("switch", "main");
+  for (const [k, v] of [["diff.noprefix", "true"], ["diff.mnemonicPrefix", "true"], ["diff.renames", "copies"], ["core.quotePath", "true"], ["diff.external", "false"]]) w.git("config", k, v);
+  const out = ok(w, { issues: [] });
+  const diff = read(out.runFolder, "range.diff");
+  assert.match(diff, /^diff --git a\/README\.md b\/README\.md$/m);
+  assert.match(diff, /^diff --git a\/é\.txt b\/é\.txt$/m);
+  assert.ok(!diff.includes(".milestone-config"));
+});
+
+test("title and labels never carry a line break, and CRLF in a body stays", T, () => {
+  const w = world();
+  const odd = issue(5, { title: "A\nB C\rD", labels: labels("x\ny", "z"), body: "l1\r\nl2\r\n" });
+  const out = ok(w, { issues: [odd] });
+  const text = read(out.runFolder, "issue-5.md");
+  assert.equal(text.split("\n")[0], "# #5 A B C D");
+  assert.ok(text.includes("\nLabels: x y, z\n"));
+  assert.ok(text.includes("## Body\nl1\r\nl2\r\n\n"));
+});
+
+test("title, body, edges and hash come from the GraphQL read, and that read runs before the comments and the events", T, () => {
+  const w = world();
+  const rest = issue(5, { title: "REST title", body: "rest body\nDepends on #1\n" });
+  const edit = (body, title = "GQL title") => ({ 5: { title, body } });
+  const first = brief(w, { issues: [rest], edit: edit("gql body\nDepends on #2\n") });
+  const out = S.parsed(first.r);
+  const text = read(out.runFolder, "issue-5.md");
+  assert.ok(text.startsWith("# #5 GQL title\n"));
+  assert.ok(text.includes("## Body\ngql body\nDepends on #2\n"));
+  assert.ok(!text.includes("REST") && !text.includes("rest body"));
+  assert.deepEqual(out.edges, [{ issue: 5, dependsOn: [2] }]);
+  assert.equal(JSON.parse(read(out.runFolder, "bodies.json"))["5"], hashOf("gql body\nDepends on #2\n"));
+  const argv = first.stub.argv();
+  const at = (pred) => argv.findIndex(pred);
+  const graphql = at((a) => a[1] === "graphql");
+  assert.ok(graphql >= 0);
+  assert.ok(graphql < at((a) => String(a[1]).includes("issues/5/comments")));
+  assert.ok(graphql < at((a) => String(a[1]).includes("issues/5/events")));
+  const restOnly = ok(w, { issues: [issue(5, { title: "other", body: "other rest" })], edit: edit("gql body\nDepends on #2\n") });
+  assert.deepEqual(restOnly.changed, []);
+  assert.deepEqual(ok(w, { issues: [rest], edit: edit("gql body edited\n") }).changed, [5]);
+});
+
+test("a GraphQL read whose title or body is not a string is a failed read", T, () => {
+  for (const bad of [{ title: 5, body: "b" }, { title: "t", body: null }, { title: "t", body: undefined }]) {
+    const w = world();
+    S.stopped(brief(w, { issues: [FIVE], edit: { 5: bad } }).r, /gh api graphql/);
+    assert.equal(dirListing(folderOf(w)), null);
+  }
+});
+
+test("a gh call the lists need fails: one stop line and no file written", T, () => {
+  const failures = {
+    "issue list": fail("api", `${API}issues?milestone=6&state=all&per_page=100`),
+    "milestone": fail("api", `${API}milestones/6`),
+    "comments of the second issue": fail("api", `${API}issues/6/comments?per_page=100`),
+    "events": fail("api", `${API}issues/6/events?per_page=100`),
+    "graphql": fail("api", "graphql"),
+  };
+  for (const [name, row] of Object.entries(failures)) {
+    const w = world();
+    S.stopped(brief(w, { ...BASIC, override: [row] }).r, /gh/);
+    assert.equal(dirListing(folderOf(w)), null, name);
+  }
+  const w = world();
+  S.stopped(brief(w, { ...BASIC, edit: { 6: null } }).r, /gh api graphql/);
+  assert.equal(dirListing(folderOf(w)), null);
+});
+
+test("a file that is a link is not written through, and no other file changes", POSIX, () => {
+  const w = world();
+  const first = ok(w, { issues: [FIVE], description: "d" });
+  const real = path.join(w.home, "real.md");
+  fs.writeFileSync(real, "keep\n");
+  fs.rmSync(path.join(first.runFolder, "milestone.md"));
+  fs.symlinkSync(real, path.join(first.runFolder, "milestone.md"));
+  const before = read(first.runFolder, "issue-5.md");
+  S.stopped(brief(w, { issues: [issue(5, { title: "Changed" })], description: "d2" }).r, /milestone\.md/);
+  assert.equal(fs.readFileSync(real, "utf8"), "keep\n");
+  assert.equal(read(first.runFolder, "issue-5.md"), before);
+});
+
+test("Depends on edges: list marker, first other word, #12 is not #1, fences, CRLF, self, sorted and unique", T, () => {
+  const e = (n, body) => parseEdges(n, body);
+  assert.deepEqual(e(9, "Depends on #1, #12 and #3 - adds #77\n"), [1, 3, 12]);
+  assert.deepEqual(e(9, "- Depends on #12\n"), [12]);
+  assert.deepEqual(e(9, "  * Depends on #2\n1. Depends on #4\n"), [2, 4]);
+  assert.deepEqual(e(9, "Depends on #9\n"), []);
+  assert.deepEqual(e(9, "Depends on #3\r\nDepends on #3\r\n"), [3]);
+  assert.deepEqual(e(9, "```\nDepends on #3\n```\nDepends on #4\n"), [4]);
+  assert.deepEqual(e(9, "~~~md\nDepends on #3\n~~~\n"), []);
+  assert.deepEqual(e(9, "text Depends on #3\nDepends on the #3\nDepends on #x #4\n"), []);
+  assert.deepEqual(e(9, "Depends on #1abc\n"), []);
+  assert.deepEqual(e(9, null), []);
+});
+
+test("edges group one entry per issue, ascending and without repeats, and pass the argument check of build.js", T, async () => {
+  const w = world();
+  const issues = [issue(5), issue(6), issue(7, { body: "Depends on #6, #5, #6\n" }), issue(8, { body: "Depends on #5\nDepends on #7\n" })];
+  const out = ok(w, { issues });
+  assert.deepEqual(out.edges, [{ issue: 7, dependsOn: [5, 6] }, { issue: 8, dependsOn: [5, 7] }]);
+  const args = {
+    repo: w.root.replace(/\\/g, "/"),
+    runBranch: BASE,
+    runFolder: out.runFolder.replace(/\\/g, "/"),
+    engine: path.join(w.root, "engine.js").replace(/\\/g, "/"),
+    config: { parallel: false, domainSkills: [], nonNegotiables: [], projectPaths: [] },
+    issues: out.issues.map((i) => ({ number: i.number, dependsOn: [], labels: i.labels })),
+    open: out.issues.map((i) => i.number),
+    folded: [],
+    declaredEdges: out.edges,
+  };
+  const { result } = await runWorkflow(path.resolve(__dirname, "..", "..", "workflows", "build.js"), { args, agent: async () => null });
+  assert.ok(!/declaredEdges/.test(String(result.error ?? "")), String(result.error));
+});
+
+test("a spawned process prints one line with its exit code", POSIX, () => {
+  const w = world();
+  const good = brief(w, BASIC, RUN, { spawn: true }).r;
+  assert.equal(good.status, 0, good.stderr);
+  assert.equal(good.stdout.split("\n").filter(Boolean).length, 1);
+  assert.equal(S.exec(w, ["brief", "--repo", w.root], { spawn: true }).status, 2);
+  const bad = brief(w, { ...BASIC, override: [fail("api", `${API}milestones/6`)] }, RUN, { spawn: true }).r;
+  assert.equal(bad.status, 1);
+});

@@ -716,6 +716,37 @@ test(
   },
 );
 
+const NO_CWD_EXE = "NoDefaultCurrentDirectoryInExePath";
+
+test(
+  "the git child sees NoDefaultCurrentDirectoryInExePath as 1 and the parent's own value is unchanged after the call",
+  posixOnly,
+  () => {
+    for (const before of [undefined, "0"]) {
+      const repo = repoOf();
+      withRoot((bin) => {
+        fs.writeFileSync(
+          path.join(bin, "git"),
+          `#!/usr/bin/env node\nprocess.stderr.write('fatal: sees ' + process.env.${NO_CWD_EXE} + '\\n');\nprocess.exitCode = 128;\n`,
+          { mode: 0o755 },
+        );
+        withEnv(
+          { PATH: bin + path.delimiter + process.env.PATH, [NO_CWD_EXE]: "" },
+          () => {
+            if (before === undefined) delete process.env[NO_CWD_EXE];
+            else process.env[NO_CWD_EXE] = before;
+            assert.throws(
+              () => runtimeDir("driver", repo.root),
+              (err) => err.message.endsWith(": fatal: sees 1"),
+            );
+            assert.equal(process.env[NO_CWD_EXE], before);
+          },
+        );
+      });
+    }
+  },
+);
+
 test("a listing over 1 MiB that holds a tracked runtime entry still stops the run", () => {
   const repo = repoOf();
   const blob = repo.git(["hash-object", "-w", "README.md"]).trim();

@@ -5,6 +5,71 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Rewrite 4: Driver
+
+**Theme:** The driver is rewritten as workflow scripts and one `engine.js` that hold the loops and the bounds, with git and GitHub as the only state, so one command takes a milestone from triage to a merged pull request and typing it again resumes a killed run.
+
+### ✨ Driver plugin
+
+| Issue | PR | What |
+|---|---|---|
+| #101 Create the driver plugin, its carried rows and the lesson assignments | #167 | `plugins/milestone-driver/` is a valid plugin at `0.0.0` that holds the old driver's case tables and process-check fixtures as data. Each of the 18 orchestration lessons is assigned to the item that carries it. |
+| #102 Add the ten driver triage evals | #167 | Ten triage evals on seeded repos check what the `triage-reviewer` calls a blocker, an advisory or a dependency. |
+| #103 Add the eight driver build evals | #167 | Eight build evals on synthetic repos check the implementer: test first, foreground commands only, no `cd` chain, no narrating comments, no push or pull request, and a rebuild that changes only what the findings name. |
+| #104 Add the nine driver entry, support and guard evals | #167 | Five entry, three support and one guard eval check how a run starts, what it writes at the end, and that a denied source edit is not worked around with a Bash write. |
+| #105 Add read-config.js for the driver profile | #167 | One script hands every caller the same validated profile of `.milestone-config/driver.json`. A missing file, a missing required key, bad JSON or a wrong type exits 3 with the cause named, and unknown keys, equal branch names, CRLF and a BOM are read without error. |
+| #106 Add the triage-issues workflow with triage-reviewer and blocker-resolver | #167 | The workflow runs one read-only `triage-reviewer` per open issue and one `blocker-resolver` per blocked issue, at most four in flight. An issue gets at most two triage results and one resolver result per run, and a `risk:heavy` or `risk:light` label, compared ignoring case, replaces the agent's risk. |
+| #107 Add the hook installer, pre-push guard and session hook | #167 | A session hook installs the git pre-push guard and the `gh` path entry in a repo with a profile. The guard refuses a push to a protected branch and does nothing without a profile. |
+| #108 Add the gh shim guard | #167 | `hooks/shim/gh` starts the real `gh` only when the guard allows the call. A pull request to any branch but `integrationBranch`, and a ref, contents, merge or GraphQL write to a protected branch, is refused. |
+| #109 Add the GitHub MCP and source-edit guards | #167 | The MCP guard denies GitHub MCP pull-request, push and file-write calls that reach past the integration branch. The edit guard refuses a source write from the main session or from any agent but `milestone-driver:implementer`. |
+| #110 Add the unattended permission-prompt guard | #167 | In auto mode the PermissionRequest guard denies the request of a `milestone-driver:` agent with a reason, so an unattended run never waits at a prompt. |
+| #111 Add engine.js state with the entry table, canaries and run lock | #167 | `engine.js state` names the step a typed `solve-milestone` or `solve-issue` enters at, from git, GitHub and the run folder, so the same command resumes a run. With `--start` it runs the two guard canaries and the permission-rule check, and with `--lock` it takes the run lock last. |
+| #112 Add engine.js begin, save and brief | #167 | `begin` cuts or attaches the run branch at `origin/<integrationBranch>` and stops on tracked changes or a second builder of an issue. `save` keeps the work of a killed try, and `brief` writes `issue-<n>.md`, `milestone.md` and `range.diff` for the agents that have no Bash. |
+| #113 Add the driver triage skill | #167 | `/milestone-driver:triage` triages a milestone or one issue, posts the Triage and Resolved comments, remediates each blocked issue once and lists what is parked, held or outside. It takes no run lock and applies no label, branch or commit. |
+| #114 Add engine.js fold | #167 | `engine.js fold` folds one issue's commit onto the run branch with `git merge-tree` and `git commit-tree`, so parallel implementers share no checkout. It moves the branch by compare-and-swap, and a conflict changes nothing. |
+| #115 Add gate.js | #167 | `gate.js` runs the unit, preflight and E2E commands once and records each result in `gates.json`. A green result is reused for its tree, a red one is not, and a second call waits for a live first one. |
+| #116 Add the review workflow, the reviewer agent and the finish writer | #167 | The `review` workflow runs `/code-review` and the coherence agent over the range of the run branch at once and checks the acceptance criteria of every folded issue. A script writes `finish.json` and the coherence write-up from the result. |
+| #117 Add the build workflow and the implementer agent | #167 | The `build` workflow runs one `implementer` per clean issue at the width the profile gives, with three tries per issue. The implementer commits on a detached run-branch tip and folds through `engine.js fold`. |
+| #118 Add the fix workflow, the planner agent and the fold bound | #167 | The `fix` workflow makes one implementer dispatch per round, checked by a verify review, and the `planner` agent makes one redesign. At 3 implementer dispatches and 1 planner dispatch the run halts with one red line and pushes nothing. |
+| #119 Add engine.js ready and the CHANGELOG step | #167 | A run adds its CHANGELOG entry under `## <milestone title>` before the gates. `engine.js ready` merges what the remote run branch or the integration branch holds, checks that `gates.json` and `finish.json` match the tree, and writes `pr-body.md`. |
+| #120 Add engine.js ci to poll the checks of the commit ready passed | #167 | `engine.js ci <pr>` reads only the checks of the commit `ready` passed and prints one verdict. A pull request whose head changed is not merged, and one with no checks passes only on a local gate for the same tree. |
+| #121 Add the close-out, the Trello reference and engine.js clean | #167 | After the merge the close-out runs in one order: Decision Log comments, the `judgment call` label, the large coherence finding, one close per shipped issue, then the milestone. `engine.js clean` lists the worktrees, stashes and saved refs left behind and releases only this session's run lock. |
+| #122 Add the solve-milestone and solve-issue skills | #167 | `solve-milestone` runs the 17 steps with task items, a compaction rule and a final board. `solve-issue` runs the same steps for one issue on the branch `issue/<n>-<slug>`. |
+| #123 Drive an epic parent milestone by milestone | #167 | `solve-issue` on an `md-epic` parent drives the milestones of its `md-epic-order` block in order and never builds the parent. A bad block or an unknown milestone parks the parent, and `solve-milestone` on a child milestone prints a notice that names the parent. |
+| #124 Add the process check | #167 | `process-check.js` says whether the instruction files or command keys changed since the last audit, and the read-only `process-auditor` finds lines that restate a driver step. The final board prints each finding and one command a person runs to file them, and the check never gates a run. |
+| #125 Write the driver's README, config page, CHANGELOG entry and live check | #167 | The README states the install line, the hooks, epics, the process check and the known limits of the guards, and `docs/driver-config.md` lists every `driver.json` key and every retired one. The plugin's CHANGELOG has its `## Unreleased` entry, and `docs/live-check.md` has the driver's section. |
+
+### 🔧 Fixes
+
+| Issue | PR | What |
+|---|---|---|
+| Milestone-end findings | #167 | `engine.js brief` prints one `{issue, dependsOn: [...]}` per issue, because `build` takes an array and every milestone with a dependency stopped at step 6. |
+| Milestone-end findings | #167 | `begin`, `save`, `gate` and `ready` read the work tree with one set of submodule flags: an untracked build file inside a submodule stops nothing, and no git setting hides changed content or a moved commit. |
+| Milestone-end findings | #167 | `begin` stops when origin's integration branch does not hold `.milestone-config/driver.json`, because a parallel implementer folds from its own worktree, and it tells a missing profile from a failed git read. |
+| Milestone-end findings | #167 | `state` reads up to 10000 merged pull requests where 1000 stopped every run of a larger repo, reads a 404 permission answer as no write access, and stops early in a linked worktree or on an unsafe integration branch. |
+| Milestone-end findings | #167 | `md-epic`, `ui` and the risk labels are compared ignoring case in every reader, because GitHub label names are case-insensitive, so a parent labeled `MD-Epic` is a parent. |
+| Milestone-end findings | #167 | The run skills leave folded issues out of triage and build, review the range again after a fix commits code on an empty range, and read the departures before the merge deletes the branch. |
+| Milestone-end findings | #167 | `ready` stamps the coherence write-up after the integration-branch merge that lets `finish.json` move and after it rewrites `finish.json`, and puts the old `finish.json` back when the stamp fails. A `finish.json` that is not JSON leads to a new review, and one that only `finish.js stamp` rejects is a stop that names the file. |
+| Milestone-end findings | #167 | The README lists every permission rule by kind, and the live check uses the test command and pull request number that a real run gives. |
+
+### Consumer notes
+
+- No plugin version and no catalog entry changes: `plugin.json` is `0.0.0` and `marketplace.json` is untouched until item 7.1.
+- `/milestone-driver:setup` is removed, because the bootstrapper owns setup. `wave` and `issue` granularity, the triage cache, the file index, the `/simplify` pass and the label `in progress` are not carried over.
+- An existing `driver.json` keeps working, because the driver ignores the retired keys `integrationProtection`, `integrationGranularity`, `versioning`, `visualCapture`, `ciWorkflow`, `projectDocs`, `standingDocs`, `integrations.trello.lists.inProgress`, `implementerAgent`, `triageAgent`, `designReviewAgent`, `blockerResolverAgent` and `coherenceReviewAgent`. Two keys are new: `testsAtEnd` and `permissionRules`.
+- `/milestone-bootstrapper:apply` writes the rules of `contracts/permission-rules.json` to your settings: allow rules for the `gh pr merge --squash --delete-branch --match-head-commit` and `gh issue close` lines and for seven `Workflow(...)` names, and deny rules for `--no-verify` pushes and `gh pr merge --admin`. Without them `state --start` stops the run unless `permissionRules` is `declined`.
+
+### ⚖️ Post-run audit trail
+
+Judgment-call PRs: none.
+
+- The milestone end used all three fix dispatches and all three `/code-review` runs. The last fix commit was built by the third dispatch's agent, continued, and checked by tests that fail on the commit before it, and no review read it.
+- The issue texts of #106, #107, #108, #109, #111, #112, #115 to #125 were amended during the milestone. A comment on each holds the old and the new lines.
+- A rejected or edited `.milestone-config/driver.json` reads as no profile, and an agent may edit that file, so the policy the guards read can be changed by a run. The brief exempts the file.
+- A gated `gh` call from a folder without a profile that names the guarded repo by `-R`, a URL or `GH_REPO` is not gated, a known limit in the README.
+- A hostile git hook or the origin's ssh output can print the push canary's deny line.
+- No live run of `docs/live-check.md` and no `claude plugin eval` run was made. The evals that need tools the runner does not grant cannot pass as `scripts/evals.js` runs them.
+
 ## Rewrite 3: Coherence
 
 **Theme:** One `review` skill reads a change, has a read-only agent compare it with the code around it, checks every citation, and files what it finds without touching source.

@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
+const NO_CWD_EXE = "NoDefaultCurrentDirectoryInExePath";
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 // Lower case only: Designer and designer. name the designer folder on some file systems, and the prune skip compares the exact name.
 const NAME = /^[a-z][a-z0-9-]*$/;
@@ -83,11 +84,22 @@ function assertNothingTracked(root) {
     // Windows names are case-insensitive, so git_dir is GIT_DIR there.
     if (!key.toUpperCase().startsWith("GIT_")) env[key] = value;
   }
-  const out = spawnSync("git", ["-C", root, "ls-files", "-z"], {
-    encoding: "utf8",
-    maxBuffer: Infinity,
-    env,
-  });
+  // Windows starts a git.exe found in the current folder, and a checkout can hold one, so the child gets the variable that stops the search there. It is set in the parent too, because the search reads the parent's value, and the parent's own value goes back after the spawn.
+  env[NO_CWD_EXE] = "1";
+  const had = Object.hasOwn(process.env, NO_CWD_EXE);
+  const saved = process.env[NO_CWD_EXE];
+  process.env[NO_CWD_EXE] = "1";
+  let out;
+  try {
+    out = spawnSync("git", ["-C", root, "ls-files", "-z"], {
+      encoding: "utf8",
+      maxBuffer: Infinity,
+      env,
+    });
+  } finally {
+    if (had) process.env[NO_CWD_EXE] = saved;
+    else delete process.env[NO_CWD_EXE];
+  }
   if (out.error && out.error.code === "ENOENT") return;
   if (out.error || out.status !== 0) {
     const detail = out.error

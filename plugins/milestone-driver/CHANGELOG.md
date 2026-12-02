@@ -1,0 +1,25 @@
+# Changelog
+
+## Unreleased
+
+- The driver is rewritten: workflow scripts hold the loops, git and GitHub hold the state, five guards and a session hook replace 11 hooks, and the same command resumes a run.
+- `/milestone-driver:solve-milestone` takes `<number or exact title>` and `/milestone-driver:solve-issue` takes `<n>`. Both need auto mode, because in any other mode the first commit or test command waits at a prompt. Both run the same 17 steps, `solve-issue` for a list of one issue at width 1 on the branch `issue/<n>-<slug>`, with no CHANGELOG entry and no milestone close.
+- `/milestone-driver:triage` takes an issue number or an exact milestone title. It posts the Triage and Resolved comments, remediates each blocked issue once, and takes no run lock and applies no label.
+- A run keeps its state in git, GitHub, and `gates.json` and `finish.json` in `.milestone-config/.runtime/driver/`, so typing the same command again continues it. It opens one pull request per run into `integrationBranch`, and the main session merges it with `--match-head-commit`.
+- `engine.js` holds `state`, `begin`, `save`, `brief`, `fold`, `ready`, `ci` and `clean`. `gate.js` runs the unit, preflight and E2E commands once over the run branch, and the workflows `triage-issues`, `build`, `review` and `fix` hold the counters and the bounds.
+- The width of a build follows `parallel` and `maxParallelWorkers`. With `unitTestCmd` set and `parallel` unset, issues build one at a time and one line names the key.
+- `preflightCmd` set to `github-ci` leaves the decision to the pull request's own CI. With no checks on the pull request after 90 seconds, `ci.js` merges nothing and prints its own red line. With any other `preflightCmd`, no checks merge only when a local gate passed on the same tree.
+- Two keys are new: `testsAtEnd` and `permissionRules`. `docs/driver-config.md` lists every key of `driver.json` and every retired one.
+- `state --start` stops the run with one line naming the bootstrapper when a rule of `contracts/permission-rules.json` is in none of the settings files, unless `permissionRules` is `declined`.
+- The hooks are the git pre-push hook, the `gh` shim, the GitHub MCP guard, the source-edit guard, the PermissionRequest guard and the SessionStart hook. The README lists the known limits of the guards.
+- `solve-issue` on an `md-epic` parent drives its listed milestones in order, and `solve-milestone` on a child milestone prints a notice that names the parent.
+- The process check is `due` or `current` and never gates a run. A `process-auditor` finding is printed on the final board with one command that files it as an issue, and a person runs it, never the run.
+- Removed: 70 `.ps1` and 42 `.sh` files, `run-hook.cmd` and the Codex layer, because every hook and script is now Node and the suite is Claude Code only.
+- Removed: `setup` (the skill `/milestone-driver:setup`), `notices.md` and the notice files, because the bootstrapper owns setup.
+- Removed: the hooks `dispatch-cap`, `code-review-gate`, `tests-green`, `no-bom` and `no-push`, the git shim and seven `CLAUDE_HOOK_DISABLE_*` switches, because workflow counters, `gates.json` and the guards replace them.
+- Removed: per-issue planner and build packets, because the issue body holds the plan and the implementer reads the code once.
+- Removed: `wave` and `issue` granularity, the triage cache, the file index, cost records, visual capture, the `/simplify` pass, attribution and revert by bisect, and the version bump, because each had no reader, one way to run remains, or the bound of the finish step covers it.
+- Removed: `output-style.md`, `citation-format.md`, five prose checkers and 14 retired script pairs, which are now contracts and root CI.
+- Removed: 721 fixture files, 37 PowerShell test runners and 9 case tables, because their features are gone.
+- Removed: `docs/architecture.md`, `consumer-setup.md`, `profile-schema.md`, old specs and CHANGELOG entries, which the README and `docs/driver-config.md` replace.
+- Removed: the label `in progress` and the keys `integrationGranularity`, `versioning`, `visualCapture`, `ciWorkflow`, `projectDocs`, `standingDocs`, `trello.lists.inProgress` and the agent-name keys, because nothing reads them.

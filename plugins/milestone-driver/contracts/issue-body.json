@@ -1,0 +1,20 @@
+{
+  "headings": [
+    "## Summary",
+    "## Acceptance criteria",
+    "## Design (recorded, consistent)",
+    "## Dependencies"
+  ],
+  "designKeys": [
+    "Convention followed:",
+    "Layer:",
+    "Edits:",
+    "Edit points:",
+    "Calls:",
+    "Tests:",
+    "Config pointers:",
+    "Sites searched:"
+  ],
+  "platformSource": "Platform source:",
+  "controls": "Controls:"
+}

@@ -1,0 +1,16 @@
+{
+  "name": "milestone-driver",
+  "version": "0.0.0",
+  "description": "drives a GitHub milestone to completion, one issue at a time",
+  "author": { "name": "Ken Mulford" },
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "plugin",
+    "github",
+    "milestone",
+    "issues",
+    "automation"
+  ],
+  "icon": "./.claude-plugin/icon.png"
+}

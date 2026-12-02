@@ -130,7 +130,7 @@
     "integrations.trello.lists.inReview": {
       "type": "string",
       "default": "In Review",
-      "meaning": "Name of the in-review list on the board, matched case-sensitively and created when missing."
+      "meaning": "Name of the in-review list on the board, matched case-sensitively; the driver moves the card to it and never creates it."
     },
     "integrations.trello.lists.queue": {
       "type": "string",

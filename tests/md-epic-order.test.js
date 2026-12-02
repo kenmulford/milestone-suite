@@ -239,6 +239,53 @@ test("parse and render give the same result as before for distinct numbers", () 
   assert.equal(render([3, 1, 2]), block("number: 3", "number: 1", "number: 2"));
 });
 
+const lines = (...l) => l.join("\n");
+
+test("parse skips a block inside an HTML comment and returns the visible block", () => {
+  const hidden = lines("<!--", OPEN, "number: 9", CLOSE, "-->");
+  assert.deepEqual(parse(`${hidden}\n${block("number: 1", "number: 2")}`), [
+    1, 2,
+  ]);
+  assert.deepEqual(
+    parse(`   <!-- note\n${OPEN}\nnumber: 9\n${CLOSE}\n   done -->\n${block("number: 1")}`),
+    [1],
+  );
+});
+
+test("parse of a block only inside an HTML comment finds no block", () => {
+  const hidden = lines("<!--", OPEN, "number: 9", CLOSE, "-->", "");
+  assert.throws(() => parse(hidden), {
+    message: "no md-epic-order block found",
+  });
+});
+
+test("a one-line comment above the block, and text before <!--, change nothing", () => {
+  assert.deepEqual(parse(`<!-- note -->\n${block("number: 1")}`), [1]);
+  assert.deepEqual(parse(`text <!--\n${block("number: 1")}`), [1]);
+  assert.deepEqual(parse(`    <!--\n${block("number: 1")}`), [1]);
+});
+
+test("a <!--> line closes itself, so it hides nothing below it", () => {
+  assert.deepEqual(parse(`<!-->\n${block("number: 1")}`), [1]);
+});
+
+test("an unclosed comment above the block hides the rest and the parse fails", () => {
+  assert.throws(() => parse(`<!-- never closed\n${block("number: 1")}`), {
+    message: "no md-epic-order block found",
+  });
+});
+
+test("a <!-- line inside a quoting fence hides nothing", () => {
+  assert.deepEqual(
+    parse(`~~~\n<!--\n~~~\n${block("number: 1")}`),
+    [1],
+  );
+  assert.deepEqual(
+    parse(`\`\`\`\`\n<!--\n\`\`\`\`\n${block("number: 1")}`),
+    [1],
+  );
+});
+
 test("parse and render throw TypeError on a non-string body and a non-array list", () => {
   for (const bad of [undefined, null, 5, {}, ["number: 1"]]) {
     assert.throws(() => parse(bad), TypeError);
