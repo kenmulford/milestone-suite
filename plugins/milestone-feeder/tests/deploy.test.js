@@ -101,7 +101,11 @@ function table(w = {}) {
             stdout: JSON.stringify({ data: { repository: { issue: { title: i.title, body: i.body ?? "", lastEditedAt: null, editor: null } } } }),
           },
     );
-    rows.push({ match: ["api", `${at}/comments?per_page=100`, "--paginate", "--slurp"], stdout: "[[]]" });
+    rows.push({
+      match: ["api", `${at}/comments?per_page=100`, "--paginate", "--slurp"],
+      stdout: pages((i.comments ?? []).map((c) => ({ created_at: "2026-01-02T00:00:00Z", body: c.body, user: { login: c.author ?? "ken" } }))),
+    });
+    rows.push({ match: write(`issues/${i.number}/comments`, "POST"), stdout: "{}" });
     rows.push({ match: ["api", `${at}/events?per_page=100`, "--paginate", "--slurp"], stdout: "[[]]" });
   }
   for (const [login, permission] of Object.entries(perms))
@@ -620,4 +624,322 @@ test("read-body exits 6 without a write for an outside issue and 4 on a failed g
   const failed = failing.run(process.execPath, [SCRIPT, "read-body", "53", file], { cwd: repo.dir });
   assert.equal(failed.status, 4, failed.stdout + failed.stderr);
   assert.equal(fs.existsSync(file), false);
+});
+
+// ---- pending
+
+const FENCE = "```";
+const pending = (repo, args = []) =>
+  spawnSync(process.execPath, [SCRIPT, "pending", ...args], { cwd: repo.dir, encoding: "utf8" });
+const listed = (out) => lines(out.stdout).map((l) => l.replaceAll("\\", "/"));
+const doneRecord = (tags, extra = {}) => ({
+  milestone: 7,
+  clean: true,
+  issues: Object.fromEntries(tags.map((t, i) => [t, { number: 11 + i, body: "x\n" }])),
+  ...extra,
+});
+
+test("pending lists a plan file with no record, an unclean record or a missing issue number, and not a finished one", () => {
+  const absent = scratch(AB);
+  const out = pending(absent);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(listed(out), [".milestone-feeder/plan-test.md"]);
+
+  const unclean = scratch(AB, { record: doneRecord(["#A", "#B"], { clean: false }) });
+  assert.deepEqual(listed(pending(unclean)), [".milestone-feeder/plan-test.md"]);
+
+  const short = scratch(AB, { record: doneRecord(["#A"]) });
+  assert.deepEqual(listed(pending(short)), [".milestone-feeder/plan-test.md"]);
+
+  const done = scratch(AB, { record: doneRecord(["#A", "#B"]) });
+  const finished = pending(done);
+  assert.equal(finished.status, 0, finished.stdout + finished.stderr);
+  assert.equal(finished.stdout, "");
+});
+
+test("pending asks no issue number of a parked, dropped or dependent row", () => {
+  const rows = [
+    { tag: "#A", title: "First thing", body: "Plain.\n" },
+    { tag: "#P", title: "Parked thing", marker: "parked", body: "" },
+    { tag: "#C", title: "Third thing", body: "Intro.\n\n## Dependencies\n\n- Depends on #P - needs it.\n" },
+    { tag: "#G", title: "Dropped thing", marker: "dropped - depends on parked #P", body: "" },
+  ];
+  const done = scratch(rows, { record: doneRecord(["#A"]) });
+  assert.equal(pending(done).stdout, "");
+  const none = scratch(rows, { record: doneRecord([]) });
+  assert.deepEqual(listed(pending(none)), [".milestone-feeder/plan-test.md"]);
+});
+
+test("pending lists a plan file that plan-file.js parse rejects, sorts by name and ignores other files", () => {
+  const repo = scratch(AB, { name: "plan-b.md" });
+  const dir = path.join(repo.dir, ".milestone-feeder");
+  fs.writeFileSync(path.join(dir, "plan-a.md"), "not a plan\n");
+  fs.writeFileSync(path.join(dir, "notes.md"), "x\n");
+  fs.writeFileSync(path.join(dir, "plan-Bad_Name.md"), "x\n");
+  fs.writeFileSync(path.join(dir, "deploy-b.json"), JSON.stringify(doneRecord(["#A", "#B"])));
+  const out = pending(repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(listed(out), [".milestone-feeder/plan-a.md"]);
+  fs.writeFileSync(path.join(dir, "deploy-b.json"), "not json");
+  assert.deepEqual(listed(pending(repo)), [".milestone-feeder/plan-a.md", ".milestone-feeder/plan-b.md"]);
+});
+
+test("pending prints nothing and exits 0 with no .milestone-feeder folder, and exits 2 with an argument", () => {
+  const dir = temp("pending-");
+  const out = spawnSync(process.execPath, [SCRIPT, "pending"], { cwd: dir, encoding: "utf8" });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "");
+  const extra = spawnSync(process.execPath, [SCRIPT, "pending", "x"], { cwd: dir, encoding: "utf8" });
+  assert.equal(extra.status, 2);
+  assert.equal(lines(extra.stderr).length, 1, extra.stderr);
+});
+
+test("a run killed after create 3 is listed by pending and the rerun creates only the rest and leaves no plan tag", { skip }, () => {
+  const tags = ["#A", "#B", "#C", "#D", "#E"];
+  const rows = tags.map((tag, i) => ({ tag, title: `Row ${tag}`, body: `Next is ${tags[(i + 1) % 5]}.\n` }));
+  const parsed = parsePlan(planText(rows));
+  const first = parsed.issues.slice(0, 3);
+  const repo = scratch(rows, {
+    record: { milestone: 7, clean: false, issues: Object.fromEntries(first.map((r, i) => [r.tag, { number: 11 + i, body: r.body }])) },
+  });
+  const before = listed(pending(repo));
+  assert.deepEqual(before, [repo.planPath]);
+  const known = first.map((r, i) => ({ number: 11 + i, title: r.title, body: r.body }));
+  const stub = newStub(table({ milestones: [milestone(7, repo.plan.waves)], issues: { 7: known }, creates: [14, 15] }));
+  const out = deploy(stub, repo, [], { planPath: before[0] });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(callsTo(stub, "issues", "POST").map((c) => bodyOf(c).title), ["Row #D", "Row #E"]);
+  const tag = /#[A-E](?![A-Za-z0-9_])/;
+  for (const call of stub.calls().filter((c) => c.argv[3] === "PATCH")) assert.ok(!tag.test(call.stdin), call.stdin);
+  assert.equal(recordOf(repo).clean, true);
+  assert.equal(pending(repo).stdout, "");
+});
+
+// ---- parked rows
+
+const P_ROWS = [
+  { tag: "#A", title: "First thing", body: "Plain row.\n" },
+  { tag: "#P", title: "Parked thing", marker: "parked", body: "" },
+  { tag: "#C", title: "Third thing", body: "Intro.\n\n## Dependencies\n\n- Depends on #P - needs it.\n" },
+  { tag: "#D", title: "Fourth thing", body: "Mentions #P outside the dependency lines.\n\n## Dependencies\n\n- Depends on #A - first.\n" },
+];
+const RED_LINE = "🔴 #P Parked thing: Which provider?";
+
+function needsFile(repo, entries, name = "needs-product-input-test.md") {
+  const head = ["🔴 Needs human input: Test goal", "", "These items blocked the milestone.", "", "| # | Item | Why blocked | Blocks |", "|---|---|---|---|"];
+  const body = entries.map(([item, blocks], i) => `| ${i + 1} | ${item} | reason | ${blocks} |`);
+  fs.writeFileSync(path.join(repo.dir, ".milestone-feeder", name), `${[...head, ...body].join("\n")}\n`);
+}
+
+const statusOf = (out) =>
+  Object.fromEntries(
+    lines(out.stdout)
+      .filter((l) => l.includes("\t"))
+      .map((l) => l.split("\t"))
+      .map(([tag, number, status]) => [tag, { number, status }]),
+  );
+
+test("a plan with one parked row creates the rest, prints the red line, the rows and clean last, and ends clean", { skip }, () => {
+  const repo = scratch(P_ROWS);
+  needsFile(repo, [["Which provider?", "#P"]]);
+  const stub = newStub(table({ creates: [11, 12] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `${RED_LINE}\n#A\t11\tcreated\n#P\t\tparked\n#C\t\tskipped\n#D\t12\tcreated\nclean\n`);
+  assert.deepEqual(callsTo(stub, "issues", "POST").map((c) => bodyOf(c).title), ["First thing", "Fourth thing"]);
+  const rec = recordOf(repo);
+  assert.equal(rec.clean, true);
+  assert.deepEqual(Object.keys(rec.issues), ["#A", "#D"]);
+  assert.equal(rec.issues["#D"].body, "Mentions #P outside the dependency lines.\n\n## Dependencies\n\n- Depends on #11 - first.\n");
+  assert.deepEqual(bodyOf(callsTo(stub, "milestones/7", "PATCH")[0]), { description: "- Wave 1: #11, #P, #C, #12\n" });
+});
+
+test("a row that reaches a parked row through other rows is skipped; a code span, a longer tag and a dropped row are judged as written", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "Row A", body: "Plain.\n" },
+    { tag: "#P", title: "Row P", marker: "parked", body: "" },
+    { tag: "#B", title: "Row B", body: "## Dependencies\n\n- Depends on #P - direct.\n" },
+    { tag: "#C", title: "Row C", body: "## Dependencies\n\n- Depends on #A - fine.\n- Depends on #B - through B.\n" },
+    { tag: "#E", title: "Row E", body: "## Dependencies\n\n- Not a dependency: `#P`\n" },
+    { tag: "#F", title: "Row F", body: "## Dependencies\n\n- Depends on #P1 - another tag.\n" },
+    { tag: "#G", title: "Row G", marker: "dropped - depends on parked #P", body: "" },
+  ];
+  const repo = scratch(rows);
+  const stub = newStub(table({ creates: [11, 12, 13] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  const got = statusOf(out);
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(got).map(([t, v]) => [t, v.status])),
+    { "#A": "created", "#P": "parked", "#B": "skipped", "#C": "skipped", "#E": "created", "#F": "created", "#G": "skipped" },
+  );
+  for (const tag of ["#P", "#B", "#C", "#G"]) assert.equal(got[tag].number, "");
+  assert.deepEqual(callsTo(stub, "issues", "POST").map((c) => bodyOf(c).title), ["Row A", "Row E", "Row F"]);
+  assert.equal(lines(out.stdout).at(-1), "clean");
+});
+
+test("a parked row with no report row naming its tag ends its red line in no question recorded, and the first row naming it wins", { skip }, () => {
+  const none = scratch(P_ROWS);
+  const out = deploy(newStub(table({ creates: [11, 12] })), none);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(lines(out.stdout)[0], "🔴 #P Parked thing: no question recorded");
+
+  const other = scratch(P_ROWS);
+  needsFile(other, [["Other question?", "#X"]]);
+  assert.equal(lines(deploy(newStub(table({ creates: [11, 12] })), other).stdout)[0], "🔴 #P Parked thing: no question recorded");
+
+  const two = scratch(P_ROWS);
+  needsFile(two, [["First question?", "#X, #P"], ["Second question?", "#P"]]);
+  assert.equal(lines(deploy(newStub(table({ creates: [11, 12] })), two).stdout)[0], "🔴 #P Parked thing: First question?");
+});
+
+// ---- the brief comment
+
+const EPIC = { number: 42, title: "The brief", body: "Brief text.\n" };
+const epicRepo = () => {
+  const repo = scratch(P_ROWS, { over: { sourceBrief: "epic #42" } });
+  needsFile(repo, [["Which provider?", "#P"]]);
+  return repo;
+};
+
+test("an epic brief gets one comment holding the red lines, read before the first write, and a second deploy posts none", { skip }, () => {
+  const repo = epicRepo();
+  const stub = newStub(table({ issues: { none: [EPIC] }, creates: [11, 12] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  const posts = callsTo(stub, "issues/42/comments", "POST");
+  assert.equal(posts.length, 1);
+  assert.deepEqual(bodyOf(posts[0]), { body: `${FENCE}\n${RED_LINE}\n${FENCE}` });
+  const argv = stub.argv();
+  const read = argv.findIndex((a) => a.length === 2 && a[1] === `${API}issues/42`);
+  assert.ok(read >= 0 && read < argv.findIndex(isWrite), "the epic issue is read before the first write");
+
+  const numbers = new Map([["#A", 11], ["#D", 12]]);
+  const known = [
+    { number: 11, title: "First thing", body: "Plain row.\n" },
+    { number: 12, title: "Fourth thing", body: rewriteTags(P_ROWS[3].body, numbers) },
+  ];
+  const again = newStub(
+    table({
+      milestones: [milestone(7, rewriteTags(repo.plan.waves, numbers))],
+      issues: { 7: known, none: [{ ...EPIC, comments: [{ body: `${FENCE}\n${RED_LINE}\n${FENCE}` }] }] },
+    }),
+  );
+  const second = deploy(again, repo);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.deepEqual(writesOf(again), []);
+});
+
+test("a same-body comment of an account without write access does not stop the post", { skip }, () => {
+  const repo = epicRepo();
+  const body = `${FENCE}\n${RED_LINE}\n${FENCE}`;
+  const stub = newStub(table({ issues: { none: [{ ...EPIC, comments: [{ body, author: "stranger" }] }] }, creates: [11, 12] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(callsTo(stub, "issues/42/comments", "POST").length, 1);
+});
+
+test("an epic issue from an account without write access gets no post, one printed line naming it and exit 0", { skip }, () => {
+  const repo = epicRepo();
+  const stub = newStub(table({ issues: { none: [{ ...EPIC, author: "stranger" }] }, creates: [11, 12] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(callsTo(stub, "issues/42/comments", "POST").length, 0);
+  assert.equal(out.stdout, `${RED_LINE}\n#A\t11\tcreated\n#P\t\tparked\n#C\t\tskipped\n#D\t12\tcreated\nclean\n`);
+  assert.equal(lines(out.stderr).length, 1, out.stderr);
+  assert.match(out.stderr, /#42/);
+  assert.equal(recordOf(repo).clean, true);
+});
+
+test("a failed comment post exits 4 with gh's error and leaves the record unclean", { skip }, () => {
+  const repo = epicRepo();
+  const rows = table({ issues: { none: [EPIC] }, creates: [11, 12] });
+  rows.unshift({ match: write("issues/42/comments", "POST"), status: 1, stderr: "HTTP 403: comment refused\n" });
+  const out = deploy(newStub(rows), repo);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.match(out.stderr, /HTTP 403: comment refused/);
+  assert.equal(recordOf(repo).clean, false);
+});
+
+test("a plan with no parked row and an epic brief reads and posts nothing about the epic", { skip }, () => {
+  const repo = scratch(AB, { over: { sourceBrief: "epic #42" } });
+  const stub = newStub(table({ issues: { none: [EPIC] }, creates: [11, 12] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(stub.argv().filter((a) => a.some((x) => String(x).includes("issues/42"))).length, 0);
+});
+
+// ---- backlink
+
+const CARD = "https://trello.com/c/abc123";
+
+function backlinkWorld({ description, readFail, writeFail } = {}) {
+  const rows = [];
+  rows.push(
+    writeFail
+      ? { match: write("milestones/7", "PATCH"), status: 1, stderr: "HTTP 500: patch refused\n" }
+      : { match: write("milestones/7", "PATCH"), stdout: "{}" },
+  );
+  rows.push(
+    readFail
+      ? { match: ["api", `${API}milestones/7`], status: 1, stderr: "HTTP 502: bad gateway\n" }
+      : { match: ["api", `${API}milestones/7`], stdout: JSON.stringify({ number: 7, title: TITLE, state: "open", description }) },
+  );
+  return rows;
+}
+
+const backlink = (stub, repo, args = []) =>
+  stub.run(process.execPath, [SCRIPT, "backlink", repo.planPath, ...args], { cwd: repo.dir });
+
+test("backlink prints the live back-link URL, and nothing when the final line is not one", { skip }, () => {
+  const repo = scratch(AB, { record: doneRecord(["#A", "#B"]) });
+  const withLink = newStub(backlinkWorld({ description: `- Wave 1: #11, #12\n\n<!-- trello: ${CARD} -->\n` }));
+  const out = backlink(withLink, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `${CARD}\n`);
+  assert.deepEqual(writesOf(withLink), []);
+  for (const description of ["- Wave 1: #11, #12\n", `<!-- trello: ${CARD} -->\n\n- Wave 1: #11\n`, ""]) {
+    const stub = newStub(backlinkWorld({ description }));
+    const none = backlink(stub, repo);
+    assert.equal(none.status, 0, none.stdout + none.stderr);
+    assert.equal(none.stdout, "");
+    assert.deepEqual(writesOf(stub), []);
+  }
+});
+
+test("backlink with a URL writes the back-link as the final line, alone in an empty description, and writes nothing when one is final", { skip }, () => {
+  const repo = scratch(AB, { record: doneRecord(["#A", "#B"]) });
+  const line = `<!-- trello: ${CARD} -->`;
+  const stub = newStub(backlinkWorld({ description: "- Wave 1: #11, #12\n" }));
+  const out = backlink(stub, repo, [CARD]);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(bodyOf(callsTo(stub, "milestones/7", "PATCH")[0]), { description: `- Wave 1: #11, #12\n\n${line}` });
+
+  const empty = newStub(backlinkWorld({ description: "" }));
+  assert.equal(backlink(empty, repo, [CARD]).status, 0);
+  assert.deepEqual(bodyOf(callsTo(empty, "milestones/7", "PATCH")[0]), { description: line });
+
+  const has = newStub(backlinkWorld({ description: `- Wave 1: #11, #12\n\n${line}\n` }));
+  assert.equal(backlink(has, repo, [CARD]).status, 0);
+  assert.deepEqual(writesOf(has), []);
+});
+
+test("backlink exits 2 for no record, no milestone number or a URL that is not a Trello card, and 4 for a failed call", { skip }, () => {
+  const none = scratch(AB);
+  const stub = newStub(backlinkWorld({ description: "" }));
+  const noRecord = backlink(stub, none);
+  assert.equal(noRecord.status, 2, noRecord.stdout + noRecord.stderr);
+  assert.equal(lines(noRecord.stderr).length, 1, noRecord.stderr);
+  const unnumbered = scratch(AB, { record: doneRecord([], { milestone: null }) });
+  assert.equal(backlink(stub, unnumbered).status, 2);
+  const repo = scratch(AB, { record: doneRecord(["#A", "#B"]) });
+  for (const url of ["http://trello.com/c/abc123", "https://example.com/c/abc123", `${CARD} --> x`, `${CARD}?x=1`, "--force"])
+    assert.equal(backlink(stub, repo, [url]).status, 2, url);
+  assert.deepEqual(stub.calls(), []);
+  const read = backlink(newStub(backlinkWorld({ readFail: true })), repo);
+  assert.equal(read.status, 4, read.stdout + read.stderr);
+  assert.match(read.stderr, /HTTP 502/);
+  const write = backlink(newStub(backlinkWorld({ description: "x\n", writeFail: true })), repo, [CARD]);
+  assert.equal(write.status, 4, write.stdout + write.stderr);
+  assert.match(write.stderr, /HTTP 500/);
 });

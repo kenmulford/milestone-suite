@@ -8,7 +8,11 @@ const { hasWriteAccess, isOutside } = require("../contracts/outside.js");
 const { readConfig } = require("./config.js");
 
 const USAGE =
-  "usage: deploy.js deploy <plan file> [--adopt-milestone <number>] | deploy.js read-body <n> <file>";
+  "usage: deploy.js deploy <plan file> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [<card url>] | deploy.js read-body <n> <file>";
+const FEEDER_DIR = ".milestone-feeder";
+// A card URL is written into a milestone description as the contract's comment line, so it cannot hold a space, a query or the comment's own closing.
+const CARD_URL = /^https:\/\/trello\.com\/c\/[A-Za-z0-9]+(?:\/[A-Za-z0-9._~%-]*)?$/;
+const NO_QUESTION = "no question recorded";
 const API = "repos/{owner}/{repo}/";
 // A login enters an API path only in GitHub's own form: letters, digits and hyphens, with the `[bot]` ending of an app.
 const LOGIN = /^[A-Za-z0-9-]+(?:\[bot\])?$/;
@@ -334,7 +338,94 @@ function backLinkPattern() {
   const file = path.join(__dirname, "..", "contracts", "trello.json");
   const [head, tail] = JSON.parse(fs.readFileSync(file, "utf8")).backLink.split("<card-url>");
   const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`^${escape(head)}\\S+${escape(tail)}$`);
+  return new RegExp(`^${escape(head)}(\\S+)${escape(tail)}$`);
+}
+
+// ---- parked and skipped rows
+
+// The text under the `## Dependencies` heading, up to the next level-two heading; the tag scan skips code in it.
+function dependencyText(body) {
+  const out = [];
+  let fence = null;
+  let inside = false;
+  for (const line of body.split("\n")) {
+    if (fence !== null) {
+      if (inside) out.push(line);
+      const close = CLOSE_FENCE.exec(line);
+      if (close && close[1][0] === fence.ch && close[1].length >= fence.len) fence = null;
+      continue;
+    }
+    const open = OPEN_FENCE.exec(line);
+    if (open && !(open[1][0] === "`" && open[2].includes("`"))) {
+      fence = { ch: open[1][0], len: open[1].length };
+      if (inside) out.push(line);
+    } else if (/^## /.test(line)) {
+      inside = line.trimEnd() === "## Dependencies";
+    } else if (inside) {
+      out.push(line);
+    }
+  }
+  return out.join("\n");
+}
+
+// Parked rows, then every row dropped in the plan or whose dependency lines reach a parked or skipped row, to a fixed point. `rows` are the ones to create.
+function sortRows(plan) {
+  const all = new Set(plan.issues.map((i) => i.tag));
+  const parked = new Set(plan.issues.filter((i) => i.marker === "parked").map((i) => i.tag));
+  const skipped = new Set(plan.issues.filter((i) => i.marker.startsWith("dropped")).map((i) => i.tag));
+  const needs = new Map(plan.issues.map((i) => [i.tag, findTags(dependencyText(i.body), all).map((f) => f.tag)]));
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const row of plan.issues) {
+      if (parked.has(row.tag) || skipped.has(row.tag)) continue;
+      if (needs.get(row.tag).some((t) => parked.has(t) || skipped.has(t))) {
+        skipped.add(row.tag);
+        grew = true;
+      }
+    }
+  }
+  return { parked, skipped, rows: plan.issues.filter((i) => !parked.has(i.tag) && !skipped.has(i.tag)) };
+}
+
+// The Item cell of the first row of the report whose comma-separated Blocks cell holds the tag.
+function questionFor(tag, slug) {
+  let text;
+  try {
+    text = fs.readFileSync(path.join(process.cwd(), FEEDER_DIR, `needs-product-input-${slug}.md`), "utf8");
+  } catch {
+    return NO_QUESTION;
+  }
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith("|")) continue;
+    const cells = line.split("|").slice(1, -1).map((c) => c.trim());
+    if (cells.length !== 4 || !/^[0-9]+$/.test(cells[0])) continue;
+    if (cells[3].split(",").some((t) => t.trim() === tag)) return oneLine(cells[1]) || NO_QUESTION;
+  }
+  return NO_QUESTION;
+}
+
+const fenceOf = (text) => "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+
+// The epic issue named by `Source brief: epic #<n>`, read before any write; the comment is posted only on an issue that is not outside and that has no comment of an account with write access with the same body.
+function planComment(plan, redLines, permissions) {
+  const named = /^epic #([1-9][0-9]*)$/.exec(plan.sourceBrief);
+  if (named === null || redLines.length === 0) return null;
+  const n = Number(named[1]);
+  const item = ghJson(["api", `${API}issues/${n}`], validIssue);
+  if (item.pull_request !== undefined) throw new DeployError(4, `deploy: #${n} is a pull request`);
+  const { facts, outside } = examine(item, permissions);
+  if (outside) {
+    process.stderr.write(`deploy: epic #${n} holds text from an account without write access; no comment is posted\n`);
+    return null;
+  }
+  const text = redLines.join("\n");
+  const fence = fenceOf(text);
+  const body = `${fence}\n${text}\n${fence}`;
+  const posted = facts.comments.some(
+    (c) => c.author !== null && hasWriteAccess(permissions[c.author]) && norm(c.body) === norm(body),
+  );
+  return posted ? null : { n, body };
 }
 
 // The rewritten plan description, then one blank line and the live description's final line when that line is a Trello back-link.
@@ -515,9 +606,12 @@ function runDeploy(args) {
   checkConfig();
   const recordFile = path.join(process.cwd(), ".milestone-feeder", `deploy-${named[1]}.json`);
   const prior = readRecord(recordFile);
-  // Mark-only rows (parked, or dropped for a parked dependency) carry no body and open no issue here.
-  const rows = plan.issues.filter((i) => i.marker !== "parked" && !i.marker.startsWith("dropped"));
-  const planTags = new Set(plan.issues.map((i) => i.tag));
+  // A parked, dropped or dependent row opens no issue, and its tag is no plan tag for the rewrite or the clean check.
+  const { parked, skipped, rows } = sortRows(plan);
+  const planTags = new Set(rows.map((r) => r.tag));
+  const redLines = plan.issues
+    .filter((i) => parked.has(i.tag))
+    .map((i) => `🔴 ${i.tag} ${oneLine(i.title)}: ${questionFor(i.tag, named[1])}`);
 
   // Every read finishes before the first write.
   const milestones = readMilestones();
@@ -534,6 +628,7 @@ function runDeploy(args) {
   const wanted = APPLIED.filter((name) => toCreate.some((r) => appliedLabels(r).includes(name)));
   const present = wanted.length > 0 ? readLabels().map((n) => n.toLowerCase()) : [];
   const missing = wanted.filter((name) => !present.includes(name.toLowerCase()));
+  const comment = planComment(plan, redLines, permissions);
 
   const entries = new Map();
   for (const [tag, { candidate }] of matched) {
@@ -598,10 +693,15 @@ function runDeploy(args) {
   if (norm(description) !== norm(liveDescription))
     ghWrite(writeArgs(`milestones/${milestoneNumber}`, "PATCH"), { description }, "description patch");
   holds.push({ where: "the milestone description", text: description });
+  if (comment !== null) ghWrite(writeArgs(`issues/${comment.n}/comments`, "POST"), { body: comment.body }, `comment on #${comment.n}`);
 
   const remaining = holds.flatMap((h) => findTags(h.text, planTags).map((f) => `deploy: plan tag ${f.tag} is left in ${h.where}, line ${f.line}\n`));
   persist(remaining.length === 0);
-  process.stdout.write(rows.map((r) => `${r.tag}\t${entries.get(r.tag).number}\t${status.get(r.tag)}\n`).join(""));
+  const cell = (i) =>
+    parked.has(i.tag) ? "\tparked" : skipped.has(i.tag) ? "\tskipped" : `${entries.get(i.tag).number}\t${status.get(i.tag)}`;
+  process.stdout.write(
+    redLines.map((l) => `${l}\n`).join("") + plan.issues.map((i) => `${i.tag}\t${cell(i)}\n`).join(""),
+  );
   if (remaining.length > 0) {
     process.stderr.write(remaining.join(""));
     return 4;
@@ -628,9 +728,76 @@ function runReadBody(args) {
   return 0;
 }
 
+// ---- pending
+
+// A plan file is undeployed when parse rejects it, its record is absent or unreadable or not clean, or a row that is neither parked, dropped nor dependent on one has no issue number.
+function isUndeployed(dir, name, slug) {
+  let plan;
+  try {
+    plan = parsePlanFile(path.join(dir, name));
+  } catch (err) {
+    if (err instanceof DeployError) return true;
+    throw err;
+  }
+  let record;
+  try {
+    record = readRecord(path.join(dir, `deploy-${slug}.json`));
+  } catch (err) {
+    if (err instanceof DeployError) return true;
+    throw err;
+  }
+  return record === null || record.clean !== true || sortRows(plan).rows.some((r) => !Object.hasOwn(record.issues, r.tag));
+}
+
+function runPending(args) {
+  if (args.length !== 0) throw new DeployError(2, USAGE);
+  const dir = path.join(process.cwd(), FEEDER_DIR);
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    if (err.code === "ENOENT") return 0;
+    throw new DeployError(2, `deploy: cannot read ${FEEDER_DIR}`);
+  }
+  const names = entries.filter((e) => e.isFile() && PLAN_NAME.test(e.name)).map((e) => e.name).sort();
+  const open = names.filter((name) => isUndeployed(dir, name, PLAN_NAME.exec(name)[1]));
+  process.stdout.write(open.map((name) => `${FEEDER_DIR}/${name}\n`).join(""));
+  return 0;
+}
+
+// ---- backlink
+
+function runBacklink(args) {
+  if (args.length < 1 || args.length > 2 || args[0].startsWith("--")) throw new DeployError(2, USAGE);
+  const [file, url] = args;
+  if (url !== undefined && !CARD_URL.test(url)) throw new DeployError(2, `deploy: not a Trello card URL: ${oneLine(url)}`);
+  const named = PLAN_NAME.exec(path.basename(file));
+  if (named === null) throw new DeployError(2, `deploy: the plan file must be named plan-<slug>.md: ${fold(file)}`);
+  const record = readRecord(path.join(process.cwd(), FEEDER_DIR, `deploy-${named[1]}.json`));
+  if (record === null || record.milestone === null)
+    throw new DeployError(2, `deploy: no milestone number in the deploy record of ${fold(file)}`);
+  const live = ghJson(["api", `${API}milestones/${record.milestone}`], validMilestone);
+  const description = norm(live.description ?? "");
+  const found = backLinkPattern().exec(description.split("\n").at(-1));
+  if (url === undefined) {
+    if (found !== null) process.stdout.write(`${found[1]}\n`);
+    return 0;
+  }
+  if (found !== null) return 0;
+  const line = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "contracts", "trello.json"), "utf8")).backLink.replace("<card-url>", () => url);
+  ghWrite(
+    writeArgs(`milestones/${record.milestone}`, "PATCH"),
+    { description: description === "" ? line : `${description}\n\n${line}` },
+    "back-link write",
+  );
+  return 0;
+}
+
 // One line per subcommand; later subcommands add theirs here.
 const SUBCOMMANDS = {
   deploy: runDeploy,
+  pending: runPending,
+  backlink: runBacklink,
   "read-body": runReadBody,
 };
 

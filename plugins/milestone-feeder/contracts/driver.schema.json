@@ -135,7 +135,7 @@
     "integrations.trello.lists.queue": {
       "type": "string",
       "default": "Queue",
-      "meaning": "Name of the queue list on the board, matched case-sensitively and created when missing."
+      "meaning": "Name of the queue list on the board, matched case-sensitively and never created."
     }
   },
   "retired": {
