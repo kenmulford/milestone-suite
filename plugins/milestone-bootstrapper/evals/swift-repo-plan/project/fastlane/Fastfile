@@ -1,5 +1,0 @@
-platform :ios do
-  lane :test do
-    run_tests
-  end
-end

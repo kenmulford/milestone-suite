@@ -8,3 +8,4 @@
 - One proposal pull request from `chore/propose-<unit>` adds every proposed entry to `.project/conventions.md`. It is squash-merged once the required checks pass, or the repo requires no check or reports none, and `review` checks the starting branch out again.
 - `sweep [pattern]` is replaced by `review app [pattern]`.
 - Removed: `coherenceReviewAgent`, `resolve-config`, `memory-mirror`, the size budgets, the citation checkers, the old `docs/` folder and the Codex layer.
+- Removed: the eval suite, because `claude plugin eval` can't run a case that writes with Bash. The live check in `docs/live-check.md` is the release gate.

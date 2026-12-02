@@ -6,7 +6,8 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { tempPool } = require("../../../tests/helpers/temp.js");
-const { rowsOf } = require("./rows.js");
+// rows.js readRows is named readTable here, because this file has its own readRows of a plugin table.
+const { rowsOf, readRows: readTable } = require("./rows.js");
 
 const PLUGIN = path.resolve(__dirname, "..");
 
@@ -256,4 +257,12 @@ test("# lines and blank lines are not rows, and a row holding the two characters
   assert.deepEqual(rowsOf(text), ["one\ta\\nb", "two\tc\\n\\nd"]);
   assert.deepEqual(rowsOf("# only\n# headers\n"), []);
   assert.deepEqual(rowsOf("one\ta\r\ntwo\tb\r\n"), ["one\ta", "two\tb"]);
+});
+
+test("rowsOf drops blank and # lines and reads CRLF, and readRows splits each row on tabs", () => {
+  assert.deepEqual(rowsOf("# header\r\n\r\na\tb\r\n   \r\nc\\nd\te\n"), ["a\tb", "c\\nd\te"]);
+  const dir = tmp("rows-");
+  const file = path.join(dir, "x.cases.tsv");
+  fs.writeFileSync(file, "# h\nname\tone\t\tlast\n");
+  assert.deepEqual(readTable(file), [["name", "one", "", "last"]]);
 });

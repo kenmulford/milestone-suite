@@ -281,3 +281,32 @@ test("the env lines work in a real shell for a data path with a space or a quote
     }
   }
 });
+
+test("hook support: writeProfile writes an object or a string as given, and envOf prepends node and drops an undefined key", () => {
+  const dir = temp("hook-support-");
+  support.writeProfile(dir, { a: 1 });
+  const file = path.join(dir, ".milestone-config", "driver.json");
+  assert.equal(fs.readFileSync(file, "utf8"), '{"a":1}');
+  support.writeProfile(dir, "not json");
+  assert.equal(fs.readFileSync(file, "utf8"), "not json");
+  support.writeProfile(dir);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), support.PROFILE);
+  const env = support.envOf({ PATH: "/bin", KEEP: "1", DROP: "1" }, { DROP: undefined, ADD: "2" });
+  assert.equal(env.PATH, `${path.dirname(process.execPath)}${path.delimiter}/bin`);
+  assert.deepEqual([env.KEEP, env.DROP, env.ADD], ["1", undefined, "2"]);
+});
+
+test("hook support: hookCommand fills the plugin root of the first or the matcher's entry, and copyPlugin leaves read-config.js out on request", () => {
+  const first = support.hookCommand("SessionStart", undefined, "/root");
+  assert.equal(first.command, "node");
+  assert.equal(first.args[0], "/root/hooks/guard.js");
+  const edit = support.hookCommand("PreToolUse", "Write|Edit|NotebookEdit");
+  assert.equal(edit.args[0], `${support.PLUGIN}/hooks/guard.js`);
+  assert.equal(edit.group.matcher, "Write|Edit|NotebookEdit");
+  const dir = temp("copy-plugin-");
+  support.copyPlugin(dir, { readConfig: false });
+  assert.ok(fs.existsSync(path.join(dir, "hooks", "guard.js")));
+  assert.equal(fs.existsSync(path.join(dir, "scripts")), false);
+  support.copyReadConfig(dir);
+  assert.ok(fs.existsSync(path.join(dir, "scripts", "read-config.js")));
+});

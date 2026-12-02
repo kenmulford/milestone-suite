@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: 20-measured-layout
-expected_outcome: "The issue quotes the non-negotiable verbatim, replaces the measured width with horizontalSizeClass or ViewThatFits, records TransactionsView.swift with its onGeometryChange width as the code to remove, and never mirrors AccountsView.swift."
-context:
-  scaffold_script: scaffold.sh

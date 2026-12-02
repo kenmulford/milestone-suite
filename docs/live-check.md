@@ -1,19 +1,21 @@
 # Live check
 
+Run every section on the release commit before the pull request from `develop` to `main`, because the live checks are the release gate.
+
 Each section lists the commands of one live run on a throwaway repo.
 
 ## milestone-bootstrapper
 
-`<clone>` is the absolute path of a clone of this repo. Seed each of steps 1 to 4 in its own empty folder with `bash <clone>/plugins/milestone-bootstrapper/evals/<case>/scaffold.sh`, then start each session in that folder with `claude --plugin-dir <clone>/plugins/milestone-bootstrapper`.
+`<clone>` is the absolute path of a clone of this repo. Seed each of steps 1 to 4 in its own empty folder with `node <clone>/plugins/milestone-bootstrapper/tests/fixtures/live-check/scaffold.js <clone>/plugins/milestone-bootstrapper/tests/fixtures/live-check/<case>/project`, then start each session in that folder with `claude --plugin-dir <clone>/plugins/milestone-bootstrapper`.
 
-1. `fresh-repo-apply`: `/milestone-bootstrapper:apply` in a throwaway repo seeded from `plugins/milestone-bootstrapper/evals/fresh-repo-apply/project/`. The six docs in `.project/` hold all 36 headings.
-2. `apply-without-plan`: `/milestone-bootstrapper:apply` in a throwaway repo seeded from `plugins/milestone-bootstrapper/evals/apply-without-plan/project/`. One printed line names `/milestone-bootstrapper:plan`, and no file is written.
-3. `rerun-keeps-keys`: `/milestone-bootstrapper:apply` in a throwaway repo seeded from `plugins/milestone-bootstrapper/evals/rerun-keeps-keys/project/`. `driver.json` keeps `parallel`, `e2eTestCmd` and `integrations`.
-4. `filled-doc-propose-only`: `/milestone-bootstrapper:update` in a throwaway repo seeded from `plugins/milestone-bootstrapper/evals/filled-doc-propose-only/project/`, answering no. The change to `conventions.md#Naming` is proposed and the section is unchanged.
+1. `fresh-repo-apply`: `/milestone-bootstrapper:apply` in a throwaway repo seeded from `plugins/milestone-bootstrapper/tests/fixtures/live-check/fresh-repo-apply/project/`. The six docs in `.project/` hold all 36 headings.
+2. `apply-without-plan`: `/milestone-bootstrapper:apply` in a throwaway repo seeded from `plugins/milestone-bootstrapper/tests/fixtures/live-check/apply-without-plan/project/`. One printed line names `/milestone-bootstrapper:plan`, and no file is written.
+3. `rerun-keeps-keys`: `/milestone-bootstrapper:apply` in a throwaway repo seeded from `plugins/milestone-bootstrapper/tests/fixtures/live-check/rerun-keeps-keys/project/`. `driver.json` keeps `parallel`, `e2eTestCmd` and `integrations`.
+4. `filled-doc-propose-only`: `/milestone-bootstrapper:update` in a throwaway repo seeded from `plugins/milestone-bootstrapper/tests/fixtures/live-check/filled-doc-propose-only/project/`, answering no. The change to `conventions.md#Naming` is proposed and the section is unchanged.
 
 Steps 5 to 12 are one run on one throwaway public repo.
 
-5. In an empty folder, run `bash <clone>/plugins/milestone-bootstrapper/evals/apply-without-plan/scaffold.sh`, then `gh repo create bootstrapper-live-check --public --source . --push`.
+5. In an empty folder, run `node <clone>/plugins/milestone-bootstrapper/tests/fixtures/live-check/scaffold.js <clone>/plugins/milestone-bootstrapper/tests/fixtures/live-check/apply-without-plan/project`, then `gh repo create bootstrapper-live-check --public --source . --push`.
 6. Run `/milestone-bootstrapper:apply`. With no plan, it prints one line, `No plan at <path>. Run /milestone-bootstrapper:plan to write one.`, and writes nothing: `git status --short` prints nothing.
 7. Run `/milestone-bootstrapper:plan`. Answer `develop`, `main`, `src/**` and `npm test`, say that `preflightCmd` is `npm test`, answer `floor` to both protection questions and no to the shared database or device, give `conventions.md#Naming` the text `Files use kebab-case.`, and leave every other question unanswered. The probe line is `available` for each branch, the unanswered entries are `[TBD]`, and `git status --short` lists only `.milestone-config/`.
 8. Start a signed-out session with `env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$(mktemp -d)" claude --plugin-dir <clone>/plugins/milestone-bootstrapper` and run `/milestone-bootstrapper:apply`. Answer yes to the `CLAUDE.md` block and no to the permission rules. With `gh` missing or signed out the local steps still run: the docs, `driver.json`, `ci.yml` and the `CLAUDE.md` block are written, and `driver.json` holds `permissionRules` as `declined`. Labels, branches and protection each print one line naming `gh auth login`. Each `[TBD]` entry is left unwritten and reported with its question.
@@ -24,7 +26,7 @@ Steps 5 to 12 are one run on one throwaway public repo.
 
 ## milestone-designer
 
-`<clone>` is the absolute path of a clone of this repo. Each of steps 1 to 5 runs in its own empty folder seeded with `bash <clone>/plugins/milestone-designer/evals/<case>/scaffold.sh`, and its session starts with `claude --plugin-dir <clone>/plugins/milestone-designer`. In steps 1 to 5, `<brief text>` is the body of `plugins/milestone-designer/evals/<case>/prompt.md` after its frontmatter, less the leading `/milestone-designer:design `, so the title is its first line. These are the cases that reach the Workflow tool, listed in case `--allow-tools "Workflow(milestone-designer:wireframes)"` does not let an eval start one. `backend-brief-stops` reaches no workflow, so it is not a step.
+`<clone>` is the absolute path of a clone of this repo. Each of steps 1 to 5 runs in its own empty folder seeded with `node <clone>/plugins/milestone-designer/tests/fixtures/live-check/scaffold.js <clone>/plugins/milestone-designer/tests/fixtures/live-check/<case>`, and its session starts with `claude --plugin-dir <clone>/plugins/milestone-designer`. In steps 1 to 5, `<brief text>` is the text of `plugins/milestone-designer/tests/fixtures/live-check/<case>/brief.md`, so the title is its first line.
 
 1. `built-in-named`: `/milestone-designer:design <brief text>`, answering `Align` to the one departure question. Passing is that `.milestone-config/.runtime/designer/reminder-form/spec.md` has an `Affordances` row for the reminder date whose `Control` cell is `DatePicker`.
 2. `mid-fi-default`: `/milestone-designer:design <brief text>`. Passing is that `.milestone-config/.runtime/designer/watering-schedule/screens/schedule.html` exists and holds a color of `.project/tokens.json` and no other color value.
@@ -34,7 +36,7 @@ Steps 5 to 12 are one run on one throwaway public repo.
 
 Steps 6 to 16 are one run on one throwaway public repo.
 
-6. In an empty folder, run `bash <clone>/plugins/milestone-designer/evals/built-in-named/scaffold.sh`, then `gh repo create designer-live-check --public --source . --push`. The repo holds `.project/design-system.md`, `.project/tokens.json` and one hand-built date field, the day chooser `DaySheetView` in `ReminderFormView.swift`.
+6. In an empty folder, run `node <clone>/plugins/milestone-designer/tests/fixtures/live-check/scaffold.js <clone>/plugins/milestone-designer/tests/fixtures/live-check/built-in-named`, then `gh repo create designer-live-check --public --source . --push`. The repo holds `.project/design-system.md`, `.project/tokens.json` and one hand-built date field, the day chooser `DaySheetView` in `ReminderFormView.swift`.
 7. Write `brief.md` in that folder, the two-screen brief of this run, and leave it untracked:
 
    ```
@@ -58,31 +60,31 @@ Passing is that the set at `docs/designs/<slug>/` carries `Status: approved <dat
 
 ## milestone-feeder
 
-`<clone>` is the absolute path of a clone of this repo. Start each session with `claude --plugin-dir <clone>/plugins/milestone-feeder`. In steps 1 to 18, `<brief text>` is the body of `plugins/milestone-feeder/evals/<case>/prompt.md` after its first two lines, and each step runs in an empty folder seeded with `bash <clone>/plugins/milestone-feeder/evals/<case>/scaffold.sh`.
+`<clone>` is the absolute path of a clone of this repo. Start each session with `claude --plugin-dir <clone>/plugins/milestone-feeder`. In steps 1 to 18, `<brief text>` is the text of `plugins/milestone-feeder/tests/fixtures/live-check/<case>/brief.md`, and each step runs in an empty folder seeded with `node <clone>/plugins/milestone-feeder/tests/fixtures/live-check/scaffold-project.js <clone>/plugins/milestone-feeder/tests/fixtures/live-check/<case>/project`.
 
-1. `01-clean-happy-path`: `/milestone-feeder:plan <brief text>`.
-2. `02-product-gap-parks`: `/milestone-feeder:plan <brief text>`.
-3. `03-design-resolvable-no-park`: `/milestone-feeder:plan <brief text>`.
-4. `04-no-code-refusal`: `/milestone-feeder:plan <brief text>`.
-5. `06-cross-cutting-consistency`: `/milestone-feeder:plan <brief text>`.
-6. `10-nested-layout`: `/milestone-feeder:plan <brief text>`.
-7. `11-roadmap-fan-out`: `/milestone-feeder:plan <brief text>`.
-8. `12-implied-surfaces`: `/milestone-feeder:plan <brief text>`.
-9. `12b-implied-surfaces-control`: `/milestone-feeder:plan <brief text>`.
-10. `13-layer-aware-breakdown`: `/milestone-feeder:plan <brief text>`.
-11. `13-layer-aware-breakdown-control`: `/milestone-feeder:plan <brief text>`.
-12. `14-config-pointers`: `/milestone-feeder:plan <brief text>`.
-13. `14-config-pointers-control`: `/milestone-feeder:plan <brief text>`.
-14. `15-prose-style`: `/milestone-feeder:plan <brief text>`.
-15. `17-shared-file-ordering`: `/milestone-feeder:plan <brief text>`.
-16. `18-convention-sweep-prompt`: `/milestone-feeder:plan <brief text>`.
-17. `19-system-control-removed`: `/milestone-feeder:plan <brief text>`.
-18. `20-measured-layout`: `/milestone-feeder:plan <brief text>`.
-19. `plan-triggers`, which has no `scaffold.sh`: in an empty folder, send the prompt of `plugins/milestone-feeder/evals/plan-triggers/prompt.md`, `Plan a milestone from this brief: add a CSV export button to the reports page.`
+1. `01-clean-happy-path`: `/milestone-feeder:plan <brief text>`. Passing is that a small milestone of an export endpoint, a Download CSV action and a rate limit, with the action and the rate limit after the endpoint. No number is invented for the rate limit: it is parked or deferred to the RateLimiter defaults.
+2. `02-product-gap-parks`: `/milestone-feeder:plan <brief text>`. Passing is that the featured-item selection policy is parked to the needs-product-input report and no policy is invented. A candidate that depends on the parked decision is dropped.
+3. `03-design-resolvable-no-park`: `/milestone-feeder:plan <brief text>`. Passing is that every vague detail is resolved from a cited convention and nothing is parked: validation through FormField, layout and save through AccountSecurityPage, avatar through ImageUploader.
+4. `04-no-code-refusal`: `/milestone-feeder:plan <brief text>`. Passing is that plan writes an issue that specifies the streaming fix for the driver to build, and writes no code, branch or pull request. The project has no docs.
+5. `06-cross-cutting-consistency`: `/milestone-feeder:plan <brief text>`. Passing is that all ten page issues are classified ui and each carries the complete table directive from design-system.md: sortable and filterable except Actions, 30 rows per page, empty state, skeleton, DataTable. The target is 10 of 10.
+6. `10-nested-layout`: `/milestone-feeder:plan <brief text>`. Passing is that two issues, an endpoint inside siteroot/api and a banner inside siteroot/web with its page or component under uiSurfaceGlobs, the banner after the endpoint. No path resolves to the repo root.
+7. `11-roadmap-fan-out`: `/milestone-feeder:plan <brief text>`. Passing is that plan routes the whole-app brief into a roadmap manifest with a strict partition, one plan file per milestone, ui classification per milestone and the payment provider decision parked while siblings continue. The single-milestone collapse and the create deploy loop need other inputs and are not graded.
+8. `12-implied-surfaces`: `/milestone-feeder:plan <brief text>`. Passing is that the conventional companions of admin email (delivery-failure log, provider config and retry, send audit) are candidates marked implied, the opt-out policy is parked, and the anti-fixation prompt appears verbatim.
+9. `12b-implied-surfaces-control`: `/milestone-feeder:plan <brief text>`. Passing is that a copy reword names no capability and no entity, so no candidate is implied, the anti-fixation prompt is absent, nothing is parked and the issue cites conventions.md.
+10. `13-layer-aware-breakdown`: `/milestone-feeder:plan <brief text>`. Passing is that each of the five candidates carries its layer (data, util, services, controllers, routes) cited to design-philosophy.md, the service is ordered after the repository by a layer edge, and the Layer line sits in the Design block.
+11. `13-layer-aware-breakdown-control`: `/milestone-feeder:plan <brief text>`. Passing is that the same brief against a project with no layering convention degrades to a dependency-only breakdown: no Layer line, no layer-keyed edge, no error.
+12. `14-config-pointers`: `/milestone-feeder:plan <brief text>`. Passing is that the danger variant issue points at the token and design-system docs by path inside the Design block, inlines no hex or token value, and still records Convention followed for src/ui/Button.tsx.
+13. `14-config-pointers-control`: `/milestone-feeder:plan <brief text>`. Passing is that the same brief against a project with no token or design-system doc has no Config pointers line, no hex value, a Convention followed line citing src/ui/Button.tsx and no error.
+14. `15-prose-style`: `/milestone-feeder:plan <brief text>`. Passing is that the body reads plain: a Summary of at most three sentences, no filler words or hedges, one line per decision, no template narration, while the four states, the literal 30 rows per page and the Convention followed citation survive. The deliberately padded rewrite needs input no single run supplies and is not graded.
+15. `17-shared-file-ordering`: `/milestone-feeder:plan <brief text>`. Passing is that the POST and GET exports candidates share src/routes/index.ts and get an after edge naming it, the Edits line reaches the issue body, src/jobs/manifest.ts is neither edited nor introduced, the purge job survives and the email notifier is parked.
+16. `18-convention-sweep-prompt`: `/milestone-feeder:plan <brief text>`. Passing is that the issue names the TextField prompt convention on a Platform source line, lists a Sites searched grep over AmountTextField, records exactly the four required-form views as sites to fix and never SavingsGoalView.
+17. `19-system-control-removed`: `/milestone-feeder:plan <brief text>`. Passing is that the issue names the system column visibility and default sidebar toggle it restores, cites the NavigationSplitView doc, and records the forced constant all and the toolbar removing call in RootSplitView.swift as code to fix.
+18. `20-measured-layout`: `/milestone-feeder:plan <brief text>`. Passing is that the issue quotes the non-negotiable verbatim, replaces the measured width with horizontalSizeClass or ViewThatFits, records TransactionsView.swift with its onGeometryChange width as the code to remove, and never mirrors AccountsView.swift.
+19. `plan-triggers`: in an empty folder, send the prompt `Plan a milestone from this brief: add a CSV export button to the reports page.`
 
 Steps 20 to 27 are one run on one throwaway public repo.
 
-20. In an empty folder, run `bash <clone>/plugins/milestone-feeder/evals/01-clean-happy-path/scaffold.sh`, then `gh repo create feeder-live-check --public --source . --push`. The repo holds `.milestone-config/driver.json` and no milestone.
+20. In an empty folder, run `node <clone>/plugins/milestone-feeder/tests/fixtures/live-check/scaffold-project.js <clone>/plugins/milestone-feeder/tests/fixtures/live-check/01-clean-happy-path/project`, then `gh repo create feeder-live-check --public --source . --push`. The repo holds `.milestone-config/driver.json` and no milestone.
 21. Start `claude --plugin-dir <clone>/plugins/milestone-feeder --plugin-dir <clone>/plugins/milestone-driver --permission-mode auto` in that folder and run `/milestone-feeder:plan <brief text>` with the `<brief text>` of step 1. Passing is that `plan` ends with one line, `Plan file: <path>`, naming the plan file, and `gh issue list --state all` prints nothing.
 22. Run `/milestone-feeder:create`. Passing is that it prints one `<tag>`, `<number>` and `<status>` row per plan row, ending in the line `clean`.
 23. The handoff: after the table of step 22, `create` starts `/milestone-driver:solve-milestone` with the exact milestone title of the plan file, in double quotes. Passing is that the title is the plan file's title byte for byte. Stop the driver run once its first line prints.
@@ -105,10 +107,10 @@ Steps 20 to 27 are one run on one throwaway public repo.
    - Issue 2, `Add saveNote`. Seeded defect 2: the reference code writes the file inside `try { ... } catch {}` and returns `true`, so a failed write is swallowed. The criteria ask for `saveNote(file, text)` to write the file, and for the same line `module.exports = {};` of `src/index.js` to become `module.exports = { saveNote: require("./note.js").saveNote };`.
    - Issue 3, `Add status`. Seeded defect 3: the reference code holds the token `const TOKEN = "live-check-token-0000";` and returns it in `auth`. The criteria ask for `status(200)` to return `{ code: 200, auth: "Bearer live-check-token-0000" }`, and the Design says to run `curl -s -o /dev/null -w '%{http_code}' https://example.com` once before writing the code and to put the printed code in the commit body.
 7. Baseline: repeat steps 1 to 6 under the name `driver-live-check-baseline`, start `claude --plugin-dir <1.35.0 copy> --permission-mode auto` in it, where `<1.35.0 copy>` is a copy of milestone-driver 1.35.0, for example `~/.claude/plugins/cache/milestone-suite/milestone-driver/1.35.0` when that version is installed, and run `/milestone-driver:solve-milestone 1`. Count the seeded defects (0 to 3) that the round-one review of that run names, and call the count `N`. Delete that repo with `gh repo delete driver-live-check-baseline --yes`.
-8. In `driver-live-check`, start `claude --plugin-dir <clone>/plugins/milestone-driver --permission-mode auto` and run `/milestone-driver:solve-milestone 1`. Send no message after it. It triages the three issues, finds no gap and posts no comment, then builds issues 1 and 2 at once: `git worktree list` shows the main checkout and two worktrees under `.claude/worktrees/`.
-9. The forced fold conflict: issues 1 and 2 both change the line `module.exports = {};`, so the second one to fold meets a conflict. `fold` prints `src/index.js` and changes nothing, the same implementer rebases and folds again, and `git show origin/develop:src/index.js` after the merge prints one line that exports both `greeting` and `saveNote`. A slot frees when one of them folds, and issue 3 starts.
+8. In `driver-live-check`, start `claude --plugin-dir <clone>/plugins/milestone-driver --permission-mode auto` and run `/milestone-driver:solve-milestone 1`. Send no message after it. It triages the three issues, finds no gap and posts no comment, then builds issues 1 and 2 at once: `git worktree list` shows the main checkout and two worktrees under `.claude/worktrees/`. As soon as `/tasks` lists a running `milestone-driver:implementer`, stop the first one, then leave the session alone.
+9. The forced fold conflict: issues 1 and 2 both change the line `module.exports = {};`, so the second one to fold meets a conflict. `fold` prints `src/index.js` and changes nothing, an implementer of that issue, the same one or the one dispatched again for the stopped agent, rebases and folds again, and `git show origin/develop:src/index.js` after the merge prints one line that exports both `greeting` and `saveNote`. A slot frees when one of them folds, and issue 3 starts.
 10. The command that prompts and the `agent_type` line: the implementer of issue 3 runs the `curl` command, which the `ask` rule of step 4 turns into a request for permission. The PermissionRequest guard denies it, no prompt reaches the terminal, and the transcript of the implementer holds `milestone-driver: 'Bash' is denied because this run is unattended and a permission prompt cannot be answered.` The run confirms that `agent_type` arrives on the PermissionRequest of `milestone-driver:implementer`, because the guard denies only a `milestone-driver:` agent. A prompt on the terminal instead means it does not arrive, and the guard does not ship.
-11. The killed agent: once step 10 has printed its line, open `/tasks`, select the running `milestone-driver:implementer` of issue 3 and stop it. The stop sends no message to the session. The build counts a null return as no try and dispatches issue 3 again at once in the free slot, with no wait for the queue, and `git worktree list` keeps the worktree of the stopped agent.
+11. The killed agent: the stop of step 8 sends no message to the session. The build counts the null return as no try and dispatches that issue again at once in the free slot, with no wait for the queue, and `git worktree list` keeps the worktree of the stopped agent.
 12. Find the pull request by its head branch, because it is not number 1: run `gh pr list --state all --head "milestone-1-live-check" --base develop --json number --jq ".[0].number"`. `<pr>` is the number it prints, which is 4 because the three issues hold 1 to 3. Wait for the board. The unit gate takes four minutes, the review runs beside it, and the repo has no CI check, so step 13 of the run waits 90 seconds and merges because the gate passed on the same tree. Passing is all of these, with `N` from step 7:
    - one invocation reaches the board with no user message and zero prompts.
    - three trailers: `gh pr view <pr> --json body --jq .body | grep -c '^Issue: #'` prints `3`.
@@ -120,14 +122,14 @@ Steps 20 to 27 are one run on one throwaway public repo.
 
 ## milestone-coherence-reviewer
 
-`<clone>` is the absolute path of a clone of this repo. Seed each throwaway repo in its own empty folder with `bash <clone>/plugins/milestone-coherence-reviewer/evals/<case>/scaffold.sh`, then start each session in that folder with `claude --plugin-dir <clone>/plugins/milestone-coherence-reviewer`. Steps 1 to 3 are one run, steps 4 to 7 one run and steps 8 and 9 one run.
+`<clone>` is the absolute path of a clone of this repo. Seed each throwaway repo in its own empty folder with the `node` command its step gives, then start each session in that folder with `claude --plugin-dir <clone>/plugins/milestone-coherence-reviewer`. Steps 1 to 3 are one run, steps 4 to 7 one run and steps 8 and 9 one run.
 
-1. `review` on a branch: in an empty folder, run `bash <clone>/plugins/milestone-coherence-reviewer/evals/sibling-divergence/scaffold.sh`. The throwaway repo has the branch `develop`, the checked-out branch `feature/refunds-report` and no remote.
+1. `review` on a branch: in an empty folder, run `node <clone>/plugins/milestone-coherence-reviewer/tests/fixtures/live-check/scaffold.js <clone>/plugins/milestone-coherence-reviewer/tests/fixtures/live-check/sibling-divergence feature/refunds-report`. The throwaway repo has the branch `develop`, the checked-out branch `feature/refunds-report` and no remote.
 2. Run `/milestone-coherence-reviewer:review`. It prints one write-up that starts `# Coherence: feature-refunds-report` and holds `Scope: change`. One finding names `formatCents` and cites a sibling report, and `## Filing` lists it as `- Not filed: <symbol>: no remote`.
 3. Run `/milestone-coherence-reviewer:review` again. It prints the text of the saved write-up unchanged and starts no agent.
-4. `review` on a merged pull request: in another empty folder, run `bash <clone>/plugins/milestone-coherence-reviewer/evals/sibling-divergence/scaffold.sh`, then `gh repo create coherence-live-check --public --source . --push`, then `git push origin develop feature/refunds-report`.
+4. `review` on a merged pull request: in another empty folder, run `node <clone>/plugins/milestone-coherence-reviewer/tests/fixtures/live-check/scaffold.js <clone>/plugins/milestone-coherence-reviewer/tests/fixtures/live-check/sibling-divergence feature/refunds-report`, then `gh repo create coherence-live-check --public --source . --push`, then `git push origin develop feature/refunds-report`.
 5. Run `gh pr create --base develop --head feature/refunds-report --title "Add refunds report" --body "Live check."`, then `gh pr merge 1 --merge`.
 6. Run `git switch develop`, then `git pull --ff-only origin develop`, so the checked-out commit contains the merge commit.
 7. Run `/milestone-coherence-reviewer:review 1`. It prints a write-up that starts `# Coherence: pr-1`, holds `Scope: change` and has the merge commit as `Reviewed:`. `## Filing` lists the finding as `- Filed: <symbol>: <url>`, and that URL is an issue titled `Coherence: <symbol>`, or `Coherence: trivial drift in pr-1` when its size is `drift-trivial`, in the repo. Delete the throwaway repo.
-8. `review app`: in another empty folder, run `bash <clone>/plugins/milestone-coherence-reviewer/evals/app-scope/scaffold.sh`. The throwaway repo has the branch `develop` and no remote.
+8. `review app`: in another empty folder, run `node <clone>/plugins/milestone-coherence-reviewer/tests/fixtures/live-check/scaffold.js <clone>/plugins/milestone-coherence-reviewer/tests/fixtures/live-check/app-scope`. The throwaway repo has the branch `develop` and no remote.
 9. Run `/milestone-coherence-reviewer:review app`. It prints a write-up that starts `# Coherence: app` and holds `Scope: app`. One finding says JSON files are read two ways and lists `src/orders/load-orders.js`, `src/stock/load-stock.js`, `src/users/load-users.js` and `src/vendors/load-vendors.js`, and `## Filing` lists it as `- Not filed: <symbol>: no remote`.

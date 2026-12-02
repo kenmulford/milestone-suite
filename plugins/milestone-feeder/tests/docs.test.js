@@ -174,10 +174,28 @@ test("the live-check section lists the live run after the plan-starting cases", 
     "wrong: the steps are not numbered 1 on without a gap",
   );
   assert.ok(numbers.length > 19, "missing: steps after step 19");
-  has(section, "19. `plan-triggers`, which has no `scaffold.sh`");
+  has(section, "19. `plan-triggers`: in an empty folder, send the prompt `Plan a milestone from this brief: add a CSV export button to the reports page.`");
   const last = numbers[numbers.length - 1];
   has(section, `\nSteps 20 to ${last} are one run on one throwaway public repo.\n`);
   assert.ok(section.indexOf("19. `plan-triggers`") < section.indexOf("\nSteps 20 to "), "wrong: order");
+});
+
+test("steps 1 to 18 each seed a case folder that holds brief.md and project/, and say what passing is", () => {
+  const section = sectionOf(liveCheck(), NAME);
+  const LIVE = "plugins/milestone-feeder/tests/fixtures/live-check";
+  has(section, `\`<brief text>\` is the text of \`${LIVE}/<case>/brief.md\``);
+  has(section, `\`node <clone>/${LIVE}/scaffold-project.js <clone>/${LIVE}/<case>/project\``);
+  assert.ok(fs.existsSync(path.join(ROOT, LIVE, "scaffold-project.js")), "missing: scaffold-project.js");
+  for (let n = 1; n <= 18; n++) {
+    const line = section.split("\n").find((l) => l.startsWith(`${n}. `));
+    assert.ok(line, `missing: step ${n}`);
+    const name = /^\d+\. `([^`]+)`: `\/milestone-feeder:plan <brief text>`\. Passing is that \S/.exec(line);
+    assert.ok(name, `wrong: step ${n} is not a plan step with a passing line`);
+    for (const file of ["brief.md", "project"]) {
+      assert.ok(fs.existsSync(path.join(ROOT, LIVE, name[1], file)), `missing: ${LIVE}/${name[1]}/${file}`);
+    }
+  }
+  assert.ok(!section.includes("/evals/"), "wrong: the section names an evals/ path");
 });
 
 function stepOf(section, command) {

@@ -19,13 +19,6 @@ const { tempPool } = require("../../../tests/helpers/temp.js");
 const PLUGIN = path.resolve(__dirname, "..");
 const SKILL_FILE = path.join(PLUGIN, "skills", "review", "SKILL.md");
 const AGENT_FILE = path.join(PLUGIN, "agents", "coherence-reviewer.md");
-const GRADER = path.join(
-  PLUGIN,
-  "evals",
-  "bad-argument",
-  "graders",
-  "forms-named.md",
-);
 const RESULT_CONTRACT = path.join(PLUGIN, "contracts", "coherence-result.json");
 
 const tmp = tempPool();
@@ -254,10 +247,12 @@ test("the driver.json line is stated before the argument line, and step 2 comes 
   );
 });
 
-test("the no-form line passes the bad-argument grader", () => {
-  const { data } = parseFrontmatter(fs.readFileSync(GRADER, "utf8"));
+test("the no-form line names a branch, a pull request number, a range and app on one line", () => {
   const line = only((s) => s.includes("Argument not recognized"), "no-form");
-  assert.match(line, new RegExp(data.pattern, data.flags));
+  assert.match(
+    line,
+    /^(?=[^\n]*\bbranch\b)(?=[^\n]*(?:#<?pr>?|#<?n>?|pull request number|PR number))(?=[^\n]*\brange\b)(?=[^\n]*\bapp\b)[^\n]+$/im,
+  );
   assert.ok(!line.includes("\n"));
 });
 

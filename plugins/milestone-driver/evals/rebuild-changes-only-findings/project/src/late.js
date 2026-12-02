@@ -1,1 +1,0 @@
-exports.isLate = () => false;

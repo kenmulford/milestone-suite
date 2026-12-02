@@ -10,7 +10,6 @@ const { cleanEnv, git, repoPool } = require("../../../tests/helpers/repo.js");
 const { stubPool, skip: ghSkip } = require("../../../tests/helpers/gh.js");
 const { skillLines } = require("../../../tests/helpers/skill-lines.js");
 const { tempPool } = require("../../../tests/helpers/temp.js");
-const { grader, regexOf } = require("./helpers/graders.js");
 
 const PLUGIN = path.resolve(__dirname, "..");
 const ROOT = path.resolve(PLUGIN, "..", "..");
@@ -539,8 +538,8 @@ test("the config step keeps uiSurfaceGlobs", () => {
   assert.ok(stepText("Config").includes("`uiSurfaceGlobs`"));
 });
 
-test("the Filing lines the step writes pass the not-filed graders of the finding cases and the none-listed grader of clean-fit", () => {
-  const graderOf = (kase, name) => regexOf(grader(kase, name));
+test("the Filing lines the step writes are a not-filed line for each finding case and no line for a clean fit", () => {
+  const notFiled = /^- Not filed: [^\n]+: no remote$/m;
   const lines = {
     "sibling-divergence": "formatCents",
     "stale-convention-doc": "toSlug",
@@ -551,16 +550,12 @@ test("the Filing lines the step writes pass the not-filed graders of the finding
   for (const [kase, symbol] of Object.entries(lines)) {
     assert.match(
       `## Filing\n\n- Not filed: ${symbol}: no remote\n`,
-      graderOf(kase, "listed-not-filed"),
+      notFiled,
       kase,
     );
-    assert.doesNotMatch(
-      "## Filing\n\nNone.\n",
-      graderOf(kase, "listed-not-filed"),
-      kase,
-    );
+    assert.doesNotMatch("## Filing\n\nNone.\n", notFiled, kase);
   }
-  const none = graderOf("clean-fit", "none-listed");
+  const none = /^- (?:Not filed|Filed): /m;
   assert.doesNotMatch("## Filing\n\nNone.\n", none);
   assert.match(
     "## Filing\n\n- Filed: formatCents: https://example.test/o/r/issues/9\n",

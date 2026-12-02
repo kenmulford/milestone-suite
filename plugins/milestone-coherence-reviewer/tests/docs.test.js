@@ -160,17 +160,29 @@ test("live-check section names the three reviews, each in a throwaway repo", () 
   assert.ok(section.includes("`- Filed: <symbol>: <url>`"));
 });
 
-test("every scaffold the live-check section names exists", () => {
-  const cases = [
-    ...liveCheckSection().matchAll(/evals\/([a-z0-9-]+)\/scaffold\.sh/g),
-  ].map((m) => m[1]);
-  assert.ok(cases.length >= 2, "the section names fewer than two scaffolds");
-  for (const name of cases) {
+test("every seed command of the live-check section runs the plugin's scaffold.js on a case folder that exists", () => {
+  const section = liveCheckSection();
+  const LIVE = "plugins/milestone-coherence-reviewer/tests/fixtures/live-check";
+  const commands = [
+    ...section.matchAll(
+      /`node <clone>\/(\S+) <clone>\/(\S+?)(?: (\S+))?`/g,
+    ),
+  ];
+  assert.ok(commands.length >= 2, "the section names fewer than two seed commands");
+  for (const [, script, caseDir] of commands) {
+    assert.equal(script, `${LIVE}/scaffold.js`);
+    assert.ok(caseDir.startsWith(`${LIVE}/`), caseDir);
     assert.ok(
-      fs.existsSync(path.join(PLUGIN, "evals", name, "scaffold.sh")),
-      `evals/${name}/scaffold.sh does not exist`,
+      fs.existsSync(path.join(ROOT, caseDir, "project")),
+      `${caseDir}/project does not exist`,
     );
   }
+  assert.ok(
+    section.includes(
+      `\`node <clone>/${LIVE}/scaffold.js <clone>/${LIVE}/sibling-divergence feature/refunds-report\``,
+    ),
+  );
+  assert.ok(!section.includes("/evals/"), "the section names an evals/ path");
 });
 
 test("the plugin holds none of the files the old plugin had and this one does not carry over", () => {

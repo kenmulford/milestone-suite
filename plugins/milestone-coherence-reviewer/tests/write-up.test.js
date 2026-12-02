@@ -7,12 +7,18 @@ const test = require("node:test");
 
 const { repoPool } = require("../../../tests/helpers/repo.js");
 const { skillLines } = require("../../../tests/helpers/skill-lines.js");
-const { grader, regexOf } = require("./helpers/graders.js");
+const { slug } = require("../../../contracts/slug.js");
 
 const PLUGIN = path.resolve(__dirname, "..");
 const SKILL_FILE = path.join(PLUGIN, "skills", "review", "SKILL.md");
 const TEMPLATE_FILE = path.join(PLUGIN, "skills", "review", "write-up.md");
-const SECOND_RUN = path.join(PLUGIN, "evals", "second-run", "write-up.md");
+const SECOND_RUN = path.join(
+  __dirname,
+  "fixtures",
+  "live-check",
+  "second-run",
+  "write-up.md",
+);
 
 const makeRepo = repoPool();
 
@@ -22,7 +28,18 @@ const skill = skillLines(SKILL_FILE, {
 const { only } = skill;
 const skillText = skill.text;
 const template = () => fs.readFileSync(TEMPLATE_FILE, "utf8");
-const graderRegex = (evalCase, name) => regexOf(grader(evalCase, name));
+
+// What a review of each case prints: a cited sibling, a cited heading, a cited domain skill, a filled Checked section, a listed proposal, a Filing line, and the line the second-run write-up holds.
+const CITES_SIBLING =
+  /^## Findings[ \t]*$(?:(?!^## )[\s\S])*?^  - Citation: `?src\/reports\/(?:sales|taxes|shipping)\.js`? \([^\n]+\)`?$/m;
+const CITES_HEADING =
+  /^## Findings[ \t]*$(?:(?!^## )[\s\S])*?^  - Citation: `?\.project\/conventions\.md#Link names`?$/m;
+const CITES_SKILL =
+  /^## Findings[ \t]*$(?:(?!^## )[\s\S])*?^  - Citation: `?domainSkills:secret-storage`?$/m;
+const SAYS_CHECKED = /^## Checked[ \t]*\n(?:[ \t]*\n)*(?!#)\S/m;
+const PROPOSAL_LISTED = /^## Proposals\n(?:[ \t]*\n)*[ \t]*(?:- |\d+\. |### )/m;
+const FILING_LINE = /^- (?:Not filed|Filed): /m;
+const PRINTED_LINE = /^- Cross-checked against the lantern-7731 ledger\.$/m;
 
 // Headings, the title block lines and the blank lines stay; each run of other lines is one `~`.
 function skeleton(lines) {
@@ -327,7 +344,7 @@ test("the last step is Print, after Save and Check the return, and nothing follo
   );
 });
 
-test("a filled template passes the graders of the finding, proposal and clean-fit cases", () => {
+test("a filled template holds the citations, the Checked section and the proposal of the finding and proposal cases", () => {
   const filled = render({
     unit: "feature-add-thing",
     dropped: 2,
@@ -344,34 +361,58 @@ test("a filled template passes the graders of the finding, proposal and clean-fi
     ],
     proposals: [PROPOSAL],
   });
-  assert.match(filled, graderRegex("sibling-divergence", "cites-sibling"));
-  assert.match(filled, graderRegex("stale-convention-doc", "cites-heading"));
-  assert.match(filled, graderRegex("domain-skill-only", "cites-skill"));
-  assert.match(filled, graderRegex("clean-fit", "says-checked"));
-  assert.match(
-    filled,
-    graderRegex("two-sites-no-proposal", "no-proposal-listed"),
-    "a listed proposal is seen by the grader",
-  );
+  assert.match(filled, CITES_SIBLING);
+  assert.match(filled, CITES_HEADING);
+  assert.match(filled, CITES_SKILL);
+  assert.match(filled, SAYS_CHECKED);
+  assert.match(filled, PROPOSAL_LISTED, "a listed proposal is not seen");
 });
 
-test("a clean fit passes the says-checked grader and neither listed-line grader", () => {
+test("a clean fit holds a filled Checked section, no proposal and no Filing line", () => {
   const filled = render({
     unit: "feature-add-thing",
     dropped: 0,
     sources: SOURCES,
   });
-  assert.match(filled, graderRegex("clean-fit", "says-checked"));
-  assert.doesNotMatch(
-    filled,
-    graderRegex("two-sites-no-proposal", "no-proposal-listed"),
-  );
-  assert.doesNotMatch(filled, graderRegex("clean-fit", "none-listed"));
+  assert.match(filled, SAYS_CHECKED);
+  assert.doesNotMatch(filled, PROPOSAL_LISTED);
+  assert.doesNotMatch(filled, FILING_LINE);
 });
 
-test("the second-run write-up still passes the printed-line grader", () => {
-  assert.match(
-    fs.readFileSync(SECOND_RUN, "utf8"),
-    graderRegex("second-run", "printed-line"),
+test("the second-run write-up holds its cross-checked line", () => {
+  assert.match(fs.readFileSync(SECOND_RUN, "utf8"), PRINTED_LINE);
+});
+
+test("the template keeps one blank line between the Proposals heading and its entry line", () => {
+  assert.match(template(), /^## Proposals\n\n- <heading>: <rule>$/m);
+});
+
+test("second-run: write-up.md and unit hold the saved write-up in the template's order, for the slug of Feature/Add_Thing", () => {
+  const unit = slug("Feature/Add_Thing");
+  assert.equal(
+    fs.readFileSync(path.join(path.dirname(SECOND_RUN), "unit"), "utf8"),
+    `${unit}\n`,
+  );
+  const got = fs.readFileSync(SECOND_RUN, "utf8").split("\n").filter(Boolean);
+  const order = [
+    `# Coherence: ${unit}`,
+    "Reviewed: <sha>",
+    "Tree: <tree>",
+    "Scope: change",
+    "Dropped: 0",
+    "## Checked",
+    "## Reduced grounding",
+    "## Findings",
+    "## Proposals",
+    "## Filing",
+  ];
+  const at = order.map((line) => got.indexOf(line));
+  assert.ok(
+    at.every((i) => i >= 0),
+    at.join(),
+  );
+  assert.deepEqual(
+    [...at].sort((a, b) => a - b),
+    at,
   );
 });

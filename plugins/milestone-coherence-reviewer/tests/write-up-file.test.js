@@ -12,11 +12,11 @@ const {
 } = require("../../../tests/helpers/repo.js");
 const { skillLines } = require("../../../tests/helpers/skill-lines.js");
 const { tempPool } = require("../../../tests/helpers/temp.js");
-const { scaffold } = require("../evals/scaffold.js");
+const { scaffold } = require("./fixtures/live-check/scaffold.js");
 
 const PLUGIN = path.resolve(__dirname, "..");
 const SKILL_FILE = path.join(PLUGIN, "skills", "review", "SKILL.md");
-const SECOND_RUN = path.join(PLUGIN, "evals", "second-run");
+const SECOND_RUN = path.join(__dirname, "fixtures", "live-check", "second-run");
 
 const tmp = tempPool();
 const makeRepo = repoPool();
