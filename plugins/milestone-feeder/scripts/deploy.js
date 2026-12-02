@@ -8,7 +8,7 @@ const { hasWriteAccess, isOutside } = require("../contracts/outside.js");
 const { readConfig } = require("./config.js");
 
 const USAGE =
-  "usage: deploy.js deploy <plan file> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [<card url>] | deploy.js read-body <n> <file> | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file>";
+  "usage: deploy.js deploy <plan file> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [<card url>] | deploy.js read-body <n> <file> [--comments <file>] | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file>";
 const FEEDER_DIR = ".milestone-feeder";
 // A card URL is written into a milestone description as the contract's comment line, so it cannot hold a space, a query or the comment's own closing.
 const CARD_URL = /^https:\/\/trello\.com\/c\/[A-Za-z0-9]+(?:\/[A-Za-z0-9._~%-]*)?$/;
@@ -713,16 +713,50 @@ function runDeploy(args) {
 // ---- read-body
 
 function runReadBody(args) {
-  if (args.length !== 2 || !/^[1-9]\d*$/.test(args[0]) || args[1] === "") throw new DeployError(2, USAGE);
-  const n = Number(args[0]);
+  const positionals = [];
+  let commentsFile;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--comments") {
+      const value = args[++i];
+      if (commentsFile !== undefined || typeof value !== "string" || value === "") throw new DeployError(2, USAGE);
+      commentsFile = value;
+    } else if (args[i].startsWith("--")) {
+      throw new DeployError(2, USAGE);
+    } else {
+      positionals.push(args[i]);
+    }
+  }
+  if (positionals.length !== 2 || !/^[1-9]\d*$/.test(positionals[0]) || positionals[1] === "") throw new DeployError(2, USAGE);
+  const n = Number(positionals[0]);
   const item = ghJson(["api", `${API}issues/${n}`], validIssue);
   if (item.pull_request !== undefined) throw new DeployError(4, `deploy: #${n} is a pull request`);
-  const { facts, outside } = examine(item);
+  const permissions = Object.create(null);
+  const { facts, outside } = examine(item, permissions);
   if (outside) throw new DeployError(6, `deploy: #${n} holds text from an account without write access`);
   try {
-    fs.writeFileSync(args[1], facts.body, "utf8");
+    fs.writeFileSync(positionals[1], facts.body, "utf8");
   } catch {
-    throw new DeployError(2, `deploy: cannot write ${fold(args[1])}`);
+    throw new DeployError(2, `deploy: cannot write ${fold(positionals[1])}`);
+  }
+  if (commentsFile !== undefined) {
+    // The same read that judged the issue: `permissions` holds one answer for every comment author, and a deleted account has no login.
+    const kept = facts.comments
+      .filter((c) => c.author !== null && hasWriteAccess(permissions[c.author]))
+      .map((c) => ({ login: c.author, createdAt: c.createdAt, body: c.body }))
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    try {
+      fs.writeFileSync(commentsFile, `${JSON.stringify(kept, null, 2)}\n`, "utf8");
+    } catch {
+      // Neither file stands on a nonzero exit.
+      for (const file of [positionals[1], commentsFile]) {
+        try {
+          fs.unlinkSync(file);
+        } catch {
+          // The file was never created.
+        }
+      }
+      throw new DeployError(2, `deploy: cannot write ${fold(commentsFile)}`);
+    }
   }
   process.stdout.write(`${sha256(facts.body)}\n`);
   return 0;
