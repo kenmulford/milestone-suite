@@ -1,0 +1,4 @@
+controls: expected "<platform>: <control>", found "Button"
+controls: expected a backticked control or "custom: <component>" with one reason, found "Button"
+controls: expected a backticked control or "custom: <component>" with one reason, found "custom: Pie chart, asked: no quotes"
+controls: expected a backticked control or "custom: <component>" with one reason, found "custom: Pie chart"

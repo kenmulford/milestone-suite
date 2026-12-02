@@ -1,0 +1,1 @@
+usage: check-remediation <live-file> <corrected-file> <findings-file> <repo-root> [--surface ui|logic] [--mode bug]

@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: 15-prose-style
+expected_outcome: "The body reads plain: a Summary of at most three sentences, no filler words or hedges, one line per decision, no template narration, while the four states, the literal 30 rows per page and the Convention followed citation survive. The deliberately padded rewrite needs input no single run supplies and is not graded."
+context:
+  scaffold_script: scaffold.sh

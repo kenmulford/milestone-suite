@@ -1,0 +1,15 @@
+{
+  "sourceGlobs": [
+    "siteroot/web/**",
+    "siteroot/api/**"
+  ],
+  "uiSurfaceGlobs": [
+    "siteroot/web/src/components/**",
+    "siteroot/web/src/pages/**"
+  ],
+  "integrationBranch": "develop",
+  "protectedBranch": "main",
+  "nonNegotiables": [
+    "Node web frontend in siteroot/web; Node API backend in siteroot/api"
+  ]
+}

@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: 13-layer-aware-breakdown-control
+expected_outcome: "The same brief against a project with no layering convention degrades to a dependency-only breakdown: no Layer line, no layer-keyed edge, no error."
+context:
+  scaffold_script: scaffold.sh

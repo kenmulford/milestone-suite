@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: 11-roadmap-fan-out
+expected_outcome: "plan routes the whole-app brief into a roadmap manifest with a strict partition, one plan file per milestone, ui classification per milestone and the payment provider decision parked while siblings continue. The single-milestone collapse and the create deploy loop need other inputs and are not graded."
+context:
+  scaffold_script: scaffold.sh

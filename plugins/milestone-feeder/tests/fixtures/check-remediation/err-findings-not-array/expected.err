@@ -1,0 +1,1 @@
+check-remediation: findings file is not a JSON array: {dir}/findings.json

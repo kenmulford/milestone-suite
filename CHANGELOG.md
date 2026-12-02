@@ -5,6 +5,70 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Rewrite 5: Feeder
+
+**Theme:** The feeder is rewritten as one `plan` skill and two workflows with scripts between them, and `deploy.js` is its only writer to GitHub, so a brief becomes a plan file you review and then a milestone that a rerun does not duplicate.
+
+### ✨ Feeder plugin
+
+| Issue | PR | What |
+|---|---|---|
+| #126 Create the feeder plugin, its kept fixtures and its trigger evals | #168 | `plugins/milestone-feeder/` is a valid plugin at `0.0.0` that holds the kept `check-issue-body` and `build-order` fixtures, the `relay` seeded project and eight trigger evals for `plan`, `file`, `update` and `remediate`. |
+| #127 Make driver triage require Platform source and read cited design files | #168 | The driver's `triage-reviewer` blocks a `ui` or `bug` issue that has no `Platform source:` line. It reads the design files an issue cites, and their layout and words outrank its own preference. |
+| #128 Add the 18 feeder scenario evals | #168 | Eighteen evals on seeded repos grade `plan` through files and tool calls, with a control case for scenarios 13 and 14. An `llm` grader is used only where the rule is a judgment. |
+| #129 Add check-issue-body.js | #168 | One script gates every authored issue body. It skips quoted text and handed-in invariants in its word check, rejects a citation that leaves the repo or names a missing heading, and requires `Platform source:` and `Controls:` on a `ui` issue. |
+| #130 Add the feeder config.js, build-order.js and plan-file.js | #168 | `config.js` reads the feeder, designer and driver config with defaults, `build-order.js` writes the shared-file `after` edges and the Wave lines, and `plan-file.js` renders and parses plan files. A 1.2.2 plan file still reads, and a damaged one fails before anything is written. |
+| #131 Add the breakdown workflow and the architect agent | #168 | The `breakdown` workflow calls the `architect` agent once and returns the candidate issues, edges, product gaps, invariants and departures as one object. A failed call comes back as an error row. |
+| #132 Add the author workflow and the issue-author agent | #168 | The `author` workflow runs one `issue-author` per plan row, four at a time, and each writes its body to the run folder. The workflow returns only tag, status, labels, gap and departures, so no body passes through the main session twice. |
+| #133 Add the feeder plan skill | #168 | `/milestone-feeder:plan` turns a brief into one plan file you review. It asks about each departure from a convention, resolves the milestone title, parks what cannot be built and ends with one line naming the file. |
+| #134 Add deploy.js deploy with a record written after every create | #168 | `deploy.js deploy` creates the milestone and its issues from a plan and writes a record after every create, so a killed run resumes and a rerun creates nothing twice. It matches an issue by recorded number and then by exact title, and rewrites plan tags to issue numbers. |
+| #135 Add the feeder create skill | #168 | `/milestone-feeder:create` deploys a reviewed plan file, keeps parked rows and the rows that depend on them off GitHub, mirrors the milestone to a Trello card and starts the driver on a clean run. |
+| #136 Add the feeder update skill and deploy.js reconcile | #168 | `/milestone-feeder:update` reconciles a changed plan onto the issues `create` wrote, with the body recorded at deploy time as the merge base. A fix made on GitHub and a change made in the plan both survive, and a rerun with nothing new makes zero writes. |
+| #137 Plan a roadmap of several milestones | #168 | A brief that spans several releases is split by the `roadmap-splitter` agent into build-ordered milestones, shown once, and written as a roadmap manifest on a yes. `plan` plans each milestone to its own file and reports a failed one while the rest finish. |
+| #138 Add check-remediation.js and apply-body --expect to deploy.js | #168 | `check-remediation.js` runs the five remediation checks and the body check over a live and a corrected body. `apply-body --expect <sha256>` refuses to write when the live body changed since the read, and refuses an outside issue. |
+| #139 Add the file skill for one verified bug | #168 | `/milestone-feeder:file` turns one verified bug report into one issue in an open milestone, and adopts an issue of the same title instead of creating a second one. |
+| #140 Make plan find and use the approved design set | #168 | `plan` finds the approved design set with `find-design-set.js`. Each `ui` issue cites the set's headings and screen files and copies its `Control` cells into `Controls:` and the acceptance criteria. |
+| #141 Deploy a roadmap and its epic parent | #168 | `deploy.js deploy` takes a roadmap manifest, deploys each milestone in order, then creates or adopts the one `md-epic` parent and links the issues to it. The first issue of every milestone is linked first inside the 100-link cap, and a rerun writes nothing that already matches. |
+| #142 Add the remediate skill and the remediator agent | #168 | `/milestone-feeder:remediate <n>` corrects one issue body against the newest Triage comment and the Resolved comments after it, checks the result and writes it with `apply-body`. Its last line is the verdict the driver reads. |
+| #143 Write the feeder's README, CHANGELOG entries and live check | #168 | The README names the install line and each skill, the feeder's CHANGELOG has its `## Unreleased` entry, and `docs/live-check.md` has the feeder's section. |
+
+### 🔧 Fixes
+
+| Issue | PR | What |
+|---|---|---|
+| Milestone-end findings | #168 | The feeder scripts share their text folds, atomic write, code-fence rule and git and `gh` spawn under `scripts/lib/`, so a rule that stood in several files with different answers stands in one. A killed run's temp file no longer blocks a record write, and a fence indented 4 or more spaces is still masked. |
+| Milestone-end findings | #168 | `deploy.js` is split into `deploy.js`, `deploy-roadmap.js`, `deploy-reconcile.js` and `lib/deploy-core.js`, and a roadmap deploys each milestone in process. An unexpected error in one roadmap entry prints a line, not a stack. |
+| Milestone-end findings | #168 | `plan`, `file` and `update` make their run folder, and `read-body` its output folder, before the first write, because a write into a missing folder failed. |
+| Milestone-end findings | #168 | `config.js` prints `[]` for an unset `domainSkills`, `nonNegotiables` and `uiSurfaceGlobs`, because the `breakdown` and `author` workflows take a list. |
+| Milestone-end findings | #168 | A plan file is named from the milestone title, so `update`'s re-plan keeps its deploy record. |
+| Milestone-end findings | #168 | `deploy` and `reconcile` match a recorded issue only under the row's title or the title the record holds, and take the merge base by issue number. A re-lettered tag no longer names another row's issue, a GitHub rename no longer creates the issue again, and a parked row's entry keeps its own issue held. |
+| Milestone-end findings | #168 | A row whose title the re-plan changed is created as a new issue, and its old issue prints as a stray, because a tag alone can name different work after re-lettering. `reconcile` writes a changed recorded title and skips only a write that would add titles to an old record. |
+| Milestone-end findings | #168 | A plan tag is a hash plus letters and digits, and it is rewritten only when no letter or digit comes before or after it. Cross-repo refs, URLs and heading cites stay as written, and `_#A_` becomes `_#10_`. |
+| Milestone-end findings | #168 | A closed issue's leftover plan tag warns instead of blocking `clean`. `--adopt-milestone` with another number than the record's exits 2, and kill recovery compares descriptions normalized. |
+| Milestone-end findings | #168 | The roadmap deploy links only rows the plan still builds, treats a deleted parent receipt as none, and keeps a parked row's entry from breaking child linking. `pending` lists only the names `create` accepts. |
+| Milestone-end findings | #168 | `check-remediation.js` accepts a replacement that extends the superseded span, and fails a shrink that was never applied, because a correction that left its span in the body passed. |
+| Milestone-end findings | #168 | `check-issue-body.js` reports a `* ` bullet before a checked label, `Depends on` included, with its line number. Tag patterns agree across `plan-file.js`, `build-order.js` and `deploy`. |
+| Milestone-end findings | #168 | `plan` takes a trailing `Explicit title:` and `Split answer:` line off the argument in either order, drops rows that a parked row reaches through shared-file edges, and reads a versioning declaration before any GitHub read. Every eval prompt states its milestone title, and eval 11 states its split answer and declares versioning `none`. |
+| Milestone-end findings | #168 | The `issue-author` agent states the `Controls:` line form, and `create` names the plugin root in the commands it prints. |
+
+### Consumer notes
+
+- No plugin version and no catalog entry changes: `plugin.json` is `0.0.0` and `marketplace.json` is untouched until item 7.1.
+- `/milestone-feeder:setup` is removed, because the bootstrapper owns setup. Run `/milestone-bootstrapper:plan` to write the profile the feeder reads. An absent `driver.json` stops `plan`, `create`, `update` and `file` with one line naming it.
+- `build-roadmap` is no longer a skill, because `plan` holds the roadmap path. Deploy records replace the checkpoint, and the dispatch probe, the file map, the grounding digest, the incremental re-plan and the `logic` label are not carried over.
+- The keys `projectDocs`, `architectAgent`, `issueAuthorAgent`, `issueSize`, `agentIssueTemplate` and the feeder's `sourceGlobs` are retired, because nothing reads them.
+- A 1.2.2 plan file parses and renders byte-equal, so an existing plan file keeps working.
+- `update` creates a new issue for a row whose title you reworded and prints the old issue as a stray. It never closes the old one.
+
+### ⚖️ Post-run audit trail
+
+Judgment-call PRs: none.
+
+- The milestone end used all three fix dispatches and all three `/code-review` runs. The last fix commit was built by the scripts fix agent, continued, and checked on the main thread and by tests that fail on the commit before it, and no reviewer read it.
+- The issue texts of #130, #133, #134, #136, #137 and #141 were amended during the milestone end. A comment on each holds the old and the new lines.
+- The coherence review had 3 findings, and the reviewer leaves A and B were checked. `create` keeps the exact milestone title in its handoff, because the brief names it.
+- A row whose title the re-plan rewords is new work by decision, so its old issue prints as a stray and a person closes it.
+
 ## Rewrite 4: Driver
 
 **Theme:** The driver is rewritten as workflow scripts and one `engine.js` that hold the loops and the bounds, with git and GitHub as the only state, so one command takes a milestone from triage to a merged pull request and typing it again resumes a killed run.

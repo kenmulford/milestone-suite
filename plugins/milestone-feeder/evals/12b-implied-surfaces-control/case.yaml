@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: 12b-implied-surfaces-control
+expected_outcome: "A copy reword names no capability and no entity, so no candidate is implied, the anti-fixation prompt is absent, nothing is parked and the issue cites conventions.md."
+context:
+  scaffold_script: scaffold.sh

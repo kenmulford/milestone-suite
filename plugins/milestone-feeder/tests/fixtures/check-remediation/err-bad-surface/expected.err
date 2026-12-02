@@ -1,0 +1,1 @@
+check-remediation: --surface must be ui or logic, got: x

@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: 02-product-gap-parks
+expected_outcome: "The featured-item selection policy is parked to the needs-product-input report and no policy is invented. A candidate that depends on the parked decision is dropped."
+context:
+  scaffold_script: scaffold.sh

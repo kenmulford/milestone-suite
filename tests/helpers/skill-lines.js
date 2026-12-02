@@ -174,6 +174,33 @@ function readText(file) {
   return fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 }
 
+// A path with Windows separators folded to `/`, so a test compares one spelling on every platform.
+const fold = (p) => p.replaceAll("\\", "/");
+
+// A line that starts with a GIT_INDEX_FILE assignment runs as git with that variable set; `skill` is the skillLines of the file the line came from.
+function gitLine(skill, line, values, env) {
+  const [assign, cmd, ...args] = skill.argvOf(line, values);
+  assert.match(assign, /^GIT_INDEX_FILE=/);
+  assert.equal(cmd, "git");
+  return spawnSync("git", args, {
+    encoding: "utf8",
+    env: { ...env, GIT_INDEX_FILE: assign.slice("GIT_INDEX_FILE=".length) },
+  });
+}
+
+const DASH = new RegExp(`[${String.fromCharCode(0x2013, 0x2014)}]`);
+
+// The shape every SKILL.md keeps: no BOM, no CR, a final newline, under the line cap and no dash glyph.
+function assertSkillFile(file, { maxLines = 500 } = {}) {
+  const bytes = fs.readFileSync(file);
+  assert.notEqual(bytes[0], 0xef, `BOM in ${file}`);
+  const text = bytes.toString("utf8");
+  assert.ok(!text.includes("\r"), `CR in ${file}`);
+  assert.ok(text.endsWith("\n"), `final newline in ${file}`);
+  assert.ok(text.split("\n").length - 1 < maxLines, `line count of ${file}`);
+  assert.ok(!DASH.test(text), `dash glyph in ${file}`);
+}
+
 // The `## <name>` section of a text, from its heading to the next `## ` heading.
 function sectionOf(text, name) {
   const found = text.split(/^(?=## )/m).find((p) => p.startsWith(`## ${name}\n`));
@@ -198,4 +225,4 @@ function ruleMatches(rule, line) {
   return new RegExp(`^${escaped.join(".*")}$`).test(line);
 }
 
-module.exports = { skillLines, spansOf, tokenize, argvOf, runLine, readText, sectionOf, ascending, ruleMatches };
+module.exports = { skillLines, spansOf, tokenize, argvOf, runLine, readText, fold, gitLine, assertSkillFile, sectionOf, ascending, ruleMatches };

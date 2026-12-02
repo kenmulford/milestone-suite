@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: 17-shared-file-ordering
+expected_outcome: "The POST and GET exports candidates share src/routes/index.ts and get an after edge naming it, the Edits line reaches the issue body, src/jobs/manifest.ts is neither edited nor introduced, the purge job survives and the email notifier is parked."
+context:
+  scaffold_script: scaffold.sh

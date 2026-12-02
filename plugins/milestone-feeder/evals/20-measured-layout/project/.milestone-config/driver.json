@@ -1,0 +1,13 @@
+{
+  "sourceGlobs": [
+    "App/**"
+  ],
+  "uiSurfaceGlobs": [
+    "App/**"
+  ],
+  "integrationBranch": "develop",
+  "protectedBranch": "main",
+  "nonNegotiables": [
+    "Never measure a width and feed it back into layout; use size classes or `ViewThatFits`."
+  ]
+}
