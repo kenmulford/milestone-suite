@@ -33,13 +33,14 @@ A brief that implies no screen returns `SCREENS`, `FLOWS`, `STATES`, `UX_GAPS` a
 
 ## SCREENS
 
-One entry per implied screen: `{name, purpose, layout, affordances, pattern_to_mirror}` and, only when an existing surface already implements the screen, `references`.
+One entry per implied screen: `{name, purpose, layout, affordances, pattern_to_mirror}` and, only when an existing surface already implements the screen, `references`, and, only when the brief names a label that the screen shows, `labels`.
 
 - `name` is unique and matches `^[a-z0-9][a-z0-9-]*$`, because `wireframes` returns `{error}` for any other `name` and `check` compares it with the file stem. The same `name` is the identifier in `FLOWS`, `STATES` and `UX_GAPS`.
 - `purpose` is one line.
 - `layout` is the screen's information hierarchy and grouping in one or two lines, because the wireframer draws exactly that structure.
 - `pattern_to_mirror` is the path of an existing surface or the name of a pattern in the project's design system, or `none`.
 - `references` is the path of the file that `uiSurfaceGlobs` matched and that implements the screen, read before you name it. Leave the key out for a new screen and when the globs match nothing, because a path you did not read misleads the next reader.
+- `labels` lists each label the brief names for the screen, word for word and in the brief's own characters, because the `wireframes` args carry no brief and the wireframer can find the user's words nowhere else. Name no label the brief does not name, and leave the key out when it names none.
 
 `affordances` is a list of strings, one per action the screen offers, each reading `<action>: <control>`:
 
@@ -63,6 +64,10 @@ One entry per decision the brief leaves open, `{gap, tag, why_unresolved, brief_
 - `screens` lists the `name` of each `SCREENS` entry that needs the gap resolved.
 
 A `design-resolvable` gap has a conventional default in the project's docs, an existing surface or the framework's documentation. A `design-resolvable` gap is resolved by you in the screens you return and stays listed here. A `product` gap stays open, because a guessed answer is a product decision nobody made: leave it unanswered in the screens, and mark each affected state `gap`.
+
+A hand-built component outside the inventory is one `UX_GAPS` entry with `tag: product` and a `screens` list naming each screen that needs it, because the `design` skill leaves those screens out of the `wireframes` call and they are not drawn. The inventory is the controls of the framework, the UI library and the repo. A component is hand-built when a screen needs it, the inventory holds no control for the job, and no record or request in `custom:` form names it, so a `custom:` affordance with the reason `none found` is that gap.
+
+A control that the framework or the UI library names is never a `product` gap, including when the repo holds a hand-built version of it. Name the framework's control in the affordance and return the hand-built version as a `DEPARTURES` row.
 
 ## DEPARTURES
 
