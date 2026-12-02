@@ -1,0 +1,1222 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const { tempPool } = require("../../../tests/helpers/temp.js");
+const { stubPool, skip } = require("../../../tests/helpers/gh.js");
+const { parsePlan } = require("../scripts/plan-file.js");
+const { rewriteTags, findTags } = require("../scripts/deploy.js");
+const {
+  API, TITLE, pages, write, isWrite, writesOf, bodyOf, callsTo, planText, scratchConsumer, factsRows, permissionRows,
+} = require("./helpers/deploy-world.js");
+
+const SCRIPT = path.join(__dirname, "..", "scripts", "deploy.js");
+const SOURCE = [
+  SCRIPT,
+  path.join(__dirname, "..", "scripts", "deploy-roadmap.js"),
+  path.join(__dirname, "..", "scripts", "deploy-reconcile.js"),
+  path.join(__dirname, "..", "scripts", "lib", "deploy-core.js"),
+]
+  .map((file) => fs.readFileSync(file, "utf8"))
+  .join("\n");
+const LABELS = JSON.parse(
+  fs.readFileSync(path.join(__dirname, "..", "contracts", "labels.json"), "utf8"),
+);
+const temp = tempPool();
+const newStub = stubPool();
+const BACKLINK = "<!-- trello: https://trello.com/c/abc123 -->";
+
+const scratch = (rows, opts) => scratchConsumer(rows, { temp, ...opts });
+
+const recordOf = (repo) =>
+  JSON.parse(fs.readFileSync(path.join(repo.dir, ".milestone-feeder", "deploy-test.json"), "utf8"));
+const hasRecord = (repo) => fs.existsSync(path.join(repo.dir, ".milestone-feeder", "deploy-test.json"));
+
+// One gh stub table for a described world. Every read the script makes is a row, so an unexpected call fails with exit 99.
+function table(w = {}) {
+  const rows = [];
+  const issues = w.issues ?? {};
+  const all = Object.values(issues).flat();
+  const created = (w.creates ?? []).filter(Number.isInteger);
+  const perms = { ken: "write", stranger: "none", ...(w.perms ?? {}) };
+  const milestonesArgv = ["api", `${API}milestones?state=all&per_page=100`];
+  if (w.readFail) rows.push({ match: milestonesArgv, status: 1, stderr: "HTTP 502: bad gateway\n" });
+  rows.push({ match: [...milestonesArgv, "--paginate", "--slurp"], stdout: pages(w.milestones ?? []) });
+  for (const [m, list] of Object.entries(issues)) {
+    rows.push({
+      match: ["api", `${API}issues?milestone=${m}&state=all&per_page=100`, "--paginate", "--slurp"],
+      stdout: pages(
+        list.map((i) => ({
+          number: i.number,
+          title: i.title,
+          state: i.state ?? "open",
+          user: { login: i.author ?? "ken" },
+          created_at: "2026-01-01T00:00:00Z",
+          ...(i.pr ? { pull_request: {} } : {}),
+        })),
+      ),
+    });
+  }
+  for (const i of all) {
+    rows.push(
+      ...factsRows(i, {
+        graphqlFail: (w.graphqlFail ?? []).includes(i.number),
+        comments: (i.comments ?? []).map((c) => ({ created_at: "2026-01-02T00:00:00Z", body: c.body, user: { login: c.author ?? "ken" } })),
+        issueRow: true,
+      }),
+    );
+    rows.push({ match: write(`issues/${i.number}/comments`, "POST"), stdout: "{}" });
+  }
+  rows.push(...permissionRows(perms));
+  rows.push({
+    match: ["api", `${API}labels?per_page=100`, "--paginate", "--slurp"],
+    stdout: pages((w.labels ?? []).map((name) => ({ name }))),
+  });
+  rows.push({ match: ["label", "create"], stdout: "" });
+  const milestoneNumber = w.milestoneCreate ?? 7;
+  if (w.milestoneFail) rows.push({ match: write("milestones", "POST"), status: 1, stderr: "HTTP 422: milestone refused\n" });
+  rows.push({ match: write("milestones", "POST"), stdout: JSON.stringify({ number: milestoneNumber }) });
+  for (const c of w.creates ?? [])
+    rows.push({
+      match: write("issues", "POST"),
+      once: true,
+      ...(Number.isInteger(c) ? { stdout: JSON.stringify({ number: c }) } : { status: 1, stderr: `${c.fail}\n` }),
+    });
+  for (const n of [...all.map((i) => i.number), ...created])
+    rows.push({ match: write(`issues/${n}`, "PATCH"), stdout: "{}" });
+  for (const m of [...(w.milestones ?? []).map((x) => x.number), milestoneNumber]) {
+    if (w.descriptionFail) rows.push({ match: write(`milestones/${m}`, "PATCH"), status: 1, stderr: "HTTP 500: patch refused\n" });
+    rows.push({ match: write(`milestones/${m}`, "PATCH"), stdout: "{}" });
+  }
+  // The milestone read the issue list is compared with. It follows the PATCH rows, because its argv is a prefix of theirs.
+  for (const [m, list] of Object.entries(issues))
+    rows.push({ match: ["api", `${API}milestones/${m}`], stdout: JSON.stringify({ number: Number(m), open_issues: list.length, closed_issues: 0 }) });
+  return rows;
+}
+
+function deploy(stub, repo, args = [], opts = {}) {
+  return stub.run(process.execPath, [SCRIPT, "deploy", opts.planPath ?? repo.planPath, ...args], { cwd: repo.dir });
+}
+
+function lines(text) {
+  return text.split("\n").filter(Boolean);
+}
+
+const milestone = (number, description, extra = {}) => ({ number, title: TITLE, state: "open", description, ...extra });
+
+const AB = [
+  { tag: "#A", title: "First thing", body: "Needs #B and `#A`.\n" },
+  { tag: "#B", title: "Second thing", labels: ["ui"], body: "After #A.\n" },
+];
+
+test("a plan with no milestone creates it and every issue, rewrites the tags and ends clean", { skip }, () => {
+  const repo = scratch(AB);
+  const stub = newStub(table({ labels: ["ui"], creates: [11, 12] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t11\tcreated\n#B\t12\tcreated\nclean\n");
+  const calls = stub.calls().filter((c) => isWrite(c.argv));
+  assert.deepEqual(
+    calls.map((c) => c.argv[1]),
+    [`${API}milestones`, `${API}issues`, `${API}issues`, `${API}issues/11`, `${API}issues/12`, `${API}milestones/7`],
+  );
+  assert.deepEqual(bodyOf(calls[0]), { title: TITLE, description: "- Wave 1: #A, #B\n" });
+  assert.deepEqual(bodyOf(calls[1]), { title: "First thing", body: "Needs #B and `#A`.\n", labels: [], milestone: 7 });
+  assert.deepEqual(bodyOf(calls[2]), { title: "Second thing", body: "After #A.\n", labels: ["ui"], milestone: 7 });
+  assert.deepEqual(bodyOf(calls[3]), { body: "Needs #12 and `#A`.\n" });
+  assert.deepEqual(bodyOf(calls[4]), { body: "After #11.\n" });
+  assert.deepEqual(bodyOf(calls[5]), { description: "- Wave 1: #11, #12\n" });
+  assert.deepEqual(recordOf(repo), {
+    milestone: 7,
+    clean: true,
+    issues: {
+      "#A": { number: 11, body: "Needs #12 and `#A`.\n", title: "First thing" },
+      "#B": { number: 12, body: "After #11.\n", title: "Second thing" },
+    },
+  });
+});
+
+test("a run that fails at the fourth create keeps three creates in the record and resumes without a duplicate", { skip }, () => {
+  const tags = ["#A", "#B", "#C", "#D", "#E"];
+  const rows = tags.map((tag, i) => ({ tag, title: `Row ${tag}`, body: `Next is ${tags[(i + 1) % 5]}.\n` }));
+  const repo = scratch(rows);
+  const first = newStub(table({ creates: [11, 12, 13, { fail: "HTTP 500: server exploded" }] }));
+  const out = deploy(first, repo);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.match(out.stderr, /#D/);
+  assert.match(out.stderr, /HTTP 500: server exploded/);
+  assert.equal(callsTo(first, "issues", "POST").length, 4);
+  assert.deepEqual(recordOf(repo), {
+    milestone: 7,
+    clean: false,
+    issues: Object.fromEntries(
+      repo.plan.issues.slice(0, 3).map((r, i) => [r.tag, { number: 11 + i, body: r.body, title: r.title }]),
+    ),
+  });
+
+  const known = repo.plan.issues.slice(0, 3).map((r, i) => ({ number: 11 + i, title: r.title, body: r.body }));
+  const second = newStub(
+    table({ milestones: [milestone(7, repo.plan.waves)], issues: { 7: known }, creates: [14, 15] }),
+  );
+  const resumed = deploy(second, repo);
+  assert.equal(resumed.status, 0, resumed.stdout + resumed.stderr);
+  assert.deepEqual(
+    callsTo(second, "issues", "POST").map((c) => bodyOf(c).title),
+    ["Row #D", "Row #E"],
+  );
+  assert.equal(callsTo(second, "milestones", "POST").length, 0);
+  const tag = /#[A-E](?![A-Za-z0-9_])/;
+  const patched = writesOf(second).filter((a) => a[3] === "PATCH");
+  assert.equal(patched.length, 6);
+  for (const call of second.calls().filter((c) => c.argv[3] === "PATCH"))
+    assert.ok(!tag.test(call.stdin), call.stdin);
+  assert.equal(recordOf(repo).clean, true);
+});
+
+test("a second deploy over 45 existing issues makes zero writes", { skip }, () => {
+  const tags = Array.from({ length: 45 }, (_, i) => `#T${i + 1}`);
+  const rows = tags.map((tag, i) => ({
+    tag,
+    title: `Issue ${i + 1}`,
+    body: i + 1 < 45 ? `See #T${i + 2}.\n` : "Last.\n",
+  }));
+  const targets = rows.map((r, i) => (i + 1 < 45 ? `See #${101 + i + 1}.\n` : "Last.\n"));
+  const numbers = tags.map((_, i) => 101 + i);
+  const description = `- Wave 1: ${numbers.map((n) => `#${n}`).join(", ")}\n`;
+  const repo = scratch(rows, {
+    record: {
+      milestone: 7,
+      clean: true,
+      issues: Object.fromEntries(tags.map((tag, i) => [tag, { number: numbers[i], body: targets[i] }])),
+    },
+    over: { waves: `- Wave 1: ${tags.join(", ")}\n` },
+  });
+  const stub = newStub(
+    table({
+      milestones: [milestone(7, description)],
+      issues: { 7: rows.map((r, i) => ({ number: numbers[i], title: r.title, body: targets[i] })) },
+    }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(writesOf(stub), []);
+  assert.equal(lines(out.stdout).length, 46);
+  assert.ok(lines(out.stdout).slice(0, 45).every((l) => l.endsWith("\tmatched")));
+  assert.equal(lines(out.stdout)[45], "clean");
+});
+
+test("an adopted milestone that holds no issues gets one issue per plan row", { skip }, () => {
+  const repo = scratch(AB);
+  const stub = newStub(
+    table({ milestones: [milestone(5, "something else")], issues: { 5: [] }, labels: ["ui"], creates: [11, 12] }),
+  );
+  const out = deploy(stub, repo, ["--adopt-milestone", "5"]);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t11\tcreated\n#B\t12\tcreated\nclean\n");
+  assert.equal(callsTo(stub, "milestones", "POST").length, 0);
+  assert.deepEqual(
+    callsTo(stub, "issues", "POST").map((c) => bodyOf(c).milestone),
+    [5, 5],
+  );
+  assert.deepEqual(bodyOf(callsTo(stub, "milestones/5", "PATCH")[0]), { description: "- Wave 1: #11, #12\n" });
+});
+
+test("a closed match is printed as closed and is never recreated, reopened or edited", { skip }, () => {
+  const repo = scratch(AB, { record: { milestone: 7, clean: false, issues: {} } });
+  const stub = newStub(
+    table({
+      milestones: [milestone(7, "x")],
+      issues: { 7: [{ number: 21, title: "First thing", state: "closed", body: "Old closed body\n" }] },
+      labels: ["ui"],
+      creates: [22],
+    }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t21\tclosed\n#B\t22\tcreated\nclean\n");
+  assert.equal(callsTo(stub, "issues", "POST").length, 1);
+  assert.equal(callsTo(stub, "issues/21", "PATCH").length, 0);
+  assert.deepEqual(bodyOf(callsTo(stub, "issues/22", "PATCH")[0]), { body: "After #21.\n" });
+  assert.deepEqual(recordOf(repo).issues["#A"], { number: 21, body: null, title: "First thing" });
+});
+
+test("an issue with a planned title whose author has no write access is not matched", { skip }, () => {
+  const repo = scratch(AB, { record: { milestone: 7, clean: false, issues: {} } });
+  const stub = newStub(
+    table({
+      milestones: [milestone(7, "x")],
+      issues: { 7: [{ number: 31, title: "First thing", author: "stranger", body: "planted\n" }] },
+      labels: ["ui"],
+      creates: [32, 33],
+    }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t32\tcreated\n#B\t33\tcreated\nclean\n");
+  assert.equal(callsTo(stub, "issues/31", "PATCH").length, 0);
+});
+
+const N = new Map([
+  ["#A", 11],
+  ["#B", 12],
+]);
+const F = "```";
+const REWRITE_ROWS = [
+  ["see #A.", "see #11."],
+  ["#A", "#11"],
+  ["#A\n", "#11\n"],
+  ["#A and #B", "#11 and #12"],
+  ["(#A)", "(#11)"],
+  ["#A-1", "#11-1"],
+  ["#AB #A_ #A1 #Ax", "#AB #11_ #A1 #Ax"],
+  ["hex #A1B2C3 and #A", "hex #A1B2C3 and #11"],
+  ["not a tag #C", "not a tag #C"],
+  [`a\n${F}\n#A\n${F}\n#A`, `a\n${F}\n#A\n${F}\n#11`],
+  ["~~~\n#A\n~~~\n#A", "~~~\n#A\n~~~\n#11"],
+  ["   ```\n#A\n   ```\n#A", "   ```\n#A\n   ```\n#11"],
+  [`\`\`\`\`\n#A\n${F}\n#A\n\`\`\`\`\n#A`, `\`\`\`\`\n#A\n${F}\n#A\n\`\`\`\`\n#11`],
+  [`${F}\n#A\nstill #A`, `${F}\n#A\nstill #A`],
+  ["~~~\n#A\n```\n#A", "~~~\n#A\n```\n#A"],
+  ["`#A` #A", "`#A` #11"],
+  ["``a ` #A`` #A", "``a ` #A`` #11"],
+  ["a ` #A", "a ` #11"],
+  ["`a\n#A`", "`a\n#A`"],
+  ["`a\n\n#A`", "`a\n\n#11`"],
+];
+
+test("rewriteTags rewrites a tag outside code and leaves hex codes, fences and code spans", () => {
+  for (const [input, expected] of REWRITE_ROWS)
+    assert.equal(rewriteTags(input, N), expected, JSON.stringify(input));
+});
+
+test("findTags names each plan tag left outside code with its line", () => {
+  assert.deepEqual(findTags("x\n`#B`\n#A and #C\n", new Set(["#A", "#B"])), [{ tag: "#A", line: 3 }]);
+});
+
+test("the milestone description changes only above its final Trello back-link and keeps it on a second deploy", { skip }, () => {
+  const repo = scratch(AB);
+  const live = `legacy\nmore\n\n${BACKLINK}`;
+  const first = newStub(
+    table({ milestones: [milestone(5, live)], issues: { 5: [] }, labels: ["ui"], creates: [11, 12] }),
+  );
+  const out = deploy(first, repo, ["--adopt-milestone", "5"]);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  const patched = `- Wave 1: #11, #12\n\n${BACKLINK}`;
+  assert.deepEqual(bodyOf(callsTo(first, "milestones/5", "PATCH")[0]), { description: patched });
+
+  const second = newStub(
+    table({
+      milestones: [milestone(5, patched.replace(/\n/g, "\r\n"))],
+      issues: {
+        5: [
+          { number: 11, title: "First thing", body: "Needs #12 and `#A`.\n" },
+          { number: 12, title: "Second thing", body: "After #11.\n" },
+        ],
+      },
+    }),
+  );
+  const again = deploy(second, repo);
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.deepEqual(writesOf(second), []);
+});
+
+test("labels are created from labels.json when missing, never edited and a logic label is never applied", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "One", body: "a\n" },
+    { tag: "#B", title: "Two", labels: ["ui", "risk:light"], body: "b\n" },
+    { tag: "#C", title: "Three", labels: ["risk:heavy"], body: "c\n" },
+  ];
+  const repo = scratch(rows);
+  const stub = newStub(table({ labels: ["UI"], creates: [11, 12, 13] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  const entry = (name) => LABELS.find((l) => l.name === name);
+  const argv = stub.argv();
+  const created = argv.filter((a) => a[0] === "label");
+  assert.deepEqual(created, [
+    ["label", "create", "risk:light", "--color", entry("risk:light").color, "--description", entry("risk:light").description],
+    ["label", "create", "risk:heavy", "--color", entry("risk:heavy").color, "--description", entry("risk:heavy").description],
+  ]);
+  stub.assertNoForce();
+  assert.ok(
+    argv.findIndex((a) => a[0] === "label") < argv.findIndex((a) => a[1] === `${API}issues` && isWrite(a)),
+  );
+  assert.deepEqual(
+    callsTo(stub, "issues", "POST").map((c) => bodyOf(c).labels),
+    [[], ["ui", "risk:light"], ["risk:heavy"]],
+  );
+  assert.ok(!argv.some((a) => a[1] === `${API}labels` && isWrite(a)));
+});
+
+test("a failed write prints gh's error and the name of the write, exits 4 and keeps what finished", { skip }, () => {
+  const milestoneRepo = scratch(AB);
+  const milestoneStub = newStub(table({ milestoneFail: true }));
+  const milestoneOut = deploy(milestoneStub, milestoneRepo);
+  assert.equal(milestoneOut.status, 4);
+  assert.match(milestoneOut.stderr, /milestone create/);
+  assert.match(milestoneOut.stderr, /HTTP 422: milestone refused/);
+  assert.deepEqual(recordOf(milestoneRepo), { milestone: null, clean: false, issues: {} });
+
+  const descRepo = scratch(AB);
+  const descStub = newStub(table({ labels: ["ui"], creates: [11, 12], descriptionFail: true }));
+  const descOut = deploy(descStub, descRepo);
+  assert.equal(descOut.status, 4);
+  assert.match(descOut.stderr, /description patch/);
+  assert.match(descOut.stderr, /HTTP 500: patch refused/);
+  assert.deepEqual(recordOf(descRepo).issues["#B"], { number: 12, body: "After #11.\n", title: "Second thing" });
+  assert.equal(recordOf(descRepo).clean, false);
+});
+
+test("a failed read prints gh's error, exits 4 before any write and writes no record", { skip }, () => {
+  const repo = scratch(AB);
+  const stub = newStub(table({ readFail: true }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 4);
+  assert.match(out.stderr, /HTTP 502: bad gateway/);
+  assert.deepEqual(writesOf(stub), []);
+  assert.equal(hasRecord(repo), false);
+});
+
+test("a live body that matches neither the record nor the plan is kept; an equal body is matched; a record body is edited", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "Alpha", body: "See #B.\n" },
+    { tag: "#B", title: "Beta", body: "See #A.\n" },
+    { tag: "#C", title: "Gamma", body: "Plain.\n" },
+  ];
+  const bom = String.fromCharCode(0xfeff);
+  const repo = scratch(rows, {
+    record: {
+      milestone: 7,
+      clean: false,
+      issues: {
+        "#A": { number: 41, body: "recorded A\n" },
+        "#B": { number: 42, body: "See #A.\n" },
+        "#C": { number: 43, body: "Old C\n" },
+      },
+    },
+  });
+  const stub = newStub(
+    table({
+      milestones: [milestone(7, "- Wave 1: #41, #42, #43\n")],
+      issues: {
+        7: [
+          { number: 41, title: "Alpha", body: "hand edited text\n" },
+          { number: 42, title: "Beta", body: `${bom}See #41.\n\n` },
+          { number: 43, title: "Gamma", body: "Old C\r\n" },
+        ],
+      },
+    }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t41\tkept\n#B\t42\tmatched\n#C\t43\tmatched\nclean\n");
+  assert.deepEqual(
+    writesOf(stub).map((a) => a[1]),
+    [`${API}issues/43`],
+  );
+  assert.deepEqual(recordOf(repo).issues, {
+    "#A": { number: 41, body: "recorded A\n", title: "Alpha" },
+    "#B": { number: 42, body: "See #41.\n", title: "Beta" },
+    "#C": { number: 43, body: "Plain.\n", title: "Gamma" },
+  });
+});
+
+test("a run that ends with a plan tag in a kept body names the tag and where it sits and exits 4", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "Alpha", body: "See #B.\n" },
+    { tag: "#B", title: "Beta", body: "Plain.\n" },
+  ];
+  const repo = scratch(rows, { record: { milestone: 7, clean: false, issues: {} } });
+  const stub = newStub(
+    table({
+      milestones: [milestone(7, "- Wave 1: #41, #42\n")],
+      issues: {
+        7: [
+          { number: 41, title: "Alpha", body: "hand edited, mentions #B\n" },
+          { number: 42, title: "Beta", body: "Plain.\n" },
+        ],
+      },
+    }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.match(out.stderr, /#B.*issue #41.*line 1/);
+  assert.ok(!lines(out.stdout).includes("clean"));
+  assert.equal(recordOf(repo).clean, false);
+});
+
+test("a plan that plan-file.js parse rejects exits 2 before any gh call, printing what the parse printed", { skip }, () => {
+  const repo = scratch(AB);
+  fs.writeFileSync(path.join(repo.dir, repo.planPath), "not a plan\n");
+  const stub = newStub(table());
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 2);
+  assert.match(out.stderr, /^plan-file: missing header line # Milestone plan:/);
+  assert.deepEqual(stub.calls(), []);
+  assert.equal(hasRecord(repo), false);
+});
+
+test("a missing driver.json exits 2 before any gh call", { skip }, () => {
+  const repo = scratch(AB, { driver: false });
+  const stub = newStub(table());
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 2);
+  assert.match(out.stderr, /No \.milestone-config\/driver\.json/);
+  assert.deepEqual(stub.calls(), []);
+});
+
+test("an exact-title milestone with no recorded or plan number needs the flag: one line per match, exit 3, no write", { skip }, () => {
+  const repo = scratch(AB);
+  const stub = newStub(table({ milestones: [milestone(5, "a"), milestone(6, "b", { state: "closed" })] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 3, out.stdout + out.stderr);
+  const rows = lines(out.stdout);
+  assert.equal(rows.length, 2);
+  assert.match(rows[0], /#5 \(open\)/);
+  assert.match(rows[1], /#6 \(closed\)/);
+  assert.deepEqual(writesOf(stub), []);
+  assert.equal(hasRecord(repo), false);
+});
+
+test("a record with a null milestone adopts the empty exact-title milestone whose description equals the plan's", { skip }, () => {
+  const repo = scratch(AB, { record: { milestone: null, clean: false, issues: {} } });
+  const stub = newStub(
+    table({ milestones: [milestone(5, repo.plan.waves)], issues: { 5: [] }, labels: ["ui"], creates: [11, 12] }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(callsTo(stub, "milestones", "POST").length, 0);
+  assert.deepEqual(
+    callsTo(stub, "issues", "POST").map((c) => bodyOf(c).milestone),
+    [5, 5],
+  );
+});
+
+test("--adopt-milestone naming no milestone or another title exits 2 with one stderr line and no write", { skip }, () => {
+  const repo = scratch(AB);
+  const stub = newStub(table({ milestones: [milestone(5, "a"), { number: 8, title: "Other", state: "open", description: "" }] }));
+  for (const number of ["99", "8"]) {
+    const out = deploy(stub, repo, ["--adopt-milestone", number]);
+    assert.equal(out.status, 2, out.stdout + out.stderr);
+    assert.equal(lines(out.stderr).length, 1, out.stderr);
+  }
+  assert.deepEqual(writesOf(stub), []);
+});
+
+test("a plan file not named plan-<slug>.md exits 2 with one stderr line and no gh call", { skip }, () => {
+  const repo = scratch(AB, { name: "notes.md" });
+  const stub = newStub(table());
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 2);
+  assert.equal(lines(out.stderr).length, 1, out.stderr);
+  assert.deepEqual(stub.calls(), []);
+});
+
+test("a plan tag outside #[A-Za-z0-9]+ exits 2 with one stderr line naming it and no gh call", { skip }, () => {
+  for (const tag of ["#A-1", "#A_1"]) {
+    const repo = scratch([
+      { tag: "#B", title: "Plain", body: "Plain.\n" },
+      { tag, title: "Odd tag", body: "See #B.\n" },
+    ]);
+    const stub = newStub(table());
+    const out = deploy(stub, repo);
+    assert.equal(out.status, 2, out.stdout + out.stderr);
+    assert.equal(lines(out.stderr).length, 1, out.stderr);
+    assert.ok(out.stderr.includes(tag), out.stderr);
+    assert.deepEqual(stub.calls(), []);
+    assert.equal(hasRecord(repo), false);
+  }
+});
+
+test("no subcommand, an unknown one and a deploy with no plan file exit 2 with one stderr line and no gh call", { skip }, () => {
+  const repo = scratch(AB);
+  const stub = newStub(table());
+  for (const args of [[], ["bogus"], ["deploy"], ["deploy", "a", "b"]]) {
+    const out = stub.run(process.execPath, [SCRIPT, ...args], { cwd: repo.dir });
+    assert.equal(out.status, 2, args.join(" "));
+    assert.equal(lines(out.stderr).length, 1, out.stderr);
+  }
+  assert.deepEqual(stub.calls(), []);
+});
+
+test("deploy.js sets NoDefaultCurrentDirectoryInExePath before it starts gh", { skip }, () => {
+  const repo = scratch(AB);
+  const bin = temp("deploy-gh-");
+  const seen = path.join(bin, "seen.txt");
+  fs.writeFileSync(
+    path.join(bin, "gh"),
+    `#!/usr/bin/env node\nrequire("node:fs").writeFileSync(${JSON.stringify(seen)}, String(process.env.NoDefaultCurrentDirectoryInExePath));\nprocess.exitCode = 1;\n`,
+    { mode: 0o755 },
+  );
+  const env = { ...process.env, PATH: [bin, process.env.PATH].join(path.delimiter) };
+  delete env.NoDefaultCurrentDirectoryInExePath;
+  const out = spawnSync(process.execPath, [SCRIPT, "deploy", repo.planPath], { cwd: repo.dir, env, encoding: "utf8" });
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.equal(fs.readFileSync(seen, "utf8"), "1");
+});
+
+test("deploy.js requires only Node built-ins and files of the plugin", () => {
+  const specifiers = [...SOURCE.matchAll(/require\("([^"]+)"\)/g)].map((m) => m[1]);
+  assert.ok(specifiers.length > 0);
+  for (const s of specifiers) assert.ok(s.startsWith("node:") || s.startsWith("."), s);
+});
+
+test("read-body writes the body unchanged, prints its sha256 and exits 0", { skip }, () => {
+  const repo = scratch(AB);
+  const body = "First line\r\nsecond é line\n\n";
+  const stub = newStub(table({ issues: { 7: [{ number: 51, title: "T", body }] } }));
+  const file = path.join(repo.dir, "live.md");
+  const out = stub.run(process.execPath, [SCRIPT, "read-body", "51", file], { cwd: repo.dir });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(fs.readFileSync(file, "utf8"), body);
+  assert.equal(out.stdout, `${crypto.createHash("sha256").update(Buffer.from(body, "utf8")).digest("hex")}\n`);
+});
+
+test("read-body exits 6 without a write for an outside issue and 4 on a failed gh read", { skip }, () => {
+  const repo = scratch(AB);
+  const file = path.join(repo.dir, "live.md");
+  const outside = newStub(table({ issues: { 7: [{ number: 52, title: "T", author: "stranger", body: "x\n" }] } }));
+  const refused = outside.run(process.execPath, [SCRIPT, "read-body", "52", file], { cwd: repo.dir });
+  assert.equal(refused.status, 6, refused.stdout + refused.stderr);
+  assert.equal(fs.existsSync(file), false);
+  const failing = newStub(table({ issues: { 7: [{ number: 53, title: "T", body: "x\n" }] }, graphqlFail: [53] }));
+  const failed = failing.run(process.execPath, [SCRIPT, "read-body", "53", file], { cwd: repo.dir });
+  assert.equal(failed.status, 4, failed.stdout + failed.stderr);
+  assert.equal(fs.existsSync(file), false);
+});
+
+test("read-body makes the folder of its output file", { skip }, () => {
+  const repo = scratch(AB);
+  const stub = newStub(table({ issues: { 7: [{ number: 51, title: "T", body: "Live\n" }] } }));
+  const file = path.join(repo.dir, "not-made", "brief.md");
+  const out = stub.run(process.execPath, [SCRIPT, "read-body", "51", file], { cwd: repo.dir });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(fs.readFileSync(file, "utf8"), "Live\n");
+});
+
+// ---- end-of-milestone fixes
+
+const EXPORT_ROWS = [
+  { tag: "#A", title: "Add export button", body: "Plain A.\n" },
+  { tag: "#B", title: "Add audit log", body: "Plain B.\n" },
+];
+const EXPORT_RECORD = {
+  milestone: 7,
+  clean: false,
+  issues: { "#A": { number: 10, body: "Plain A.\n" }, "#B": { number: 11, body: "Plain B.\n" } },
+};
+const EXPORT_ISSUES = [
+  { number: 10, title: "Add export helper", body: "Helper.\n" },
+  { number: 11, title: "Add export button", body: "Plain A.\n" },
+];
+
+test("a recorded tag match whose issue has another title falls through to the title match, in deploy", { skip }, () => {
+  const repo = scratch(EXPORT_ROWS, { record: EXPORT_RECORD });
+  const stub = newStub(table({ milestones: [milestone(7, "x")], issues: { 7: EXPORT_ISSUES }, creates: [12] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t11\tmatched\n#B\t12\tcreated\nclean\n");
+  assert.equal(callsTo(stub, "issues/10", "PATCH").length, 0);
+  assert.equal(callsTo(stub, "issues/11", "PATCH").length, 0);
+  assert.deepEqual(recordOf(repo).issues["#A"], { number: 11, body: "Plain A.\n", title: "Add export button" });
+});
+
+// #A is re-lettered onto the issue the record holds under #B.
+const RELETTER_ROWS = [
+  { tag: "#A", title: "Add export button", body: "Button v2.\n" },
+  { tag: "#B", title: "Add audit log", body: "Log.\n" },
+];
+const RELETTER_WORLD = {
+  milestones: [milestone(7, "x")],
+  issues: {
+    7: [
+      { number: 10, title: "Add export helper", body: "Helper.\n" },
+      { number: 11, title: "Add export button", body: "Button v1.\n" },
+    ],
+  },
+  creates: [12],
+};
+const relettered = () =>
+  scratch(RELETTER_ROWS, {
+    record: { milestone: 7, clean: false, issues: { "#A": { number: 10, body: "Helper.\n" }, "#B": { number: 11, body: "Button v1.\n" } } },
+  });
+
+test("a re-lettered match takes its base body from the record entry with the same number, so deploy edits the live body", { skip }, () => {
+  const repo = relettered();
+  const stub = newStub(table(RELETTER_WORLD));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t11\tmatched\n#B\t12\tcreated\nclean\n");
+  assert.deepEqual(callsTo(stub, "issues/11", "PATCH").map(bodyOf), [{ body: "Button v2.\n" }]);
+  assert.equal(recordOf(repo).issues["#A"].body, "Button v2.\n");
+});
+
+test("a re-lettered match takes its base body from the record entry with the same number, so reconcile patches the live body", { skip }, () => {
+  const repo = relettered();
+  const stub = newStub(table(RELETTER_WORLD));
+  const out = stub.run(process.execPath, [SCRIPT, "reconcile", repo.planPath], { cwd: repo.dir });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.ok(out.stdout.startsWith("#A\t11\tpatched\n"), out.stdout);
+  assert.deepEqual(callsTo(stub, "issues/11", "PATCH").map(bodyOf), [{ body: "Button v2.\n" }]);
+});
+
+test("an issue renamed on GitHub stays matched through its recorded title: no duplicate, no stray line", { skip }, () => {
+  const rows = [{ tag: "#A", title: "Add export button", body: "Plain A.\n" }];
+  const repo = scratch(rows);
+  const first = deploy(newStub(table({ creates: [10] })), repo);
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  assert.equal(recordOf(repo).issues["#A"].title, "Add export button");
+  const world = {
+    milestones: [milestone(7, "- Wave 1: #10\n")],
+    issues: { 7: [{ number: 10, title: "Add CSV export button", body: "Plain A.\n" }] },
+  };
+  const stub = newStub(table(world));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t10\tmatched\nclean\n");
+  assert.equal(callsTo(stub, "issues", "POST").length, 0);
+  const again = newStub(table(world)).run(process.execPath, [SCRIPT, "reconcile", repo.planPath], { cwd: repo.dir });
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.equal(again.stdout, "#A\t10\tmatched\n");
+});
+
+test("a recorded tag now holding other work does not claim its issue: a renamed issue follows its recorded title to the re-lettered row", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "Add logging", body: "Log.\n" },
+    { tag: "#B", title: "Login form", body: "Form.\n" },
+  ];
+  const repo = scratch(rows, { record: { milestone: 7, clean: false, issues: { "#A": { number: 5, body: "Form.\n", title: "Login form" } } } });
+  const world = {
+    milestones: [milestone(7, "- Wave 1: #6, #5\n")],
+    issues: {
+      7: [
+        { number: 5, title: "Sign-in form", body: "Form.\n" },
+        { number: 6, title: "Add logging", body: "Log.\n" },
+      ],
+    },
+  };
+  const stub = newStub(table(world));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t6\tmatched\n#B\t5\tmatched\nclean\n");
+  assert.equal(callsTo(stub, "issues", "POST").length, 0);
+  const again = newStub(table(world)).run(process.execPath, [SCRIPT, "reconcile", repo.planPath], { cwd: repo.dir });
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.equal(again.stdout, "#A\t6\tmatched\n#B\t5\tmatched\n");
+});
+
+// #C parks the work the record holds under #B, and the work it held under #C is gone from the plan.
+const PARKED_ROWS = [
+  { tag: "#A", title: "Alpha", body: "Alpha.\n" },
+  { tag: "#C", title: "Export button", marker: "parked", body: "" },
+];
+const parkedRepo = () =>
+  scratch(PARKED_ROWS, {
+    record: {
+      milestone: 7,
+      clean: false,
+      issues: {
+        "#B": { number: 6, body: "Export.\n", title: "Export button" },
+        "#C": { number: 7, body: "Filter.\n", title: "Old filter" },
+      },
+    },
+  });
+const PARKED_WORLD = {
+  milestones: [milestone(7, "- Wave 1: #8, #C\n")],
+  issues: {
+    7: [
+      { number: 6, title: "Export button", body: "Export.\n" },
+      { number: 7, title: "Old filter", body: "Filter.\n" },
+      { number: 8, title: "Alpha", body: "Alpha.\n" },
+    ],
+  },
+};
+
+test("a parked row carries the entry whose recorded title is its own, not the one its tag held, in deploy", { skip }, () => {
+  const repo = parkedRepo();
+  const out = deploy(newStub(table(PARKED_WORLD)), repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  const issues = recordOf(repo).issues;
+  assert.deepEqual(Object.keys(issues).sort(), ["#A", "#C"]);
+  assert.equal(issues["#C"].number, 6);
+});
+
+test("a parked row prints the number its own title was recorded with and its old tag's issue is the stray, in reconcile", { skip }, () => {
+  const repo = parkedRepo();
+  const out = newStub(table(PARKED_WORLD)).run(process.execPath, [SCRIPT, "reconcile", repo.planPath], { cwd: repo.dir });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(
+    out.stdout,
+    "#A\t8\tmatched\n#C\t6\tparked\n🔴 Issue #7 Old filter: open in the milestone, and the plan no longer holds it.\n",
+  );
+});
+
+test("a parked row's carried record entry is dropped when a matched row holds the same number", { skip }, () => {
+  const rows = [
+    { tag: "#B", title: "Add SSO", marker: "parked", body: "" },
+    { tag: "#C", title: "Add audit log", body: "Log.\n" },
+  ];
+  const repo = scratch(rows, { record: { milestone: 7, clean: false, issues: { "#B": { number: 12, body: "Log.\n" } } } });
+  const stub = newStub(
+    table({ milestones: [milestone(7, "- Wave 1: #B, #12\n")], issues: { 7: [{ number: 12, title: "Add audit log", body: "Log.\n" }] } }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "🔴 #B Add SSO: no question recorded\n#B\t\tparked\n#C\t12\tmatched\nclean\n");
+  const issues = recordOf(repo).issues;
+  assert.deepEqual(Object.keys(issues), ["#C"]);
+  assert.equal(issues["#C"].number, 12);
+});
+
+test("a recorded tag match whose issue has another title falls through to the title match, in reconcile", { skip }, () => {
+  const repo = scratch(EXPORT_ROWS, { record: EXPORT_RECORD });
+  const stub = newStub(table({ milestones: [milestone(7, "x")], issues: { 7: EXPORT_ISSUES }, creates: [12] }));
+  const out = stub.run(process.execPath, [SCRIPT, "reconcile", repo.planPath], { cwd: repo.dir });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.ok(out.stdout.startsWith("#A\t11\tmatched\n#B\t12\tcreated\n"), out.stdout);
+  assert.equal(callsTo(stub, "issues/10", "PATCH").length, 0);
+});
+
+test("a tag after a letter, a digit or an underscore is no plan tag, and one after a slash or a dot is, in the rewrite and in findTags", () => {
+  const numbers = new Map([
+    ["#A", 11],
+    ["#2", 12],
+    ["#B", 13],
+  ]);
+  const tags = new Set(numbers.keys());
+  const rows = [
+    ["acme/lib#2", "acme/lib#2", 0],
+    ["acme/lib#A", "acme/lib#A", 0],
+    ["spec.md#A", "spec.md#A", 0],
+    ["guide#A", "guide#A", 0],
+    ["https://x.dev/guide#A", "https://x.dev/guide#A", 0],
+    ["(#A)", "(#11)", 1],
+    ["#A,", "#11,", 1],
+    ["see\n#2 and (#2)", "see\n#12 and (#12)", 2],
+    ["#A", "#11", 1],
+    ["#A/#B", "#11/#13", 2],
+    ["docs/#A and v1.#B", "docs/#11 and v1.#13", 2],
+    ["_#A_", "_#11_", 1],
+    ["_#A", "_#11", 1],
+  ];
+  for (const [input, expected, count] of rows) {
+    assert.equal(rewriteTags(input, numbers), expected, JSON.stringify(input));
+    assert.equal(findTags(input, tags).length, count, JSON.stringify(input));
+  }
+});
+
+test("a closed matched issue that still holds a plan tag ends clean with one warning line", { skip }, () => {
+  const repo = scratch(AB, { record: { milestone: 7, clean: false, issues: {} } });
+  const stub = newStub(
+    table({
+      milestones: [milestone(7, "x")],
+      issues: { 7: [{ number: 21, title: "First thing", state: "closed", body: "Needs #B still\n" }] },
+      labels: ["ui"],
+      creates: [22],
+    }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t21\tclosed\n#B\t22\tcreated\nclean\n");
+  assert.equal(out.stderr, "deploy: issue #21 is closed and still holds plan tag #B\n");
+  assert.equal(recordOf(repo).clean, true);
+  assert.equal(callsTo(stub, "issues/21", "PATCH").length, 0);
+});
+
+test("--adopt-milestone naming another number than the one the record resolves exits 2 with no write, and the same number deploys", { skip }, () => {
+  const repo = scratch(AB, { record: { milestone: 4, clean: false, issues: {} } });
+  const stub = newStub(
+    table({ milestones: [milestone(4, repo.plan.waves), milestone(9, "other")], issues: { 4: [] }, labels: ["ui"], creates: [11, 12] }),
+  );
+  const refused = deploy(stub, repo, ["--adopt-milestone", "9"]);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.equal(lines(refused.stderr).length, 1, refused.stderr);
+  assert.match(refused.stderr, /\b4\b.*\b9\b|\b9\b.*\b4\b/);
+  assert.deepEqual(writesOf(stub), []);
+  const same = deploy(stub, repo, ["--adopt-milestone", "4"]);
+  assert.equal(same.status, 0, same.stdout + same.stderr);
+  assert.equal(callsTo(stub, "milestones", "POST").length, 0);
+  assert.deepEqual(
+    callsTo(stub, "issues", "POST").map((c) => bodyOf(c).milestone),
+    [4, 4],
+  );
+});
+
+test("--adopt-milestone naming the milestone the record resolves deploys even when GitHub renamed it", { skip }, () => {
+  const repo = scratch(AB, { record: { milestone: 4, clean: false, issues: {} } });
+  const stub = newStub(
+    table({ milestones: [milestone(4, repo.plan.waves, { title: "Renamed on GitHub" })], issues: { 4: [] }, labels: ["ui"], creates: [11, 12] }),
+  );
+  const out = deploy(stub, repo, ["--adopt-milestone", "4"]);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(callsTo(stub, "milestones", "POST").length, 0);
+});
+
+test("a second deploy that parks a row keeps its record entry, so reconcile lists it parked with no red line", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "Alpha", body: "Plain.\n" },
+    { tag: "#B", title: "Beta", body: "Other.\n" },
+  ];
+  const repo = scratch(rows);
+  const first = deploy(newStub(table({ creates: [11, 12] })), repo);
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  fs.writeFileSync(
+    path.join(repo.dir, repo.planPath),
+    planText([rows[0], { tag: "#B", title: "Beta", marker: "parked", body: "" }]),
+  );
+  const world = {
+    milestones: [milestone(7, "- Wave 1: #11, #12\n")],
+    issues: { 7: [{ number: 11, title: "Alpha", body: "Plain.\n" }, { number: 12, title: "Beta", body: "Other.\n" }] },
+  };
+  const second = deploy(newStub(table(world)), repo);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.deepEqual(Object.keys(recordOf(repo).issues), ["#A", "#B"]);
+  const out = newStub(table(world)).run(process.execPath, [SCRIPT, "reconcile", repo.planPath], { cwd: repo.dir });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t11\tmatched\n#B\t12\tparked\n");
+});
+
+test("a kill recovery adopts an empty milestone whose description lacks the plan's final newline", { skip }, () => {
+  const repo = scratch(AB, { record: { milestone: null, clean: false, issues: {} } });
+  const stub = newStub(
+    table({ milestones: [milestone(5, repo.plan.waves.replace(/\n+$/, ""))], issues: { 5: [] }, labels: ["ui"], creates: [11, 12] }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(callsTo(stub, "milestones", "POST").length, 0);
+  assert.deepEqual(
+    callsTo(stub, "issues", "POST").map((c) => bodyOf(c).milestone),
+    [5, 5],
+  );
+});
+
+// ---- pending
+
+const FENCE = "```";
+const pending = (repo, args = []) =>
+  spawnSync(process.execPath, [SCRIPT, "pending", ...args], { cwd: repo.dir, encoding: "utf8" });
+const listed = (out) => lines(out.stdout).map((l) => l.replaceAll("\\", "/"));
+const doneRecord = (tags, extra = {}) => ({
+  milestone: 7,
+  clean: true,
+  issues: Object.fromEntries(tags.map((t, i) => [t, { number: 11 + i, body: "x\n" }])),
+  ...extra,
+});
+
+test("pending lists a plan file with no record, an unclean record or a missing issue number, and not a finished one", () => {
+  const absent = scratch(AB);
+  const out = pending(absent);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(listed(out), [".milestone-feeder/plan-test.md"]);
+
+  const unclean = scratch(AB, { record: doneRecord(["#A", "#B"], { clean: false }) });
+  assert.deepEqual(listed(pending(unclean)), [".milestone-feeder/plan-test.md"]);
+
+  const short = scratch(AB, { record: doneRecord(["#A"]) });
+  assert.deepEqual(listed(pending(short)), [".milestone-feeder/plan-test.md"]);
+
+  const done = scratch(AB, { record: doneRecord(["#A", "#B"]) });
+  const finished = pending(done);
+  assert.equal(finished.status, 0, finished.stdout + finished.stderr);
+  assert.equal(finished.stdout, "");
+});
+
+test("pending asks no issue number of a parked, dropped or dependent row", () => {
+  const rows = [
+    { tag: "#A", title: "First thing", body: "Plain.\n" },
+    { tag: "#P", title: "Parked thing", marker: "parked", body: "" },
+    { tag: "#C", title: "Third thing", body: "Intro.\n\n## Dependencies\n\n- Depends on #P - needs it.\n" },
+    { tag: "#G", title: "Dropped thing", marker: "dropped - depends on parked #P", body: "" },
+  ];
+  const done = scratch(rows, { record: doneRecord(["#A"]) });
+  assert.equal(pending(done).stdout, "");
+  const none = scratch(rows, { record: doneRecord([]) });
+  assert.deepEqual(listed(pending(none)), [".milestone-feeder/plan-test.md"]);
+});
+
+test("pending lists a plan file that plan-file.js parse rejects, sorts by name and ignores other files", () => {
+  const repo = scratch(AB, { name: "plan-b.md" });
+  const dir = path.join(repo.dir, ".milestone-feeder");
+  fs.writeFileSync(path.join(dir, "plan-a.md"), "not a plan\n");
+  fs.writeFileSync(path.join(dir, "notes.md"), "x\n");
+  fs.writeFileSync(path.join(dir, "plan-Bad_Name.md"), "x\n");
+  fs.writeFileSync(path.join(dir, "deploy-b.json"), JSON.stringify(doneRecord(["#A", "#B"])));
+  const out = pending(repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(listed(out), [".milestone-feeder/plan-a.md"]);
+  fs.writeFileSync(path.join(dir, "deploy-b.json"), "not json");
+  assert.deepEqual(listed(pending(repo)), [".milestone-feeder/plan-a.md", ".milestone-feeder/plan-b.md"]);
+});
+
+test("pending prints nothing and exits 0 with no .milestone-feeder folder, and exits 2 with an argument", () => {
+  const dir = temp("pending-");
+  const out = spawnSync(process.execPath, [SCRIPT, "pending"], { cwd: dir, encoding: "utf8" });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "");
+  const extra = spawnSync(process.execPath, [SCRIPT, "pending", "x"], { cwd: dir, encoding: "utf8" });
+  assert.equal(extra.status, 2);
+  assert.equal(lines(extra.stderr).length, 1, extra.stderr);
+});
+
+test("a run killed after create 3 is listed by pending and the rerun creates only the rest and leaves no plan tag", { skip }, () => {
+  const tags = ["#A", "#B", "#C", "#D", "#E"];
+  const rows = tags.map((tag, i) => ({ tag, title: `Row ${tag}`, body: `Next is ${tags[(i + 1) % 5]}.\n` }));
+  const parsed = parsePlan(planText(rows));
+  const first = parsed.issues.slice(0, 3);
+  const repo = scratch(rows, {
+    record: { milestone: 7, clean: false, issues: Object.fromEntries(first.map((r, i) => [r.tag, { number: 11 + i, body: r.body }])) },
+  });
+  const before = listed(pending(repo));
+  assert.deepEqual(before, [repo.planPath]);
+  const known = first.map((r, i) => ({ number: 11 + i, title: r.title, body: r.body }));
+  const stub = newStub(table({ milestones: [milestone(7, repo.plan.waves)], issues: { 7: known }, creates: [14, 15] }));
+  const out = deploy(stub, repo, [], { planPath: before[0] });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(callsTo(stub, "issues", "POST").map((c) => bodyOf(c).title), ["Row #D", "Row #E"]);
+  const tag = /#[A-E](?![A-Za-z0-9_])/;
+  for (const call of stub.calls().filter((c) => c.argv[3] === "PATCH")) assert.ok(!tag.test(call.stdin), call.stdin);
+  assert.equal(recordOf(repo).clean, true);
+  assert.equal(pending(repo).stdout, "");
+});
+
+// ---- parked rows
+
+const P_ROWS = [
+  { tag: "#A", title: "First thing", body: "Plain row.\n" },
+  { tag: "#P", title: "Parked thing", marker: "parked", body: "" },
+  { tag: "#C", title: "Third thing", body: "Intro.\n\n## Dependencies\n\n- Depends on #P - needs it.\n" },
+  { tag: "#D", title: "Fourth thing", body: "Mentions #P outside the dependency lines.\n\n## Dependencies\n\n- Depends on #A - first.\n" },
+];
+const RED_LINE = "🔴 #P Parked thing: Which provider?";
+
+function needsFile(repo, entries, name = "needs-product-input-test.md") {
+  const head = ["🔴 Needs human input: Test goal", "", "These items blocked the milestone.", "", "| # | Item | Why blocked | Blocks |", "|---|---|---|---|"];
+  const body = entries.map(([item, blocks], i) => `| ${i + 1} | ${item} | reason | ${blocks} |`);
+  fs.writeFileSync(path.join(repo.dir, ".milestone-feeder", name), `${[...head, ...body].join("\n")}\n`);
+}
+
+const statusOf = (out) =>
+  Object.fromEntries(
+    lines(out.stdout)
+      .filter((l) => l.includes("\t"))
+      .map((l) => l.split("\t"))
+      .map(([tag, number, status]) => [tag, { number, status }]),
+  );
+
+test("a plan with one parked row creates the rest, prints the red line, the rows and clean last, and ends clean", { skip }, () => {
+  const repo = scratch(P_ROWS);
+  needsFile(repo, [["Which provider?", "#P"]]);
+  const stub = newStub(table({ creates: [11, 12] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `${RED_LINE}\n#A\t11\tcreated\n#P\t\tparked\n#C\t\tskipped\n#D\t12\tcreated\nclean\n`);
+  assert.deepEqual(callsTo(stub, "issues", "POST").map((c) => bodyOf(c).title), ["First thing", "Fourth thing"]);
+  const rec = recordOf(repo);
+  assert.equal(rec.clean, true);
+  assert.deepEqual(Object.keys(rec.issues), ["#A", "#D"]);
+  assert.equal(rec.issues["#D"].body, "Mentions #P outside the dependency lines.\n\n## Dependencies\n\n- Depends on #11 - first.\n");
+  assert.deepEqual(bodyOf(callsTo(stub, "milestones/7", "PATCH")[0]), { description: "- Wave 1: #11, #P, #C, #12\n" });
+});
+
+test("a row that reaches a parked row through other rows is skipped; a code span, a longer tag and a dropped row are judged as written", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "Row A", body: "Plain.\n" },
+    { tag: "#P", title: "Row P", marker: "parked", body: "" },
+    { tag: "#B", title: "Row B", body: "## Dependencies\n\n- Depends on #P - direct.\n" },
+    { tag: "#C", title: "Row C", body: "## Dependencies\n\n- Depends on #A - fine.\n- Depends on #B - through B.\n" },
+    { tag: "#E", title: "Row E", body: "## Dependencies\n\n- Not a dependency: `#P`\n" },
+    { tag: "#F", title: "Row F", body: "## Dependencies\n\n- Depends on #P1 - another tag.\n" },
+    { tag: "#G", title: "Row G", marker: "dropped - depends on parked #P", body: "" },
+  ];
+  const repo = scratch(rows);
+  const stub = newStub(table({ creates: [11, 12, 13] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  const got = statusOf(out);
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(got).map(([t, v]) => [t, v.status])),
+    { "#A": "created", "#P": "parked", "#B": "skipped", "#C": "skipped", "#E": "created", "#F": "created", "#G": "skipped" },
+  );
+  for (const tag of ["#P", "#B", "#C", "#G"]) assert.equal(got[tag].number, "");
+  assert.deepEqual(callsTo(stub, "issues", "POST").map((c) => bodyOf(c).title), ["Row A", "Row E", "Row F"]);
+  assert.equal(lines(out.stdout).at(-1), "clean");
+});
+
+test("a parked row with no report row naming its tag ends its red line in no question recorded, and the first row naming it wins", { skip }, () => {
+  const none = scratch(P_ROWS);
+  const out = deploy(newStub(table({ creates: [11, 12] })), none);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(lines(out.stdout)[0], "🔴 #P Parked thing: no question recorded");
+
+  const other = scratch(P_ROWS);
+  needsFile(other, [["Other question?", "#X"]]);
+  assert.equal(lines(deploy(newStub(table({ creates: [11, 12] })), other).stdout)[0], "🔴 #P Parked thing: no question recorded");
+
+  const two = scratch(P_ROWS);
+  needsFile(two, [["First question?", "#X, #P"], ["Second question?", "#P"]]);
+  assert.equal(lines(deploy(newStub(table({ creates: [11, 12] })), two).stdout)[0], "🔴 #P Parked thing: First question?");
+});
+
+// ---- the brief comment
+
+const EPIC = { number: 42, title: "The brief", body: "Brief text.\n" };
+const epicRepo = () => {
+  const repo = scratch(P_ROWS, { over: { sourceBrief: "epic #42" } });
+  needsFile(repo, [["Which provider?", "#P"]]);
+  return repo;
+};
+
+test("an epic brief gets one comment holding the red lines, read before the first write, and a second deploy posts none", { skip }, () => {
+  const repo = epicRepo();
+  const stub = newStub(table({ issues: { none: [EPIC] }, creates: [11, 12] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  const posts = callsTo(stub, "issues/42/comments", "POST");
+  assert.equal(posts.length, 1);
+  assert.deepEqual(bodyOf(posts[0]), { body: `${FENCE}\n${RED_LINE}\n${FENCE}` });
+  const argv = stub.argv();
+  const read = argv.findIndex((a) => a.length === 2 && a[1] === `${API}issues/42`);
+  assert.ok(read >= 0 && read < argv.findIndex(isWrite), "the epic issue is read before the first write");
+
+  const numbers = new Map([["#A", 11], ["#D", 12]]);
+  const known = [
+    { number: 11, title: "First thing", body: "Plain row.\n" },
+    { number: 12, title: "Fourth thing", body: rewriteTags(P_ROWS[3].body, numbers) },
+  ];
+  const again = newStub(
+    table({
+      milestones: [milestone(7, rewriteTags(repo.plan.waves, numbers))],
+      issues: { 7: known, none: [{ ...EPIC, comments: [{ body: `${FENCE}\n${RED_LINE}\n${FENCE}` }] }] },
+    }),
+  );
+  const second = deploy(again, repo);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.deepEqual(writesOf(again), []);
+});
+
+test("a same-body comment of an account without write access does not stop the post", { skip }, () => {
+  const repo = epicRepo();
+  const body = `${FENCE}\n${RED_LINE}\n${FENCE}`;
+  const stub = newStub(table({ issues: { none: [{ ...EPIC, comments: [{ body, author: "stranger" }] }] }, creates: [11, 12] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(callsTo(stub, "issues/42/comments", "POST").length, 1);
+});
+
+test("an epic issue from an account without write access gets no post, one printed line naming it and exit 0", { skip }, () => {
+  const repo = epicRepo();
+  const stub = newStub(table({ issues: { none: [{ ...EPIC, author: "stranger" }] }, creates: [11, 12] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(callsTo(stub, "issues/42/comments", "POST").length, 0);
+  assert.equal(out.stdout, `${RED_LINE}\n#A\t11\tcreated\n#P\t\tparked\n#C\t\tskipped\n#D\t12\tcreated\nclean\n`);
+  assert.equal(lines(out.stderr).length, 1, out.stderr);
+  assert.match(out.stderr, /#42/);
+  assert.equal(recordOf(repo).clean, true);
+});
+
+test("the outside-epic line prints on stderr when a later create fails, beside gh's error", { skip }, () => {
+  const repo = epicRepo();
+  const stub = newStub(table({ issues: { none: [{ ...EPIC, author: "stranger" }] }, creates: [11, { fail: "HTTP 500: create refused" }] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.match(out.stderr, /deploy: epic #42 holds text from an account without write access; no comment is posted\n/);
+  assert.match(out.stderr, /HTTP 500: create refused/);
+});
+
+test("a failed comment post exits 4 with gh's error and leaves the record unclean", { skip }, () => {
+  const repo = epicRepo();
+  const rows = table({ issues: { none: [EPIC] }, creates: [11, 12] });
+  rows.unshift({ match: write("issues/42/comments", "POST"), status: 1, stderr: "HTTP 403: comment refused\n" });
+  const out = deploy(newStub(rows), repo);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.match(out.stderr, /HTTP 403: comment refused/);
+  assert.equal(recordOf(repo).clean, false);
+});
+
+test("a plan with no parked row and an epic brief reads and posts nothing about the epic", { skip }, () => {
+  const repo = scratch(AB, { over: { sourceBrief: "epic #42" } });
+  const stub = newStub(table({ issues: { none: [EPIC] }, creates: [11, 12] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(stub.argv().filter((a) => a.some((x) => String(x).includes("issues/42"))).length, 0);
+});
+
+// ---- backlink
+
+const CARD = "https://trello.com/c/abc123";
+
+function backlinkWorld({ description, readFail, writeFail } = {}) {
+  const rows = [];
+  rows.push(
+    writeFail
+      ? { match: write("milestones/7", "PATCH"), status: 1, stderr: "HTTP 500: patch refused\n" }
+      : { match: write("milestones/7", "PATCH"), stdout: "{}" },
+  );
+  rows.push(
+    readFail
+      ? { match: ["api", `${API}milestones/7`], status: 1, stderr: "HTTP 502: bad gateway\n" }
+      : { match: ["api", `${API}milestones/7`], stdout: JSON.stringify({ number: 7, title: TITLE, state: "open", description }) },
+  );
+  return rows;
+}
+
+const backlink = (stub, repo, args = []) =>
+  stub.run(process.execPath, [SCRIPT, "backlink", repo.planPath, ...args], { cwd: repo.dir });
+
+test("backlink prints the live back-link URL, and nothing when the final line is not one", { skip }, () => {
+  const repo = scratch(AB, { record: doneRecord(["#A", "#B"]) });
+  const withLink = newStub(backlinkWorld({ description: `- Wave 1: #11, #12\n\n<!-- trello: ${CARD} -->\n` }));
+  const out = backlink(withLink, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `${CARD}\n`);
+  assert.deepEqual(writesOf(withLink), []);
+  for (const description of ["- Wave 1: #11, #12\n", `<!-- trello: ${CARD} -->\n\n- Wave 1: #11\n`, ""]) {
+    const stub = newStub(backlinkWorld({ description }));
+    const none = backlink(stub, repo);
+    assert.equal(none.status, 0, none.stdout + none.stderr);
+    assert.equal(none.stdout, "");
+    assert.deepEqual(writesOf(stub), []);
+  }
+});
+
+test("backlink with a URL writes the back-link as the final line, alone in an empty description, and writes nothing when one is final", { skip }, () => {
+  const repo = scratch(AB, { record: doneRecord(["#A", "#B"]) });
+  const line = `<!-- trello: ${CARD} -->`;
+  const stub = newStub(backlinkWorld({ description: "- Wave 1: #11, #12\n" }));
+  const out = backlink(stub, repo, [CARD]);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(bodyOf(callsTo(stub, "milestones/7", "PATCH")[0]), { description: `- Wave 1: #11, #12\n\n${line}` });
+
+  const empty = newStub(backlinkWorld({ description: "" }));
+  assert.equal(backlink(empty, repo, [CARD]).status, 0);
+  assert.deepEqual(bodyOf(callsTo(empty, "milestones/7", "PATCH")[0]), { description: line });
+
+  const has = newStub(backlinkWorld({ description: `- Wave 1: #11, #12\n\n${line}\n` }));
+  assert.equal(backlink(has, repo, [CARD]).status, 0);
+  assert.deepEqual(writesOf(has), []);
+});
+
+test("backlink exits 2 for no record, no milestone number or a URL that is not a Trello card, and 4 for a failed call", { skip }, () => {
+  const none = scratch(AB);
+  const stub = newStub(backlinkWorld({ description: "" }));
+  const noRecord = backlink(stub, none);
+  assert.equal(noRecord.status, 2, noRecord.stdout + noRecord.stderr);
+  assert.equal(lines(noRecord.stderr).length, 1, noRecord.stderr);
+  const unnumbered = scratch(AB, { record: doneRecord([], { milestone: null }) });
+  assert.equal(backlink(stub, unnumbered).status, 2);
+  const repo = scratch(AB, { record: doneRecord(["#A", "#B"]) });
+  for (const url of ["http://trello.com/c/abc123", "https://example.com/c/abc123", `${CARD} --> x`, `${CARD}?x=1`, "--force"])
+    assert.equal(backlink(stub, repo, [url]).status, 2, url);
+  assert.deepEqual(stub.calls(), []);
+  const read = backlink(newStub(backlinkWorld({ readFail: true })), repo);
+  assert.equal(read.status, 4, read.stdout + read.stderr);
+  assert.match(read.stderr, /HTTP 502/);
+  const write = backlink(newStub(backlinkWorld({ description: "x\n", writeFail: true })), repo, [CARD]);
+  assert.equal(write.status, 4, write.stdout + write.stderr);
+  assert.match(write.stderr, /HTTP 500/);
+});

@@ -1,0 +1,945 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawn, spawnSync } = require("node:child_process");
+const { test } = require("node:test");
+
+const { repoPool, isolateGit } = require("../../../tests/helpers/repo.js");
+const { tempPool } = require("../../../tests/helpers/temp.js");
+const { support } = require("./engine/support.js");
+
+isolateGit();
+const { shimGit } = support();
+
+const GATE = path.resolve(__dirname, "..", "scripts", "gate.js");
+const { execute } = require(GATE);
+const NODE = process.execPath;
+const RUN = "milestone-6-gate";
+const POSIX = { skip: process.platform === "win32" && "needs POSIX signals, a POSIX shell or a link" };
+const MISSING_PROFILE = "No .milestone-config/driver.json. Run /milestone-bootstrapper:plan.";
+
+const newRepo = repoPool();
+const temp = tempPool();
+
+// Every test command is this one file, started with the Node of this process.
+const PROBE = `"use strict";
+const fs = require("node:fs");
+const [mode, a, b] = process.argv.slice(2);
+const bump = (file) => {
+  fs.appendFileSync(file, "x\\n");
+  return fs.readFileSync(file, "utf8").split("\\n").length - 1;
+};
+if (mode === "exit") process.exitCode = Number(a);
+else if (mode === "run") {
+  console.log("run " + bump(a));
+  process.exitCode = Number(fs.readFileSync(b, "utf8").trim());
+} else if (mode === "noise") {
+  console.log("OUT-NOISE");
+  console.error("ERR-NOISE");
+} else if (mode === "env") {
+  fs.writeFileSync(a, JSON.stringify(Object.fromEntries(b.split(",").map((k) => [k, process.env[k] ?? null]))));
+} else if (mode === "write") fs.writeFileSync(a, b);
+else if (mode === "append") fs.appendFileSync(a, b);
+else if (mode === "link") fs.symlinkSync(a, b);
+else if (mode === "hold") {
+  fs.writeFileSync(a, String(process.pid));
+  setInterval(() => {}, 1000);
+} else if (mode === "slow") {
+  bump(a);
+  setTimeout(() => {}, Number(b));
+} else if (mode === "stdin") {
+  process.stdin.resume();
+  process.stdin.on("end", () => console.log("stdin-closed"));
+}
+`;
+
+const q = (p) => `"${p}"`;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(fn, ms = 10000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = fn();
+    if (value) return value;
+    if (Date.now() > end) throw new Error("waitFor timed out");
+    await sleep(20);
+  }
+}
+
+function world({ run = RUN } = {}) {
+  const repo = newRepo();
+  const root = repo.root;
+  fs.mkdirSync(path.join(root, ".milestone-config"));
+  fs.writeFileSync(path.join(root, "probe.js"), PROBE);
+  fs.writeFileSync(path.join(root, "wrap.js"), `require(${JSON.stringify(GATE)}).main(process.argv.slice(2), { pollMs: 25 });\n`);
+  repo.git(["checkout", "-b", run]);
+  const w = {
+    repo,
+    root,
+    run,
+    git: (...args) => repo.git(args),
+    file: (name) => path.join(root, name),
+    folder: path.join(root, ".milestone-config", ".runtime", "driver", run.replaceAll("/", "-")),
+  };
+  profile(w, {});
+  return w;
+}
+
+function profile(w, extra, base = { integrationBranch: "main", protectedBranch: "production", sourceGlobs: ["src/**"] }) {
+  fs.writeFileSync(path.join(w.root, ".milestone-config", "driver.json"), JSON.stringify({ ...base, ...extra }));
+}
+
+const cmd = (w, ...args) => [q(NODE), q(path.join(w.root, "probe.js")), ...args.map(q)].join(" ");
+const counted = (w, name, code = 0) => {
+  fs.writeFileSync(w.file(`code-${name}`), String(code));
+  return cmd(w, "run", w.file(`c-${name}`), w.file(`code-${name}`));
+};
+const setCode = (w, name, code) => fs.writeFileSync(w.file(`code-${name}`), String(code));
+const count = (w, name) => {
+  try {
+    return fs.readFileSync(w.file(`c-${name}`), "utf8").split("\n").length - 1;
+  } catch {
+    return 0;
+  }
+};
+
+function commit(w, message, rel = "f.txt") {
+  fs.writeFileSync(w.file(rel), `${Math.random()}\n`);
+  w.git("add", rel);
+  w.git("commit", ...message.flatMap((m) => ["-m", m]));
+}
+
+function issueFile(w, n, labels, body = "") {
+  fs.mkdirSync(w.folder, { recursive: true });
+  fs.writeFileSync(path.join(w.folder, `issue-${n}.md`), `# #${n} title\n\nLabels:${labels === "" ? "" : ` ${labels}`}\n\n## Body\n${body}\n\n## Comments\n`);
+}
+
+const gatesPath = (w) => path.join(w.folder, "gates.json");
+const lockPath = (w) => path.join(w.folder, "gate.lock");
+const readGates = (w) => JSON.parse(fs.readFileSync(gatesPath(w), "utf8"));
+const seedLock = (w, text) => {
+  fs.mkdirSync(w.folder, { recursive: true });
+  fs.writeFileSync(lockPath(w), text);
+};
+const deadPid = () => spawnSync(NODE, ["--version"]).pid;
+
+function gateRaw(w, argv, env = {}) {
+  return spawnSync(NODE, [GATE, ...argv], { cwd: w.root, env: { ...w.repo.env, ...env }, encoding: "utf8", timeout: 40000 });
+}
+const gate = (w, rest = [], env = {}) => gateRaw(w, ["--run", w.run, "--repo", w.root, ...rest], env);
+
+// The in-process call takes the options a test uses to shorten or watch the wait.
+const inproc = (w, options = {}, rest = []) => execute(["--run", w.run, "--repo", w.root, ...rest], { pollMs: 5, ...options });
+
+function start(w, { script = GATE, env = {} } = {}) {
+  const child = spawn(NODE, [script, "--run", w.run, "--repo", w.root], { cwd: w.root, env: { ...w.repo.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (d) => (stdout += d));
+  child.stderr.on("data", (d) => (stderr += d));
+  const done = new Promise((resolve) => child.on("close", (status, signal) => resolve({ status, signal, stdout, stderr })));
+  return { child, done };
+}
+
+function ok(r, status = 0) {
+  assert.equal(r.status, status, r.stdout + r.stderr);
+  assert.equal(r.stderr, "");
+  const lines = r.stdout.split("\n");
+  assert.equal(lines.length, 2, r.stdout);
+  assert.equal(lines[1], "");
+  return JSON.parse(lines[0]);
+}
+
+function refused(r, status, pattern) {
+  assert.equal(r.status, status, r.stdout + r.stderr);
+  assert.equal(r.stdout, "");
+  const lines = r.stderr.split("\n");
+  assert.equal(lines.length, 2, r.stderr);
+  assert.equal(lines[1], "");
+  assert.match(lines[0], pattern);
+}
+
+function untouched(w) {
+  assert.ok(!fs.existsSync(gatesPath(w)), "gates.json was written");
+}
+function lockGone(w) {
+  assert.ok(!fs.existsSync(lockPath(w)), "the lock is still there");
+  assert.ok(!fs.existsSync(`${lockPath(w)}.replace`), "the replace file is still there");
+}
+
+const row = (name, status, exitCode) => ({ name, status, exitCode });
+const summary = (out) => out.gates.map((g) => row(g.name, g.status, g.exitCode));
+
+// ---- flags
+
+test("a missing --run, an unknown flag, a repeated flag and a missing value each exit 2 with one line", async () => {
+  const w = world();
+  const cases = [
+    [],
+    ["--repo", w.root],
+    ["--run"],
+    ["--run", "--repo", w.root],
+    ["--run", RUN, "--repo"],
+    ["--run", RUN, "--run", RUN],
+    ["--run", RUN, "--repo", w.root, "--repo", w.root],
+    ["--run", RUN, "--bogus", "x"],
+    ["--run", RUN, "extra"],
+  ];
+  for (const argv of cases) {
+    refused(await execute(argv), 2, /./);
+    assert.ok(!fs.existsSync(path.join(w.root, ".milestone-config", ".runtime")), `${argv.join(" ")} made the runtime folder`);
+  }
+});
+
+test("--run must be a run branch name, because it becomes a path", async () => {
+  const w = world();
+  for (const bad of ["main", "../../evil", "milestone-6/../x", "issue/../x", "milestone-0-x", "milestone-6-A", "milestone-6-gate\n", "issue/7/x", ""]) {
+    refused(await execute(["--run", bad, "--repo", w.root]), 2, /--run/);
+  }
+  assert.ok(!fs.existsSync(path.join(w.root, ".milestone-config", ".runtime")));
+});
+
+test("--repo must be the top folder of a work tree, and defaults to the working directory", () => {
+  const w = world();
+  const sub = w.file("sub");
+  fs.mkdirSync(sub);
+  refused(gateRaw(w, ["--run", RUN, "--repo", sub]), 2, /top folder/);
+  refused(gateRaw(w, ["--run", RUN, "--repo", w.file("missing")]), 2, /does not exist/);
+  const out = ok(gateRaw(w, [`--run=${RUN}`]));
+  assert.equal(out.gates.length, 3);
+});
+
+test("a run branch with a slash gets the folder name with a dash", () => {
+  const w = world({ run: "issue/115-gate" });
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  ok(gate(w));
+  assert.equal(w.folder, path.join(w.root, ".milestone-config", ".runtime", "driver", "issue-115-gate"));
+  assert.ok(fs.existsSync(gatesPath(w)));
+});
+
+// ---- refusals
+
+test("a dirty tracked file, another branch and a detached HEAD each print one line, exit 2 and write nothing", () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  fs.appendFileSync(w.file("README.md"), "dirty\n");
+  refused(gate(w), 2, /not clean/);
+  untouched(w);
+  lockGone(w);
+  w.git("checkout", "--", "README.md");
+  w.git("checkout", "-b", "other");
+  refused(gate(w), 2, /not on/);
+  w.git("checkout", "--detach");
+  refused(gate(w), 2, /not on/);
+  untouched(w);
+  lockGone(w);
+  assert.equal(count(w, "unit"), 0);
+});
+
+test("an untracked file does not make the tree dirty", () => {
+  const w = world();
+  fs.writeFileSync(w.file("scratch.txt"), "x\n");
+  ok(gate(w));
+});
+
+test("an untracked file a unit command writes inside a submodule does not make the tree dirty", () => {
+  const w = world();
+  const inner = newRepo();
+  w.git("-c", "protocol.file.allow=always", "submodule", "add", inner.root, "sub");
+  w.git("commit", "-m", "add the submodule");
+  profile(w, { unitTestCmd: cmd(w, "write", w.file(path.join("sub", "artifact.txt")), "built\n") });
+  ok(gate(w));
+  assert.ok(fs.existsSync(w.file(path.join("sub", "artifact.txt"))));
+});
+
+test("HEAD is judged by its full ref, so a tag with the run branch's name does not refuse it", () => {
+  const w = world();
+  w.git("tag", RUN);
+  ok(gate(w));
+});
+
+test("a failed git call is a refusal", POSIX, () => {
+  const w = world();
+  for (const sub of ["status", "symbolic-ref"]) {
+    const dir = shimGit("git", sub, { before: "exit 128" });
+    refused(gate(w, [], { PATH: `${dir}${path.delimiter}${w.repo.env.PATH}` }), 2, /./);
+    untouched(w);
+    lockGone(w);
+  }
+});
+
+test("the refusals are judged again after the wait for the lock", async () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  seedLock(w, `${process.pid}\n`);
+  let r = await inproc(w, {
+    onWait: () => {
+      fs.appendFileSync(w.file("README.md"), "dirty\n");
+      fs.rmSync(lockPath(w));
+    },
+  });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /not clean/);
+  untouched(w);
+  lockGone(w);
+  w.git("checkout", "--", "README.md");
+  seedLock(w, `${process.pid}\n`);
+  r = await inproc(w, {
+    onWait: () => {
+      w.git("checkout", "-b", "other");
+      fs.rmSync(lockPath(w));
+    },
+  });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /not on/);
+  untouched(w);
+  lockGone(w);
+  assert.equal(count(w, "unit"), 0);
+});
+
+test("a missing or invalid driver.json exits 3 with read-config's message and writes nothing", () => {
+  const w = world();
+  fs.rmSync(path.join(w.root, ".milestone-config", "driver.json"));
+  refused(gate(w), 3, new RegExp(`^${MISSING_PROFILE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+  untouched(w);
+  fs.writeFileSync(path.join(w.root, ".milestone-config", "driver.json"), "{ not json");
+  refused(gate(w), 3, /^driver\.json: invalid JSON$/);
+  untouched(w);
+});
+
+test("a tracked file in the runtime folder is a refusal", () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  ok(gate(w));
+  w.git("add", "-f", path.relative(w.root, gatesPath(w)));
+  w.git("commit", "-m", "track the run folder");
+  refused(gate(w), 2, /tracked/);
+  assert.equal(count(w, "unit"), 1);
+});
+
+// ---- gates
+
+test("all three gates run for a ui issue, and gates.json holds the tree and each result", () => {
+  const w = world();
+  commit(w, ["feat", "Issue: #5"]);
+  issueFile(w, 5, "bug, ui");
+  profile(w, { unitTestCmd: counted(w, "unit"), preflightCmd: counted(w, "preflight"), e2eTestCmd: counted(w, "e2e") });
+  const r = gate(w);
+  const out = ok(r);
+  assert.equal(out.tree, w.git("rev-parse", "HEAD^{tree}").trim());
+  assert.deepEqual(summary(out), [row("unit", "pass", 0), row("preflight", "pass", 0), row("e2e", "pass", 0)]);
+  const p = JSON.parse(fs.readFileSync(w.file(".milestone-config/driver.json"), "utf8"));
+  for (const g of out.gates) {
+    assert.equal(g.log, path.join(w.folder, `${g.name}.log`));
+    assert.equal(g.command, p[{ unit: "unitTestCmd", preflight: "preflightCmd", e2e: "e2eTestCmd" }[g.name]]);
+    assert.equal(fs.readFileSync(g.log, "utf8"), "run 1\n");
+  }
+  assert.equal(r.stdout, fs.readFileSync(gatesPath(w), "utf8"));
+  assert.deepEqual(fs.readdirSync(w.folder).sort(), ["e2e.log", "gates.json", "issue-5.md", "preflight.log", "unit.log"]);
+});
+
+test("an unset command is n/a and not run, and a profile with none exits 0 with three n/a", () => {
+  const w = world();
+  const na = (name) => ({ name, command: null, status: "n/a", exitCode: null, log: null });
+  assert.deepEqual(ok(gate(w)).gates, [na("unit"), na("preflight"), na("e2e")]);
+  assert.deepEqual(fs.readdirSync(w.folder), ["gates.json"]);
+  profile(w, { unitTestCmd: "", preflightCmd: "  ", e2eTestCmd: counted(w, "e2e") });
+  assert.deepEqual(ok(gate(w)).gates, [na("unit"), na("preflight"), na("e2e")]);
+  assert.equal(count(w, "e2e"), 0);
+});
+
+test("e2e is n/a when no folded issue carries ui", () => {
+  const w = world();
+  commit(w, ["feat", "Issue: #5"]);
+  issueFile(w, 5, "bug");
+  profile(w, { unitTestCmd: counted(w, "unit"), e2eTestCmd: counted(w, "e2e") });
+  const out = ok(gate(w));
+  assert.deepEqual(summary(out), [row("unit", "pass", 0), row("preflight", "n/a", null), row("e2e", "n/a", null)]);
+  assert.equal(out.gates[2].command, null);
+  assert.equal(count(w, "e2e"), 0);
+});
+
+test("a non-zero exit is a fail with its code and log, the other gates still run and the exit is 1", () => {
+  const w = world();
+  commit(w, ["feat", "Issue: #5"]);
+  issueFile(w, 5, "ui");
+  profile(w, { unitTestCmd: cmd(w, "exit", "3"), preflightCmd: counted(w, "preflight"), e2eTestCmd: counted(w, "e2e") });
+  const out = ok(gate(w), 1);
+  assert.deepEqual(summary(out), [row("unit", "fail", 3), row("preflight", "pass", 0), row("e2e", "pass", 0)]);
+  assert.ok(fs.existsSync(out.gates[0].log));
+  assert.equal(count(w, "preflight"), 1);
+  assert.equal(count(w, "e2e"), 1);
+  lockGone(w);
+});
+
+test("a shell that does not exist is a fail with no exit code, and the next gate still runs", async () => {
+  const w = world();
+  profile(w, { unitTestCmd: cmd(w, "exit", "0"), preflightCmd: cmd(w, "exit", "0") });
+  const r = await inproc(w, { shell: path.join(temp("gate-no-shell-"), "no-such-shell") });
+  const out = ok(r, 1);
+  assert.deepEqual(summary(out), [row("unit", "fail", null), row("preflight", "fail", null), row("e2e", "n/a", null)]);
+  lockGone(w);
+});
+
+test("a command that ends on a signal is a fail with no exit code, and the next gate runs", POSIX, () => {
+  const w = world();
+  profile(w, { unitTestCmd: "kill -9 $$", preflightCmd: counted(w, "preflight") });
+  const out = ok(gate(w), 1);
+  assert.deepEqual(summary(out), [row("unit", "fail", null), row("preflight", "pass", 0), row("e2e", "n/a", null)]);
+});
+
+test("a missing program is the shell's 127, a fail", POSIX, () => {
+  const w = world();
+  profile(w, { unitTestCmd: "no-such-program-for-the-gate-test" });
+  assert.deepEqual(summary(ok(gate(w), 1)).slice(0, 1), [row("unit", "fail", 127)]);
+});
+
+test("the commands' output goes to the logs alone, and their stdin is closed", { timeout: 30000 }, async () => {
+  const w = world();
+  profile(w, { unitTestCmd: cmd(w, "noise"), preflightCmd: cmd(w, "stdin") });
+  const { done } = start(w);
+  const r = await done;
+  const out = ok(r);
+  assert.equal(fs.readFileSync(out.gates[0].log, "utf8").replace(/\r/g, ""), "OUT-NOISE\nERR-NOISE\n");
+  assert.equal(fs.readFileSync(out.gates[1].log, "utf8").trim(), "stdin-closed");
+});
+
+// ---- reuse
+
+test("a green gate is reused for its tree, a red one is run again, and each gate is judged alone", () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit", 1), preflightCmd: counted(w, "preflight") });
+  const first = ok(gate(w), 1);
+  assert.equal(first.gates[0].status, "fail");
+  const preflightLog = fs.readFileSync(first.gates[1].log, "utf8");
+  setCode(w, "unit", 0);
+  const second = ok(gate(w));
+  assert.equal(count(w, "unit"), 2);
+  assert.equal(count(w, "preflight"), 1);
+  assert.deepEqual(second.gates[1], first.gates[1]);
+  assert.equal(fs.readFileSync(second.gates[1].log, "utf8"), preflightLog);
+  assert.equal(fs.readFileSync(second.gates[0].log, "utf8"), "run 2\n");
+  const bytes = fs.readFileSync(gatesPath(w), "utf8");
+  const third = ok(gate(w));
+  assert.deepEqual(third, second);
+  assert.equal(fs.readFileSync(gatesPath(w), "utf8"), bytes);
+  assert.equal(count(w, "unit"), 2);
+  assert.equal(count(w, "preflight"), 1);
+});
+
+test("a changed tree and a changed command run the gate again", () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit"), preflightCmd: counted(w, "preflight") });
+  ok(gate(w));
+  commit(w, ["change"]);
+  ok(gate(w));
+  assert.equal(count(w, "unit"), 2);
+  assert.equal(count(w, "preflight"), 2);
+  profile(w, { unitTestCmd: counted(w, "unit"), preflightCmd: `${counted(w, "preflight")} "again"` });
+  ok(gate(w));
+  assert.equal(count(w, "unit"), 2);
+  assert.equal(count(w, "preflight"), 3);
+});
+
+test("a previous gates.json that is not exactly the shape counts as no file", async () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  ok(gate(w));
+  const good = readGates(w);
+  const mutations = {
+    "tree not hex": (g) => (g.tree = "z".repeat(40)),
+    "two entries": (g) => g.gates.pop(),
+    "names out of order": (g) => g.gates.reverse(),
+    "unit exit code 1 under pass": (g) => (g.gates[0].exitCode = 1),
+    "unit command a number": (g) => (g.gates[0].command = 5),
+    "preflight status": (g) => (g.gates[1].status = "bogus"),
+    "e2e log a number": (g) => (g.gates[2].log = 5),
+    "e2e exit code a string": (g) => (g.gates[2].exitCode = "x"),
+    "gates not a list": (g) => (g.gates = {}),
+  };
+  let runs = 1;
+  for (const [name, mutate] of Object.entries(mutations)) {
+    const copy = structuredClone(good);
+    mutate(copy);
+    fs.writeFileSync(gatesPath(w), JSON.stringify(Array.isArray(copy) ? [1] : copy));
+    ok(await inproc(w));
+    assert.equal(count(w, "unit"), ++runs, name);
+  }
+  fs.writeFileSync(gatesPath(w), "not json");
+  ok(await inproc(w));
+  assert.equal(count(w, "unit"), ++runs);
+  ok(await inproc(w));
+  assert.equal(count(w, "unit"), runs);
+});
+
+// ---- folded issues and the ui label
+
+test("the ui label is the whole token of the first Labels line before the body", async () => {
+  const w = world();
+  commit(w, ["feat", "Issue: #5"]);
+  profile(w, { e2eTestCmd: counted(w, "e2e") });
+  const cases = [
+    ["Labels: ui", true],
+    ["Labels: UI", true],
+    ["Labels: bug, Ui", true],
+    ["Labels: bug, ui", true],
+    ["Labels: ui-polish, bug", false],
+    ["Labels: bug,ui", false],
+    ["Labels:", false],
+  ];
+  fs.mkdirSync(w.folder, { recursive: true });
+  const file = path.join(w.folder, "issue-5.md");
+  const write = (head, body = "") => fs.writeFileSync(file, `# #5 title\n\n${head}\n\n## Body\n${body}\n\n## Comments\n`);
+  let runs = 0;
+  // A new tree each time, so a green e2e of the last case is not reused.
+  const expect = async (isUi, name) => {
+    commit(w, ["tick"], "tick.txt");
+    const out = ok(await inproc(w));
+    if (isUi) runs++;
+    assert.equal(out.gates[2].status, isUi ? "pass" : "n/a", name);
+    assert.equal(count(w, "e2e"), runs, name);
+  };
+  for (const [head, isUi] of cases) {
+    write(head);
+    await expect(isUi, head);
+  }
+  write("Labels: bug", "Labels: ui\n");
+  await expect(false, "a Labels line in the body");
+  fs.writeFileSync(file, "# #5 title\n\nLabels: bug\n\nLabels: ui\n\n## Body\n\n\n## Comments\n");
+  await expect(false, "only the first Labels line");
+  // A file that cannot be read for its label counts as ui, so e2e is not skipped on a guess.
+  fs.rmSync(file);
+  await expect(true, "no file");
+  fs.mkdirSync(file);
+  await expect(true, "a folder");
+  fs.rmdirSync(file);
+  fs.writeFileSync(file, "# #5 title\n\n## Body\n\n\n## Comments\n");
+  await expect(true, "no Labels line above the body");
+  fs.writeFileSync(file, "# #5 title\n\nLabels: bug\n\n## Body\n\n\n## Comments\n");
+  fs.chmodSync(file, 0o000);
+  let readable = true;
+  try {
+    fs.readFileSync(file);
+  } catch {
+    readable = false;
+  }
+  if (!readable) await expect(true, "cannot be read");
+  fs.chmodSync(file, 0o644);
+});
+
+// runtimeDir refuses a link that is there when the call starts, so the link appears during the wait for the lock.
+test("an issue file that became a link counts as ui", POSIX, async () => {
+  const w = world();
+  commit(w, ["feat", "Issue: #5"]);
+  profile(w, { e2eTestCmd: counted(w, "e2e") });
+  fs.writeFileSync(w.file("real.md"), "# #5 t\n\nLabels: ui\n\n## Body\n\n");
+  seedLock(w, `${process.pid}\n`);
+  const r = await inproc(w, {
+    onWait: () => {
+      fs.symlinkSync(w.file("real.md"), path.join(w.folder, "issue-5.md"));
+      fs.rmSync(lockPath(w));
+    },
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(JSON.parse(r.stdout).gates[2].status, "pass");
+  assert.equal(count(w, "e2e"), 1);
+});
+
+test("only whole trailer lines of commits above origin/<integrationBranch> fold an issue", () => {
+  const w = world();
+  profile(w, { e2eTestCmd: counted(w, "e2e") });
+  issueFile(w, 5, "ui");
+  issueFile(w, 9, "ui");
+  issueFile(w, 55, "bug");
+  commit(w, ["old", "Issue: #9"]);
+  w.git("push", "origin", `${RUN}:main`);
+  commit(w, ["see Issue: #5 in the text"]);
+  commit(w, ["other", "Issue: #55"]);
+  assert.equal(ok(gate(w)).gates[2].status, "n/a");
+  commit(w, ["new", "Issue: #5"]);
+  assert.equal(ok(gate(w)).gates[2].status, "pass");
+  assert.equal(count(w, "e2e"), 1);
+});
+
+test("a missing origin/<integrationBranch> is a refusal when e2e needs the range", () => {
+  const w = world();
+  profile(w, { integrationBranch: "nope", e2eTestCmd: counted(w, "e2e") });
+  refused(gate(w), 2, /origin\/nope/);
+  untouched(w);
+  lockGone(w);
+  profile(w, { integrationBranch: "nope" });
+  ok(gate(w));
+});
+
+// ---- a gate that leaves the repo changed
+
+// The first call records a green gates.json; the second runs `at` with a command that changes the repo, and must refuse, name the gate, run no later gate and leave the file as it was.
+function changing(title, at, make) {
+  test(title, () => {
+    const w = world();
+    commit(w, ["feat", "Issue: #5"]);
+    issueFile(w, 5, "ui");
+    const set = (hit) =>
+      profile(w, {
+        unitTestCmd: hit === "unit" ? make(w) : counted(w, "unit"),
+        preflightCmd: hit === "preflight" ? make(w) : counted(w, "preflight"),
+        e2eTestCmd: counted(w, "e2e"),
+      });
+    set(null);
+    ok(gate(w));
+    const before = fs.readFileSync(gatesPath(w), "utf8");
+    commit(w, ["next"], "next.txt");
+    set(at);
+    refused(gate(w), 2, new RegExp(`the ${at} gate`));
+    assert.equal(fs.readFileSync(gatesPath(w), "utf8"), before);
+    assert.equal(count(w, "e2e"), 1);
+    assert.equal(count(w, at === "unit" ? "preflight" : "unit"), at === "unit" ? 1 : 2);
+    lockGone(w);
+  });
+}
+
+changing("a gate that changes a tracked file is a refusal that names it", "preflight", (w) => cmd(w, "append", w.file("README.md"), "x"));
+changing("a gate that commits is a refusal that names it", "unit", (w) => `${cmd(w, "write", w.file("f2.txt"), "x")} && git add f2.txt && git -c commit.gpgsign=false commit -m c`);
+changing("a gate that switches the branch is a refusal that names it", "unit", () => "git checkout -b other-branch");
+
+test("a gate that writes an untracked or an ignored file passes", () => {
+  const w = world();
+  profile(w, {
+    unitTestCmd: cmd(w, "write", w.file("made.txt"), "x"),
+    preflightCmd: cmd(w, "write", path.join(w.root, ".milestone-config", ".runtime", "ignored.txt"), "x"),
+  });
+  assert.deepEqual(summary(ok(gate(w))).slice(0, 2), [row("unit", "pass", 0), row("preflight", "pass", 0)]);
+});
+
+test("the tree is judged once more before gates.json is written", async () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  ok(await inproc(w));
+  const before = fs.readFileSync(gatesPath(w), "utf8");
+  const r = await inproc(w, { beforeWrite: () => fs.appendFileSync(w.file("README.md"), "dirty\n") });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /before gates\.json was written/);
+  assert.equal(fs.readFileSync(gatesPath(w), "utf8"), before);
+  lockGone(w);
+});
+
+test("the profile is read again after the lock, and only that reading decides the commands", async () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "old") });
+  seedLock(w, `${process.pid}\n`);
+  let next;
+  const r = await inproc(w, {
+    onWait: () => {
+      next = counted(w, "new");
+      profile(w, { unitTestCmd: next });
+      w.git("add", ".milestone-config/driver.json");
+      w.git("commit", "-m", "new profile");
+      fs.rmSync(lockPath(w));
+    },
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(count(w, "old"), 0);
+  assert.equal(count(w, "new"), 1);
+  assert.equal(JSON.parse(r.stdout).gates[0].command, next);
+});
+
+// ---- the github-ci sentinel
+
+const na = (name) => ({ name, command: null, status: "n/a", exitCode: null, log: null });
+
+// A program named github-ci on PATH that leaves a mark when it runs.
+function stub(w, mark) {
+  const dir = temp("gate-github-ci-");
+  fs.writeFileSync(path.join(dir, "github-ci"), `#!/bin/sh\necho ran >> '${mark}'\n`, { mode: 0o755 });
+  return { PATH: `${dir}${path.delimiter}${w.repo.env.PATH}` };
+}
+
+test("a preflightCmd of exactly github-ci, trimmed, is n/a and has no log", () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  for (const value of ["github-ci", " github-ci ", "\tgithub-ci\n"]) {
+    profile(w, { unitTestCmd: counted(w, "unit"), preflightCmd: value });
+    const out = ok(gate(w));
+    assert.deepEqual(out.gates[1], na("preflight"), JSON.stringify(value));
+    assert.equal(out.gates[0].status, "pass");
+    assert.ok(!fs.existsSync(path.join(w.folder, "preflight.log")));
+  }
+});
+
+test("nothing is executed for the sentinel", POSIX, () => {
+  const w = world();
+  const mark = w.file("mark.txt");
+  profile(w, { unitTestCmd: counted(w, "unit"), preflightCmd: "github-ci" });
+  assert.deepEqual(ok(gate(w, [], stub(w, mark))).gates[1], na("preflight"));
+  assert.ok(!fs.existsSync(mark));
+});
+
+test("a green preflight entry made from another command is not kept when the key becomes the sentinel", () => {
+  const w = world();
+  profile(w, { preflightCmd: counted(w, "preflight") });
+  assert.equal(ok(gate(w)).gates[1].status, "pass");
+  profile(w, { preflightCmd: "github-ci" });
+  assert.deepEqual(ok(gate(w)).gates[1], na("preflight"));
+  assert.deepEqual(readGates(w).gates[1], na("preflight"));
+  assert.equal(count(w, "preflight"), 1);
+});
+
+test("only preflightCmd and only the exact spelling are the sentinel: the others run as commands", () => {
+  const w = world();
+  profile(w, { unitTestCmd: "github-ci", preflightCmd: "GitHub-CI" });
+  const out = ok(gate(w), 1);
+  assert.deepEqual(
+    out.gates.slice(0, 2).map((g) => [g.name, g.command, g.status]),
+    [["unit", "github-ci", "fail"], ["preflight", "GitHub-CI", "fail"]],
+  );
+  assert.ok(out.gates[0].log !== null && out.gates[1].log !== null);
+});
+
+test("unitTestCmd github-ci runs the program of that name", POSIX, () => {
+  const w = world();
+  const mark = w.file("mark.txt");
+  profile(w, { unitTestCmd: "github-ci" });
+  const out = ok(gate(w, [], stub(w, mark)));
+  assert.deepEqual(summary(out).slice(0, 1), [row("unit", "pass", 0)]);
+  assert.ok(fs.existsSync(mark));
+});
+
+// ---- environment
+
+test("e2eEnv reaches the e2e command alone, and no git variable reaches any command", () => {
+  const w = world();
+  commit(w, ["feat", "Issue: #5"]);
+  issueFile(w, 5, "ui");
+  const names = "PROBE_E2E,GIT_INDEX_FILE,GIT_DIR,GIT_WORK_TREE,GIT_LITERAL_PATHSPECS,OTHER_VAR";
+  profile(w, {
+    e2eEnv: { PROBE_E2E: "yes" },
+    unitTestCmd: cmd(w, "env", w.file("env-unit"), names),
+    preflightCmd: cmd(w, "env", w.file("env-preflight"), names),
+    e2eTestCmd: cmd(w, "env", w.file("env-e2e"), names),
+  });
+  const bogus = path.join(w.root, "no-such");
+  const env = { GIT_INDEX_FILE: bogus, GIT_DIR: bogus, GIT_WORK_TREE: bogus, GIT_LITERAL_PATHSPECS: "1", OTHER_VAR: "kept" };
+  ok(gate(w, [], env));
+  const seen = (name) => JSON.parse(fs.readFileSync(w.file(`env-${name}`), "utf8"));
+  const base = { GIT_INDEX_FILE: null, GIT_DIR: null, GIT_WORK_TREE: null, GIT_LITERAL_PATHSPECS: null, OTHER_VAR: "kept" };
+  assert.deepEqual(seen("unit"), { PROBE_E2E: null, ...base });
+  assert.deepEqual(seen("preflight"), { PROBE_E2E: null, ...base });
+  assert.deepEqual(seen("e2e"), { PROBE_E2E: "yes", ...base });
+});
+
+// ---- the lock
+
+test("a lock naming a dead process is replaced, and the lock is gone after the run", async () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  seedLock(w, `${deadPid()}\n`);
+  const r = await inproc(w, { onWait: () => assert.fail("a dead holder is not waited for") });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(count(w, "unit"), 1);
+  lockGone(w);
+});
+
+test("a lock held by a live process is waited for and left alone", async () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  seedLock(w, `${process.pid}\n`);
+  let waits = 0;
+  const r = await inproc(w, {
+    onWait: () => {
+      assert.equal(fs.readFileSync(lockPath(w), "utf8"), `${process.pid}\n`);
+      assert.equal(count(w, "unit"), 0);
+      if (++waits === 3) fs.rmSync(lockPath(w));
+    },
+  });
+  assert.equal(waits, 3);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  lockGone(w);
+});
+
+test("a lock that is empty or holds no process id counts as held", async () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  let runs = 0;
+  for (const text of ["", "abc\n", "0\n", "-5\n", "12abc\n",`${process.pid} ${process.pid}\n`]) {
+    seedLock(w, text);
+    let waits = 0;
+    const r = await inproc(w, {
+      onWait: () => {
+        assert.equal(fs.readFileSync(lockPath(w), "utf8"), text);
+        if (++waits === 2) fs.rmSync(lockPath(w));
+      },
+    });
+    assert.equal(waits, 2, JSON.stringify(text));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    runs++;
+  }
+  assert.equal(runs, 6);
+});
+
+test("a lock that is a folder or a link is a refusal", async () => {
+  const w = world();
+  fs.mkdirSync(lockPath(w), { recursive: true });
+  let r = await inproc(w, { onWait: () => assert.fail("waited") });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /gate\.lock/);
+  assert.ok(fs.statSync(lockPath(w)).isDirectory());
+  untouched(w);
+  fs.rmdirSync(lockPath(w));
+  if (process.platform !== "win32") {
+    fs.writeFileSync(w.file("outside.txt"), "keep\n");
+    fs.symlinkSync(w.file("outside.txt"), lockPath(w));
+    r = await inproc(w, { onWait: () => assert.fail("waited") });
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.equal(fs.readFileSync(w.file("outside.txt"), "utf8"), "keep\n");
+    assert.ok(fs.lstatSync(lockPath(w)).isSymbolicLink());
+  }
+});
+
+test("a dead lock is replaced by one waiter only: the file beside it held by another waiter means wait", async () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  const dead = `${deadPid()}\n`;
+  seedLock(w, dead);
+  fs.writeFileSync(`${lockPath(w)}.replace`, "other\n");
+  let waits = 0;
+  const r = await inproc(w, {
+    onWait: () => {
+      assert.equal(fs.readFileSync(lockPath(w), "utf8"), dead);
+      assert.equal(count(w, "unit"), 0);
+      if (++waits === 2) fs.rmSync(`${lockPath(w)}.replace`);
+    },
+  });
+  assert.equal(waits, 2);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(count(w, "unit"), 1);
+  lockGone(w);
+});
+
+test("a lock a live call took while a waiter held the replace file is not removed", async () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  seedLock(w, `${deadPid()}\n`);
+  let guarded = 0;
+  let waits = 0;
+  const live = `${process.pid}\n`;
+  const r = await inproc(w, {
+    afterGuard: () => {
+      guarded++;
+      fs.writeFileSync(lockPath(w), live);
+    },
+    onWait: () => {
+      assert.equal(fs.readFileSync(lockPath(w), "utf8"), live);
+      assert.equal(count(w, "unit"), 0);
+      assert.ok(!fs.existsSync(`${lockPath(w)}.replace`));
+      if (++waits === 2) fs.rmSync(lockPath(w));
+    },
+  });
+  assert.equal(guarded, 1);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  lockGone(w);
+});
+
+test("the release removes the lock only when it still holds this process's id", () => {
+  const w = world();
+  profile(w, { unitTestCmd: cmd(w, "write", lockPath(w), "424242") });
+  const out = ok(gate(w));
+  assert.equal(out.gates[0].status, "pass");
+  assert.equal(fs.readFileSync(lockPath(w), "utf8"), "424242");
+});
+
+test("two calls started together run the suite once", { timeout: 60000 }, async () => {
+  const w = world();
+  profile(w, { unitTestCmd: cmd(w, "slow", w.file("c-unit"), "800") });
+  const a = start(w, { script: w.file("wrap.js") });
+  const b = start(w, { script: w.file("wrap.js") });
+  const [ra, rb] = await Promise.all([a.done, b.done]);
+  assert.equal(ra.status, 0, ra.stdout + ra.stderr);
+  assert.equal(rb.status, 0, rb.stdout + rb.stderr);
+  assert.equal(count(w, "unit"), 1);
+  assert.equal(ra.stdout, rb.stdout);
+  assert.equal(JSON.parse(ra.stdout).gates[0].status, "pass");
+  lockGone(w);
+});
+
+// ---- signals and links
+
+for (const [signal, code] of [["SIGTERM", 143], ["SIGINT", 130]]) {
+  test(`${signal} stops the command's group, releases the lock and writes no gates.json`, POSIX, { timeout: 60000 }, async () => {
+    const w = world();
+    profile(w, { unitTestCmd: cmd(w, "hold", w.file("pid")), preflightCmd: counted(w, "preflight") });
+    const { child, done } = start(w);
+    await waitFor(() => fs.existsSync(w.file("pid")) && fs.readFileSync(w.file("pid"), "utf8") !== "");
+    const grandchild = Number(fs.readFileSync(w.file("pid"), "utf8"));
+    child.kill(signal);
+    const r = await done;
+    assert.equal(r.status, code, r.stdout + r.stderr);
+    untouched(w);
+    lockGone(w);
+    await waitFor(() => {
+      try {
+        process.kill(grandchild, 0);
+        return false;
+      } catch (err) {
+        return err.code === "ESRCH";
+      }
+    }, 10000);
+    assert.equal(count(w, "preflight"), 0);
+  });
+}
+
+test("a signal during the wait leaves the live holder's lock in place", POSIX, { timeout: 60000 }, async () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  seedLock(w, `${process.pid}\n`);
+  const { child, done } = start(w, { script: w.file("wrap.js") });
+  await sleep(500);
+  child.kill("SIGTERM");
+  const r = await done;
+  assert.notEqual(r.status, 0);
+  assert.equal(fs.readFileSync(lockPath(w), "utf8"), `${process.pid}\n`);
+  untouched(w);
+  assert.equal(count(w, "unit"), 0);
+});
+
+test("gates.json is replaced when it became a link, never written through it", POSIX, () => {
+  const w = world();
+  fs.writeFileSync(w.file("outside.txt"), "keep\n");
+  profile(w, { unitTestCmd: cmd(w, "link", w.file("outside.txt"), gatesPath(w)) });
+  const out = ok(gate(w));
+  assert.equal(fs.readFileSync(w.file("outside.txt"), "utf8"), "keep\n");
+  assert.ok(fs.lstatSync(gatesPath(w)).isFile());
+  assert.deepEqual(readGates(w), out);
+});
+
+test("a log that became a link is not written through, and its gate is a fail", POSIX, () => {
+  const w = world();
+  fs.writeFileSync(w.file("outside.txt"), "keep\n");
+  profile(w, {
+    unitTestCmd: cmd(w, "link", w.file("outside.txt"), path.join(w.folder, "preflight.log")),
+    preflightCmd: counted(w, "preflight"),
+  });
+  const out = ok(gate(w), 1);
+  assert.deepEqual(summary(out), [row("unit", "pass", 0), row("preflight", "fail", null), row("e2e", "n/a", null)]);
+  assert.equal(fs.readFileSync(w.file("outside.txt"), "utf8"), "keep\n");
+  assert.equal(count(w, "preflight"), 0);
+});
+
+test("changed submodule content and a moved submodule commit make the tree dirty although ignore = all and diff.ignoreSubmodules=all hide them", () => {
+  const w = world();
+  const inner = newRepo();
+  w.git("-c", "protocol.file.allow=always", "submodule", "add", inner.root, "sub");
+  w.git("config", "-f", ".gitmodules", "submodule.sub.ignore", "all");
+  w.git("config", "diff.ignoreSubmodules", "all");
+  w.git("add", ".gitmodules");
+  w.git("commit", "-m", "add the submodule");
+  const sub = w.file("sub");
+  fs.writeFileSync(path.join(sub, "artifact.txt"), "built\n");
+  ok(gate(w));
+  fs.appendFileSync(path.join(sub, "README.md"), "changed\n");
+  refused(gate(w), 2, /not clean/);
+  w.repo.git(["checkout", "--", "README.md"], sub);
+  w.repo.git(["commit", "--allow-empty", "-m", "moved"], sub);
+  refused(gate(w), 2, /not clean/);
+});

@@ -1,0 +1,50 @@
+{
+  "config-catalog.md": [
+    "Connection strings",
+    "Auth / JWT",
+    "Third-party API keys",
+    "Notification targets",
+    "CORS origins",
+    "App config (per-environment)",
+    "Build outputs"
+  ],
+  "conventions.md": [
+    "Naming",
+    "File & folder layout",
+    "Test patterns",
+    "Canonical exemplars (mirror these)",
+    "Commits & PRs",
+    "Versioning"
+  ],
+  "design-philosophy.md": [
+    "Architectural stance",
+    "Layering & boundaries",
+    "What we optimize for",
+    "One-way doors",
+    "Error & failure philosophy",
+    "Testing philosophy"
+  ],
+  "design-system.md": [
+    "Design tokens",
+    "Component inventory",
+    "Layout & responsive rules",
+    "Required states",
+    "Accessibility baseline",
+    "Voice & microcopy"
+  ],
+  "environment.md": [
+    "Environments",
+    "Data stores",
+    "Caching",
+    "Async & messaging",
+    "External services & integrations",
+    "Runtime & hosting",
+    "Deployment targets"
+  ],
+  "library-manifest.md": [
+    "Runtime & frameworks",
+    "Approved libraries (by purpose)",
+    "Adding a dependency (the gate)",
+    "Avoid / banned"
+  ]
+}

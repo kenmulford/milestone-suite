@@ -1,0 +1,8 @@
+{
+  "name": "milestone-designer",
+  "version": "1.0.0",
+  "description": "Turns a feature brief into a reviewed design set that the feeder plans against.",
+  "author": { "name": "Ken Mulford" },
+  "license": "MIT",
+  "icon": "./.claude-plugin/icon.png"
+}

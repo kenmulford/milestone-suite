@@ -1,0 +1,6 @@
+{
+  "name": "fixture-suite",
+  "plugins": [
+    { "name": "no-author", "source": "./plugins/no-author" }
+  ]
+}

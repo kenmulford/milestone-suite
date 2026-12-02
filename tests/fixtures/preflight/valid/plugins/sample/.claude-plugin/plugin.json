@@ -1,0 +1,6 @@
+{
+  "name": "sample",
+  "version": "0.0.0",
+  "description": "Fixture plugin that passes preflight.",
+  "author": { "name": "Fixture Author" }
+}

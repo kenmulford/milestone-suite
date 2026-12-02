@@ -1,0 +1,6 @@
+{
+  "name": "unquoted-colon",
+  "version": "0.0.0",
+  "description": "Fixture plugin whose skill description holds an unquoted colon.",
+  "author": { "name": "Fixture Author" }
+}

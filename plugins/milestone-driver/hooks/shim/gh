@@ -1,0 +1,64 @@
+#!/bin/sh
+# milestone-driver gh shim. It holds no policy: it finds the real gh, asks guard.js
+# about the argv, and starts the real gh with argv untouched only when the guard
+# exits 0. Nothing here reads argv as shell text, and nothing changes directory.
+
+self=$0
+# Follow a symlink to the shim itself, so guard.js is found beside the real file.
+hops=0
+while [ -L "$self" ] && [ "$hops" -lt 40 ]; do
+  link=$(readlink "$self") || break
+  case $link in
+    /*) self=$link ;;
+    *)
+      case $self in
+        */*) self=${self%/*}/$link ;;
+        *) self=$link ;;
+      esac ;;
+  esac
+  hops=$((hops + 1))
+done
+case $self in
+  */*) shim_dir=${self%/*} ;;
+  *) shim_dir=. ;;
+esac
+guard=$shim_dir/../guard.js
+
+if [ ! -f "$guard" ]; then
+  echo "milestone-driver: the gh guard is missing, so the call is blocked" >&2
+  exit 1
+fi
+if ! command -v node >/dev/null 2>&1; then
+  echo "milestone-driver: node was not found, so the gh call is blocked" >&2
+  exit 1
+fi
+
+if [ "${1-}" = "--milestone-guard" ]; then
+  exec node "$guard" gh --milestone-guard
+fi
+
+# The first gh on PATH that is not this file. -ef compares the file, so a symlink to the shim is skipped too.
+real=
+rest=$PATH:
+while [ -n "$rest" ]; do
+  dir=${rest%%:*}
+  rest=${rest#*:}
+  [ -n "$dir" ] || continue
+  for name in gh gh.exe; do
+    if [ -f "$dir/$name" ] && [ -x "$dir/$name" ] && ! [ "$dir/$name" -ef "$0" ]; then
+      real=$dir/$name
+      break 2
+    fi
+  done
+done
+if [ -z "$real" ]; then
+  echo "milestone-driver: no gh found on PATH" >&2
+  exit 127
+fi
+
+node "$guard" gh "$real" "$@"
+code=$?
+if [ "$code" -ne 0 ]; then
+  exit "$code"
+fi
+exec "$real" "$@"

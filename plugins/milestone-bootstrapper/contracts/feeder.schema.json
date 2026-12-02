@@ -1,0 +1,30 @@
+{
+  "keys": {
+    "autoHandoff": {
+      "type": "string",
+      "default": "auto",
+      "enum": [
+        "auto",
+        "off"
+      ],
+      "meaning": "auto starts the driver on the milestone once create finishes, off stops after create."
+    },
+    "versioning": {
+      "type": "string",
+      "default": null,
+      "enum": [
+        "semver",
+        "none"
+      ],
+      "meaning": "semver means the project is semver-versioned and the plan resolves the milestone version, none means it is not; absent resolves opportunistically from the milestone title."
+    }
+  },
+  "retired": {
+    "projectDocs": "no reader",
+    "architectAgent": "no reader",
+    "issueAuthorAgent": "no reader",
+    "issueSize": "no reader",
+    "agentIssueTemplate": "no reader",
+    "sourceGlobs": "no reader"
+  }
+}

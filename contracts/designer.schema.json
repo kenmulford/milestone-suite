@@ -1,0 +1,15 @@
+{
+  "keys": {
+    "designDocsDir": {
+      "type": "string",
+      "default": "docs/designs",
+      "meaning": "Directory where the design artifact set is committed."
+    }
+  },
+  "retired": {
+    "designTool": "6.7, no reader",
+    "designSyncProjectId": "6.7, no reader",
+    "uxArchitectAgent": "6.7, no reader",
+    "wireframerAgent": "6.7, no reader"
+  }
+}

@@ -1,0 +1,243 @@
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { runtimeDir } = require("../contracts/runtime-dir.js");
+const {
+  DeployError,
+  USAGE,
+  appliedLabels,
+  closedWarning,
+  createIssue,
+  ensureLabels,
+  examiner,
+  findTags,
+  ghWrite,
+  labelsOf,
+  loadPlan,
+  matchRows,
+  missingLabels,
+  parseFlags,
+  priorEntryFor,
+  readIssues,
+  readMilestones,
+  resolveMilestone,
+  rewriteTags,
+  writeArgs,
+  writeRecord,
+} = require("./lib/deploy-core.js");
+const { spawnTool } = require("./lib/spawn.js");
+const { normBody: norm, oneLine, foldPath: fold, isObject } = require("./lib/text.js");
+
+const RECONCILE_RED = "🔴";
+const withNewline = (text) => (text === "" || text.endsWith("\n") ? text : `${text}\n`);
+const sameBody = (a, b) => norm(a) === norm(b);
+const labelNames = (issue) =>
+  (Array.isArray(issue.labels) ? issue.labels : []).map((l) => (typeof l === "string" ? l : isObject(l) ? l.name : undefined));
+
+// The one place reconcile starts git. The merge and the diff read files of the run folder only.
+const startGit = (args, cwd) => spawnTool("git", args, { cwd });
+
+// <run> is a UTC stamp, as in the plan skill; a run folder that is a link is never written through.
+function makeRunFolder() {
+  try {
+    const stamp = new Date().toISOString().replace(/\.\d+Z$/, "Z").replace(/[-:]/g, "");
+    const dir = path.join(runtimeDir("feeder", process.cwd()), stamp);
+    try {
+      fs.mkdirSync(dir);
+    } catch (err) {
+      if (err.code !== "EEXIST" || !fs.lstatSync(dir).isDirectory()) throw err;
+    }
+    return dir;
+  } catch (err) {
+    throw new DeployError(4, `deploy: cannot make the run folder: ${oneLine(err.message)}`);
+  }
+}
+
+// Each call writes its bodies into the one run folder, made on the first call, with the BOM removed, CRLF changed to LF and trailing newlines replaced by one LF.
+function bodyWriter() {
+  let dir = null;
+  return (files) => {
+    if (dir === null) dir = makeRunFolder();
+    try {
+      for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), `${norm(text)}\n`);
+    } catch {
+      throw new DeployError(4, `deploy: cannot write ${fold(dir)}`);
+    }
+    return dir;
+  };
+}
+
+// The files differ when git diff --no-index exits 1; any other exit stops the run before the write it belongs to.
+function diffOf(dir) {
+  const r = startGit(
+    ["-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "--no-index", "--no-color", "--no-ext-diff", "--", "live.md", "plan.md"],
+    dir,
+  );
+  if (r.status !== 1) throw new DeployError(4, `deploy: git diff exited ${r.status}`);
+  return withNewline(r.stdout.replace(/\r/g, ""));
+}
+
+// Only exit 0 is a clean merge; a conflict count, a git error and a signal all keep the live body.
+function mergeOf(dir) {
+  const r = startGit(["merge-file", "-p", "-L", "live", "-L", "base", "-L", "plan", "live.md", "base.md", "plan.md"], dir);
+  return r.status === 0 ? r.stdout : null;
+}
+
+function runReconcile(args) {
+  const { positionals } = parseFlags(args, {});
+  if (positionals.length !== 1 || positionals[0] === "") throw new DeployError(2, USAGE);
+  const file = positionals[0];
+  const { plan, recordFile, prior, priorBody, parked, skipped, rows, planTags } = loadPlan(file);
+
+  // Every read finishes before the first write.
+  const milestones = readMilestones();
+  // A null title matches no milestone, so only the recorded number and the plan's number can resolve: update never adopts by title.
+  const resolved = resolveMilestone({ ...plan, milestoneTitle: null }, prior, milestones, undefined);
+  if (resolved.milestone === null)
+    throw new DeployError(
+      3,
+      "",
+      `${RECONCILE_RED} No milestone resolves for ${oneLine(fold(file))}, and update never creates one. Run /milestone-feeder:create "${oneLine(fold(file))}" first.\n`,
+    );
+  const milestoneNumber = resolved.milestone.number;
+  const candidates = readIssues(milestoneNumber);
+  const inspect = examiner(Object.create(null));
+  const matched = matchRows(rows, prior?.issues ?? {}, candidates, inspect);
+  const toCreate = rows.filter((r) => !matched.has(r.tag));
+  const missing = missingLabels(labelsOf(toCreate));
+
+  // A row the plan marks parked or dropped keeps its issue, so that number is held; an open issue no row holds is reported, except a filed bug.
+  const held = new Set([...matched.values()].map((m) => m.candidate.number));
+  for (const i of plan.issues) {
+    const entry = priorEntryFor(i, prior?.issues ?? {});
+    if ((parked.has(i.tag) || skipped.has(i.tag)) && entry !== undefined) held.add(entry.number);
+  }
+  const strays = candidates
+    .filter((c) => c.state === "open" && !held.has(c.number) && !labelNames(c).includes("bug"))
+    .map((c) => {
+      const seen = inspect(c);
+      return `${RECONCILE_RED} Issue #${c.number}${seen.outside ? "" : ` ${oneLine(seen.facts.title)}`}: open in the milestone, and the plan no longer holds it.`;
+    });
+
+  const entries = new Map(Object.entries(prior?.issues ?? {}).map(([tag, e]) => [tag, { number: e.number, body: e.body, title: e.title }]));
+  const titleOf = new Map(rows.map((r) => [r.tag, r.title]));
+  for (const [tag, { candidate }] of matched) {
+    entries.set(tag, { number: candidate.number, body: priorBody(tag, candidate.number), title: titleOf.get(tag) });
+  }
+  // The record file is written only when its content changes, so a run with nothing to do leaves it as it was. A title added to an entry that had none is no change by itself, because that entry matched without one; a changed title is.
+  let wrote = false;
+  let onDisk = prior;
+  const unchanged = (next) => {
+    if (onDisk === null) return false;
+    const bare = (tag) => Object.hasOwn(onDisk.issues, tag) && onDisk.issues[tag].title === undefined;
+    const issues = Object.fromEntries(Object.entries(next.issues).map(([tag, e]) => [tag, bare(tag) ? { ...e, title: undefined } : e]));
+    return JSON.stringify({ ...next, issues }) === JSON.stringify(onDisk);
+  };
+  const persist = (clean) => {
+    const next = { milestone: milestoneNumber, clean, issues: Object.fromEntries(entries) };
+    if (unchanged(next)) return;
+    writeRecord(recordFile, next);
+    onDisk = next;
+  };
+  const midRun = () => persist(wrote ? false : (prior?.clean ?? false));
+
+  // Writes. Every missing row is created first, so each tag rewrite sees every issue number.
+  if (missing.length > 0) {
+    ensureLabels(missing);
+    wrote = true;
+  }
+  const createdTags = new Set();
+  for (const row of toCreate) {
+    const created = createIssue({ title: row.title, body: row.body, labels: appliedLabels(row), milestone: milestoneNumber }, row.tag);
+    entries.set(row.tag, { number: created.number, body: row.body, title: row.title });
+    createdTags.add(row.tag);
+    wrote = true;
+    midRun();
+  }
+
+  const numbers = new Map(rows.map((r) => [r.tag, entries.get(r.tag).number]));
+  const bodies = bodyWriter();
+  const report = new Map();
+  const holds = [];
+  const conflicts = [];
+  const warnings = [];
+  for (const row of rows) {
+    const entry = entries.get(row.tag);
+    const target = rewriteTags(row.body, numbers);
+    const where = `issue #${entry.number}`;
+    const done = (status, text, extra = "") => {
+      report.set(row.tag, `${row.tag}\t${entry.number}\t${status}\n${extra}`);
+      holds.push({ where, text });
+    };
+    const patch = (body) => {
+      ghWrite(writeArgs(`issues/${entry.number}`, "PATCH"), { body }, row.tag);
+      wrote = true;
+    };
+    if (createdTags.has(row.tag)) {
+      if (!sameBody(row.body, target)) patch(target);
+      entry.body = target;
+      midRun();
+      done("created", target);
+      continue;
+    }
+    const { candidate, facts } = matched.get(row.tag);
+    const live = facts.body;
+    if (candidate.state === "closed") {
+      report.set(row.tag, `${row.tag}\t${entry.number}\tclosed\n`);
+      warnings.push(closedWarning(entry.number, live, planTags));
+      continue;
+    }
+    const planPatch = () => {
+      const diff = diffOf(bodies({ "live.md": live, "plan.md": target }));
+      patch(target);
+      entry.body = target;
+      midRun();
+      done("patched", target, diff);
+    };
+    const base = entry.body;
+    if (sameBody(live, target)) {
+      entry.body = target;
+      midRun();
+      done("matched", target);
+    } else if (base === null) {
+      // A live body equal to the plan body before the rewrite is what create left when a kill came before its edit pass; any other is kept and the record starts from the plan.
+      if (sameBody(live, row.body)) {
+        planPatch();
+      } else {
+        entry.body = target;
+        midRun();
+        done("kept", live);
+      }
+    } else if (sameBody(live, base)) {
+      planPatch();
+    } else if (sameBody(target, base)) {
+      done("kept", live);
+    } else {
+      const dir = bodies({ "live.md": live, "base.md": base, "plan.md": target });
+      const merged = mergeOf(dir);
+      if (merged === null) {
+        conflicts.push(`${RECONCILE_RED} ${row.tag} (${where}): the same line changed on GitHub and in the plan, so the live body is unchanged. Make the two agree.`);
+        done("conflict", live, diffOf(dir));
+      } else {
+        if (!sameBody(merged, live)) patch(merged);
+        entry.body = target;
+        midRun();
+        done("merged", merged, withNewline(merged));
+      }
+    }
+  }
+
+  const remaining = holds.flatMap((h) => findTags(h.text, planTags).map((f) => `reconcile: plan tag ${f.tag} is left in ${h.where}, line ${f.line}\n`));
+  persist(remaining.length === 0);
+  const listed = plan.issues.map((i) => {
+    if (!parked.has(i.tag) && !skipped.has(i.tag)) return report.get(i.tag);
+    const entry = priorEntryFor(i, prior?.issues ?? {});
+    return `${i.tag}\t${entry === undefined ? "" : entry.number}\t${parked.has(i.tag) ? "parked" : "skipped"}\n`;
+  });
+  process.stdout.write(listed.join("") + [...conflicts, ...strays].map((l) => `${l}\n`).join(""));
+  process.stderr.write(warnings.join("") + remaining.join(""));
+  return 0;
+}
+
+module.exports = { runReconcile };

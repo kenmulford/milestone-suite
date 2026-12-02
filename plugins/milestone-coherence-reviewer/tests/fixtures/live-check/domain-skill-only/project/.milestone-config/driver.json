@@ -1,0 +1,6 @@
+{
+  "integrationBranch": "develop",
+  "protectedBranch": "main",
+  "sourceGlobs": ["src/**"],
+  "domainSkills": ["secret-storage"]
+}

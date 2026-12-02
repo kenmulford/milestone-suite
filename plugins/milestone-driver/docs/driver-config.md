@@ -1,0 +1,56 @@
+# driver.json
+
+The driver reads `.milestone-config/driver.json` in the root of the repo. `/milestone-bootstrapper:plan` and `/milestone-bootstrapper:apply` write it, and you can edit it by hand.
+
+`read-config.js` stops the run with exit 3 and one line when the file is missing, is not JSON, lacks `integrationBranch`, `protectedBranch` or `sourceGlobs`, or holds a key of the wrong type. It ignores a key it does not know, so a file written for an older version still loads.
+
+Every hook of the plugin does nothing in a repo without this file.
+
+## Keys
+
+A default of `none` means the key has no default: leave it out and the feature it controls is off, or the line below says what the driver does instead.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `integrationBranch` | `string` | `none` | Required. The branch that pull requests open into and work merges onto, such as `develop`. The push guard never refuses it. |
+| `protectedBranch` | `string` | `none` | Required. The release or default branch, such as `main`. Agents never push to it or open a pull request against it. |
+| `protectedBranches` | `string[]` | `[]` | Extra branch names or globs that agents never push to, on top of `protectedBranch` and the default names. `integrationBranch` always passes. |
+| `sourceGlobs` | `string[]` | `none` | Required. The paths that count as source. Only the implementer agent edits them, and a range with none of them skips the code review. |
+| `uiSurfaceGlobs` | `string[]` | `none` | Paths of UI surfaces. `milestone-designer` reads it. The driver does not: `read-config.js` prints it and no script, workflow or skill of the driver acts on it. |
+| `unitTestCmd` | `string` | `none` | The command of the unit gate in `gate.js`. Unset, the gate is `n/a`. It also decides the width of a build when `parallel` is unset. |
+| `e2eTestCmd` | `string` | `none` | The command of the E2E gate in `gate.js`, run when a folded issue has the label `ui`. Unset, the gate is `n/a`. |
+| `e2eEnv` | `object` | `none` | Variables added to the environment of `e2eTestCmd`, such as an endpoint and a device name. |
+| `preflightCmd` | `string` | `none` | The command of the preflight gate in `gate.js`, where a repo puts its validators. Unset, the gate is `n/a`. The value `github-ci`, trimmed, is read as no local preflight gate (the entry is `n/a`), and the pull request's own CI decides. With no checks on the pull request after 90 seconds, `ci.js` merges nothing, leaves the pull request open and prints its own red line, whatever the local gates say. |
+| `parallel` | `boolean` | `none` | `true` builds `maxParallelWorkers` issues at once and `false` builds one. Unset builds one when `unitTestCmd` is set, with one printed line naming this key, and 4 when it is not. |
+| `maxParallelWorkers` | `integer` | `4` | The width of a build when `parallel` is `true`, from 1 to 8. Any other value gives 4. |
+| `domainSkills` | `string[]` | `none` | Skill names that every agent invokes before it reads a file. The main session expands a `<plugin>:*` entry from its own skill list, so agents get exact names. |
+| `nonNegotiables` | `string[]` | `none` | Constraints, such as framework versions, that the triage and build prompts carry to every agent. |
+| `testsAtEnd` | `boolean` | `false` | `true` means implementers write tests and run none, and the tests run at the finish gate. |
+| `permissionRules` | `string` | `none` | Only `declined`. It records that you refused the permission rules the bootstrapper proposes, so `state --start` stops checking for them. |
+| `protectedBranchProtection` | `string` | `none` | The answer recorded for the protected branch: `floor`, `none` or `external`. The bootstrapper reads it and the driver does not. |
+| `integrationBranchProtection` | `string` | `none` | The answer recorded for the integration branch: `floor`, `none` or `external`. The bootstrapper reads it and the driver does not. |
+| `stack` | `string` | `none` | The detected stack, one of `node \| python \| dotnet \| maui \| rust \| plugin \| none`. The bootstrapper reads it for the setup step of the CI workflow and the driver does not. |
+| `stackVersionFile` | `string` | `none` | The path of the version file of the stack, such as `.nvmrc`. The bootstrapper reads it and the driver does not. |
+| `integrations.trello.boardId` | `string` | `none` | The Trello board. Set, the close-out reads the Trello reference and ticks, moves and comments on the card of the milestone. Unset, nothing about Trello is read or printed. |
+| `integrations.trello.lists.inReview` | `string` | `In Review` | The list that the card moves to once every issue is closed. It is matched case-sensitively and never created. |
+| `integrations.trello.lists.queue` | `string` | `Queue` | The queue list of the Trello board. `milestone-feeder` reads it and never creates the list. The driver does not read it. |
+
+## Retired keys
+
+An existing `driver.json` that holds one of these keys keeps working, because the driver ignores it. Delete it at your leisure.
+
+| Key | Reason |
+| --- | --- |
+| `integrationProtection` | 2.7. `plan` proposes its value for `integrationBranchProtection` |
+| `integrationGranularity` | no reader |
+| `versioning` | no reader |
+| `visualCapture` | no reader |
+| `ciWorkflow` | no reader |
+| `projectDocs` | no reader |
+| `standingDocs` | no reader |
+| `integrations.trello.lists.inProgress` | no reader |
+| `implementerAgent` | no reader |
+| `triageAgent` | no reader |
+| `designReviewAgent` | no reader |
+| `blockerResolverAgent` | no reader |
+| `coherenceReviewAgent` | no reader |

@@ -1,0 +1,6 @@
+{
+  "name": "fixture-suite",
+  "plugins": [
+    { "name": "bad-workflow", "source": "./plugins/bad-workflow" }
+  ]
+}

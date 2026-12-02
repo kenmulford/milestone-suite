@@ -1,0 +1,2 @@
+fail body-check: platform source: expected a "Platform source:" line, found none
+fail body-check: controls: expected a "Controls:" line, found none

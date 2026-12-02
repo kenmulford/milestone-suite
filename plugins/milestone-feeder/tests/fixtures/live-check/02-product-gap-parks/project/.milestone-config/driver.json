@@ -1,0 +1,14 @@
+{
+  "sourceGlobs": [
+    "src/**"
+  ],
+  "uiSurfaceGlobs": [
+    "src/pages/**",
+    "src/components/**"
+  ],
+  "integrationBranch": "develop",
+  "protectedBranch": "main",
+  "nonNegotiables": [
+    "React 18 + TypeScript"
+  ]
+}

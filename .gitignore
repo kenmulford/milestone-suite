@@ -15,3 +15,7 @@
 
 # macOS
 .DS_Store
+
+# Rewrite scratch
+.milestone-config/.runtime/
+.claude/worktrees/

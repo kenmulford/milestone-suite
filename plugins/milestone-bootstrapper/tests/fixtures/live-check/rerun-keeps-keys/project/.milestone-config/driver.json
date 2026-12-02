@@ -1,0 +1,16 @@
+{
+  "integrationBranch": "develop",
+  "protectedBranch": "main",
+  "sourceGlobs": [
+    "src/**"
+  ],
+  "parallel": false,
+  "e2eTestCmd": "npm run e2e",
+  "integrations": {
+    "trello": {
+      "lists": {
+        "queue": "Queue"
+      }
+    }
+  }
+}

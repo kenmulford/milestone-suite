@@ -1,0 +1,10 @@
+{
+  "sourceGlobs": [
+    "src/**"
+  ],
+  "uiSurfaceGlobs": [
+    "src/web/**"
+  ],
+  "integrationBranch": "develop",
+  "protectedBranch": "main"
+}

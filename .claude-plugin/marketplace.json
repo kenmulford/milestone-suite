@@ -6,10 +6,30 @@
     "description": "The milestone dev-tools suite: bootstrap a repo's project brain, design features up front, plan them into milestones, and drive them to merged PRs."
   },
   "plugins": [
-    { "name": "milestone-bootstrapper",       "source": { "source": "url", "url": "https://github.com/kenmulford/milestone-bootstrapper.git" } },
-    { "name": "milestone-designer",           "source": { "source": "url", "url": "https://github.com/kenmulford/milestone-designer.git" } },
-    { "name": "milestone-feeder",             "source": { "source": "url", "url": "https://github.com/kenmulford/milestone-feeder.git" } },
-    { "name": "milestone-driver",             "source": { "source": "url", "url": "https://github.com/kenmulford/milestone-driver.git" } },
-    { "name": "milestone-coherence-reviewer", "source": { "source": "url", "url": "https://github.com/kenmulford/milestone-coherence-reviewer.git" } }
+    {
+      "name": "milestone-bootstrapper",
+      "source": "./plugins/milestone-bootstrapper",
+      "description": "Writes standing docs, config, labels, branches, CI and protection."
+    },
+    {
+      "name": "milestone-designer",
+      "source": "./plugins/milestone-designer",
+      "description": "Turns a brief into screens, flows and wireframes."
+    },
+    {
+      "name": "milestone-feeder",
+      "source": "./plugins/milestone-feeder",
+      "description": "Turns a brief into a milestone and its issues."
+    },
+    {
+      "name": "milestone-driver",
+      "source": "./plugins/milestone-driver",
+      "description": "Triages, builds, reviews and merges a milestone."
+    },
+    {
+      "name": "milestone-coherence-reviewer",
+      "source": "./plugins/milestone-coherence-reviewer",
+      "description": "Checks that a built change fits the app."
+    }
   ]
 }

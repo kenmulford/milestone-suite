@@ -1,0 +1,6 @@
+{
+  "name": "bad-workflow",
+  "version": "0.0.0",
+  "description": "Fixture plugin whose workflow script does not parse.",
+  "author": { "name": "Fixture Author" }
+}
