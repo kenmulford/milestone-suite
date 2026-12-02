@@ -1,7 +1,100 @@
 # milestone-feeder
 
-Turns a brief into a milestone and its issues. This version holds the plugin manifest, the fixtures the later scripts run against and the trigger evals of `plan`, `file`, `update` and `remediate`. The skills arrive in the next releases.
+Turns one brief into one reviewed plan file, then deploys exactly those issues and their milestone to GitHub. A rerun never duplicates, reopens or overwrites what it did not write. Agents judge, and scripts render, check and write.
 
 Needs Claude Code 2.1.299 or later and Node 22 or later.
 
     /plugin install milestone-feeder --marketplace kenmulford/milestone-suite
+
+No hook and no setup skill. Setup is the bootstrapper's: `/milestone-bootstrapper:plan` writes the profile this plugin reads.
+
+## Skills
+
+| Skill | What it does |
+| --- | --- |
+| `/milestone-feeder:plan <brief path, #n or text>` | Turns a brief into one plan file of small, buildable issues, or into a roadmap manifest and one plan file per milestone. Writes nothing to GitHub. |
+| `/milestone-feeder:create [plan file]` | Deploys the plan file you reviewed, then starts the driver. |
+| `/milestone-feeder:update [plan file]` | Reconciles a changed plan onto the issues `create` wrote, keeping every fix made on GitHub. |
+| `/milestone-feeder:remediate <n>` | Corrects one issue body against the driver's triage findings. The driver calls it. |
+| `/milestone-feeder:file <bug report> [--milestone <title>]` | Files one verified bug as one ready-to-build issue in an open milestone. |
+
+## plan
+
+The brief is a file path, `#<n>` for an issue, or the text itself. An issue is used only when its author has write access, because anyone can open one and its text would steer the architect.
+
+`plan` runs the `breakdown` workflow once, which calls the `architect` agent once, then the `author` workflow, which calls `issue-author` once per row. Scripts run between the two: `build-order.js` orders the rows, `check-issue-body.js` checks each body, one more `author` run takes the failures with their findings, and `plan-file.js render` writes the plan file. A row that still fails, or a product gap, is parked with its question in the plan file, and so is every row that depends on a parked row.
+
+When the architect or an author finds an existing component that departs from its framework's convention, `plan` asks once per component whether to align or keep it custom, before the body is accepted. With no one to answer, new work follows the framework and the question goes in the last message after a 🔴.
+
+The milestone title is the one you give, then the `versioning` key, then the next minor above the highest version of any milestone in any state and any `v*` tag, then a question. It never proposes a title that exists.
+
+`plan` reads the checkout when it is clean and an export of `integrationBranch` when it is dirty, so no worktree or branch is left behind. It stops when an agent run adds a path to the checkout.
+
+It ends with one line, `Plan file: <path>`, and goes straight to `create` when you asked to build.
+
+### The roadmap path
+
+A brief that spans several releases is split once by the `roadmap-splitter` agent. `plan` shows the split and asks one question, Confirm or Decline, and writes nothing under `.milestone-feeder/` before a yes. A yes writes the manifest `.milestone-feeder/roadmap-<slug>.md`, resolves each milestone's title in build order, and plans each milestone as one `plan` run. A milestone that fails is reported and the rest continue. The run ends with `Roadmap file: <manifest>` and does not call `create`. A rerun on the same brief plans only the milestones still `pending`.
+
+### The design set
+
+`find-design-set.js` looks for the approved design set once per `plan` run, after the checkout check and before `breakdown`. The first step that finds a set wins:
+
+1. a design path named in the brief;
+2. the brief's own directory, when it holds `spec.md`;
+3. the set whose `Brief:` line names the brief;
+4. `<designDocsDir>/<slug>/`.
+
+Two sets on one step, or an unreadable set, stop `plan` with one 🔴 line before the architect. An inline brief goes in as `--inline <file>`. The set reaches the architect and every author run, a roadmap brief included, and each `ui` issue cites its `spec.md` headings and screen files and copies the `Control` cells of what it builds. A set outside the repo is quoted and never cited. With no design set `plan` prints no message.
+
+## create
+
+`create` deploys the plan file and nothing else, because `plan` already decided every row. With no argument it takes the single undeployed plan file or roadmap manifest. `create` stops with one line when there is no undeployed plan file or manifest, and with one line when there is more than one. It never runs `plan`.
+
+`deploy.js` holds every GitHub write. It matches each row by the number its deploy record holds, then by exact title over every page and state, and never matches an issue from an account without write access. A closed match is listed and never recreated or reopened. An existing milestone is adopted only when the plan holds its number or you confirm its title. A parked row is not created, and neither is a row that depends on one. A rerun on a deployed plan makes zero writes, and a killed run resumes from the record and creates only what is missing.
+
+It prints one `<tag>`, `<number>` and `<status>` row per plan row and ends with `clean` when no body and no description holds a plan tag. A failed GitHub write prints `gh`'s error and the tag, or the issue number for the parent and its links, and exits 4.
+
+A roadmap manifest deploys each milestone in build order and stops at the first failure. It then writes the `md-epic` parent that orders the milestones, with links for the first issue of every milestone and then the rest up to 100, and prints the count left out.
+
+With `integrations.trello.boardId` set, `create` adds one Trello card with a checklist of the issues and writes its link into the milestone description. A Trello failure prints one line and leaves the deploy as it was.
+
+A clean deploy with no parked row starts `/milestone-driver:solve-milestone` with the exact milestone title, and a roadmap starts `/milestone-driver:solve-issue` with the parent's number. `autoHandoff: "off"` stops the handoff to the driver. Without the driver installed, `create` prints one line saying so.
+
+## update
+
+`update` runs `deploy.js reconcile` with the body recorded at deploy time as the merge base. Only the live body changed: it keeps it. Only the plan changed: it prints the diff and patches. Both changed: a three-way merge, patched when clean, and on a conflict it keeps the live body and prints one 🔴 line with the diff. A changed brief is planned again in full first. It never closes, deletes, moves or reopens an issue, and an open issue the plan no longer holds gets one 🔴 line. A second run makes zero writes.
+
+## remediate
+
+`remediate` reads the newest Triage comment and the Resolved comments after it, from accounts with write access only, and runs the `remediator` agent once. `check-remediation.js` checks the corrected body, and `deploy.js apply-body` writes it only when the live body is still the one the agent read. It adds no label and posts no comment, because the driver owns both. The last line is `remediate <n>: corrected`, `remediate <n>: needs-human <reason>` or `remediate <n>: refused <check>`. The deploy record keeps its base, so `update` keeps the fix.
+
+## file
+
+`file` turns one verified bug report into one issue. It uses the one open milestone, asks once when several are open, and writes nothing with none open. It runs `issue-author` once in bug mode with the report word for word, then `check-issue-body.js --mode bug`, one retry, then `deploy.js file`. That call adopts an issue of the same exact title in any state or creates one with the label `bug`. A product gap writes nothing and prints one 🔴 line. No architect runs.
+
+## Configuration
+
+| Key | File | Meaning |
+| --- | --- | --- |
+| `versioning` | `feeder.json` | `semver` or `none`. Absent resolves the title from the milestones and tags. |
+| `autoHandoff` | `feeder.json` | `auto` (default) starts the driver after `create`, `off` does not. |
+| `designDocsDir` | `designer.json` | The folder of committed design sets, default `docs/designs`. |
+| `sourceGlobs` | `driver.json` | The files the architect and the authors treat as source. |
+| `uiSurfaceGlobs` | `driver.json` | The files that are UI surfaces. |
+| `integrationBranch` | `driver.json` | The branch a dirty checkout is exported from. |
+| `nonNegotiables` | `driver.json` | Constraints the architect and every author must keep. |
+| `domainSkills` | `driver.json` | The skills the architect and the authors invoke first. |
+| `integrations.trello` | `driver.json` | `boardId` and `lists.queue` of the Trello mirror. |
+
+An absent `feeder.json` or `designer.json` means defaults. An absent `driver.json` stops `plan`, `create`, `update` and `file` with one line naming `/milestone-bootstrapper:plan`.
+
+## What is in the plugin
+
+- Agents: `architect` and `roadmap-splitter` (opus), `issue-author` and `remediator` (sonnet).
+- Workflows: `breakdown` and `author`. Four agents run at once, a null result is retried once, and a failure is a returned row and never a throw.
+- `deploy.js`, the only writer to GitHub, with the subcommands `deploy` (and the flag `--adopt-milestone`), `pending`, `backlink`, `read-body`, `reconcile`, `file` and `apply-body`.
+- `plan-file.js` and `roadmap.js`, the only writers and readers of plan files and manifests.
+- `config.js`, `build-order.js`, `check-issue-body.js`, `check-remediation.js` and `find-design-set.js`, which read, order and check.
+
+Plan files, manifests and deploy records stay in `.milestone-feeder/`. Scratch is `.milestone-config/.runtime/feeder/<run>/`.

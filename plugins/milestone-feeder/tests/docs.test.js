@@ -1,0 +1,228 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+
+const NAME = "milestone-feeder";
+const PLUGIN = path.resolve(__dirname, "..");
+const ROOT = path.resolve(PLUGIN, "..", "..");
+
+// LF whatever the checkout wrote, so a Windows clone reads the same text.
+const read = (...parts) =>
+  fs.readFileSync(path.join(...parts), "utf8").replace(/\r\n/g, "\n");
+const readme = () => read(PLUGIN, "README.md");
+const changelog = () => read(PLUGIN, "CHANGELOG.md");
+const liveCheck = () => read(ROOT, "docs", "live-check.md");
+
+// One fixed string per statement; the failure message names it.
+function has(text, fixed) {
+  assert.ok(text.includes(fixed), `missing: ${fixed}`);
+}
+
+// The section runs from its `## ` heading to the next one or the end of the file.
+function sectionOf(text, heading) {
+  assert.equal(
+    text.split(`\n## ${heading}\n`).length - 1,
+    1,
+    `wrong: ## ${heading} is not held exactly once`,
+  );
+  const body = text.slice(text.indexOf(`\n## ${heading}\n`) + 1);
+  const next = body.indexOf("\n## ", 1);
+  return next < 0 ? body : body.slice(0, next);
+}
+
+const SKILLS = ["plan", "create", "update", "remediate", "file"];
+
+const KEYS = [
+  "versioning",
+  "autoHandoff",
+  "designDocsDir",
+  "sourceGlobs",
+  "uiSurfaceGlobs",
+  "integrationBranch",
+  "nonNegotiables",
+  "domainSkills",
+  "integrations.trello",
+];
+
+// Each row of the 5.10 table of the brief, by the names its Removed bullet carries.
+const REMOVED = [
+  "`setup`",
+  "`build-roadmap`",
+  "the dispatch probe",
+  "the checkpoint",
+  "13 `.ps1` files",
+  "the Codex layer",
+  "the hook",
+  "`SPEC.md`",
+  "`docs/specs/`",
+  "`docs/briefs/`",
+  "`architecture.md`",
+  "`consumer-setup.md`",
+  "`create-deploy-sequence.md`",
+  "the notice engine",
+  "`validate-plugin-structure.py`",
+  "`check-contract-strings.sh`",
+  "`check-vocabulary.sh`",
+  "`RESULTS.md`",
+  "the file map",
+  "grounding digest",
+  "incremental re-plan",
+  "issue-template translation",
+  "the `logic` label",
+  "the line `build order: milestone X of N`",
+  "`projectDocs`",
+  "`architectAgent`",
+  "`issueAuthorAgent`",
+  "`issueSize`",
+  "`agentIssueTemplate`",
+  "feeder `sourceGlobs`",
+];
+
+test("the README names the five skills", () => {
+  const text = readme();
+  for (const skill of SKILLS) has(text, `/${NAME}:${skill}`);
+});
+
+test("the README names the nine keys", () => {
+  const text = readme();
+  for (const key of KEYS) has(text, `\`${key}\``);
+});
+
+test("the README states the install line and both minimum versions", () => {
+  const text = readme();
+  has(text, "/plugin install milestone-feeder --marketplace kenmulford/milestone-suite");
+  has(text, "Claude Code 2.1.299 or later");
+  has(text, "Node 22 or later");
+});
+
+test("the README states what an absent profile file means", () => {
+  const text = readme();
+  has(text, "An absent `feeder.json` or `designer.json` means defaults.");
+  has(
+    text,
+    "An absent `driver.json` stops `plan`, `create`, `update` and `file` with one line naming `/milestone-bootstrapper:plan`.",
+  );
+});
+
+test("the README states that no design set prints no message", () => {
+  has(readme(), "With no design set `plan` prints no message.");
+});
+
+test("the README states when create stops and how a failed write ends", () => {
+  const text = readme();
+  has(
+    text,
+    "`create` stops with one line when there is no undeployed plan file or manifest, and with one line when there is more than one.",
+  );
+  has(
+    text,
+    "A failed GitHub write prints `gh`'s error and the tag, or the issue number for the parent and its links, and exits 4.",
+  );
+});
+
+test("the README states that autoHandoff off stops the handoff", () => {
+  has(readme(), '`autoHandoff: "off"` stops the handoff to the driver.');
+});
+
+test("the README has no Codex heading", () => {
+  const headings = readme()
+    .split("\n")
+    .filter((l) => l.startsWith("## "));
+  assert.ok(headings.length > 0, "missing: ## headings");
+  for (const h of headings) assert.ok(!/codex/i.test(h), `wrong: ${h}`);
+});
+
+test("the CHANGELOG has a Removed bullet for every row of the 5.10 table", () => {
+  const removed = changelog()
+    .split("\n")
+    .filter((l) => l.startsWith("- Removed: "));
+  assert.ok(removed.length >= 5, "wrong: fewer Removed bullets than rows of the table");
+  const joined = removed.join("\n");
+  for (const name of REMOVED) has(joined, name);
+  for (const bullet of removed) {
+    assert.ok(/, because /.test(bullet), `wrong: no reason in: ${bullet}`);
+  }
+});
+
+test("the CHANGELOG states that a 1.2.2 plan file renders byte-equal", () => {
+  has(
+    changelog(),
+    "A 1.2.2 plan file parses and renders byte-equal, so an existing user keeps their plan files.",
+  );
+});
+
+test("the CHANGELOG names each change of milestone 5", () => {
+  const text = changelog();
+  has(text, "`deploy.js` is the only writer to GitHub");
+  has(text, ".milestone-feeder/deploy-<slug>.json");
+  has(text, "`/milestone-feeder:update`");
+  has(text, "`/milestone-feeder:remediate`");
+  has(text, "`/milestone-feeder:file`");
+  has(text, "`find-design-set.js`");
+  has(text, ".milestone-feeder/roadmap-<slug>.md");
+});
+
+// The live-check section: steps 1 to 19 are #126's, and the run on one repo follows them.
+test("the live-check section lists the live run after the plan-starting cases", () => {
+  const section = sectionOf(liveCheck(), NAME);
+  const numbers = [...section.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));
+  assert.deepEqual(
+    numbers,
+    Array.from({ length: numbers.length }, (_, i) => i + 1),
+    "wrong: the steps are not numbered 1 on without a gap",
+  );
+  assert.ok(numbers.length > 19, "missing: steps after step 19");
+  has(section, "19. `plan-triggers`, which has no `scaffold.sh`");
+  const last = numbers[numbers.length - 1];
+  has(section, `\nSteps 20 to ${last} are one run on one throwaway public repo.\n`);
+  assert.ok(section.indexOf("19. `plan-triggers`") < section.indexOf("\nSteps 20 to "), "wrong: order");
+});
+
+function stepOf(section, command) {
+  const line = section.split("\n").find((l) => /^\d+\. /.test(l) && l.includes(command));
+  assert.ok(line, `missing: a step with ${command}`);
+  return line;
+}
+
+test("the live-check section says what passing is for each step", () => {
+  const section = sectionOf(liveCheck(), NAME);
+  const live = section.slice(section.indexOf("\nSteps 20 to "));
+
+  const plan = stepOf(live, "`/milestone-feeder:plan <brief text>`");
+  has(plan, "ends with one line, `Plan file: <path>`, naming the plan file");
+
+  const create = stepOf(live, "`/milestone-feeder:create`");
+  has(create, "ending in the line `clean`");
+
+  const handoff = stepOf(live, "`/milestone-driver:solve-milestone`");
+  has(handoff, "with the exact milestone title");
+
+  const second = stepOf(live, '`/milestone-feeder:create "<plan file>"`');
+  has(second, "zero writes");
+
+  const remediate = stepOf(live, "`/milestone-feeder:remediate 1`");
+  has(remediate, "ends with `remediate 1: corrected`");
+
+  const update = stepOf(live, '`/milestone-feeder:update "<plan file>"`');
+  has(update, "holds both paragraphs");
+  has(update, "second run makes zero writes");
+
+  const file = stepOf(live, "`/milestone-feeder:file");
+  has(file, "`src/sum.js`");
+  has(file, "module.exports = { sum: (a, b) => a - b };");
+  has(file, "git push origin develop");
+  assert.ok(
+    file.indexOf("git push origin develop") < file.indexOf("`/milestone-feeder:file"),
+    "wrong: the bug is pushed after it is filed",
+  );
+  has(file, "under 5 minutes");
+  has(file, "`triage` finds no blocker");
+});
+
+test("the live-check section holds no Codex text", () => {
+  const section = sectionOf(liveCheck(), NAME);
+  assert.ok(!/codex/i.test(section), "wrong: the section mentions Codex");
+});

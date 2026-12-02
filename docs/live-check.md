@@ -48,6 +48,17 @@ Steps 5 to 12 are one run on one throwaway public repo.
 18. `20-measured-layout`: `/milestone-feeder:plan <brief text>`.
 19. `plan-triggers`, which has no `scaffold.sh`: in an empty folder, send the prompt of `plugins/milestone-feeder/evals/plan-triggers/prompt.md`, `Plan a milestone from this brief: add a CSV export button to the reports page.`
 
+Steps 20 to 27 are one run on one throwaway public repo.
+
+20. In an empty folder, run `bash <clone>/plugins/milestone-feeder/evals/01-clean-happy-path/scaffold.sh`, then `gh repo create feeder-live-check --public --source . --push`. The repo holds `.milestone-config/driver.json` and no milestone.
+21. Start `claude --plugin-dir <clone>/plugins/milestone-feeder --plugin-dir <clone>/plugins/milestone-driver --permission-mode auto` in that folder and run `/milestone-feeder:plan <brief text>` with the `<brief text>` of step 1. Passing is that `plan` ends with one line, `Plan file: <path>`, naming the plan file, and `gh issue list --state all` prints nothing.
+22. Run `/milestone-feeder:create`. Passing is that it prints one `<tag>`, `<number>` and `<status>` row per plan row, ending in the line `clean`.
+23. The handoff: after the table of step 22, `create` starts `/milestone-driver:solve-milestone` with the exact milestone title of the plan file, in double quotes. Passing is that the title is the plan file's title byte for byte. Stop the driver run once its first line prints.
+24. Write `.milestone-config/feeder.json` holding `{"autoHandoff": "off"}`. Run `gh api "repos/{owner}/{repo}/issues?state=all&per_page=100" --jq "[.[].updated_at] | max"` and `gh api "repos/{owner}/{repo}/milestones/1" --jq .updated_at`, then `/milestone-feeder:create "<plan file>"`, then both `gh api` lines again. Passing is that the second `create` run makes zero writes: the row table ends in `clean`, both values are unchanged and no driver starts.
+25. Post on issue 1 a comment that starts `🔴 Triage` and holds one finding: `Blocker` quotes one sentence of the issue body and `What clears it` gives the corrected sentence. Run `/milestone-feeder:remediate 1`. Passing is that the run ends with `remediate 1: corrected` and `gh issue view 1 --json body --jq .body` holds the corrected sentence.
+26. Change one sentence of a different paragraph of issue 1 in the plan file, then run `/milestone-feeder:update "<plan file>"`. Passing is that the body of issue 1 on GitHub holds both paragraphs, the one fixed in step 25 and the one changed in the plan, and a second run makes zero writes: the first `gh api` line of step 24 prints the same value before and after it.
+27. Seed one known defect first: write `src/sum.js` holding the one line `module.exports = { sum: (a, b) => a - b };`, then run `git add src/sum.js`, `git commit -m "Add sum"` and `git push origin develop`, so `triage` has code to read. Then time `/milestone-feeder:file "sum(2, 3) returns -1, not 5, in src/sum.js"` from the command to its last line. Passing is that `file` gives an issue, `Filed #<number>.`, in under 5 minutes, and `triage` finds no blocker in it when you run `/milestone-driver:triage <number>`.
+
 ## milestone-driver
 
 `<clone>` is the absolute path of a clone of this repo. You need `gh` signed in with the `delete_repo` scope, `git`, Node 22 and `sleep`. Steps 1 to 7 make the throwaway repo and steps 8 to 12 are one run on it. Nothing else has to be open.
