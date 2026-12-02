@@ -71,47 +71,31 @@ function below(base, target) {
 function projectOf(dir) {
   const root = topLevel(dir);
   const real = realPath(root) || root;
-  return { real, forms: real === root ? [root] : [root, real] };
+  return { forms: real === root ? [root] : [root, real] };
 }
 
-// The payload cwd and CLAUDE_PROJECT_DIR are both roots, because a session that moved to another folder must not unguard the project.
-function projectsOf(input, env) {
-  const named = [input.cwd, env.CLAUDE_PROJECT_DIR].filter((d) => typeof d === "string" && d !== "");
-  if (named.length === 0) named.push(process.cwd());
-  const projects = [];
-  // Raw folders that resolve alike are judged once, before any git call.
-  for (const dir of new Set(named.map((d) => path.resolve(d)))) {
-    const project = projectOf(dir);
-    if (!projects.some((p) => p.real === project.real)) projects.push(project);
-  }
-  return projects;
+const isText = (v) => typeof v === "string" && v !== "";
+
+// The repo the session started in, CLAUDE_PROJECT_DIR, is the one root, because a person keeps different settings in different repos and a session that moved to another folder keeps its start repo's profile. The payload cwd stands in only where CLAUDE_PROJECT_DIR is unset or empty, then the process cwd.
+function startDir(input, env) {
+  if (isText(env.CLAUDE_PROJECT_DIR)) return env.CLAUDE_PROJECT_DIR;
+  if (isText(input.cwd)) return input.cwd;
+  return process.cwd();
 }
 
-// Every root that holds the path, with the checkout dir and the segments below it. A folder in .claude/worktrees/ is a checkout of its own, and a file directly in .claude/worktrees/ is under .claude/. A root with a profile inside another root judges its own paths alone, so its exempt folders are not read against the outer base; one without a profile judges nothing, so the outer root still does.
-function locate(projects, target, profiles) {
-  const hits = [];
-  for (const project of projects) {
-    for (const base of project.forms) {
-      let segments = below(base, target);
-      if (segments === null) continue;
-      let dir = base;
-      while (segments[0] === ".claude" && segments[1] === "worktrees" && segments.length >= 4) {
-        dir = path.join(dir, ".claude", "worktrees", segments[2]);
-        segments = segments.slice(3);
-      }
-      hits.push({ project, dir, segments });
-      break;
+// The checkout dir that holds the path and the segments below it, or null outside the project. A folder in .claude/worktrees/ is a checkout of the start repo, so a subagent's edit there is judged by the profile that checkout reads; a file directly in .claude/worktrees/ is under .claude/.
+function locate(project, target) {
+  for (const base of project.forms) {
+    let segments = below(base, target);
+    if (segments === null) continue;
+    let dir = base;
+    while (segments[0] === ".claude" && segments[1] === "worktrees" && segments.length >= 4) {
+      dir = path.join(dir, ".claude", "worktrees", segments[2]);
+      segments = segments.slice(3);
     }
+    return { dir, segments };
   }
-  return hits.filter(
-    (hit) =>
-      !hits.some(
-        (other) =>
-          other !== hit &&
-          below(hit.project.real, other.project.real) !== null &&
-          profileOf(other.dir, profiles) !== null,
-      ),
-  );
+  return null;
 }
 
 // A path that is ~ or starts ~/ or ~\ is also the path in the home folder, because a shell would expand it there.
@@ -144,22 +128,22 @@ function run(input, env) {
     (p) => typeof p === "string" && p !== "",
   );
   if (named.length === 0) return false;
-  const projects = projectsOf(input, env);
-  const start = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : env.CLAUDE_PROJECT_DIR || process.cwd();
+  const project = projectOf(path.resolve(startDir(input, env)));
+  // A relative path lands where the tool runs, so it resolves against the payload cwd even though the start repo judges it.
+  const here = isText(input.cwd) ? input.cwd : startDir(input, env);
   const profiles = new Map();
   for (const given of named.flatMap(withHome)) {
-    const resolved = path.resolve(start, given);
+    const resolved = path.resolve(here, given);
     const real = realPath(resolved);
     if (real === null) {
       // A cycle or too long a chain has no place to land, so with a profile it is judged as source.
-      const hits = locate(projects, resolved, profiles);
-      const dirs = hits.length > 0 ? hits.map((h) => h.dir) : projects.map((p) => p.forms[0]);
-      if (dirs.some((dir) => profileOf(dir, profiles) !== null)) return true;
+      const hit = locate(project, resolved);
+      if (profileOf(hit === null ? project.forms[0] : hit.dir, profiles) !== null) return true;
       continue;
     }
     // Each form is judged with its own exemption, so a path through a link into source is denied although the link sits under docs/.
     for (const form of resolved === real ? [resolved] : [resolved, real]) {
-      if (locate(projects, form, profiles).some((hit) => denies(hit, profiles))) return true;
+      if (denies(locate(project, form), profiles)) return true;
     }
   }
   return false;

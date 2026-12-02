@@ -30,7 +30,8 @@ const slashed = (data) => (process.platform === "win32" ? data.replace(/\\/g, "/
 // The SessionStart entry exactly as hooks.json holds it, with the one variable Claude Code fills in.
 const sessionCommand = (pluginRoot = PLUGIN) => support.hookCommand("SessionStart", undefined, pluginRoot);
 
-const envOf = (repo, extra = {}) => support.envOf(repo.env, extra);
+// CLAUDE_PROJECT_DIR is removed unless a case sets it, because the session that runs the tests sets its own.
+const envOf = (repo, extra = {}) => support.envOf(repo.env, { CLAUDE_PROJECT_DIR: undefined, ...extra });
 
 function session(repo, { input = { cwd: repo.root }, env, pluginRoot } = {}) {
   const { command, args } = sessionCommand(pluginRoot);
@@ -162,18 +163,42 @@ test("a clone that already has the profile gets the entry at its next session st
   entryInstalled({ ...repo, root: clone }, data);
 });
 
-test("session reads the folder from stdin cwd, then CLAUDE_PROJECT_DIR, and a linked worktree reaches the common profile", () => {
+test("session reads the folder from CLAUDE_PROJECT_DIR, then stdin cwd, and a linked worktree reaches the common profile", () => {
   const repo = newRepo();
   writeProfile(repo.root, JSON.stringify(PROFILE));
   fs.mkdirSync(path.join(repo.root, "sub"));
   const data = path.join(temp("guard-session-data-"), "data");
-  const env = envOf(repo, { CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: repo.root });
-  for (const input of [{ cwd: path.join(repo.root, "sub") }, {}, { cwd: repo.worktree }]) {
-    const r = session(repo, { input, env });
-    assert.equal(r.stdout, `${RULES.join("\n")}\n`, JSON.stringify(input));
+  const cases = [
+    [{}, repo.root],
+    [{ cwd: temp("guard-session-empty-") }, repo.root],
+    [{ cwd: path.join(repo.root, "sub") }, undefined],
+    [{ cwd: repo.worktree }, undefined],
+    [{ cwd: repo.worktree }, ""],
+  ];
+  for (const [input, cpd] of cases) {
+    const r = session(repo, { input, env: envOf(repo, { CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: cpd }) });
+    assert.equal(r.stdout, `${RULES.join("\n")}\n`, JSON.stringify([input, cpd]));
   }
-  const nowhere = session(repo, { input: { cwd: temp("guard-session-empty-") }, env: { ...env, CLAUDE_PROJECT_DIR: temp("guard-session-empty-") } });
+  const nowhere = session(repo, { input: { cwd: repo.root }, env: envOf(repo, { CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: temp("guard-session-empty-") }) });
   assert.equal(nowhere.stdout, "");
+});
+
+test("the profile of the start repo CLAUDE_PROJECT_DIR alone decides, whatever repo the stdin cwd is in", () => {
+  const start = newRepo();
+  writeProfile(start.root, JSON.stringify(PROFILE));
+  const other = newRepo();
+  writeProfile(other.root, JSON.stringify({ ...PROFILE, integrationBranch: "staging" }));
+  const bare = newRepo();
+  const data = path.join(temp("guard-session-data-"), "data");
+  const env = envOf(start, { CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: start.root, CLAUDE_PID: undefined });
+  for (const cwd of [other.root, bare.root]) {
+    assert.equal(session(start, { input: { cwd }, env }).stdout, `${RULES.join("\n")}\n`, cwd);
+  }
+  entryInstalled(start, data);
+  assert.deepEqual(localConfig(other.root, "hook.milestone-guard.command"), []);
+  assert.equal(fs.existsSync(path.join(other.root, ".git", "hooks", "pre-push")), false);
+  const fromBare = session(start, { input: { cwd: start.root }, env: envOf(start, { CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: bare.root }) });
+  assert.equal(fromBare.stdout, "");
 });
 
 test("session appends the env lines once per file, only when <data>/shim/gh exists", () => {

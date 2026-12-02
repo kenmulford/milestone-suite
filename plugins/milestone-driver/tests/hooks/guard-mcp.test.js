@@ -324,7 +324,7 @@ test("a profile with CRLF line ends and a BOM gives the same decisions as the sa
   assert.deepEqual(plain.map((r) => r !== null), [false, true, true, true, false]);
 });
 
-test("mcp reads the profile of the payload cwd, and only where that folder has none, that of CLAUDE_PROJECT_DIR", () => {
+test("mcp reads the profile of the start repo CLAUDE_PROJECT_DIR alone, and that of the payload cwd only where CLAUDE_PROJECT_DIR is unset or empty", () => {
   const dir = project();
   const away = project(null);
   const staging = project({ ...PROFILE, integrationBranch: "staging" });
@@ -334,8 +334,11 @@ test("mcp reads the profile of the payload cwd, and only where that folder has n
   passes(call(away, "create_pull_request", { base: "develop" }, { env: env(dir) }));
   passes(call(away, "create_pull_request", { base: "main" }, { env: envOf({ stub }) }));
   passes(call(away, "create_pull_request", { base: "main" }, { env: env(project(null)) }));
-  passes(call(staging, "create_pull_request", { base: "staging" }, { env: env(dir) }));
-  denied(call(staging, "create_pull_request", { base: "develop" }, { env: env(dir) }), "opening a PR", "develop", "staging");
+  passes(call(staging, "create_pull_request", { base: "develop" }, { env: env(dir) }));
+  denied(call(staging, "create_pull_request", { base: "staging" }, { env: env(dir) }), "opening a PR", "staging");
+  passes(call(dir, "create_pull_request", { base: "main" }, { env: env(away) }));
+  passes(call(staging, "create_pull_request", { base: "staging" }, { env: envOf({ stub }) }));
+  denied(call(staging, "create_pull_request", { base: "develop" }, { env: env("") }), "opening a PR", "develop", "staging");
   denied(call(away, "push_files", { owner: "o", repo: "r", branch: "main" }, { env: env(dir) }), "pushing", "main");
   passes(call(away, "push_files", { owner: "o", repo: "r", branch: "issue/9-x" }, { env: env(dir) }));
 });
