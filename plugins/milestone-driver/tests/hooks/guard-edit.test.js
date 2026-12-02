@@ -160,7 +160,7 @@ test("a NotebookEdit call is judged on notebook_path", () => {
   denied(run({ tool_name: "NotebookEdit", tool_input: { file_path: path.join(root, "docs", "n.ipynb"), notebook_path: path.join(root, "plugins", "n.ipynb") }, cwd: root }));
 });
 
-test("a folder in .claude/worktrees/ is a checkout of its own and its profile is read from it", () => {
+test("a folder in .claude/worktrees/ is judged below its own top level by the start repo's profile", () => {
   const repo = repoWith();
   const { root } = repo;
   const wt = path.join(root, ".claude", "worktrees", "run");
@@ -174,9 +174,66 @@ test("a folder in .claude/worktrees/ is a checkout of its own and its profile is
   passes(run(write(root, path.join(wt, "plugins", "a.js"), { agent_id: "a1", agent_type: IMPLEMENTER })));
   denied(run(write(wt, "plugins/a.js")));
   writeProfile(wt, { ...PROFILE, sourceGlobs: ["lib/**"] });
-  denied(run(write(root, path.join(wt, "lib", "a.js"))));
-  passes(run(write(root, path.join(wt, "plugins", "a.js"))));
+  passes(run(write(root, path.join(wt, "lib", "a.js"))));
+  denied(run(write(root, path.join(wt, "plugins", "a.js"))));
   denied(run(write(root, path.join(root, "plugins", "a.js"))));
+});
+
+test("a checkout in .claude/worktrees/ never supplies the profile: the start repo's decides, whatever that checkout holds", () => {
+  const repo = repoWith({ ...PROFILE, sourceGlobs: ["lib/**"] });
+  repo.git(["add", ".milestone-config/driver.json"]);
+  repo.git(["commit", "-m", "profile"]);
+  const wt = path.join(repo.root, ".claude", "worktrees", "run");
+  repo.git(["worktree", "add", "-b", "run", wt]);
+  writeProfile(repo.root, { ...PROFILE, sourceGlobs: ["plugins/**"] });
+  const env = envOf({ CLAUDE_PROJECT_DIR: repo.root });
+  denied(run(write(wt, path.join(wt, "plugins", "a.js")), { env }));
+  passes(run(write(wt, path.join(wt, "lib", "a.js")), { env }));
+  passes(run(write(wt, path.join(wt, "docs", "a.md")), { env }));
+  const clone = path.join(repo.root, ".claude", "worktrees", "clone");
+  fs.mkdirSync(clone, { recursive: true });
+  git(clone, ["init", "--initial-branch=main"]);
+  denied(run(write(clone, path.join(clone, "plugins", "a.js")), { env }));
+  passes(run(write(clone, path.join(clone, "docs", "a.md")), { env }));
+  writeProfile(clone, { ...PROFILE, sourceGlobs: ["**"] });
+  passes(run(write(clone, path.join(clone, "notes", "a.js")), { env }));
+  denied(run(write(clone, path.join(clone, "plugins", "a.js")), { env }));
+});
+
+test("a linked worktree of the start repo outside its folder is judged by the start repo's profile below the worktree's top level", () => {
+  const repo = repoWith();
+  const env = envOf({ CLAUDE_PROJECT_DIR: repo.root });
+  for (const cwd of [repo.worktree, temp("guard-edit-away-")]) {
+    denied(run(write(cwd, path.join(repo.worktree, "plugins", "a.js")), { env }));
+    passes(run(write(cwd, path.join(repo.worktree, "docs", "a.md")), { env }));
+    passes(run(write(cwd, path.join(repo.worktree, "notes", "a.js")), { env }));
+    passes(run(write(cwd, path.join(repo.worktree, "plugins", "a.js"), { agent_id: "a1", agent_type: IMPLEMENTER }), { env }));
+  }
+  denied(run(write(repo.worktree, "plugins/a.js"), { env }));
+  writeProfile(repo.worktree, { ...PROFILE, sourceGlobs: ["notes/**"] });
+  denied(run(write(repo.worktree, path.join(repo.worktree, "plugins", "a.js")), { env }));
+  passes(run(write(repo.worktree, path.join(repo.worktree, "notes", "a.js")), { env }));
+});
+
+test("a link cycle in a checkout under .claude/worktrees/ is judged as source by the start repo's profile", POSIX, () => {
+  const { root } = repoWith();
+  const clone = path.join(root, ".claude", "worktrees", "clone");
+  fs.mkdirSync(path.join(clone, "docs"), { recursive: true });
+  git(clone, ["init", "--initial-branch=main"]);
+  fs.symlinkSync("c2", path.join(clone, "docs", "c1"));
+  fs.symlinkSync("c1", path.join(clone, "docs", "c2"));
+  const env = envOf({ CLAUDE_PROJECT_DIR: root });
+  denied(run(write(clone, path.join(clone, "docs", "c1")), { env }));
+  passes(run(write(clone, path.join(clone, "docs", "c1"), { agent_id: "a1", agent_type: IMPLEMENTER }), { env }));
+});
+
+test("a relative path from a payload cwd in another repo lands there and is not judged", () => {
+  const start = repoWith();
+  const other = repoWith({ ...PROFILE, sourceGlobs: ["**"] });
+  const env = envOf({ CLAUDE_PROJECT_DIR: start.root });
+  passes(run(write(other.root, "plugins/a.js"), { env }));
+  passes(run(write(other.root, "lib/a.js"), { env }));
+  denied(run(write(other.root, path.join(start.root, "plugins", "a.js")), { env }));
 });
 
 test("a path through a link into source is denied by its real folder, and one through a link out of source is judged by both", POSIX, () => {
