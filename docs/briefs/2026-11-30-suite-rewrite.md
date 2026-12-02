@@ -119,7 +119,7 @@ The repo can host, test and ship five plugins before any of them is rewritten.
 **Evidence:** `.github/workflows/validate-marketplace.yml` runs only when the catalog changes and never runs `claude plugin validate`, which needs no sign-in (run 2026-11-30 with an empty `HOME`).
 
 **Work:** `.github/workflows/ci.yml`, with no path filter, on pull requests to `develop` and `main`.
-- Job `tests`: `unitTestCmd` on `ubuntu-latest`, `macos-latest` and `windows-latest`, Node 22.
+- Job `tests`: `unitTestCmd` on `ubuntu-latest` and `windows-latest`, Node 22, with no macOS leg because macOS runners were often unassigned and the leg caught nothing the other two missed.
 - Job `unit-tests`: needs `tests` and fails unless every leg passed, because a matrix job reports one check name per leg and protection matches exact names.
 - Job `preflight`: installs Claude Code 2.1.332 with `curl -fsSL https://claude.ai/install.sh | bash -s 2.1.332` and runs `preflightCmd`.
 - `scripts/preflight.js`: `claude plugin validate --strict` on the root, `--strict --profile directory` on each plugin, strict YAML frontmatter in every `SKILL.md` and agent, every workflow script parsed, every catalog source a `./plugins/<name>` string or an old `url` entry until item 7.1, no `dependencies` key, and every path in a skill or agent under `${CLAUDE_PLUGIN_ROOT}` or a documented consumer path.

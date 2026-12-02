@@ -37,10 +37,10 @@ test("the trigger is pull_request to develop and main with no filter and no push
   assert.doesNotMatch(ci, /^\s*push:/m);
 });
 
-test("job tests runs unitTestCmd verbatim on three operating systems on Node 22", () => {
+test("job tests runs unitTestCmd verbatim on Linux and Windows on Node 22", () => {
   const block = job("tests");
   assert.ok(runLines(block).includes(profile.unitTestCmd));
-  assert.match(block, /os: \[ubuntu-latest, macos-latest, windows-latest\]/);
+  assert.match(block, /os: \[ubuntu-latest, windows-latest\]$/m);
   assert.match(block, /fail-fast: false/);
   assert.match(block, /node-version: 22/);
   assert.match(block, /shell: bash/);
