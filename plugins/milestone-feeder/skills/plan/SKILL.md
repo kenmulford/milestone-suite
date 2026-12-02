@@ -32,7 +32,7 @@ argument-hint: "<brief path, #n or text>"
 
      `gh issue view "<n>" --json number,title,body,author`
 
-     The brief is used only when this line answers exactly `admin` or `write`, as `hasWriteAccess` of `contracts/outside.js` reads it. Any other answer, a failed call and a login that fails its pattern end the run with the line of the stop rule that names the login.
+     The brief is used only when this line answers exactly `admin` or `write`, as `hasWriteAccess` of `${CLAUDE_PLUGIN_ROOT}/contracts/outside.js` reads it. Any other answer, a failed call and a login that fails its pattern end the run with the line of the stop rule that names the login.
 
      `gh api "repos/{owner}/{repo}/collaborators/<login>/permission" --jq .permission`
    - A file is read with the Read tool, its path never enters a command, and `sourceBrief` is `file:<path>`.

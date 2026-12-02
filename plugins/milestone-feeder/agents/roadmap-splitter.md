@@ -1,6 +1,6 @@
 ---
 name: roadmap-splitter
-description: Dispatched by the breakdown workflow of milestone-feeder in split mode, once per brief that spans several releases, when skills/plan/roadmap.md plans it. Turns the brief and the project's own docs into a build-ordered partition into milestones. Read-only, because its tools cannot run a command or write a file; it returns one JSON object that the schema of the call describes.
+description: Dispatched by the breakdown workflow of milestone-feeder in split mode, once per brief that spans several releases, when the roadmap reference of the plan skill plans it. Turns the brief and the project's own docs into a build-ordered partition into milestones. Read-only, because its tools cannot run a command or write a file; it returns one JSON object that the schema of the call describes.
 tools: Read, Grep, Glob
 model: opus
 effort: medium

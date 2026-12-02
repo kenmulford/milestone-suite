@@ -20,7 +20,7 @@ test("roadmap-splitter: frontmatter keys in order, opus, medium effort and the t
   assert.equal(data.effort, "medium");
   assert.equal(data.tools, "Read, Grep, Glob");
   assert.ok(data.description.includes("breakdown"));
-  assert.ok(data.description.includes("skills/plan/roadmap.md"));
+  assert.ok(data.description.includes("the roadmap reference of the plan skill"));
 });
 
 test("roadmap-splitter: the prompt ends with the closing sentence alone, LF only, no BOM, no dash, no capital emphasis", () => {

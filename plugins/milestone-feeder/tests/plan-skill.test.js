@@ -316,7 +316,7 @@ test("a brief opened as an issue is read only when its author has write access",
     ["gh", "api", "repos/{owner}/{repo}/collaborators/octo/permission", "--jq", ".permission"],
   );
   for (const needle of [
-    "answers exactly `admin` or `write`, as `hasWriteAccess` of `contracts/outside.js` reads it",
+    "answers exactly `admin` or `write`, as `hasWriteAccess` of `${CLAUDE_PLUGIN_ROOT}/contracts/outside.js` reads it",
     "`epic #<n>`",
     "`file:<path>`",
     "`inline`",
