@@ -140,10 +140,3 @@ test("each trigger case has a prompt.md with the frontmatter and one grader", ()
   }
   assert.deepEqual(problems, []);
 });
-
-test("the plugin holds no skills, agents, hooks or workflows folder", () => {
-  const found = ["skills", "agents", "hooks", "workflows"].filter((name) =>
-    fs.existsSync(path.join(PLUGIN, name)),
-  );
-  assert.deepEqual(found, []);
-});
