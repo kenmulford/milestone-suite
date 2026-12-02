@@ -66,17 +66,19 @@ flowchart TD
 
 ## Install
 
-If you installed a plugin from its old repo, disable that copy before the new install, because two enabled copies of one plugin leave out the hooks of one:
+A plugin you installed from its old repo is listed as `<name>@<name>`. Disable that copy before the new install, because two enabled copies of one plugin leave out the hooks of one:
 
 ```
-claude plugin disable milestone-bootstrapper --scope user
-claude plugin disable milestone-designer --scope user
-claude plugin disable milestone-feeder --scope user
-claude plugin disable milestone-driver --scope user
-claude plugin disable milestone-coherence-reviewer --scope user
+claude plugin disable milestone-bootstrapper@milestone-bootstrapper --scope user
+claude plugin disable milestone-designer@milestone-designer --scope user
+claude plugin disable milestone-feeder@milestone-feeder --scope user
+claude plugin disable milestone-driver@milestone-driver --scope user
+claude plugin disable milestone-coherence-reviewer@milestone-coherence-reviewer --scope user
 ```
 
-Then install the five plugins:
+A plugin installed as `<name>@milestone-suite` needs no disable, because it keeps that plugin ID and moves to the new version with `claude plugin update <name>@milestone-suite`.
+
+Install the five plugins:
 
 ```
 /plugin install milestone-bootstrapper --marketplace kenmulford/milestone-suite
@@ -88,11 +90,11 @@ Then install the five plugins:
 
 ## Requirements
 
-Claude Code 2.1.299 or later and Node 22 or later. The bootstrapper, feeder, driver and coherence-reviewer also call `gh` for their GitHub steps, so sign in with `gh auth login`.
+Claude Code 2.1.299 or later and Node 22 or later. Every plugin calls `gh` for its GitHub steps, the designer only for a `#<n>` brief, so sign in with `gh auth login`.
 
 ## Permission rules
 
-The allow rules let an unattended run merge its pull request with `gh pr merge --squash --delete-branch`, close issues with `gh issue close`, and start the triage, build, review and fix workflows of the driver, the breakdown and author workflows of the feeder, and the wireframes workflow of the designer. The deny rules block `git push` with `--no-verify` and `gh pr merge` with `--admin`.
+The allow rules let an unattended run merge its pull request with `gh pr merge --squash --delete-branch --match-head-commit`, close issues with `gh issue close`, and start the triage, build, review and fix workflows of the driver, the breakdown and author workflows of the feeder, and the wireframes workflow of the designer. The deny rules block `git push` with `--no-verify` and `gh pr merge` with `--admin`.
 
 `/milestone-bootstrapper:apply` shows the rules and asks once before it merges them into `.claude/settings.local.json`. A missing rule holds an unattended run at a prompt, because in auto mode nobody is there to answer it.
 

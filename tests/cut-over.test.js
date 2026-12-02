@@ -34,6 +34,9 @@ function headings(changelog) {
     .map((l) => l.slice(3).trim());
 }
 
+const versionHeadingMissing = (changelog, version) =>
+  !headings(changelog).includes(version);
+
 // One problem string per way the catalog differs from the five plugins it must list.
 function catalogProblems(catalog) {
   const problems = [];
@@ -76,19 +79,19 @@ for (const name of PLUGINS) {
       path.join(REPO_ROOT, "plugins", name, "CHANGELOG.md"),
       "utf8",
     );
-    assert.ok(
-      headings(changelog).includes(version),
+    assert.equal(
+      versionHeadingMissing(changelog, version),
+      false,
       `${name} CHANGELOG.md has no "## ${version}" heading`,
     );
   });
 }
 
-test("a CHANGELOG with no heading for the version does not match", () => {
-  assert.deepEqual(headings("# Changelog\n\n## 2.0.0\r\n\n## 1.0.0\n"), [
-    "2.0.0",
-    "1.0.0",
-  ]);
-  assert.equal(headings("# Changelog\n\n## Unreleased\n").includes("1.0.0"), false);
+test("a CHANGELOG with no heading for the version is reported missing", () => {
+  assert.equal(versionHeadingMissing("# Changelog\n\n## 2.0.0\r\n\n## 1.0.0\n", "1.0.0"), false);
+  assert.equal(versionHeadingMissing("# Changelog\n\n## 2.0.0\r\n\n## 1.0.0\n", "2.0.0"), false);
+  assert.equal(versionHeadingMissing("# Changelog\n\n## Unreleased\n", "1.0.0"), true);
+  assert.equal(versionHeadingMissing("# Changelog\n\n## 1.0.0-rc\n", "1.0.0"), true);
 });
 
 test("the catalog lists the five plugins by name, source and description", () => {

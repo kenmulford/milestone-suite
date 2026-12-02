@@ -38,12 +38,12 @@ function headingProblems(text) {
   return [`headings are [${found.join(", ")}], want [${HEADINGS.join(", ")}]`];
 }
 
-// A path loses a query or anchor and a trailing . , : or ), and a path with a * is a pattern and is not checked.
+// A path loses a query or anchor, markdown emphasis marks (* and _) and a trailing . , : or ), and a path with a * left inside is a pattern and is not checked.
 function stripPath(word) {
-  let w = word.replace(/[#?].*$/, "");
+  let w = word.replace(/[#?].*$/, "").replace(/^[*_]+/, "");
   for (let prev; prev !== w; ) {
     prev = w;
-    w = w.replace(/[.,:)]+$/, "");
+    w = w.replace(/[.,:)*_]+$/, "");
   }
   return w;
 }
@@ -163,8 +163,8 @@ test("each install and turn-off command names one of the five plugins", () => {
       `install ${name}`,
     );
     assert.ok(
-      readme.includes(`claude plugin disable ${name} --scope user`),
-      `disable ${name} at user scope`,
+      readme.includes(`claude plugin disable ${name}@${name} --scope user`),
+      `disable ${name}@${name} at user scope`,
     );
     assert.ok(
       readme.includes(`claude plugin disable ${name} --scope project`),
@@ -173,6 +173,21 @@ test("each install and turn-off command names one of the five plugins", () => {
   }
   assert.match(readme, /Claude Code 2\.1\.299 or later/);
   assert.match(readme, /Node 22 or later/);
+});
+
+test("the install section keeps a marketplace install and its update command", () => {
+  assert.ok(
+    readme.includes("`claude plugin update <name>@milestone-suite`"),
+    "update command for a marketplace install",
+  );
+});
+
+test("the requirements name the designer's gh call and the permission rules the merge flags", () => {
+  assert.match(readme, /Every plugin calls `gh`.*designer only for a `#<n>` brief/);
+  assert.ok(
+    readme.includes("`gh pr merge --squash --delete-branch --match-head-commit`"),
+    "merge rule flags",
+  );
 });
 
 test("headings fail when one is missing, out of order or extra", () => {
@@ -261,6 +276,18 @@ test("a trailing . , : or ) is dropped from a named path and a path with * is no
   );
   assert.deepEqual(referenceProblems("Every file of plugins/*/skills/*.\n", root), []);
   assert.deepEqual(referenceProblems("Folder docs/.\n", root), []);
+});
+
+test("a path in markdown emphasis is checked and a * inside the path still marks a pattern", () => {
+  const root = fixtureRoot();
+  assert.deepEqual(referenceProblems("See **plugins/gone/README.md** now.\n", root), [
+    "line 1 names plugins/gone/README.md, which does not exist",
+  ]);
+  assert.deepEqual(referenceProblems("See *docs/gone.md* now.\n", root), [
+    "line 1 names docs/gone.md, which does not exist",
+  ]);
+  assert.deepEqual(referenceProblems("See **docs/live-check.md** now.\n", root), []);
+  assert.deepEqual(referenceProblems("See **plugins/*/README.md** now.\n", root), []);
 });
 
 test("a plugin name is a token of letters and hyphens taken whole", () => {
