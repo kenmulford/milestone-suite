@@ -38,12 +38,14 @@ function headingProblems(text) {
   return [`headings are [${found.join(", ")}], want [${HEADINGS.join(", ")}]`];
 }
 
-// A path loses a query or anchor, markdown emphasis marks (* and _) and a trailing . , : or ), and a path with a * left inside is a pattern and is not checked.
+// A path loses a query or anchor, emphasis marks that wrap the whole word as a matched pair (**x**, *x*, __x__, _x_) and a trailing . , : or ), and a path with a * left is a pattern and is not checked.
 function stripPath(word) {
-  let w = word.replace(/[#?].*$/, "").replace(/^[*_]+/, "");
+  let w = word.replace(/[#?].*$/, "");
+  const pair = /^(\*+|_+)(.+)\1([.,:)]*)$/.exec(w);
+  if (pair) w = pair[2] + pair[3];
   for (let prev; prev !== w; ) {
     prev = w;
-    w = w.replace(/[.,:)*_]+$/, "");
+    w = w.replace(/[.,:)]+$/, "");
   }
   return w;
 }
@@ -86,7 +88,7 @@ function referenceProblems(text, root) {
     }
 
     for (const m of clean.matchAll(
-      /(?<![\w.\/-])(?:\.\/)?((?:plugins|assets|docs)\/[^\s"'`<>\]]*)/g,
+      /(?<![\w.\/-])(?:\.\/)?([*_]*(?:plugins|assets|docs)\/[^\s"'`<>\]]*)/g,
     )) {
       const missing = existingPath(root, m[1]);
       if (missing) problems.add(`${at} names ${missing}, which does not exist`);
@@ -118,6 +120,8 @@ function buildFixture() {
   touch("plugins/milestone-alpha-beta/README.md");
   touch("assets/milestone-suite.svg");
   touch("docs/live-check.md");
+  touch("docs/a_");
+  touch("_archive/notes.md");
   return root;
 }
 
@@ -167,7 +171,7 @@ test("each install and turn-off command names one of the five plugins", () => {
       `disable ${name}@${name} at user scope`,
     );
     assert.ok(
-      readme.includes(`claude plugin disable ${name} --scope project`),
+      readme.includes(`claude plugin disable ${name}@milestone-suite --scope project`),
       `disable ${name} at project scope`,
     );
   }
@@ -179,6 +183,13 @@ test("the install section keeps a marketplace install and its update command", (
   assert.ok(
     readme.includes("`claude plugin update <name>@milestone-suite`"),
     "update command for a marketplace install",
+  );
+  assert.ok(readme.includes("\nOtherwise, install the five plugins:\n"), "otherwise lead-in");
+  assert.ok(
+    readme.includes(
+      "An old copy installed at project or local scope takes `--scope project` or `--scope local` in that line, and `claude plugin list` shows the scope of each copy.",
+    ),
+    "scope sentence",
   );
 });
 
@@ -288,6 +299,25 @@ test("a path in markdown emphasis is checked and a * inside the path still marks
   ]);
   assert.deepEqual(referenceProblems("See **docs/live-check.md** now.\n", root), []);
   assert.deepEqual(referenceProblems("See **plugins/*/README.md** now.\n", root), []);
+  assert.deepEqual(referenceProblems("See _docs/gone.md_ and __docs/gone.md__.\n", root), [
+    "line 1 names docs/gone.md, which does not exist",
+  ]);
+  assert.deepEqual(referenceProblems("See **docs/live-check.md**.\n", root), []);
+});
+
+test("a trailing * is a pattern, not emphasis, and a leading or trailing _ stays in the path", () => {
+  const root = fixtureRoot();
+  assert.deepEqual(
+    referenceProblems("Folders plugins/milestone-*, assets/gone-* and docs/*.\n", root),
+    [],
+  );
+  assert.deepEqual(
+    referenceProblems("[archive](_archive/notes.md) and [a](docs/a_)\n", root),
+    [],
+  );
+  assert.deepEqual(referenceProblems("[b](_archive/gone.md)\n", root), [
+    "line 1 links _archive/gone.md, which does not exist",
+  ]);
 });
 
 test("a plugin name is a token of letters and hyphens taken whole", () => {

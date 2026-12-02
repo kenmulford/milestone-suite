@@ -76,9 +76,11 @@ claude plugin disable milestone-driver@milestone-driver --scope user
 claude plugin disable milestone-coherence-reviewer@milestone-coherence-reviewer --scope user
 ```
 
+An old copy installed at project or local scope takes `--scope project` or `--scope local` in that line, and `claude plugin list` shows the scope of each copy.
+
 A plugin installed as `<name>@milestone-suite` needs no disable, because it keeps that plugin ID and moves to the new version with `claude plugin update <name>@milestone-suite`.
 
-Install the five plugins:
+Otherwise, install the five plugins:
 
 ```
 /plugin install milestone-bootstrapper --marketplace kenmulford/milestone-suite
@@ -107,11 +109,11 @@ Run the same command again. The driver reads git and GitHub to find the step a r
 Disable one plugin for the project without uninstalling it:
 
 ```
-claude plugin disable milestone-bootstrapper --scope project
-claude plugin disable milestone-designer --scope project
-claude plugin disable milestone-feeder --scope project
-claude plugin disable milestone-driver --scope project
-claude plugin disable milestone-coherence-reviewer --scope project
+claude plugin disable milestone-bootstrapper@milestone-suite --scope project
+claude plugin disable milestone-designer@milestone-suite --scope project
+claude plugin disable milestone-feeder@milestone-suite --scope project
+claude plugin disable milestone-driver@milestone-suite --scope project
+claude plugin disable milestone-coherence-reviewer@milestone-suite --scope project
 ```
 
 A disabled plugin starts no run.

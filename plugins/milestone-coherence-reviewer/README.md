@@ -79,6 +79,6 @@ Four lines start with 🔴 because a human has to act:
 
 ## Off switch
 
-`claude plugin disable milestone-coherence-reviewer --scope project`
+`claude plugin disable milestone-coherence-reviewer@milestone-suite --scope project`
 
 A disabled plugin starts no run.
