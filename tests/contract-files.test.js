@@ -50,8 +50,9 @@ const result = (over = {}) => ({
   ...over,
 });
 
-test("coherence-result schema declares draft 2020-12 and closes every object", () => {
-  assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
+test("coherence-result schema names no meta-schema and closes every object", () => {
+  // The driver passes this file to agent({ schema }), and the Workflow runtime throws on a $schema it does not know.
+  assert.equal(Object.hasOwn(schema, "$schema"), false);
   assert.deepEqual(schema.required, ["sources", "findings", "proposals"]);
   assert.equal(schema.additionalProperties, false);
   assert.equal(schema.properties.findings.items.additionalProperties, false);
