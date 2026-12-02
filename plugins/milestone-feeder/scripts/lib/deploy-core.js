@@ -155,9 +155,22 @@ const validEdit = (v) => {
 
 const readMilestones = () => ghPages("milestones?state=all", validMilestone, "gh api milestones");
 
-// Every page in every state, with pull requests dropped, so no page limit hides a match.
-const readIssues = (milestone) =>
-  ghPages(`issues?milestone=${milestone}&state=all`, validIssue, "gh api issues").filter((i) => i.pull_request === undefined);
+const isTally = (v) => Number.isSafeInteger(v) && v >= 0;
+const validCounts = (m) => isObject(m) && isTally(m.open_issues) && isTally(m.closed_issues);
+
+// Every page in every state, with pull requests dropped, so no page limit hides a match. The milestone's count holds its pull requests, so it is compared with the list before they are dropped: a list GitHub cut short would file a duplicate of the issue it left out. A shorter list is read against the count once more, because an item can leave the milestone between the two reads; a longer one holds an item added after the count was read.
+function readIssues(milestone) {
+  const readCount = () => {
+    const m = gh(["api", `${API}milestones/${milestone}`], { check: validCounts });
+    return m.open_issues + m.closed_issues;
+  };
+  const first = readCount();
+  const listed = ghPages(`issues?milestone=${milestone}&state=all`, validIssue, "gh api issues");
+  const count = listed.length < first ? readCount() : first;
+  if (listed.length < count)
+    throw new DeployError(4, `deploy: gh api issues: milestone #${milestone} counts ${count} issues and pull requests, but the list returned ${listed.length}`);
+  return listed.filter((i) => i.pull_request === undefined);
+}
 
 const readLabels = () =>
   ghPages("labels", (l) => isObject(l) && typeof l.name === "string", "gh api labels").map((l) => l.name);

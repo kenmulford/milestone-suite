@@ -130,6 +130,10 @@ function world(w) {
       match: ["api", `${API}issues?milestone=${p.milestone}&state=all&per_page=100`, "--paginate", "--slurp"],
       stdout: pages(p.rows.filter((r) => r.marker !== "parked").map(issueJson)),
     });
+    rows.push({
+      match: ["api", `${API}milestones/${p.milestone}`],
+      stdout: JSON.stringify({ number: p.milestone, open_issues: p.rows.filter((r) => r.marker !== "parked").length, closed_issues: 0 }),
+    });
     for (const r of p.rows.filter((x) => x.marker !== "parked")) facts(r, r.body);
   }
   rows.push(...permissionRows({ ken: "write", stranger: "none" }));

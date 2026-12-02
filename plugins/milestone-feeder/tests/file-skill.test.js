@@ -318,6 +318,7 @@ test("the title file is written through Write from the title of the result, and 
 test("deploy.js file runs from the skill line and its printed result is the one the end step reads", { skip }, () => {
   const stub = newStub([
     { match: ["api", "repos/{owner}/{repo}/issues?milestone=4&state=all&per_page=100", "--paginate", "--slurp"], stdout: "[[]]" },
+    { match: ["api", "repos/{owner}/{repo}/milestones/4"], stdout: JSON.stringify({ number: 4, open_issues: 0, closed_issues: 0 }) },
     { match: ["api", "repos/{owner}/{repo}/labels?per_page=100", "--paginate", "--slurp"], stdout: JSON.stringify([[{ name: "bug" }]]) },
     { match: ["api", "repos/{owner}/{repo}/issues", "--method", "POST", "--input", "-"], stdout: JSON.stringify({ number: 31 }) },
   ]);

@@ -25,6 +25,11 @@ function table(w = {}) {
   const issues = pageList.flat();
   const perms = { ken: "write", stranger: "none", ...(w.perms ?? {}) };
   const listed = ["api", `${API}issues?milestone=3&state=all&per_page=100`, "--paginate", "--slurp"];
+  // `count` is the milestone's open_issues plus closed_issues, pull requests included, and `recount` answers a second read of it.
+  const milestone = ["api", `${API}milestones/3`];
+  const counts = (open) => JSON.stringify({ number: 3, title: "v1", state: "open", open_issues: open, closed_issues: 0 });
+  if (w.recount !== undefined) rows.push({ match: milestone, once: true, stdout: counts(w.count) });
+  rows.push({ match: milestone, stdout: counts(w.recount ?? w.count ?? issues.length) });
   if (w.listFail) rows.push({ match: listed, status: 1, stderr: "HTTP 502: bad gateway\n" });
   rows.push({
     match: listed,
@@ -159,6 +164,28 @@ test("the title is matched exactly over every page, and a pull request or anothe
   const out = file(flags(dir), { stub: second, cwd: dir });
   assert.equal(out.stdout, "77\tmatched\n");
   assert.deepEqual(writesOf(second), []);
+});
+
+test("a list shorter than the milestone's count exits 4 and writes nothing when a count read after it agrees, a longer list goes on, and the count holds pull requests", { skip }, () => {
+  const dir = scratch();
+  const reads = (stub) => stub.calls().filter((c) => JSON.stringify(c.argv) === JSON.stringify(["api", `${API}milestones/3`])).length;
+  const two = [{ number: 5, title: "Another bug" }, { number: 6, title: "Third", state: "closed" }];
+  const short = newStub(table({ count: 3, recount: 3, pages: [two] }));
+  const r = file(flags(dir), { stub: short, cwd: dir });
+  assert.equal(r.status, 4, r.stdout + r.stderr);
+  assert.equal(r.stderr, "deploy: gh api issues: milestone #3 counts 3 issues and pull requests, but the list returned 2\n");
+  assert.deepEqual(writesOf(short), []);
+  assert.equal(reads(short), 2);
+  const shrank = newStub(table({ count: 3, recount: 2, pages: [two] }));
+  assert.equal(file(flags(dir), { stub: shrank, cwd: dir }).stdout, "12\tcreated\n");
+  const four = [...two, { number: 7, title: "Fourth" }, { number: 8, title: "Fifth", state: "closed" }];
+  const grew = newStub(table({ count: 3, recount: 4, pages: [four] }));
+  assert.equal(file(flags(dir), { stub: grew, cwd: dir }).stdout, "12\tcreated\n");
+  const longer = newStub(table({ count: 2, pages: [[...two, { number: 7, title: "Fourth" }]] }));
+  assert.equal(file(flags(dir), { stub: longer, cwd: dir }).stdout, "12\tcreated\n");
+  assert.equal(reads(longer), 1);
+  const withPr = newStub(table({ count: 2, pages: [[{ number: 5, title: "Another bug" }, { number: 6, title: TITLE, pr: true }]] }));
+  assert.equal(file(flags(dir), { stub: withPr, cwd: dir }).stdout, "12\tcreated\n");
 });
 
 test("filing the same title twice logs one create", { skip }, () => {

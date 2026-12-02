@@ -65,7 +65,7 @@ function support() {
     const rows = [...(o.override ?? [])];
     const add = (match, stdout, status = 0) => rows.push({ match, stdout: JSON.stringify(stdout), status });
     const list = o.issues ?? [];
-    add(["api", `${API}milestones?state=all&per_page=100`, "--paginate", "--slurp"], [o.milestones ?? [{ number: ms, title }]]);
+    add(["api", `${API}milestones?state=all&per_page=100`, "--paginate", "--slurp"], [o.milestones ?? [{ number: ms, title, open_issues: list.length, closed_issues: 0 }]]);
     add(["api", `${API}milestones/${ms}`], { number: ms, title, description: o.description ?? null });
     add(["api", `${API}issues?milestone=${ms}&state=all&per_page=100`, "--paginate", "--slurp"], [list]);
     if (o.single) add(["api", `${API}issues/${o.single.number}`], o.single);
