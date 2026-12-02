@@ -63,7 +63,7 @@ test("README states the off switch and that a disabled plugin starts no run", ()
   const text = readme();
   assert.ok(
     text.includes(
-      "claude plugin disable milestone-coherence-reviewer --scope project",
+      "claude plugin disable milestone-coherence-reviewer@milestone-suite --scope project",
     ),
   );
   assert.ok(text.includes("A disabled plugin starts no run."));

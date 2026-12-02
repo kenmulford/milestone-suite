@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
 - The driver is rewritten: workflow scripts hold the loops, git and GitHub hold the state, five guards and a session hook replace 11 hooks, and the same command resumes a run.
 - `/milestone-driver:solve-milestone` takes `<number or exact title>` and `/milestone-driver:solve-issue` takes `<n>`. Both need auto mode, because in any other mode the first commit or test command waits at a prompt. Both run the same 17 steps, `solve-issue` for a list of one issue at width 1 on the branch `issue/<n>-<slug>`, with no CHANGELOG entry and no milestone close.

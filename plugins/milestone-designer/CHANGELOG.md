@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
 - The designer is rewritten around one skill. `/milestone-designer:design` takes a brief path, `#n` or text, reads the brief, runs the `ux-architect` agent once, asks about each departure from a framework's convention with `AskUserQuestion`, writes `spec.md`, draws the screens, checks the set, opens the review page and ends there until you approve, ask for changes or reject. A brief with no screen and no visible change stops with one line before any agent runs.
 - The `ux-architect` agent is read-only and returns the screens, flows, states, gaps and departures as one JSON object. The `wireframer` agent draws one screen and writes its file.

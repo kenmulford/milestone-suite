@@ -6,7 +6,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { makeTemp } = require("./helpers/temp.js");
 const { spawnSync } = require("node:child_process");
-const { createRepo } = require("./helpers/repo.js");
 const { run, CAPS } = require("../scripts/evals.js");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -16,17 +15,15 @@ const PLUGIN = "milestone-driver";
 const HEADER =
   "| case | score | arm | model | judge model |\n| --- | --- | --- | --- | --- |\n";
 
-// The stub records its argv and the entries of <target>/evals, then writes one
-// aggregate-result.json for a one-case fixture unless STUB_MODE says otherwise.
+// The stub records its argv, then writes one aggregate-result.json for a
+// one-case fixture unless STUB_MODE says otherwise.
 const STUB_SOURCE = `#!/usr/bin/env node
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
 const argv = process.argv.slice(2);
-const target = argv[2];
-const evalsDir = path.join(target, 'evals');
-const entries = fs.existsSync(evalsDir) ? fs.readdirSync(evalsDir).sort() : [];
-fs.appendFileSync(path.join(__dirname, 'calls.log'), JSON.stringify({ argv, target, entries }) + '\\n');
+const evalsDir = path.join(argv[2], 'evals');
+fs.appendFileSync(path.join(__dirname, 'calls.log'), JSON.stringify({ argv }) + '\\n');
 const mode = process.env.STUB_MODE || 'ok';
 if (mode === 'none') process.exit(3);
 if (mode === 'bigerr') {
@@ -37,24 +34,8 @@ if (mode === 'stderr') {
   console.error('boom: not logged in');
   process.exit(2);
 }
-if (mode === 'resultsfile') {
-  fs.writeFileSync(path.join(evalsDir, 'results'), 'not a folder');
-  process.exit(0);
-}
-if (mode === 'oldfolder') {
-  for (const [name, caseName] of [['a-new', 'case-one'], ['old-ts', 'wrong']]) {
-    const folder = path.join(evalsDir, 'results', name);
-    fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(path.join(folder, 'aggregate-result.json'), JSON.stringify({ cases: [{ name: caseName, aggregates: { score: 1 } }] }));
-  }
-  process.exit(0);
-}
-const dir = path.join(evalsDir, 'results', mode === 'fixed' ? 'fixed-ts' : String(process.hrtime.bigint()));
+const dir = path.join(evalsDir, 'results', String(process.hrtime.bigint()));
 fs.mkdirSync(dir, { recursive: true });
-if (mode === 'noagg') {
-  fs.writeFileSync(path.join(dir, 'log.txt'), 'paid output');
-  process.exit(0);
-}
 const caseAt = argv.indexOf('--case');
 const caseName = caseAt >= 0 && !/[*?]/.test(argv[caseAt + 1]) ? argv[caseAt + 1] : 'case-one';
 const aggregate = { cases: [{ name: caseName, aggregates: { score: 0.8333 } }] };
@@ -67,14 +48,12 @@ fs.writeFileSync(path.join(dir, 'aggregate-result.json'), raw);
 if (mode.startsWith('signal')) process.kill(process.pid, 'SIGKILL');
 `;
 
-function setup(t, { git = false } = {}) {
-  const repo = git ? createRepo() : null;
-  const root = repo ? repo.root : makeTemp("evals-runner-");
+function setup(t) {
+  const root = makeTemp("evals-runner-");
   const stubDir = makeTemp("claude-stub-");
   fs.writeFileSync(path.join(stubDir, "claude"), STUB_SOURCE, { mode: 0o755 });
   t.after(() => {
-    if (repo) repo.dispose();
-    else fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(stubDir, { recursive: true, force: true });
   });
   const evalsDir = path.join(root, "plugins", PLUGIN, "evals");
@@ -84,7 +63,6 @@ function setup(t, { git = false } = {}) {
     "Say hello.\n",
   );
   return {
-    repo,
     root,
     evalsDir,
     results: path.join(evalsDir, "RESULTS.md"),
@@ -98,10 +76,9 @@ function setup(t, { git = false } = {}) {
         .map((l) => JSON.parse(l));
     },
     exec(argv, mode = "ok") {
-      const base = repo ? repo.env : process.env;
       const env = {
-        ...base,
-        PATH: [stubDir, base.PATH].join(path.delimiter),
+        ...process.env,
+        PATH: [stubDir, process.env.PATH].join(path.delimiter),
         STUB_MODE: mode,
       };
       return run({ root, argv, env });
@@ -153,123 +130,6 @@ test(
       fs.readFileSync(s.results, "utf8"),
       `${HEADER}| a b c | 1.00 | new | claude-sonnet-5-5 | claude-sonnet-5-5 |\n`,
     );
-  },
-);
-
-function setupOld(t) {
-  const s = setup(t, { git: true });
-  fs.mkdirSync(path.join(s.repo.root, "old-src"), { recursive: true });
-  fs.writeFileSync(path.join(s.repo.root, "old-src", "skill.md"), "old\n");
-  s.repo.git(["add", "old-src"]);
-  s.repo.git(["commit", "-m", "old plugin"]);
-  s.repo.git(["update-ref", `refs/old/${PLUGIN}`, "HEAD"]);
-  s.resultsDir = path.join(s.evalsDir, "results");
-  s.kept = () =>
-    fs.existsSync(s.resultsDir) ? fs.readdirSync(s.resultsDir).sort() : [];
-  return s;
-}
-
-test(
-  "--old copies the results folder to old-<name> before it removes the temp folder",
-  { skip: SKIP_STUB },
-  (t) => {
-    const s = setupOld(t);
-    assert.equal(s.exec([PLUGIN, "--old"]).code, 0);
-    const [call] = s.calls();
-    assert.equal(fs.existsSync(call.target), false);
-    const kept = s.kept();
-    assert.equal(kept.length, 1);
-    assert.match(kept[0], /^old-\d+$/);
-    assert.ok(
-      fs.existsSync(path.join(s.resultsDir, kept[0], "aggregate-result.json")),
-    );
-  },
-);
-
-test(
-  "--old keeps the files of a result that cannot be read",
-  { skip: SKIP_STUB },
-  (t) => {
-    const s = setupOld(t);
-    const out = s.exec([PLUGIN, "--old"], "raw:{not json");
-    assert.equal(out.code, 1);
-    assert.equal(out.lines.length, 1);
-    assert.equal(fs.existsSync(s.results), false);
-    const [call] = s.calls();
-    assert.equal(fs.existsSync(call.target), false);
-    const kept = s.kept();
-    assert.equal(kept.length, 1);
-    assert.ok(
-      fs.existsSync(path.join(s.resultsDir, kept[0], "aggregate-result.json")),
-    );
-  },
-);
-
-test(
-  "--old keeps a results folder that holds no aggregate",
-  { skip: SKIP_STUB },
-  (t) => {
-    const s = setupOld(t);
-    const out = s.exec([PLUGIN, "--old"], "noagg");
-    assert.equal(out.code, 1);
-    assert.equal(out.lines.length, 1);
-    assert.match(out.lines[0], /no new aggregate-result\.json/);
-    const kept = s.kept();
-    assert.equal(kept.length, 1);
-    assert.match(kept[0], /^old-/);
-    assert.equal(
-      fs.readFileSync(path.join(s.resultsDir, kept[0], "log.txt"), "utf8"),
-      "paid output",
-    );
-  },
-);
-
-test(
-  "--old gives a second copy of the same name a -2 and -3 suffix",
-  { skip: SKIP_STUB },
-  (t) => {
-    const s = setupOld(t);
-    for (let i = 0; i < 3; i += 1) {
-      assert.equal(s.exec([PLUGIN, "--old"], "fixed").code, 0);
-    }
-    assert.deepEqual(s.kept(), [
-      "old-fixed-ts",
-      "old-fixed-ts-2",
-      "old-fixed-ts-3",
-    ]);
-  },
-);
-
-test(
-  "--old leaves the temp folder and prints its path on one line when the copy fails",
-  { skip: SKIP_STUB },
-  (t) => {
-    const s = setupOld(t);
-    fs.writeFileSync(s.resultsDir, "not a folder");
-    const out = s.exec([PLUGIN, "--old"]);
-    assert.equal(out.code, 1);
-    assert.equal(out.lines.length, 1);
-    assert.equal(fs.existsSync(s.results), false);
-    const [call] = s.calls();
-    t.after(() => fs.rmSync(call.target, { recursive: true, force: true }));
-    assert.ok(out.lines[0].includes(call.target), out.lines[0]);
-    assert.ok(fs.existsSync(path.join(call.target, "evals", "results")));
-  },
-);
-
-test(
-  "--old that adds no results folder reports its own error and makes no results folder",
-  { skip: SKIP_STUB },
-  (t) => {
-    const s = setupOld(t);
-    fs.writeFileSync(s.resultsDir, "not a folder");
-    const out = s.exec([PLUGIN, "--old"], "none");
-    assert.equal(out.code, 1);
-    assert.equal(out.lines.length, 1);
-    assert.match(out.lines[0], /no new aggregate-result\.json/);
-    const [call] = s.calls();
-    assert.equal(fs.existsSync(call.target), false);
-    assert.equal(fs.readFileSync(s.resultsDir, "utf8"), "not a folder");
   },
 );
 
@@ -490,88 +350,6 @@ test(
 );
 
 test(
-  "--old runs the export, writes old rows, and removes the temp folder",
-  { skip: SKIP_STUB },
-  (t) => {
-    const s = setup(t, { git: true });
-    const { repo } = s;
-    fs.mkdirSync(path.join(repo.root, "old-src"), { recursive: true });
-    fs.writeFileSync(path.join(repo.root, "old-src", "skill.md"), "old\n");
-    repo.git(["add", "old-src"]);
-    repo.git(["commit", "-m", "old plugin"]);
-    repo.git(["update-ref", `refs/old/${PLUGIN}`, "HEAD"]);
-    fs.writeFileSync(s.results, `${HEADER}| case-one | 0.50 | new | m | j |\n`);
-    fs.mkdirSync(path.join(s.evalsDir, "results", "earlier"), {
-      recursive: true,
-    });
-    fs.writeFileSync(
-      path.join(s.evalsDir, "results", "earlier", "x.json"),
-      "{}",
-    );
-
-    const out = s.exec([PLUGIN, "--old"]);
-    assert.equal(out.code, 0);
-    const [call] = s.calls();
-    assert.notEqual(call.target, path.join(repo.root, "plugins", PLUGIN));
-    assert.equal(call.argv[2], call.target);
-    assert.deepEqual(call.entries, ["case-one"]);
-    assert.equal(fs.existsSync(call.target), false);
-    const text = fs.readFileSync(s.results, "utf8");
-    assert.match(text, /\| case-one \| 0\.50 \| new \|/);
-    assert.match(
-      text,
-      /\| case-one \| 0\.83 \| old \| claude-sonnet-5-5 \| claude-sonnet-5-5 \|\n$/,
-    );
-  },
-);
-
-test(
-  "--old keeps the temp folder and prints the copy line when the scan of the export's results fails",
-  { skip: SKIP_STUB },
-  (t) => {
-    const s = setupOld(t);
-    const out = s.exec([PLUGIN, "--old"], "resultsfile");
-    assert.equal(out.code, 1);
-    assert.equal(out.lines.length, 1);
-    const [call] = s.calls();
-    t.after(() => fs.rmSync(call.target, { recursive: true, force: true }));
-    assert.match(
-      out.lines[0],
-      /^could not copy the eval results, they stay in /,
-    );
-    assert.ok(out.lines[0].includes(call.target), out.lines[0]);
-    assert.ok(fs.existsSync(path.join(call.target, "evals", "results")));
-    assert.equal(fs.existsSync(s.results), false);
-  },
-);
-
-test(
-  "a results folder named old-<name> that appears during a new-arm run is not read",
-  { skip: SKIP_STUB },
-  (t) => {
-    const s = setup(t);
-    assert.equal(s.exec([PLUGIN], "oldfolder").code, 0);
-    assert.equal(
-      fs.readFileSync(s.results, "utf8"),
-      `${HEADER}| case-one | 1.00 | new | claude-sonnet-5-5 | claude-sonnet-5-5 |\n`,
-    );
-  },
-);
-
-test(
-  "--old with no refs/old/<plugin> exits 1 naming old-refs.js and starts no claude",
-  { skip: SKIP_STUB },
-  (t) => {
-    const s = setup(t, { git: true });
-    const out = s.exec([PLUGIN, "--old"]);
-    assert.equal(out.code, 1);
-    assert.equal(out.lines.length, 1);
-    assert.match(out.lines[0], /node scripts\/old-refs\.js/);
-    assert.equal(s.calls().length, 0);
-  },
-);
-
-test(
   "an unknown plugin exits 1 with one line listing the five names",
   { skip: SKIP_STUB },
   (t) => {
@@ -678,23 +456,11 @@ test(
 );
 
 test(
-  "--old for a plugin with no evals folder exits 1 naming it",
-  { skip: SKIP_STUB },
-  (t) => {
-    const s = setup(t);
-    fs.rmSync(s.evalsDir, { recursive: true, force: true });
-    const out = s.exec([PLUGIN, "--old"]);
-    assert.equal(out.code, 1);
-    assert.deepEqual(out.lines, [`plugins/${PLUGIN}/evals does not exist`]);
-  },
-);
-
-test(
   "a --case value that starts with -- is rejected and starts no claude",
   { skip: SKIP_STUB },
   (t) => {
     const s = setup(t);
-    const out = s.exec([PLUGIN, "--case", "--old"]);
+    const out = s.exec([PLUGIN, "--case", "--other"]);
     assert.equal(out.code, 1);
     assert.match(out.lines[0], /--case needs a glob/);
     assert.equal(s.calls().length, 0);
@@ -817,38 +583,6 @@ test("the allow list reads a quoted name key", { skip: SKIP_STUB }, (t) => {
     `Workflow(${PLUGIN}:sq)`,
   ]);
 });
-
-test(
-  "--old removes a stale evals/ from the exported tree before the copy",
-  { skip: SKIP_STUB },
-  (t) => {
-    const s = setup(t, { git: true });
-    const { repo } = s;
-    fs.mkdirSync(path.join(repo.root, "evals", "stale-case"), {
-      recursive: true,
-    });
-    fs.writeFileSync(
-      path.join(repo.root, "evals", "stale-case", "p.md"),
-      "x\n",
-    );
-    repo.git(["add", "evals"]);
-    repo.git(["commit", "-m", "old evals"]);
-    repo.git(["update-ref", `refs/old/${PLUGIN}`, "HEAD"]);
-    assert.equal(s.exec([PLUGIN, "--old"]).code, 0);
-    assert.deepEqual(s.calls()[0].entries, ["case-one"]);
-  },
-);
-
-test(
-  "--old extracts from stdin whatever TAPE names",
-  { skip: SKIP_STUB },
-  (t) => {
-    const s = setup(t, { git: true });
-    s.repo.git(["update-ref", `refs/old/${PLUGIN}`, "HEAD"]);
-    s.repo.env.TAPE = path.join(s.root, "no-such-tape");
-    assert.equal(s.exec([PLUGIN, "--old"]).code, 0);
-  },
-);
 
 test(
   "a plugin name that is an Object.prototype key is unknown",

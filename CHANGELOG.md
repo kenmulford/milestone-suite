@@ -5,6 +5,40 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Rewrite 7: Cut-over
+
+**Theme:** The five plugins are set to their major versions and installed from this one marketplace, the README is one page for the whole suite, and the rewrite scaffolding is removed, so you install from `kenmulford/milestone-suite` and find no leftover of the old repos in the tree.
+
+### 🚚 Cut-over
+
+| Issue | PR | What |
+|---|---|---|
+| #153 Set the five major versions and update the marketplace manifest | #170 | The bootstrapper, designer and coherence-reviewer are `1.0.0` and the driver and feeder are `2.0.0`. `marketplace.json` lists the five by their `./plugins/<name>` folder, each with a one-line description. `preflight.js` fails a catalog source that is not `./plugins/<name>`, so a url entry no longer passes. `tests/cut-over.test.js` checks each version, each description, and that each plugin's `CHANGELOG.md` has its version heading. |
+| #154 Rewrite the suite README as one page | #170 | The README has seven sections: Plugins, Order, Install, Requirements, Permission rules, Resume a run and Turn a plugin off. It gives one install line per plugin in the form `/plugin install <name> --marketplace kenmulford/milestone-suite`, the order the plugins run in, the permission rules by effect, and how to disable a plugin. Each plugin's README holds its commands and limits. `tests/readme.test.js` fails a heading that is not one of the seven and a path or plugin command the README names that does not exist. |
+| #155 Remove the rewrite scaffolding | #170 | `scripts/old-refs.js`, its tests and the `Reading old code` section of `CLAUDE.md` are gone, and `scripts/evals.js` has no `--old` option, so an eval run scores the new plugin only. `tests/scaffolding-removed.test.js` fails when `scripts/old-refs.js` exists or a tracked file outside `CHANGELOG.md`, `RESULTS.md` and the rewrite brief names `refs/old`, `old-refs` or `--old`. |
+
+### 🔧 Fixes
+
+| Issue | PR | What |
+|---|---|---|
+| Milestone-end findings | #170 | The README's disable lines are right for each copy a user may hold. The old per-repo copy is disabled as `<name>@<name> --scope user`, the turn-off is `<name>@milestone-suite --scope project`, and a `<name>@milestone-suite` install needs no disable and moves to the new version with `claude plugin update`. A bare-name disable had hit the copy the user keeps. |
+| Milestone-end findings | #170 | The README test's path check strips emphasis only as a matched pair around the whole word, so a `*` left in a path is a pattern and `plugins/milestone-*` is no longer checked as a file. A leading or trailing `_` stays in the path. |
+
+### Consumer notes
+
+- The versions are `milestone-bootstrapper` `1.0.0`, `milestone-coherence-reviewer` `1.0.0`, `milestone-designer` `1.0.0`, `milestone-driver` `2.0.0` and `milestone-feeder` `2.0.0`.
+- Install each plugin with `/plugin install <name> --marketplace kenmulford/milestone-suite`. The marketplace is `kenmulford/milestone-suite` and the plugins no longer come from their own repos.
+- Disable an old per-repo copy first with `claude plugin disable <name>@<name> --scope user`, because two enabled copies of one plugin leave out the hooks of one. A copy at project or local scope takes that scope, and `claude plugin list` shows it.
+- `scripts/evals.js --old` and `scripts/old-refs.js` are gone.
+### ⚖️ Post-run audit trail
+
+Judgment-call PRs: none.
+
+- The milestone end used two of three fix dispatches and two of three `/code-review` runs. The second run's fixes were built by the same fix agent, continued, and checked on the main thread and by tests that fail on the commit before them, and no reviewer read them.
+- The issue text of #154 was amended twice during the milestone end. A comment on it holds the old and the new lines.
+- The coherence review had no findings.
+- #155 removed `--old` before the old-score evals ran. The option stays in git history at 5541a91.
+
 ## Rewrite 6: Designer
 
 **Theme:** The designer is rewritten as one `design` skill, two read-only agents, one workflow and one script, so a brief becomes a mid-fidelity design set in the app's own look and words, reviewed on one local page and moved into the design directory only when you approve it.

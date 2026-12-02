@@ -54,10 +54,9 @@ function scratchCopy() {
   return { root, dest, rel: `plugins/${NAME}` };
 }
 
-test("plugin.json names the plugin at 0.0.0, has an author and no engines or dependencies", () => {
+test("plugin.json names the plugin, has an author and no engines or dependencies", () => {
   const m = manifest();
   assert.equal(m.name, NAME);
-  assert.equal(m.version, "0.0.0");
   assert.equal(typeof m.author, "object");
   assert.equal(m.author.name, "Ken Mulford");
   assert.equal(Object.hasOwn(m, "engines"), false);
@@ -76,7 +75,7 @@ test("icon.png is a byte copy of the suite icon", () => {
   );
 });
 
-test("LICENSE is the MIT text of the other plugins and CHANGELOG.md holds Unreleased and no version heading", () => {
+test("LICENSE is the MIT text of the other plugins and CHANGELOG.md starts with its title", () => {
   const license = fs.readFileSync(path.join(PLUGIN, "LICENSE"));
   assert.ok(
     license.equals(
@@ -86,8 +85,6 @@ test("LICENSE is the MIT text of the other plugins and CHANGELOG.md holds Unrele
   assert.ok(license.toString("utf8").includes("Copyright (c) 2026 Ken Mulford"));
   const changelog = fs.readFileSync(path.join(PLUGIN, "CHANGELOG.md"), "utf8");
   assert.ok(changelog.startsWith("# Changelog"));
-  const headings = changelog.split(/\r?\n/).filter((l) => l.startsWith("## "));
-  assert.deepEqual(headings, ["## Unreleased"]);
 });
 
 test("contracts holds the five files its copy table names and nothing else", () => {

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
 - The feeder is rewritten: `deploy.js` is the only writer to GitHub, `plan-file.js` and `roadmap.js` are the only writers and readers of plan files and manifests, and two workflows, `breakdown` and `author`, hold the agent loops with scripts between them.
 - `/milestone-feeder:plan` runs the `architect` agent once and `issue-author` once per row, asks about each departure from a framework's convention before a body is accepted, proposes the next minor above the highest version of any milestone or tag in any state, and ends with one line naming the plan file. It reads an export of `integrationBranch` when the checkout is dirty and stops when an agent run adds a path to the checkout.
