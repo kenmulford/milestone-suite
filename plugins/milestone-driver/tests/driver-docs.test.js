@@ -303,7 +303,13 @@ test("live-check section forces the conflict, the prompt and the killed agent", 
   has(section, "The forced fold conflict");
   has(section, "`module.exports = {};`");
   has(section, "The command that prompts");
-  has(section, '"ask": ["Bash(curl *)"]');
+  has(section, '"ask": ["Bash(node --test *test/status.test.js*)"]');
+  assert.ok(!section.includes('"ask": ["Bash(node --test test/status.test.js)"]'), "wrong: an exact-string ask rule misses an absolute path or added flags");
+  has(section, "The wildcards catch a relative path, an absolute path and trailing flags.");
+  has(section, "`` `test/status.test.js` (new), run with `node --test test/status.test.js` ``");
+  has(section, "If the transcript holds no deny line and no prompt reached the terminal, the command never ran, so the step fails and is rerun, never counted as a pass.");
+  has(section, "the implementer of issue 3 runs `node --test test/status.test.js`");
+  assert.ok(!section.includes("curl"), "the prompting command is one the implementer runs anyway, not a `curl` an issue tells it to run");
   has(section, "The killed agent");
   has(section, "/tasks");
 });
@@ -545,7 +551,7 @@ test("every skill, agent, subcommand and flag the docs name exists in the tree",
 
 test("the live check uses the test command that Node 22 runs, finds the pull request by its head branch, and states what triage and a null return do", () => {
   const section = liveCheckSection();
-  assert.ok(!section.includes("node --test test/"), "wrong: node --test test/ fails on Node 22");
+  assert.ok(!/node --test test\/(?![\w.-])/.test(section), "wrong: node --test test/ fails on Node 22");
   has(section, '"unitTestCmd": "sleep 240 && node --test"');
   assert.ok(!section.includes("gh pr view 1"), "wrong: the pull request is number 4");
   has(section, 'gh pr list --state all --head "milestone-1-live-check" --base develop --json number --jq ".[0].number"');
