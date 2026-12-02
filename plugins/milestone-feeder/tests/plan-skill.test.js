@@ -385,6 +385,14 @@ test("an argument whose last line is Explicit title is split before the rest is 
   assert.ok(step.indexOf("Explicit title:") < step.indexOf("Read the argument as one of three"));
 });
 
+test("the trailing Explicit title and Split answer lines come off in either order until neither is last", () => {
+  const step = skill.stepText("Read the brief");
+  const sentence =
+    "The two lines are taken off in either order, one after the other, until neither is the last line, because either can come last, and a path followed by both would otherwise read as inline text.";
+  assert.ok(step.includes(sentence));
+  assert.ok(step.indexOf(sentence) < step.indexOf("Read the argument as one of three"));
+});
+
 test("the render input sets slugSource to the milestone title, so a re-plan under the kept title finds its deploy record", () => {
   const step = skill.stepText("Render");
   assert.ok(

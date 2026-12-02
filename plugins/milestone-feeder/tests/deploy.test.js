@@ -269,7 +269,7 @@ const REWRITE_ROWS = [
   ["#A and #B", "#11 and #12"],
   ["(#A)", "(#11)"],
   ["#A-1", "#11-1"],
-  ["#AB #A_ #A1 #Ax", "#AB #A_ #A1 #Ax"],
+  ["#AB #A_ #A1 #Ax", "#AB #11_ #A1 #Ax"],
   ["hex #A1B2C3 and #A", "hex #A1B2C3 and #11"],
   ["not a tag #C", "not a tag #C"],
   [`a\n${F}\n#A\n${F}\n#A`, `a\n${F}\n#A\n${F}\n#11`],
@@ -681,6 +681,77 @@ test("an issue renamed on GitHub stays matched through its recorded title: no du
   assert.equal(again.stdout, "#A\t10\tmatched\n");
 });
 
+test("a recorded tag now holding other work does not claim its issue: a renamed issue follows its recorded title to the re-lettered row", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "Add logging", body: "Log.\n" },
+    { tag: "#B", title: "Login form", body: "Form.\n" },
+  ];
+  const repo = scratch(rows, { record: { milestone: 7, clean: false, issues: { "#A": { number: 5, body: "Form.\n", title: "Login form" } } } });
+  const world = {
+    milestones: [milestone(7, "- Wave 1: #6, #5\n")],
+    issues: {
+      7: [
+        { number: 5, title: "Sign-in form", body: "Form.\n" },
+        { number: 6, title: "Add logging", body: "Log.\n" },
+      ],
+    },
+  };
+  const stub = newStub(table(world));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t6\tmatched\n#B\t5\tmatched\nclean\n");
+  assert.equal(callsTo(stub, "issues", "POST").length, 0);
+  const again = newStub(table(world)).run(process.execPath, [SCRIPT, "reconcile", repo.planPath], { cwd: repo.dir });
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.equal(again.stdout, "#A\t6\tmatched\n#B\t5\tmatched\n");
+});
+
+// #C parks the work the record holds under #B, and the work it held under #C is gone from the plan.
+const PARKED_ROWS = [
+  { tag: "#A", title: "Alpha", body: "Alpha.\n" },
+  { tag: "#C", title: "Export button", marker: "parked", body: "" },
+];
+const parkedRepo = () =>
+  scratch(PARKED_ROWS, {
+    record: {
+      milestone: 7,
+      clean: false,
+      issues: {
+        "#B": { number: 6, body: "Export.\n", title: "Export button" },
+        "#C": { number: 7, body: "Filter.\n", title: "Old filter" },
+      },
+    },
+  });
+const PARKED_WORLD = {
+  milestones: [milestone(7, "- Wave 1: #8, #C\n")],
+  issues: {
+    7: [
+      { number: 6, title: "Export button", body: "Export.\n" },
+      { number: 7, title: "Old filter", body: "Filter.\n" },
+      { number: 8, title: "Alpha", body: "Alpha.\n" },
+    ],
+  },
+};
+
+test("a parked row carries the entry whose recorded title is its own, not the one its tag held, in deploy", { skip }, () => {
+  const repo = parkedRepo();
+  const out = deploy(newStub(table(PARKED_WORLD)), repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  const issues = recordOf(repo).issues;
+  assert.deepEqual(Object.keys(issues).sort(), ["#A", "#C"]);
+  assert.equal(issues["#C"].number, 6);
+});
+
+test("a parked row prints the number its own title was recorded with and its old tag's issue is the stray, in reconcile", { skip }, () => {
+  const repo = parkedRepo();
+  const out = newStub(table(PARKED_WORLD)).run(process.execPath, [SCRIPT, "reconcile", repo.planPath], { cwd: repo.dir });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(
+    out.stdout,
+    "#A\t8\tmatched\n#C\t6\tparked\n🔴 Issue #7 Old filter: open in the milestone, and the plan no longer holds it.\n",
+  );
+});
+
 test("a parked row's carried record entry is dropped when a matched row holds the same number", { skip }, () => {
   const rows = [
     { tag: "#B", title: "Add SSO", marker: "parked", body: "" },
@@ -726,7 +797,8 @@ test("a tag after a letter, a digit or an underscore is no plan tag, and one aft
     ["#A", "#11", 1],
     ["#A/#B", "#11/#13", 2],
     ["docs/#A and v1.#B", "docs/#11 and v1.#13", 2],
-    ["_#A", "_#A", 0],
+    ["_#A_", "_#11_", 1],
+    ["_#A", "_#11", 1],
   ];
   for (const [input, expected, count] of rows) {
     assert.equal(rewriteTags(input, numbers), expected, JSON.stringify(input));

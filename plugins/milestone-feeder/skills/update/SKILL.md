@@ -64,7 +64,7 @@ argument-hint: "[plan file]"
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/plan-file.js" render "<input file>" --out "<new plan file>"`
 
    `<input file>` is `<outDir>/render-input.json`. Any exit other than 0 ends the run with `🔴 ` followed by its stderr line.
-6. **Reconcile.** Run the line below and print what it printed on stdout and stderr as the script wrote them. Exit 0 prints one `<tag>`, `<number>` and status row per plan row separated by tabs, with the diff or the merged text after the row it belongs to, then one `🔴` line per conflict and per open issue the plan no longer holds. Status is `created`, `matched`, `closed`, `kept`, `patched`, `merged`, `conflict`, `parked` or `skipped`. A conflict keeps the live body and exits 0, because it is a reported outcome. Exit 3 and every other non-zero exit are stop rules.
+6. **Reconcile.** Run the line below and print what it printed on stdout and stderr as the script wrote them. Exit 0 prints one `<tag>`, `<number>` and status row per plan row separated by tabs, with the diff or the merged text after the row it belongs to, then one `🔴` line per conflict and per open issue the plan no longer holds. A row whose title the re-plan changed is created as a new issue, and its old issue prints as a stray. Status is `created`, `matched`, `closed`, `kept`, `patched`, `merged`, `conflict`, `parked` or `skipped`. A conflict keeps the live body and exits 0, because it is a reported outcome. Exit 3 and every other non-zero exit are stop rules.
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" reconcile "<plan file>"`
 

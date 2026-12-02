@@ -460,6 +460,19 @@ test("the three bodies of a merge are written under .milestone-config/.runtime/f
   assert.equal(read("plan.md"), "Line plan.\n");
 });
 
+test("a changed record title is written, and a title added to an entry that had none is not a write by itself", { skip }, () => {
+  const rows = [{ tag: "#A", title: "New name", body: "One.\n" }];
+  const live = [{ number: 11, title: "New name", body: "One.\n" }];
+  const retitled = scratch(rows, { record: record({ "#A": { number: 11, body: "One.\n", title: "Old name" } }) });
+  const out = reconcile(newStub(table({ issues: live })), retitled);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(recordOf(retitled).issues["#A"].title, "New name");
+  const old = scratch(rows, { record: record({ "#A": { number: 11, body: "One.\n" } }) });
+  const before = fs.readFileSync(old.recordFile, "utf8");
+  assert.equal(reconcile(newStub(table({ issues: live })), old).status, 0);
+  assert.equal(fs.readFileSync(old.recordFile, "utf8"), before);
+});
+
 test("a run with no difference writes no run folder", { skip }, () => {
   const repo = scratch([{ tag: "#A", title: "First", body: "One.\n" }], { record: record({ "#A": { number: 11, body: "One.\n" } }) });
   const stub = newStub(table({ issues: [{ number: 11, title: "First", body: "One.\n" }] }));
@@ -487,6 +500,11 @@ test("the update SKILL.md is under 500 lines, has no disable-model-invocation ke
   assert.deepEqual([...raw.matchAll(/^## (.+)$/gm)].map((h) => h[1]), ["Stop rules", "Loop"]);
   assert.ok(raw.includes(`A line that needs a human starts with ${RED} and no other line does`));
   assert.ok(raw.indexOf("## Stop rules") < raw.indexOf("## Loop"));
+});
+
+test("update says a reworded row is a new issue and its old issue prints as a stray", () => {
+  const step = skillLines(SKILL_FILE).stepText("Reconcile");
+  assert.ok(step.includes("A row whose title the re-plan changed is created as a new issue, and its old issue prints as a stray."));
 });
 
 test("the loop runs in the order the issue gives, and its commands stand alone and name scripts of the plugin", () => {

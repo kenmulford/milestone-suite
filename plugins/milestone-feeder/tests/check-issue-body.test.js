@@ -104,9 +104,9 @@ test("a ui body whose Platform source and Controls lines use a * bullet fails bo
   );
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.deepEqual(run.stdout.split("\n").filter(Boolean).sort(), [
-    'controls: expected a "- " bullet, found "* "',
+    'controls: expected a "- " bullet, found "* " on line 5',
     'controls: expected a "Controls:" line, found none',
-    'platform source: expected a "- " bullet, found "* "',
+    'platform source: expected a "- " bullet, found "* " on line 4',
     'platform source: expected a "Platform source:" line, found none',
   ]);
 });
@@ -119,7 +119,18 @@ test("a * bullet in front of an Edits line is a finding, not a skipped check", (
     encoding: "utf8",
   });
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.deepEqual(run.stdout.split("\n").filter(Boolean), ['Edits: expected a "- " bullet, found "* "']);
+  assert.deepEqual(run.stdout.split("\n").filter(Boolean), ['Edits: expected a "- " bullet, found "* " on line 7']);
+});
+
+test("a * bullet in front of a Depends on line is a finding with its line", () => {
+  const dir = tmp("cib-star-depends-");
+  fs.writeFileSync(path.join(dir, "body.md"), "## Acceptance criteria\n\n- [ ] Rows load.\n\n## Dependencies\n\n* Depends on #3\n");
+  fs.writeFileSync(path.join(dir, "sections.txt"), "");
+  const run = spawnSync(process.execPath, [SCRIPT, path.join(dir, "body.md"), dir, "--sections", path.join(dir, "sections.txt")], {
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.deepEqual(run.stdout.split("\n").filter(Boolean), ['edges: expected a "- " bullet, found "* " on line 7']);
 });
 
 test("the added folder holds every named fixture", () => {

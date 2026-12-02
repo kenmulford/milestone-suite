@@ -18,6 +18,7 @@ const {
   matchRows,
   missingLabels,
   parseFlags,
+  priorEntryFor,
   readIssues,
   readMilestones,
   resolveMilestone,
@@ -87,7 +88,7 @@ function runReconcile(args) {
   const { positionals } = parseFlags(args, {});
   if (positionals.length !== 1 || positionals[0] === "") throw new DeployError(2, USAGE);
   const file = positionals[0];
-  const { plan, recordFile, prior, priorEntry, priorBody, parked, skipped, rows, planTags } = loadPlan(file);
+  const { plan, recordFile, prior, priorBody, parked, skipped, rows, planTags } = loadPlan(file);
 
   // Every read finishes before the first write.
   const milestones = readMilestones();
@@ -109,7 +110,7 @@ function runReconcile(args) {
   // A row the plan marks parked or dropped keeps its issue, so that number is held; an open issue no row holds is reported, except a filed bug.
   const held = new Set([...matched.values()].map((m) => m.candidate.number));
   for (const i of plan.issues) {
-    const entry = priorEntry(i.tag);
+    const entry = priorEntryFor(i, prior?.issues ?? {});
     if ((parked.has(i.tag) || skipped.has(i.tag)) && entry !== undefined) held.add(entry.number);
   }
   const strays = candidates
@@ -124,17 +125,20 @@ function runReconcile(args) {
   for (const [tag, { candidate }] of matched) {
     entries.set(tag, { number: candidate.number, body: priorBody(tag, candidate.number), title: titleOf.get(tag) });
   }
-  // The record file is written only when its content changes, so a run with nothing to do leaves it as it was. A title added to an entry is no change by itself: that entry matched without one.
+  // The record file is written only when its content changes, so a run with nothing to do leaves it as it was. A title added to an entry that had none is no change by itself, because that entry matched without one; a changed title is.
   let wrote = false;
-  const plain = (r) =>
-    JSON.stringify({ ...r, issues: Object.fromEntries(Object.entries(r.issues).map(([tag, e]) => [tag, { number: e.number, body: e.body }])) });
-  let last = prior === null ? null : plain(prior);
+  let onDisk = prior;
+  const unchanged = (next) => {
+    if (onDisk === null) return false;
+    const bare = (tag) => Object.hasOwn(onDisk.issues, tag) && onDisk.issues[tag].title === undefined;
+    const issues = Object.fromEntries(Object.entries(next.issues).map(([tag, e]) => [tag, bare(tag) ? { ...e, title: undefined } : e]));
+    return JSON.stringify({ ...next, issues }) === JSON.stringify(onDisk);
+  };
   const persist = (clean) => {
     const next = { milestone: milestoneNumber, clean, issues: Object.fromEntries(entries) };
-    const text = plain(next);
-    if (text === last) return;
+    if (unchanged(next)) return;
     writeRecord(recordFile, next);
-    last = text;
+    onDisk = next;
   };
   const midRun = () => persist(wrote ? false : (prior?.clean ?? false));
 
@@ -228,7 +232,7 @@ function runReconcile(args) {
   persist(remaining.length === 0);
   const listed = plan.issues.map((i) => {
     if (!parked.has(i.tag) && !skipped.has(i.tag)) return report.get(i.tag);
-    const entry = priorEntry(i.tag);
+    const entry = priorEntryFor(i, prior?.issues ?? {});
     return `${i.tag}\t${entry === undefined ? "" : entry.number}\t${parked.has(i.tag) ? "parked" : "skipped"}\n`;
   });
   process.stdout.write(listed.join("") + [...conflicts, ...strays].map((l) => `${l}\n`).join(""));

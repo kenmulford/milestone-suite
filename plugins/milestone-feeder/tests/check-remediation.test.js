@@ -148,6 +148,17 @@ test("a replacement that extends the span passes, and one that leaves the bare s
   assert.equal(left.stdout, `fail span-real-and-gone: ${span}\n`);
 });
 
+test("a shrink correction that was never applied fails, and the extend case still passes", () => {
+  const span = "Depends on #3 and #4";
+  const replacement = "Depends on #3";
+  const live = `${SOURCE}${LF}${span}${LF}`;
+  const unapplied = runFolded({ live, corrected: live, span, replacement });
+  assert.equal(unapplied.status, 1, unapplied.stdout + unapplied.stderr);
+  assert.equal(unapplied.stdout, `fail span-real-and-gone: ${span}\n`);
+  const applied = runFolded({ live, corrected: `${SOURCE}${LF}${replacement}${LF}`, span, replacement });
+  assert.equal(applied.status, 0, applied.stdout + applied.stderr);
+});
+
 test("a replacement placed inside the span's text passes, since removing it must not rebuild the span", () => {
   const span = "Depends on #3";
   const replacement = "[x]";

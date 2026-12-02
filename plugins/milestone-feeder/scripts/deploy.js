@@ -30,6 +30,7 @@ const {
   examiner,
   readExamined,
   matchRows,
+  priorEntryFor,
   rewriteTags,
   findTags,
   closedWarning,
@@ -139,7 +140,7 @@ function deployPlan(file, adopt, context = {}) {
 const deployEntry = (entry, context) => deployRoadmapEntry(entry, context, deployPlan);
 
 function deployRun(file, adopt, context, warnings) {
-  const { slug, plan, recordFile, prior, priorEntry, priorBody, parked, skipped, rows, planTags } = loadPlan(file, context);
+  const { slug, plan, recordFile, prior, priorBody, parked, skipped, rows, planTags } = loadPlan(file, context);
   const redLines = plan.issues
     .filter((i) => parked.has(i.tag))
     .map((i) => `🔴 ${i.tag} ${oneLine(i.title)}: ${questionFor(i.tag, slug)}`);
@@ -163,9 +164,9 @@ function deployRun(file, adopt, context, warnings) {
   }
   // A parked or skipped row keeps the entry of its issue, as reconcile keeps it, so the issue stays held; a number a matched row holds this run is that row's alone.
   const taken = new Set([...entries.values()].map((e) => e.number));
-  for (const tag of [...parked, ...skipped]) {
-    const recorded = priorEntry(tag);
-    if (recorded !== undefined && !taken.has(recorded.number)) entries.set(tag, { number: recorded.number, body: recorded.body, title: recorded.title });
+  for (const row of plan.issues.filter((i) => parked.has(i.tag) || skipped.has(i.tag))) {
+    const recorded = priorEntryFor(row, prior?.issues ?? {});
+    if (recorded !== undefined && !taken.has(recorded.number)) entries.set(row.tag, { number: recorded.number, body: recorded.body, title: recorded.title });
   }
   let milestoneNumber = resolved.milestone === null ? null : resolved.milestone.number;
   const persist = (clean = false) =>

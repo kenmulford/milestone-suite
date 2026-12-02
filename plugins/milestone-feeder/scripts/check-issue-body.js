@@ -164,7 +164,13 @@ function lineLabel(line) {
 }
 
 // The label of each line a check reads, with the prefix its findings carry. A "* " bullet in front of one would make that check skip the line, so it is a finding.
-const BULLET_LABELS = { "Edits:": "Edits", "Sites searched:": "sites searched", [PLATFORM_LABEL]: "platform source", "Controls:": "controls" };
+const BULLET_LABELS = {
+  "Edits:": "Edits",
+  "Sites searched:": "sites searched",
+  [PLATFORM_LABEL]: "platform source",
+  "Controls:": "controls",
+  "Depends on ": "edges",
+};
 
 function checkBullets(ctx) {
   const { lines, inFence } = ctx.doc;
@@ -173,7 +179,7 @@ function checkBullets(ctx) {
     const s = lines[i].replace(/^[ \t]+/, "");
     if (!s.startsWith("* ")) continue;
     for (const [label, prefix] of Object.entries(BULLET_LABELS)) {
-      if (s.slice(2).startsWith(label)) ctx.add(`${prefix}: expected a "- " bullet, found "* "`);
+      if (s.slice(2).startsWith(label)) ctx.add(`${prefix}: expected a "- " bullet, found "* " on line ${i + 1}`);
     }
   }
 }

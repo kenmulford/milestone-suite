@@ -250,7 +250,15 @@ function readExamined(n, permissions) {
 
 // ---- matching
 
-// A row matches its recorded number when that issue is a candidate with the row's title and not outside, because tags are re-lettered on every re-plan and a recorded tag can name different work now; else the lowest-numbered open candidate with the exact title, else the lowest-numbered closed one, never an issue another row already holds. `inspect` answers { facts, outside } for a candidate and is asked only for one recorded by number or titled like a row.
+// The record entry that names a row's work. Tags are re-lettered on every re-plan, so the tag's own entry counts only when its recorded title is the row's, or when it has none (a record written before titles were recorded); else the one entry whose recorded title is the row's, and none when two have it. `recorded` is the record's `issues`.
+function priorEntryFor(row, recorded) {
+  const own = Object.hasOwn(recorded, row.tag) ? recorded[row.tag] : undefined;
+  if (own !== undefined && (own.title === undefined || own.title === row.title)) return own;
+  const same = Object.values(recorded).filter((e) => e.title === row.title);
+  return same.length === 1 ? same[0] : undefined;
+}
+
+// A row matches the issue its record entry names (`priorEntryFor`) when that issue is a candidate with the row's title or the entry's recorded title and not outside; else the lowest-numbered open candidate with the exact title, else the lowest-numbered closed one, never an issue another row already holds. `inspect` answers { facts, outside } for a candidate and is asked only for one recorded by number or titled like a row.
 function matchRows(rows, recorded, candidates, inspect) {
   const byNumber = new Map(candidates.map((c) => [c.number, c]));
   const held = new Set();
@@ -263,7 +271,7 @@ function matchRows(rows, recorded, candidates, inspect) {
     return true;
   };
   for (const row of rows) {
-    const entry = Object.hasOwn(recorded, row.tag) ? recorded[row.tag] : undefined;
+    const entry = priorEntryFor(row, recorded);
     const number = entry?.number;
     const candidate = byNumber.get(number);
     // A receipt is a number the feeder wrote for one parent, not a re-lettered tag, so it names its issue under any title. The recorded title keeps a renamed issue matched; an entry written before titles were recorded has none.
@@ -295,8 +303,8 @@ function scan(text, tags, numbers) {
     return -1;
   };
   const plain = (chunk, firstLine) => {
-    // A hash after a letter, a digit or an underscore ends a URL fragment or a cross-repo reference, so it is no plan tag; a slash or a dot before it does not, so `#A/#B` holds two tags.
-    const token = /`+|(?<![A-Za-z0-9_])#[A-Za-z0-9_]+/g;
+    // A hash after a letter or a digit ends a URL fragment or a cross-repo reference, so it is no plan tag; a slash, a dot or an underscore before or after it does not, so `#A/#B` holds two tags and `_#A_` one.
+    const token = /`+|(?<![A-Za-z0-9])#[A-Za-z0-9]+/g;
     let result = "";
     let last = 0;
     for (let m = token.exec(chunk); m !== null; m = token.exec(chunk)) {
@@ -340,7 +348,7 @@ function scan(text, tags, numbers) {
   return { text: out.join("\n"), found };
 }
 
-// A hash at the start of the text or after a character that is not a letter, a digit or an underscore, followed by the longest run of letters, digits and underscores, is rewritten when that run makes exactly a plan tag, so a hex color code, a longer word, a URL fragment or `owner/repo#2` is left as written.
+// A hash at the start of the text or after a character that is not a letter or a digit, followed by the longest run of letters and digits, is rewritten when that run makes exactly a plan tag, so a hex color code, a longer word, a URL fragment or `owner/repo#2` is left as written.
 const rewriteTags = (text, numbers) => scan(text, new Set(numbers.keys()), numbers).text;
 const findTags = (text, tags) => scan(text, tags, new Map()).found;
 
@@ -548,7 +556,7 @@ function loadPlan(file, context = {}) {
     const entry = own?.number === number ? own : Object.values(prior.issues).find((e) => e.number === number);
     return entry === undefined ? null : entry.body;
   };
-  return { slug, plan, recordFile, prior, priorEntry, priorBody, parked, skipped, rows, planTags };
+  return { slug, plan, recordFile, prior, priorBody, parked, skipped, rows, planTags };
 }
 
 // The recorded number, then the number the plan reports, then the exact title over every milestone in every state; a number that names no milestone falls through.
@@ -635,6 +643,7 @@ module.exports = {
   examiner,
   readExamined,
   matchRows,
+  priorEntryFor,
   rewriteTags,
   findTags,
   closedWarning,
