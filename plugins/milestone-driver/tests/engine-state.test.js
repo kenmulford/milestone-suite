@@ -543,11 +543,18 @@ test("a milestone is found by number or by exact title among open and closed one
   assert.equal(parsed(run(TITLE, { milestones: unique })).runBranch, BASE);
 });
 
-test("an issue list that disagrees with the milestone's count stops, and the count holds the milestone's pull requests", T, () => {
+test("a list shorter than the milestone's count stops when a count read after it agrees, a longer list goes on, and the count holds pull requests", T, () => {
   const w = fresh(B());
-  const counted = (open, closed) => [{ number: 6, title: TITLE, state: "open", open_issues: open, closed_issues: closed }];
-  const short = go(w, { milestones: counted(2, 1), issues: [issue(5), issue(7, { state: "closed" })] }).r;
+  const counted = (open, closed = 0) => [{ number: 6, title: TITLE, state: "open", open_issues: open, closed_issues: closed }];
+  // The second read of the count; a case with none has no row, so a read there is an unmatched call and stops.
+  const recount = (open) => [{ match: ["api", `${API}milestones/6`], stdout: JSON.stringify(counted(open)[0]) }];
+  const two = [issue(5), issue(7, { state: "closed" })];
+  const short = go(w, { milestones: counted(2, 1), issues: two, override: recount(3) }).r;
   assert.equal(stopped(short, /counts/), "gh api issues: milestone #6 counts 3 issues and pull requests, but the list returned 2");
+  assert.equal(stepOf(w, { milestones: counted(3), issues: two, override: recount(2) }), 2);
+  const four = [...two, issue(8, { state: "closed" }), issue(10, { state: "closed" })];
+  assert.equal(stepOf(w, { milestones: counted(3), issues: four, override: recount(4) }), 2);
+  assert.equal(stepOf(w, { milestones: counted(2), issues: [...two, issue(8, { state: "closed" })] }), 2);
   const withPr = { number: 9, state: "open", title: "a pull request", labels: [], pull_request: {} };
   assert.equal(stepOf(w, { milestones: counted(2, 0), issues: [issue(5), withPr] }), 2);
 });

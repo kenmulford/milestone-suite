@@ -117,6 +117,7 @@ function ghPages(repo, args, checkItem, probe) {
 const isTally = (v) => Number.isSafeInteger(v) && v >= 0;
 const validMilestone = (m) =>
   isObject(m) && Number.isSafeInteger(m.number) && typeof m.title === "string" && isTally(m.open_issues) && isTally(m.closed_issues);
+const countOf = (m) => m.open_issues + m.closed_issues;
 const validIssue = (i) =>
   isObject(i) &&
   isCount(i.number) &&
@@ -142,16 +143,17 @@ function resolveTarget(repo, target) {
     const detail = found.length === 0 ? "no milestone is" : `${found.length} milestones are`;
     throw new ProbeError("gh api milestones", `${detail} named '${oneLine(key)}'`);
   }
-  return { kind: "milestone", number: found[0].number, title: found[0].title, count: found[0].open_issues + found[0].closed_issues };
+  return { kind: "milestone", number: found[0].number, title: found[0].title, count: countOf(found[0]) };
 }
 
-// Every issue of the list, open and closed. The milestone's count holds its pull requests, so it is compared with the list before they are dropped: a list GitHub cut short would build part of the milestone and close it out.
+// Every issue of the list, open and closed. The milestone's count holds its pull requests, so it is compared with the list before they are dropped: a list GitHub cut short would build only part of the milestone. A shorter list is read against the count once more, because an item can leave the milestone between the two reads; a longer one holds an item added after the count was read.
 function loadIssues(repo, t) {
   if (t.kind === "issue") return [t.item];
   const args = ["api", `${API}issues?milestone=${t.number}&state=all&per_page=100`, "--paginate", "--slurp"];
   const listed = ghPages(repo, args, (i) => isObject(i) && (i.pull_request !== undefined || validIssue(i)));
-  if (listed.length !== t.count)
-    throw new ProbeError(probeName(args), `milestone #${t.number} counts ${t.count} issues and pull requests, but the list returned ${listed.length}`);
+  const count = listed.length < t.count ? countOf(ghJson(repo, ["api", `${API}milestones/${t.number}`], validMilestone)) : t.count;
+  if (listed.length < count)
+    throw new ProbeError(probeName(args), `milestone #${t.number} counts ${count} issues and pull requests, but the list returned ${listed.length}`);
   const rows = listed.filter((i) => i.pull_request === undefined);
   // A parent is driven, never built.
   return rows.filter((i) => !i.labels.some((l) => l.name.toLowerCase() === "md-epic"));
