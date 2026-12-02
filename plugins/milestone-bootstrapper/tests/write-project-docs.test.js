@@ -1658,7 +1658,7 @@ test("a heading row with two spaces prints both spaces in the differs and unmatc
   );
 });
 
-// Every [TBD line of the six old templates that sits in a block, copied as a literal because no test reads refs/old. The design-system "- **Empty:** [TBD]" lines are unfilled only under their own heading and are covered by the seeded-doc test.
+// Every [TBD line of the six old templates that sits in a block. The design-system "- **Empty:** [TBD]" lines are unfilled only under their own heading and are covered by the seeded-doc test.
 const OLD_TEMPLATE_LINES = [
   "| [TBD] (e.g. `ConnectionStrings:DefaultConnection`) | [TBD] (e.g. gitignored `appsettings.Development.json`) | [TBD] (e.g. SQL Server connection string) | [TBD] (e.g. local, prod) | [TBD] (e.g. yes) |",
   "| [TBD] (e.g. `Jwt:Key` · `Jwt:Issuer` · `Jwt:Audience`) | [TBD] (e.g. App Service config / gitignored dev config) | [TBD] (e.g. symmetric key (secret) · issuer URL · audience id) | [TBD] (e.g. all) | [TBD] (e.g. yes) |",

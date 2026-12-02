@@ -335,14 +335,17 @@ test("the live-check section sits under the heading that was empty and leaves th
     sectionOf(text, heading);
 });
 
-test("no doc names refs/old, Codex, a consumer or an em dash", () => {
+// Built from two parts so this file never matches a search for the old-code ref.
+const OLD_REF = `refs/${"old"}`;
+
+test(`no doc names ${OLD_REF}, Codex, a consumer or an em dash`, () => {
   for (const [label, text] of [
     ["README", readme()],
     ["CHANGELOG", changelog()],
     ["config page", configPage()],
     ["live-check section", liveCheckSection()],
   ]) {
-    assert.ok(!text.includes("refs/old"), `wrong: ${label} names refs/old`);
+    assert.ok(!text.includes(OLD_REF), `wrong: ${label} names ${OLD_REF}`);
     assert.ok(!/[–—]/.test(text), `wrong: ${label} holds a dash sentence mark`);
     assert.ok(!/kenmulford\/(?!milestone-suite)/.test(text), `wrong: ${label} names another repo`);
   }

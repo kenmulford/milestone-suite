@@ -29,12 +29,6 @@ This repo holds the five milestone-suite plugins and their marketplace. The rewr
 - Every skill is model-invocable except the bootstrapper's `apply` and `update`.
 - Fixtures are synthetic and no file names a consumer repo, product or client.
 
-## Reading old code
-
-Run `node scripts/old-refs.js` once per clone to fetch the old code into `refs/old/*`.
-
-Old plugin code is not in the tree. Read a file with `git show refs/old/<plugin>:<path>` and search with `git grep <pattern> refs/old/<plugin> -- <path>`.
-
 ## Release rule
 
 The last issue of a milestone that changes a plugin sets that plugin's `version` in `plugin.json` and adds its `CHANGELOG.md` entry, because an installed plugin only updates when the version changes and the driver edits no version.

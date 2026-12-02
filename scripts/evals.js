@@ -5,7 +5,6 @@
 // one row per case to the plugin's evals/RESULTS.md. Eval scores block nothing, so the
 // exit code is 0 when rows were written and 1 otherwise, whatever `claude` returned.
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { parseFrontmatter, parseYaml } = require("./frontmatter.js");
@@ -27,11 +26,10 @@ const HEADER = [
 class RunError extends Error {}
 
 function parseArgs(argv) {
-  const opts = { plugin: null, old: false, caseGlob: null };
+  const opts = { plugin: null, caseGlob: null };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === "--old") opts.old = true;
-    else if (arg === "--case") {
+    if (arg === "--case") {
       i += 1;
       if (!argv[i] || argv[i].startsWith("--"))
         throw new RunError("--case needs a glob");
@@ -43,8 +41,8 @@ function parseArgs(argv) {
   return opts;
 }
 
-// Folders under evals/results/, except old-* copies of an old arm; with `aggregate` only those holding an aggregate-result.json, otherwise any with content.
-function resultDirs(target, { aggregate = true } = {}) {
+// Folders under evals/results/ that hold an aggregate-result.json.
+function resultDirs(target) {
   const dir = path.join(target, "evals", "results");
   if (!fs.existsSync(dir)) return [];
   return fs
@@ -52,26 +50,9 @@ function resultDirs(target, { aggregate = true } = {}) {
     .filter(
       (e) =>
         e.isDirectory() &&
-        !e.name.startsWith("old-") &&
-        (aggregate
-          ? fs.existsSync(path.join(dir, e.name, "aggregate-result.json"))
-          : fs.readdirSync(path.join(dir, e.name)).length > 0),
+        fs.existsSync(path.join(dir, e.name, "aggregate-result.json")),
     )
     .map((e) => e.name);
-}
-
-// A paid run's output is not repeated for free, so it is copied out before anything is read or the temp folder goes.
-function copyOldResults(target, pluginDir, names) {
-  const from = path.join(target, "evals", "results");
-  const into = path.join(pluginDir, "evals", "results");
-  if (!names.length) return;
-  fs.mkdirSync(into, { recursive: true });
-  for (const name of names) {
-    let dest = path.join(into, `old-${name}`);
-    for (let n = 2; fs.existsSync(dest); n += 1)
-      dest = path.join(into, `old-${name}-${n}`);
-    fs.cpSync(path.join(from, name), dest, { recursive: true });
-  }
 }
 
 function stringEnd(text, start) {
@@ -279,50 +260,6 @@ function claudeArgs({ target, plugin, caseGlob, tools, cap }) {
   ];
 }
 
-function exportOld(root, plugin, env) {
-  const ref = `refs/old/${plugin}`;
-  if (!fs.existsSync(path.join(root, "plugins", plugin, "evals"))) {
-    throw new RunError(`plugins/${plugin}/evals does not exist`);
-  }
-  const has = spawnSync("git", ["show-ref", "--verify", "--quiet", ref], {
-    cwd: root,
-    env,
-  });
-  if (has.status !== 0)
-    throw new RunError(`${ref} is missing, run node scripts/old-refs.js`);
-  const tmp = fs.realpathSync(
-    fs.mkdtempSync(path.join(os.tmpdir(), "evals-old-")),
-  );
-  try {
-    const archive = spawnSync("git", ["archive", ref], {
-      cwd: root,
-      env,
-      maxBuffer: 1 << 30,
-    });
-    if (archive.status !== 0) throw new RunError(`git archive ${ref} failed`);
-    // -f - keeps TAPE, which tar reads as the default archive, from replacing stdin.
-    const untar = spawnSync("tar", ["-x", "-f", "-", "-C", tmp], {
-      input: archive.stdout,
-      env,
-    });
-    if (untar.status !== 0) throw new RunError(`tar extract of ${ref} failed`);
-    const src = path.join(root, "plugins", plugin, "evals");
-    // The old tree may hold its own evals/, and a copy over it would keep cases the plugin no longer has.
-    fs.rmSync(path.join(tmp, "evals"), { recursive: true, force: true });
-    fs.cpSync(src, path.join(tmp, "evals"), {
-      recursive: true,
-      filter: (p) => {
-        const rel = path.relative(src, p);
-        return rel !== "results" && rel !== "RESULTS.md";
-      },
-    });
-  } catch (err) {
-    fs.rmSync(tmp, { recursive: true, force: true });
-    throw err;
-  }
-  return tmp;
-}
-
 function appendRows(file, rows) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const body = `${rows.join("\n")}\n`;
@@ -337,8 +274,6 @@ function appendRows(file, rows) {
 // Returns { code, lines }; the CLI prints the lines.
 function run({ root, argv, env = process.env }) {
   const lines = [];
-  let tmp = null;
-  let keep = false;
   try {
     const opts = parseArgs(argv);
     if (!opts.plugin || !Object.hasOwn(CAPS, opts.plugin)) {
@@ -351,20 +286,13 @@ function run({ root, argv, env = process.env }) {
     if (!fs.existsSync(pluginDir))
       throw new RunError(`plugins/${plugin} does not exist`);
 
-    let target = pluginDir;
-    if (opts.old) {
-      tmp = exportOld(root, plugin, env);
-      target = tmp;
-    }
-
     // One `claude plugin eval` invocation of the plan; returns its rows and partial-run notes, or throws a RunError.
     const runOne = (plan) => {
       const notes = [];
-      const before = new Set(resultDirs(target));
-      const beforeAny = new Set(resultDirs(target, { aggregate: false }));
+      const before = new Set(resultDirs(pluginDir));
       const spawned = spawnSync(
         "claude",
-        claudeArgs({ target, plugin, ...plan }),
+        claudeArgs({ target: pluginDir, plugin, ...plan }),
         {
           env,
           stdio: ["ignore", "ignore", "pipe"],
@@ -373,20 +301,7 @@ function run({ root, argv, env = process.env }) {
           maxBuffer: 1 << 30,
         },
       );
-      if (opts.old) {
-        try {
-          const folders = resultDirs(target, { aggregate: false })
-            .filter((d) => !beforeAny.has(d))
-            .sort();
-          copyOldResults(target, pluginDir, folders);
-        } catch (err) {
-          keep = true;
-          throw new RunError(
-            `could not copy the eval results, they stay in ${tmp}: ${String(err.message).replace(/\s*\n\s*/g, " ")}`,
-          );
-        }
-      }
-      const added = resultDirs(target)
+      const added = resultDirs(pluginDir)
         .filter((d) => !before.has(d))
         .sort();
       if (!added.length) {
@@ -402,7 +317,7 @@ function run({ root, argv, env = process.env }) {
       }
 
       const resultFile = path.join(
-        target,
+        pluginDir,
         "evals",
         "results",
         added[added.length - 1],
@@ -427,7 +342,6 @@ function run({ root, argv, env = process.env }) {
           "aggregate-result.json does not hold a cases array of objects",
         );
       }
-      const arm = opts.old ? "old" : "new";
       const unnamed = aggregate.cases.findIndex(
         (c) => typeof c.name !== "string",
       );
@@ -442,7 +356,7 @@ function run({ root, argv, env = process.env }) {
           typeof score === "number" && Number.isFinite(score)
             ? score.toFixed(2)
             : "n/a";
-        return `| ${c.name.replace(/\s+/g, " ").trim().replaceAll("|", "\\|")} | ${text} | ${arm} | ${MODEL} | ${JUDGE_MODEL} |`;
+        return `| ${c.name.replace(/\s+/g, " ").trim().replaceAll("|", "\\|")} | ${text} | new | ${MODEL} | ${JUDGE_MODEL} |`;
       });
       if (!rows.length) throw new RunError("aggregate-result.json has no cases");
       // A killed claude can leave rows behind, and a run that ended that way is not a complete one.
@@ -461,7 +375,7 @@ function run({ root, argv, env = process.env }) {
 
     const rows = [];
     const failures = [];
-    for (const plan of planRuns(target, plugin, opts.caseGlob)) {
+    for (const plan of planRuns(pluginDir, plugin, opts.caseGlob)) {
       try {
         const out = runOne(plan);
         rows.push(...out.rows);
@@ -480,8 +394,6 @@ function run({ root, argv, env = process.env }) {
     if (!(err instanceof RunError)) throw err;
     lines.push(err.message);
     return { code: 1, lines };
-  } finally {
-    if (tmp && !keep) fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 

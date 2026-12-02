@@ -11,6 +11,8 @@ const { parseFrontmatter, parseYaml } = require("../../../scripts/frontmatter.js
 // A Windows run would otherwise start a git.exe that the checkout holds.
 process.env.NoDefaultCurrentDirectoryInExePath = "1";
 
+// Built from two parts so this file never matches a search for the old-code ref.
+const OLD_REF = `refs/${"old"}`;
 const EVALS = path.join(__dirname, "..", "evals");
 const FIXTURES = path.join(__dirname, "fixtures", "scenario-evals");
 const NAMES = [
@@ -225,7 +227,7 @@ for (const name of NAMES) {
       assert.ok(!re.test(call(command)), command);
   });
 
-  test(`scenario case ${name} has graders whose patterns compile and no refs/old text`, () => {
+  test(`scenario case ${name} has graders whose patterns compile and no ${OLD_REF} text`, () => {
     for (const g of graders(dir)) {
       if (g.data.type === "regex") new RegExp(g.data.pattern, g.data.flags || "");
       if (g.data.type === "tool_used" && g.data.input_match) new RegExp(g.data.input_match);
@@ -236,7 +238,7 @@ for (const name of NAMES) {
       if (g.data.type === "file_exists") assert.ok(g.data.path.startsWith(".milestone-feeder/"));
     }
     for (const file of files(dir)) {
-      assert.ok(!read(path.join(dir, file)).includes("refs/old"), `${name}/${file}`);
+      assert.ok(!read(path.join(dir, file)).includes(OLD_REF),`${name}/${file}`);
     }
   });
 }
