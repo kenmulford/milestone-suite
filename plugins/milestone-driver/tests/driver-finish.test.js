@@ -689,6 +689,20 @@ test("stamp: no write-up changes nothing and creates none", () => {
   assert.ok(!fs.existsSync(writeUpOf(s)));
 });
 
+test("stamp: a finish.json that is not JSON or not the known shape records no coherence run, so nothing is stamped and the write-up stays", () => {
+  const sha = "a".repeat(40);
+  const writeUp = `# Coherence: U\n\nReviewed: ${sha}\nTree: ${sha}\n\n## Findings\n\nNone.\n`;
+  for (const [name, finish] of Object.entries({ "not JSON": "{ nope", "an array": "[]", "wrong keys": JSON.stringify({ commit: sha }) })) {
+    const s = scenario();
+    put(s, writeUp);
+    putFinish(s, finish);
+    const r = stamp(s);
+    assert.equal(r.status, 0, name);
+    assert.deepEqual(r.json, { stamped: false, writeUp: null }, name);
+    assert.equal(bytes(s), writeUp, name);
+  }
+});
+
 test("stamp: a write-up that lacks either line in its place stops and stays as it was", () => {
   const sha = "a".repeat(40);
   const cases = {

@@ -130,8 +130,10 @@ function brief(verb, number) {
 }
 
 function labelRisk(issue) {
-  if (issue.labels.includes('risk:heavy')) return 'heavy';
-  if (issue.labels.includes('risk:light')) return 'light';
+  // GitHub label names are case-insensitive, so Risk:Light is the same label.
+  const names = issue.labels.map((l) => l.toLowerCase());
+  if (names.includes('risk:heavy')) return 'heavy';
+  if (names.includes('risk:light')) return 'light';
   return null;
 }
 

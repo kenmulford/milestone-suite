@@ -73,8 +73,8 @@ function run(args, deps = {}) {
   try {
     item = gh(["api", `${API}issues/${n}`], validItem(n), `gh api issues/${n}`);
     if (item.pull_request !== undefined) return { stop: `#${n} is a pull request` };
-    // Only an exact label makes a body worth reading further.
-    if (!item.labels.some((l) => l.name === LABEL)) return { stop: `#${n} has no ${LABEL} label` };
+    // GitHub label names are case-insensitive, so MD-Epic is the same label; only that label makes a body worth reading further.
+    if (!item.labels.some((l) => l.name.toLowerCase() === LABEL)) return { stop: `#${n} has no ${LABEL} label` };
     seen = inspect(repo, item);
   } catch (err) {
     if (err instanceof ProbeError) return { stop: err.message };

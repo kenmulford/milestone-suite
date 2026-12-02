@@ -276,6 +276,11 @@ function check(ctx, branch, canaries, stop) {
     const made = mergeOne(ctx, branch, ref, tip);
     if (made.result !== undefined) return made.result;
     merged.push(ref);
+  }
+
+  // The write-up is stamped only after the one merge that lets finish.json move. A merge of the run branch brings in commits no review saw, so stamping after it would record a review that never happened.
+  const moves = merged.length === 1 && merged[0] === intRef && matchedBefore;
+  if (moves) {
     const stamped = stamp(ctx, branch);
     if (stamped !== null) return stop(stamped);
   }
@@ -291,7 +296,7 @@ function check(ctx, branch, canaries, stop) {
     if (finish.tree === tree) {
       usable = true;
       if (finish.commit !== head) rewrite = { ...finish, commit: head };
-    } else if (merged.length === 1 && merged[0] === intRef && matchedBefore) {
+    } else if (moves) {
       usable = true;
       rewrite = { ...finish, commit: head, tree };
     }

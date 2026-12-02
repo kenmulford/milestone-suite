@@ -199,8 +199,10 @@ function begin(repo, config, args) {
 
   // A parallel implementer folds from its own worktree, which holds only what origin holds.
   const profile = ".milestone-config/driver.json";
-  const held = tryGit(repo, ["cat-file", "-e", `${originSha}:${profile}`]);
-  if (held.error || held.status !== 0) return { stop: `${profile} is not on origin/${integ}: commit and push it first` };
+  // cat-file -e exits 128 for a missing path and for a broken store alike, so ls-tree tells them apart: no output is a missing profile, a failed call is a failed probe.
+  const held = tryGit(repo, ["ls-tree", "--name-only", originSha, "--", profile]);
+  if (held.error || held.status !== 0) throw new ProbeError("git ls-tree", firstLine(held));
+  if (held.stdout.replace(/\r?\n$/, "") !== profile) return { stop: `${profile} is not on origin/${integ}: commit and push it first` };
 
   const other = otherBuilder(repo, config, runBranch, list, origin);
   if (other !== null) return { stop: other };

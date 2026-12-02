@@ -786,7 +786,7 @@ function startProblem(repo, config) {
   return safe ? null : "integrationBranch is not a safe branch name";
 }
 
-// Order: profile, probes, the two canaries, the permission-rule check, then the lock. The first failure stops the call.
+// Order: profile, the start checks (a linked worktree, an unsafe integrationBranch), probes, the two canaries, the permission-rule check, then the lock. The first failure stops the call.
 function run(args) {
   const problem = usageProblem(args);
   if (problem !== null) return { error: problem };

@@ -56,7 +56,7 @@ After the argument passes the usage and first title checks of Values, and before
 
 `gh api repos/{owner}/{repo}/issues/<first>/parent`
 
-A 404 answer is no parent. Any other failure of a line prints `Epic parent lookup failed: <first line of its error>` and the run goes on, because the lookup is a notice and gates nothing. An answer whose `labels` hold a name equal to `md-epic`, compared exactly, makes the run print the notice below once, right after the title read of step 1, because `<title>` is read there. It has no red marker and the run does not wait, because the milestone is built either way. The notice has no switch, so a call that `solve-issue` made for its epic prints it too. `<n>` is the `number` of the answer.
+A 404 answer is no parent. Any other failure of a line prints `Epic parent lookup failed: <first line of its error>` and the run goes on, because the lookup is a notice and gates nothing. An answer whose `labels` hold a name equal to `md-epic`, compared ignoring case, makes the run print the notice below once, right after the title read of step 1, because `<title>` is read there. It has no red marker and the run does not wait, because the milestone is built either way. The notice has no switch, so a call that `solve-issue` made for its epic prints it too. `<n>` is the `number` of the answer.
 
 `Milestone "<title>" belongs to epic #<n>. Run /milestone-driver:solve-issue <n> to build its milestones in order.`
 

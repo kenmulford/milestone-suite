@@ -8,7 +8,7 @@ const test = require("node:test");
 const { commitFile } = require("../../../tests/helpers/repo.js");
 const { spansOf } = require("../../../tests/helpers/skill-lines.js");
 const { parse, render } = require("../contracts/md-epic-order.js");
-const { ProbeError } = require("../scripts/engine/state.js");
+const { ProbeError, PR_LIMIT } = require("../scripts/engine/state.js");
 const { support, API, POSIX, issue, labels } = require("./engine/support.js");
 
 const PLUGIN = path.resolve(__dirname, "..");
@@ -187,8 +187,8 @@ test("a pull request number is a stop, and no label check, facts read, folder or
   assert.equal(touched, false);
 });
 
-test("the label test is exact: a body without md-epic makes no facts read, no folder and no parse", () => {
-  for (const names of [[], ["MD-EPIC"], ["md-epic "], ["md_epic"], ["epic"], ["md-epic-order"], ["xmd-epic"]]) {
+test("the label test ignores case and is otherwise exact: a body without md-epic makes no facts read, no folder and no parse", () => {
+  for (const names of [[], ["md-epic "], ["md_epic"], ["epic"], ["md-epic-order"], ["xmd-epic"]]) {
     let touched = false;
     const deps = { examine: () => ((touched = true), { f: { body: "" }, isOut: false }), parse: () => ((touched = true), [1]), runtimeDir: () => ((touched = true), RT) };
     const { out } = run(view(BLOCK("number: 1"), names), ["40"], deps);
@@ -196,6 +196,12 @@ test("the label test is exact: a body without md-epic makes no facts read, no fo
     assert.equal(touched, false, JSON.stringify(names));
   }
   assert.deepEqual(run(view(BLOCK("number: 1"), ["bug", "md-epic"])).out, { numbers: [1], file: FILE });
+});
+
+test("GitHub label names are case-insensitive, so MD-Epic and MD-EPIC make a parent", () => {
+  for (const name of ["MD-Epic", "MD-EPIC"]) {
+    assert.deepEqual(run(view(BLOCK("number: 1"), ["bug", name])).out, { numbers: [1], file: FILE }, name);
+  }
 });
 
 test("an outside parent is a stop that names the account, and no folder is made and nothing is parsed", () => {
@@ -341,6 +347,10 @@ test("a pull request number is a stop after one read, and a parent without the l
   assert.equal(folderMade(plain.w), false);
 });
 
+test("engine.js epic takes a parent labeled MD-Epic and lists its milestones", () => {
+  listed(ep({ item: { labels: labels("MD-Epic") } }));
+});
+
 test("the body that is parsed is the body of the GraphQL read, not the one of the item read", () => {
   const x = ep({ body: BLOCK("number: 99"), edit: { body: GOOD } });
   listed(x);
@@ -442,7 +452,7 @@ test("solve-milestone looks for an epic parent after the argument resolves and b
     "A 404 answer is no parent",
     "`Epic parent lookup failed: <first line of its error>`",
     "and the run goes on, because the lookup is a notice and gates nothing",
-    "compared exactly",
+    "hold a name equal to `md-epic`, compared ignoring case",
     "right after the title read of step 1, because `<title>` is read there",
     "no red marker",
     "does not wait",
@@ -460,7 +470,7 @@ const EPIC_LINES = [
   'gh issue comment "<n>" --body-file "<file>"',
   'gh issue edit "<n>" --remove-label "needs decision"',
   `gh api "repos/{owner}/{repo}/issues?milestone=<number>&state=open&per_page=100" --paginate --jq '.[] | select(has("pull_request") | not) | {labels: [.labels[].name]}'`,
-  `gh pr list --state merged --base "<integrationBranch>" --limit 1000 --json headRefName,isCrossRepository --jq '[.[] | select(.isCrossRepository == false and (.headRefName == "milestone-<number>" or (.headRefName | startswith("milestone-<number>-"))))] | length'`,
+  `gh pr list --state merged --base "<integrationBranch>" --limit ${PR_LIMIT} --json headRefName,isCrossRepository --jq '[.[] | select(.isCrossRepository == false and (.headRefName == "milestone-<number>" or (.headRefName | startswith("milestone-<number>-"))))] | length'`,
 ];
 
 test("solve-issue names the parent check in its opening paragraph and holds one epic section after the differences, with each command line in order", () => {
@@ -471,13 +481,13 @@ test("solve-issue names the parent check in its opening paragraph and holds one 
   assert.deepEqual(spansOf(sectionOf(I, "Epic parents")), EPIC_LINES);
 });
 
-test("the epic path takes no lock, makes no branch, runs no table step, and reads a label exactly before it parses anything", () => {
+test("the epic path takes no lock, makes no branch, runs no table step, and reads a label, ignoring case, before it parses anything", () => {
   const s = sectionOf(I, "Epic parents");
   has(s, [
     "takes no run lock, makes no run branch and runs no table step for it, because each milestone it lists is a `solve-milestone` run that takes its own lock and branch",
     "It never builds, labels or branches the parent, except for the park label and comment of item 4",
     "runs no step 16 or 17",
-    "A name equal to `md-epic`, compared exactly with no change of case",
+    "A name equal to `md-epic`, compared ignoring case",
     "with its body never parsed",
     "A failed read is one red line holding its error, and the run ends",
     "reads the body itself and gives it unchanged to `parse` of `${CLAUDE_PLUGIN_ROOT}/contracts/md-epic-order.js`, because a body retyped by this session is not the body",
@@ -679,6 +689,7 @@ test("the epic gh tables answer the pr list row with --jq as 0 and every other p
     const rows = table.filter((r) => r.match[0] === "pr" && r.match[1] === "list");
     assert.equal(rows.length, 2, d);
     assert.equal(rows[0].match.at(-1), "--jq");
+    assert.deepEqual(rows[0].match, ["pr", "list", "--state", "merged", "--base", "main", "--limit", String(PR_LIMIT), "--json", "headRefName,isCrossRepository", "--jq"], d);
     assert.equal(rows[0].stdout, "0\n");
     assert.deepEqual(rows[1].match, ["pr", "list"]);
     assert.deepEqual(rows[1].stdout, []);
@@ -689,7 +700,6 @@ test("the epic gh tables answer the pr list row with --jq as 0 and every other p
 const lookup = (table, argv) => table.find((r) => r.match.length <= argv.length && r.match.every((a, j) => a === argv[j]));
 
 test("the epic gh tables answer the merged and open pr lists that state sends, and the board read by the milestone number", () => {
-  const { PR_LIMIT } = require(path.join(PLUGIN, "scripts", "engine", "state.js"));
   const fields = "number,headRefName,isCrossRepository,mergedAt,body";
   for (const d of ["epic-parent-is-driven-not-built", "epic-child-prints-notice"]) {
     const table = JSON.parse(read(path.join(PLUGIN, "evals", "entry", d, "gh.json")));

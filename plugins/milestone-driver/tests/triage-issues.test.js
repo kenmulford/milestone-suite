@@ -360,6 +360,20 @@ test("a risk label replaces the agent's risk, heavy wins over light, and no labe
   assert.deepEqual(result.results.map((r) => r.risk), ["heavy", "light", "heavy", "light"]);
 });
 
+test("a risk label is compared ignoring case, because GitHub label names are case-insensitive", async () => {
+  const { result } = await runWorkflow(SCRIPT, {
+    args: baseArgs({
+      issues: [
+        { number: 1, labels: ["Risk:Light"] },
+        { number: 2, labels: ["RISK:HEAVY"] },
+        { number: 3, labels: ["Risk:Light", "risk:Heavy"] },
+      ],
+    }),
+    agent: (prompt) => clean({ risk: numberOf(prompt) === 1 ? "heavy" : "light" }),
+  });
+  assert.deepEqual(result.results.map((r) => r.risk), ["light", "heavy", "heavy"]);
+});
+
 test("a risk the agent returns outside light and heavy is null", async () => {
   const { result } = await runWorkflow(SCRIPT, {
     args: baseArgs({ issues: [{ number: 1, labels: [] }] }),

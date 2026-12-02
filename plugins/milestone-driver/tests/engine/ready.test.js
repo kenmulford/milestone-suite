@@ -688,18 +688,47 @@ test("i18n.commitEncoding cannot change the merge commit: it has no encoding hea
   assert.ok(!/^encoding /m.test(w.git("cat-file", "commit", "HEAD").split("\n\n")[0]));
 });
 
-test("after each merge finish.js stamp runs, and a nonzero exit stops with its line", () => {
+const WRITE_UP = `# Coherence: milestone-6\n\nReviewed: ${"0".repeat(40)}\nTree: ${"0".repeat(40)}\n\n## Findings\n\nNone.\n\n## Proposals\n\nNone.\n`;
+const writeUpOf = (w) => w.file(".milestone-config/.runtime/coherence/milestone-6.md");
+
+test("a merge of origin/<run branch> stamps nothing, because its commits were reviewed by no one, and returns step9", () => {
+  for (const both of [false, true]) {
+    const w = setup();
+    settled(w);
+    writeFinish(w, { coherence: { findings: [], proposals: [] } });
+    S.writeFile(writeUpOf(w), WRITE_UP);
+    pushed(w, BR, BR, "r.txt", "r\n", "unreviewed\n\nIssue: #40");
+    if (both) pushed(w, "main", "origin/main", "i.txt", "i\n");
+    const rec = recorder();
+    const r = go(w, { rec });
+    assert.equal(r.action, "step9", String(both));
+    assert.equal(rec.children().filter((c) => c.args[0] === FINISH_JS).length, 0, String(both));
+    assert.equal(read(writeUpOf(w)), WRITE_UP, String(both));
+  }
+});
+
+test("a finish.json that is not JSON makes the merge of origin/<integration> return step9 and not stop, with the write-up as it was", () => {
+  const w = setup();
+  settled(w);
+  S.writeFile(finishPath(w), "{ nope\n");
+  S.writeFile(writeUpOf(w), WRITE_UP);
+  pushed(w, "main", "origin/main", "i.txt", "i\n");
+  const r = go(w);
+  assert.equal(r.action, "step9", JSON.stringify(r));
+  assert.equal(read(writeUpOf(w)), WRITE_UP);
+});
+
+test("after the merge of origin/<integration> that finish.json follows, finish.js stamp runs, and a nonzero exit stops with its line", () => {
   const w = setup();
   settled(w);
   writeFinish(w, { coherence: { findings: [], proposals: [] } });
-  const writeUp = w.file(".milestone-config/.runtime/coherence/milestone-6.md");
-  S.writeFile(writeUp, `# Coherence: milestone-6\n\nReviewed: ${"0".repeat(40)}\nTree: ${"0".repeat(40)}\n\n## Findings\n\nNone.\n\n## Proposals\n\nNone.\n`);
-  pushed(w, BR, BR, "r.txt", "r\n");
+  const writeUp = writeUpOf(w);
+  S.writeFile(writeUp, WRITE_UP);
   pushed(w, "main", "origin/main", "i.txt", "i\n");
   const rec = recorder();
   go(w, { rec });
   const stamps = rec.children().filter((c) => c.args[0] === FINISH_JS);
-  assert.equal(stamps.length, 2);
+  assert.equal(stamps.length, 1);
   assert.deepEqual(stamps[0].args, [FINISH_JS, "stamp", "--run", BR, "--repo", w.root]);
   const text = read(writeUp);
   assert.ok(text.includes(`Reviewed: ${sha(w)}\nTree: ${treeOf(w)}\n`), text);

@@ -473,6 +473,14 @@ test("an untracked file inside a submodule does not stop begin", T, () => {
   assert.equal(ok(w).action, "cut");
 });
 
+test("a failed ls-tree of the profile is a failed probe with git's first line, not 'not on origin'", POSIX, () => {
+  const w = world();
+  const shim = S.shimGit("bad-store", "ls-tree", { before: "echo 'fatal: broken store' >&2; echo 'second line' >&2; exit 128" });
+  const line = stop(w, /^git ls-tree: fatal: broken store$/, {}, undefined, { shim });
+  assert.ok(!line.includes("not on origin"), line);
+  assert.ok(!S.exists(w, `refs/heads/${BASE}`));
+});
+
 test("begin stops when origin's integration branch does not hold the profile", T, () => {
   const w = S.world();
   const line = stop(w, /is not on origin\/main: commit and push it first/);

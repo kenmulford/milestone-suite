@@ -342,17 +342,16 @@ function stampedBytes(bytes, commit, tree) {
   return Buffer.from(lines.join("\n"), "latin1");
 }
 
-// A write-up that finish.json does not record as a coherence run is another run's, and stamping it would record a review that never happened.
+// A write-up that finish.json does not record as a coherence run is another run's, and stamping it would record a review that never happened. A finish.json that is not JSON or not the known shape records none, and `ready` answers it with step9 from its own validFinish check, so it is no stop here.
 function coherenceRecorded(repo, run) {
   const bytes = readPlain(path.join(runFolderOf(repo, run), "finish.json"), "finish.json", StopError);
   if (bytes === null) return false;
-  let parsed;
   try {
-    parsed = JSON.parse(bytes.toString("utf8"));
-  } catch {
-    throw new StopError("finish.json is not JSON");
+    return checkFinish(JSON.parse(bytes.toString("utf8"))).coherence !== null;
+  } catch (err) {
+    if (err instanceof SyntaxError || err instanceof StopError) return false;
+    throw err;
   }
-  return checkFinish(parsed).coherence !== null;
 }
 
 function stampCommand(repo, flags) {

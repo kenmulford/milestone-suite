@@ -131,7 +131,7 @@ Print these lines in this order. Every line starts with the words shown, and age
   `🔴 #<n> parked: <question> Default: <default>`
 
 - One line for each remediation that failed and each second triage that returned no result, `Remediation of #<n> failed: <last line>` or `The second triage of #<n> returned no result.`
-- The edges, one line each: `#<n> depends on #<m>, declared.` for each edge of the closing brief, and `#<n> depends on #<m>, found.` for each `dependsOn` number of a final row that no declared edge holds.
+- The edges, one line each: `#<n> depends on #<m>, declared.` for each number `<m>` of the `dependsOn` of each edge `{issue: <n>, dependsOn}` of the closing brief, and `#<n> depends on #<m>, found.` for each `dependsOn` number of a final row that no declared edge holds.
 - One line `Comment not posted: #<n> <triage or resolved>.` for each comment whose retry failed.
 - One line `Domain skill not found: <name>.` for each name the expansion dropped.
 - One line `Comments of accounts without write access, in no file: <omitted>.` when the closing brief printed `omitted` above 0.

@@ -22,7 +22,7 @@ description: Drives one GitHub issue from triage to a merged pull request with n
 
 An issue labeled `md-epic` is a parent. This path runs before step 1, takes no run lock, makes no run branch and runs no table step for it, because each milestone it lists is a `solve-milestone` run that takes its own lock and branch. It never builds, labels or branches the parent, except for the park label and comment of item 4. It holds no lock, so each end of this path prints its red line and runs no step 16 or 17. `<root>` and `<integrationBranch>` are the values of `solve-milestone`, text from GitHub enters a command by its Values rule, and `<number>` here is a listed milestone, also in the second title line of the red lines.
 
-1. Read the labels after the usage check. A name equal to `md-epic`, compared exactly with no change of case, makes the issue an epic. An issue without it runs the steps of the table with a list of one issue, with its body never parsed, because only a parent holds a milestone list. A failed read is one red line holding its error, and the run ends.
+1. Read the labels after the usage check. A name equal to `md-epic`, compared ignoring case, makes the issue an epic. An issue without it runs the steps of the table with a list of one issue, with its body never parsed, because only a parent holds a milestone list. A failed read is one red line holding its error, and the run ends.
 
    `gh issue view "<n>" --json labels --jq '.labels[].name'`
 
@@ -56,7 +56,7 @@ An issue labeled `md-epic` is a parent. This path runs before step 1, takes no r
 
    `gh api "repos/{owner}/{repo}/issues?milestone=<number>&state=open&per_page=100" --paginate --jq '.[] | select(has("pull_request") | not) | {labels: [.labels[].name]}'`
 
-   `gh pr list --state merged --base "<integrationBranch>" --limit 1000 --json headRefName,isCrossRepository --jq '[.[] | select(.isCrossRepository == false and (.headRefName == "milestone-<number>" or (.headRefName | startswith("milestone-<number>-"))))] | length'`
+   `gh pr list --state merged --base "<integrationBranch>" --limit 10000 --json headRefName,isCrossRepository --jq '[.[] | select(.isCrossRepository == false and (.headRefName == "milestone-<number>" or (.headRefName | startswith("milestone-<number>-"))))] | length'`
 
    d. The milestone is shipped when no issue of it is open, or when every open issue carries `needs decision`, `needs design` or `blocked`, compared ignoring case, and either `closed_issues` rose over the `closed before` count in the text of its task item or the count of item c is above 0. A milestone that merged with parked issues, ended on an empty range, or was merged earlier and has open issues that all park again is shipped. A drive that ended in a stop is judged by the same test.
    e. A shipped milestone goes on to the next. A milestone that is not shipped stops the epic with the epic stop line of the red lines and gives the parent no label and no comment, because the next milestone can need its code, so no later milestone is driven.
