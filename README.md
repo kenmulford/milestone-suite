@@ -2,15 +2,19 @@
   <img src="assets/milestone-suite.svg" alt="milestone-suite — AI dev tooling for Claude Code" width="554">
 </p>
 
-A single Claude Code plugin **marketplace** that catalogs the milestone dev-tools suite — [`milestone-bootstrapper`](https://github.com/kenmulford/milestone-bootstrapper), [`milestone-designer`](https://github.com/kenmulford/milestone-designer), [`milestone-feeder`](https://github.com/kenmulford/milestone-feeder), [`milestone-driver`](https://github.com/kenmulford/milestone-driver), and [`milestone-coherence-reviewer`](https://github.com/kenmulford/milestone-coherence-reviewer) — so you add **one** marketplace and install the whole suite. The plugins live in their own repos; this repo is just the catalog.
+Five Claude Code plugins that take a feature from a brief to merged pull requests. This page covers what each does, the order they run in, install, the permission rules, resuming a run and turning a plugin off. Each plugin's README holds its commands, settings and limits.
 
 ## Plugins
 
-- **[milestone-bootstrapper](https://github.com/kenmulford/milestone-bootstrapper)** — bootstrap a repo's project brain (standing docs).
-- **[milestone-designer](https://github.com/kenmulford/milestone-designer)** — design a feature (spec + lo-fi wireframes) before it's decomposed into issues.
-- **[milestone-feeder](https://github.com/kenmulford/milestone-feeder)** — plan features into milestones of well-formed issues.
-- **[milestone-driver](https://github.com/kenmulford/milestone-driver)** — drive milestone issues to merged PRs.
-- **[milestone-coherence-reviewer](https://github.com/kenmulford/milestone-coherence-reviewer)** — review a built change for fit with how the app is already built.
+- **[milestone-bootstrapper](plugins/milestone-bootstrapper/README.md)** reads a repo and writes its standing docs under `.project/`, its config under `.milestone-config/`, and its labels, branches, CI and branch protection. Commands: `/milestone-bootstrapper:plan`, `/milestone-bootstrapper:apply`, `/milestone-bootstrapper:update`.
+- **[milestone-designer](plugins/milestone-designer/README.md)** turns a feature brief into a `spec.md` and mid-fidelity wireframes that you approve before anything is planned. Command: `/milestone-designer:design`.
+- **[milestone-feeder](plugins/milestone-feeder/README.md)** turns a brief into a reviewed plan, then creates the milestone and its issues on GitHub. Commands: `/milestone-feeder:plan`, `/milestone-feeder:create`, `/milestone-feeder:update`, `/milestone-feeder:remediate`, `/milestone-feeder:file`.
+- **[milestone-driver](plugins/milestone-driver/README.md)** triages each issue of a milestone, builds it test-first, reviews it and merges one pull request when CI is green. Commands: `/milestone-driver:solve-milestone`, `/milestone-driver:solve-issue`, `/milestone-driver:triage`.
+- **[milestone-coherence-reviewer](plugins/milestone-coherence-reviewer/README.md)** checks that a built change fits how the rest of the app is built, and files every finding as an issue. Command: `/milestone-coherence-reviewer:review`.
+
+## Order
+
+Run the bootstrapper once per repo. For each feature, run the designer when the feature has a UI, then the feeder, then the driver. The coherence-reviewer runs after each build. An issue the driver parks at triage goes back to the feeder with `/milestone-feeder:remediate`.
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 280, "nodeSpacing": 30, "rankSpacing": 32, "padding": 8}} }%%
@@ -23,7 +27,7 @@ flowchart TD
         direction TB
         subgraph sgG [milestone-designer — designs the UI]
             direction LR
-            g1["map screens ·<br/>flows · states"] --> g2["lo-fi wireframes<br/>+ spec.md"] --> g3["you approve<br/>the design"]
+            g1["map screens ·<br/>flows · states"] --> g2["mid-fidelity wireframes<br/>+ spec.md"] --> g3["you approve<br/>the design"]
         end
         subgraph sgF [milestone-feeder — plans the work]
             direction LR
@@ -35,7 +39,7 @@ flowchart TD
         end
         subgraph sgR [coherence-reviewer — vets the work]
             direction LR
-            r1["review the<br/>built change"] --> r2["fits your patterns<br/>&amp; framework?"] --> r3["small drift → fixed<br/>larger → new issues"]
+            r1["review the<br/>built change"] --> r2["fits your patterns<br/>&amp; framework?"] --> r3["every finding →<br/>a filed issue"]
         end
 
         sgG -->|approved spec.md| sgF
@@ -62,79 +66,50 @@ flowchart TD
 
 ## Install
 
-**First install `superpowers`** — every plugin but the designer needs it, and it's a manual prerequisite (not auto-installed): add the `claude-plugins-official` marketplace and install `superpowers` from it. Then install the suite:
+If you installed a plugin from its old repo, disable that copy before the new install, because two enabled copies of one plugin leave out the hooks of one:
 
 ```
-/plugin marketplace add kenmulford/milestone-suite
-/plugin install milestone-bootstrapper@milestone-suite
-/plugin install milestone-designer@milestone-suite
-/plugin install milestone-feeder@milestone-suite
-/plugin install milestone-driver@milestone-suite
-/plugin install milestone-coherence-reviewer@milestone-suite
+claude plugin disable milestone-bootstrapper --scope user
+claude plugin disable milestone-designer --scope user
+claude plugin disable milestone-feeder --scope user
+claude plugin disable milestone-driver --scope user
+claude plugin disable milestone-coherence-reviewer --scope user
 ```
 
-(The marketplace manifest's `$schema` field is for tooling discovery — the URL isn't a resolvable schema yet, so CI's FLOOR tier is what actually enforces the manifest's structural invariants.)
+Then install the five plugins:
 
-Each plugin also remains individually installable from its own repo.
+```
+/plugin install milestone-bootstrapper --marketplace kenmulford/milestone-suite
+/plugin install milestone-designer --marketplace kenmulford/milestone-suite
+/plugin install milestone-feeder --marketplace kenmulford/milestone-suite
+/plugin install milestone-driver --marketplace kenmulford/milestone-suite
+/plugin install milestone-coherence-reviewer --marketplace kenmulford/milestone-suite
+```
 
-Each plugin except the designer also needs the GitHub CLI (`gh`) installed and signed in — the designer only touches GitHub to read an epic-issue brief. Restart Claude Code after installing so the plugins load. Every plugin's README lists its own exact prerequisites.
+## Requirements
 
-**If you install the coherence-reviewer, install the driver too.** From `milestone-coherence-reviewer` v0.5.0, when a finding points at your code by quoting a string from it, the reviewer confirms that string is still there before keeping the finding — using a script that ships in `milestone-driver` v1.19.0. Without the driver installed, those findings are dropped instead of checked. The review still runs, and it still never blocks your merge.
+Claude Code 2.1.299 or later and Node 22 or later. The bootstrapper, feeder, driver and coherence-reviewer also call `gh` for their GitHub steps, so sign in with `gh auth login`.
 
-## How to use the suite
+## Permission rules
 
-The build plugins run in order — the designer slots in front of the feeder when the feature has a UI — and the coherence-reviewer runs after each change is built. You set your project up once with the bootstrapper — it writes the standing docs under `.project/` and the shared config under `.milestone-config/`, and the designer, feeder, driver, and coherence-reviewer all read those. Capture how the project is built once, and every step after it grounds in that instead of guessing.
+The allow rules let an unattended run merge its pull request with `gh pr merge --squash --delete-branch`, close issues with `gh issue close`, and start the triage, build, review and fix workflows of the driver, the breakdown and author workflows of the feeder, and the wireframes workflow of the designer. The deny rules block `git push` with `--no-verify` and `gh pr merge` with `--admin`.
 
-Every plugin records why it made a call by citing the spot in your code that justified it. A citation can name a piece of the text at that spot instead of a line number, so it still points at the right place after the code around it moves — which matters most where the citation outlives the code, like a design spec or your `.project/` conventions. Line-numbered citations still work everywhere, and nothing already written needs changing. `milestone-driver` defines the form once, in `skills/citation-format.md`, and the other four read from it rather than each inventing their own.
+`/milestone-bootstrapper:apply` shows the rules and asks once before it merges them into `.claude/settings.local.json`. A missing rule holds an unattended run at a prompt, because in auto mode nobody is there to answer it.
 
-1. **Bootstrap your project brain** — [`milestone-bootstrapper`](https://github.com/kenmulford/milestone-bootstrapper)
+## Resume a run
 
-   Capture how your project is built — conventions, architecture, framework decisions — into `.project/` docs, and make the repo ready to build in: labels, an integration and a protected branch, a CI workflow, and branch protection. Run it once, and again when the project changes.
+Run the same command again. The driver reads git and GitHub to find the step a run stopped at, and repeats no commit, comment or close. A rerun of the feeder never duplicates the issues it created.
 
-   ```
-   /milestone-bootstrapper:plan      # interviews you, then previews everything it would write
-   /milestone-bootstrapper:apply     # writes the docs, config, labels, branches, and CI
-   /milestone-bootstrapper:update    # re-runs when the project changes, syncing the docs
-   /milestone-bootstrapper:check     # read-only: flags when the docs/config have drifted from the repo
-   ```
+## Turn a plugin off
 
-**Before you plan a UI feature (optional)** — [`milestone-designer`](https://github.com/kenmulford/milestone-designer)
+Disable one plugin for the project without uninstalling it:
 
-   Hand it the same brief you'll hand the feeder. It maps the screens, flows, and states the brief implies, resolves the UX gaps that have a conventional default, and writes a design spec plus lo-fi wireframes it opens in your browser — nothing is committed or handed downstream until you approve. The feeder then grounds its plan on the spec, so missing screens, empty states, and unwritten flows become issues instead of late-stage rework. No UI surface (no filled `design-system.md`)? It exits without writing anything.
+```
+claude plugin disable milestone-bootstrapper --scope project
+claude plugin disable milestone-designer --scope project
+claude plugin disable milestone-feeder --scope project
+claude plugin disable milestone-driver --scope project
+claude plugin disable milestone-coherence-reviewer --scope project
+```
 
-   ```
-   /milestone-designer:design mybrief.md   # brief → spec + lo-fi wireframes, blocks on your approval
-   /milestone-designer:setup               # inspect or tune the config (the first design run writes it)
-   ```
-
-2. **Plan a milestone** — [`milestone-feeder`](https://github.com/kenmulford/milestone-feeder)
-
-   Hand it an idea — a file, a few lines, or a GitHub epic issue. It reads your `.project/` docs — and the designer's spec when one exists — breaks the idea into small issues in build order, and writes a plan you read. Tell it to go and it creates the milestone and its issues on GitHub.
-
-   ```
-   /milestone-feeder:plan myidea.md     # idea → a reviewable plan file (nothing on GitHub yet)
-   /milestone-feeder:create myidea.md   # builds the milestone and issues on GitHub
-   /milestone-feeder:update myidea.md   # your plan changed — sync the milestone and its issues
-   /milestone-feeder:remediate 27       # the driver parked an issue — rewrite it from the triage findings
-   ```
-
-3. **Drive the milestone** — [`milestone-driver`](https://github.com/kenmulford/milestone-driver)
-
-   Hand it the milestone the feeder built. It works each issue to a merged PR the same controlled way every time — triages for gaps, finds the root cause, has a subagent write the change test-first, reviews the diff, and merges to your integration branch when CI is green. UI issues stop for your visual sign-off, risky calls park instead of guessing (hand a triage-parked issue back with `/milestone-feeder:remediate`), and your protected branch is never touched.
-
-   ```
-   /milestone-driver:solve-milestone "myapp v1.0.0"   # the milestone name the feeder set
-   /milestone-driver:solve-issue 58                   # or drive a single issue
-   /milestone-driver:triage "myapp v1.0.0"            # read-only: check for gaps before building
-   ```
-
-**After a change is built (optional)** — [`milestone-coherence-reviewer`](https://github.com/kenmulford/milestone-coherence-reviewer)
-
-   Checks whether a built change fits how the rest of the app is already built — the helpers, patterns, and conventions it should have reused. It fixes small drift inline and files bigger drift as issues, and never blocks the merge. The driver runs it for you during a build; run it yourself to review any branch or PR.
-
-   ```
-   /milestone-coherence-reviewer:review <branch-or-PR>   # review a built change for fit
-   /milestone-coherence-reviewer:sweep [pattern]         # opt-in: scan the whole app for the same drift
-   ```
-
-Each plugin's README has the full walkthrough — every command, its prerequisites, and how to set it up.
+A disabled plugin starts no run.
