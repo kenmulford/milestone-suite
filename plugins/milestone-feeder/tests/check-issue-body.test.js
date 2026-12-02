@@ -60,8 +60,8 @@ function runFixture(dir) {
     run,
     want: {
       status: Number(fileLines(path.join(dir, "expected.exit"))[0]),
-      out: expand(fileLines(path.join(dir, "expected.out")), null),
-      err: expand(fileLines(path.join(dir, "expected.err")), fold(dir)),
+      out: fold(expand(fileLines(path.join(dir, "expected.out")), null)),
+      err: fold(expand(fileLines(path.join(dir, "expected.err")), dir)),
     },
   };
 }
