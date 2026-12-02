@@ -406,7 +406,9 @@ test("a worktree in a rebase of the branch counts as checked out", () => {
   S.writeFile(path.join(rb, "f.txt"), lines({ 2: "R2" }));
   g(w, ["commit", "-am", "run edit"], { cwd: rb });
   assert.notEqual(gitRun(w, ["rebase", "other"], { cwd: rb }).status, 0);
-  const block = g(w, ["worktree", "list", "--porcelain"]).split("\n\n").find((b) => b.includes(rb));
+  // Windows git prints the worktree path with forward slashes, so both sides are folded to `/`.
+  const slash = (s) => s.replaceAll("\\", "/");
+  const block = g(w, ["worktree", "list", "--porcelain"]).split("\n\n").find((b) => slash(b).includes(slash(rb)));
   assert.ok(block && !/^branch /m.test(block), block);
   const dir = impl(w, { "a.txt": "1\n" }, "add a\n");
   refused(w, dir, 12, /checked out/);
