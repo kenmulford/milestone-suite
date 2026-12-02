@@ -37,10 +37,16 @@ test("the trigger is pull_request to develop and main with no filter and no push
   assert.doesNotMatch(ci, /^\s*push:/m);
 });
 
-test("job tests runs unitTestCmd verbatim on Linux and Windows on Node 22", () => {
+test("job tests runs unitTestCmd in four shards on Linux and Windows on Node 22", () => {
   const block = job("tests");
-  assert.ok(runLines(block).includes(profile.unitTestCmd));
+  const sharded = profile.unitTestCmd.replace(
+    /^node --test /,
+    "node --test --test-shard=${{ matrix.shard }}/4 ",
+  );
+  assert.notEqual(sharded, profile.unitTestCmd);
+  assert.ok(runLines(block).includes(sharded));
   assert.match(block, /os: \[ubuntu-latest, windows-latest\]$/m);
+  assert.match(block, /shard: \[1, 2, 3, 4\]$/m);
   assert.match(block, /fail-fast: false/);
   assert.match(block, /node-version: 22/);
   assert.match(block, /shell: bash/);
