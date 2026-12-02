@@ -1,0 +1,6 @@
+{
+  "integrationBranch": "develop",
+  "protectedBranch": "main",
+  "sourceGlobs": ["Sources/**", "Tests/**"],
+  "uiSurfaceGlobs": ["Sources/Fernly/Views/**"]
+}

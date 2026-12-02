@@ -49,13 +49,15 @@ if (mode === 'oldfolder') {
   }
   process.exit(0);
 }
-const dir = path.join(evalsDir, 'results', mode === 'fixed' ? 'fixed-ts' : String(Date.now()));
+const dir = path.join(evalsDir, 'results', mode === 'fixed' ? 'fixed-ts' : String(process.hrtime.bigint()));
 fs.mkdirSync(dir, { recursive: true });
 if (mode === 'noagg') {
   fs.writeFileSync(path.join(dir, 'log.txt'), 'paid output');
   process.exit(0);
 }
-const aggregate = { cases: [{ name: 'case-one', aggregates: { score: 0.8333 } }] };
+const caseAt = argv.indexOf('--case');
+const caseName = caseAt >= 0 && !/[*?]/.test(argv[caseAt + 1]) ? argv[caseAt + 1] : 'case-one';
+const aggregate = { cases: [{ name: caseName, aggregates: { score: 0.8333 } }] };
 if (mode === 'partial' || mode === 'signal-partial') Object.assign(aggregate, { partial: true, partialReason: 'cost cap reached' });
 if (mode === 'names') aggregate.cases = [{ name: 'a|b', aggregates: { score: 1 } }];
 if (mode === 'spaces') aggregate.cases = [{ name: '  a \\t b\\n  c ', aggregates: { score: 1 } }];
@@ -339,6 +341,141 @@ test(
       `Workflow(${PLUGIN}:beta)`,
     ]);
     assert.equal(argv.filter((a) => a === "--allow-tools").length, 2);
+  },
+);
+
+test(
+  "cases with one grant set run as one invocation with one --allow-tools entry per tool outside the read-only set, sorted, after the Workflow grants",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setup(t);
+    fs.writeFileSync(
+      path.join(s.evalsDir, "case-one", "prompt.md"),
+      "---\nallowed_tools: [Skill, Read, Bash, Write]\n---\nSay hello.\n",
+    );
+    const nested = path.join(s.evalsDir, "group", "case-two");
+    fs.mkdirSync(nested, { recursive: true });
+    fs.writeFileSync(
+      path.join(nested, "prompt.md"),
+      "---\nallowed_tools: [Glob, Grep, Write, Bash, TaskUpdate, AskUserQuestion, Agent, TodoWrite, NotebookRead]\n---\nSay hi.\n",
+    );
+    const wf = path.join(s.root, "plugins", PLUGIN, "workflows");
+    fs.mkdirSync(wf, { recursive: true });
+    fs.writeFileSync(
+      path.join(wf, "a.js"),
+      "export const meta = { name: 'alpha', description: 'x' };\n",
+    );
+    s.exec([PLUGIN]);
+    assert.equal(s.calls().length, 1);
+    const argv = s.calls()[0].argv;
+    assert.ok(!argv.includes("--case"));
+    assert.equal(argv[argv.indexOf("--max-cost-usd") + 1], String(CAPS[PLUGIN]));
+    const grants = argv.slice(argv.indexOf("--allow-tools"));
+    assert.deepEqual(grants, [
+      "--allow-tools",
+      `Workflow(${PLUGIN}:alpha)`,
+      "--allow-tools",
+      "Bash",
+      "--allow-tools",
+      "Write",
+    ]);
+  },
+);
+
+// The grant list of an invocation applies to every case in it, so a case that leaves out Write or Edit must not share one with a case that names them.
+test(
+  "cases with different grant sets run one invocation each, with only their own grants, the Workflow grants and their share of the cap",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setup(t);
+    fs.writeFileSync(
+      path.join(s.evalsDir, "case-one", "prompt.md"),
+      "---\nallowed_tools: [Skill, Read, Bash, Write]\n---\nSay hello.\n",
+    );
+    const two = path.join(s.evalsDir, "group", "case-two");
+    fs.mkdirSync(two, { recursive: true });
+    fs.writeFileSync(
+      path.join(two, "prompt.md"),
+      "---\nname: second\nallowed_tools: [Skill, Read, Bash]\n---\nSay hi.\n",
+    );
+    const wf = path.join(s.root, "plugins", PLUGIN, "workflows");
+    fs.mkdirSync(wf, { recursive: true });
+    fs.writeFileSync(
+      path.join(wf, "a.js"),
+      "export const meta = { name: 'alpha', description: 'x' };\n",
+    );
+    const out = s.exec([PLUGIN]);
+    assert.equal(out.code, 0, out.lines.join("\n"));
+    const calls = s.calls().map((c) => c.argv);
+    assert.equal(calls.length, 2);
+    const half = String(CAPS[PLUGIN] / 2);
+    const cases = calls.map((argv) => argv[argv.indexOf("--case") + 1]);
+    assert.deepEqual(cases.sort(), ["case-one", "second"]);
+    for (const argv of calls) {
+      assert.equal(argv[argv.indexOf("--max-cost-usd") + 1], half);
+      const grants = argv.slice(argv.indexOf("--allow-tools"));
+      const own = argv.includes("case-one") ? ["Bash", "Write"] : ["Bash"];
+      assert.deepEqual(
+        grants,
+        [`Workflow(${PLUGIN}:alpha)`, ...own].flatMap((g) => ["--allow-tools", g]),
+      );
+    }
+    const rows = fs.readFileSync(s.results, "utf8").split("\n").filter((l) => l.startsWith("| ")).map((l) => l.split(" | ")[0]);
+    assert.deepEqual(rows.filter((r) => r === "| case-one" || r === "| second").sort(), ["| case-one", "| second"]);
+  },
+);
+
+test(
+  "a user --case glob limits the cases before they are grouped",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setup(t);
+    fs.writeFileSync(
+      path.join(s.evalsDir, "case-one", "prompt.md"),
+      "---\nallowed_tools: [Bash, Write]\n---\nSay hello.\n",
+    );
+    const two = path.join(s.evalsDir, "other-two");
+    fs.mkdirSync(two, { recursive: true });
+    fs.writeFileSync(path.join(two, "prompt.md"), "---\nallowed_tools: [Bash]\n---\nSay hi.\n");
+    s.exec([PLUGIN, "--case", "case-*"]);
+    const calls = s.calls().map((c) => c.argv);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][calls[0].indexOf("--case") + 1], "case-*");
+    assert.deepEqual(calls[0].slice(calls[0].indexOf("--allow-tools")), ["--allow-tools", "Bash", "--allow-tools", "Write"]);
+  },
+);
+
+test(
+  "a string-form allowed_tools splits on commas outside parentheses only",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setup(t);
+    fs.writeFileSync(
+      path.join(s.evalsDir, "case-one", "prompt.md"),
+      '---\nallowed_tools: "Read, Bash(a,b), Write"\n---\nSay hello.\n',
+    );
+    s.exec([PLUGIN]);
+    const argv = s.calls()[0].argv;
+    assert.deepEqual(argv.slice(argv.indexOf("--allow-tools")), [
+      "--allow-tools",
+      "Bash(a,b)",
+      "--allow-tools",
+      "Write",
+    ]);
+  },
+);
+
+test(
+  "a case with allowed_tools of read-only tools only adds no --allow-tools",
+  { skip: SKIP_STUB },
+  (t) => {
+    const s = setup(t);
+    fs.writeFileSync(
+      path.join(s.evalsDir, "case-one", "prompt.md"),
+      "---\nallowed_tools: [Skill, Read, Glob, Grep]\n---\nSay hello.\n",
+    );
+    s.exec([PLUGIN]);
+    assert.ok(!s.calls()[0].argv.includes("--allow-tools"));
   },
 );
 

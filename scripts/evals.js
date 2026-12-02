@@ -8,6 +8,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { parseFrontmatter, parseYaml } = require("./frontmatter.js");
 
 const MODEL = "claude-sonnet-5-5";
 const JUDGE_MODEL = "claude-sonnet-5-5";
@@ -127,24 +128,134 @@ function metaName(text) {
   return null;
 }
 
-// Reads meta.name from each workflows/*.js, so the allow list follows the scripts.
-function allowToolsArgs(target, plugin) {
-  const dir = path.join(target, "workflows");
+// A case's allowed_tools pre-approves only these read-only tools; any other built-in tool without a grant is removed from the session, and --allow-tools applies to every case of the run (https://code.claude.com/docs/en/plugin-evals).
+const READ_ONLY_TOOLS = new Set([
+  "Read",
+  "Glob",
+  "Grep",
+  "NotebookRead",
+  "Skill",
+  "AskUserQuestion",
+  "Agent",
+  "TodoWrite",
+]);
+const isReadOnlyTool = (entry) => {
+  const name = entry.split("(")[0];
+  return READ_ONLY_TOOLS.has(name) || name.startsWith("Task");
+};
+// Folders under results/ hold run output and mocks/ mock files; neither is a case.
+const NOT_CASES = new Set(["results", "mocks"]);
+
+const hasCaseFile = (dir) =>
+  fs.existsSync(path.join(dir, "prompt.md")) ||
+  fs.existsSync(path.join(dir, "case.yaml"));
+
+// Cases as tests/evals.test.js loads them: a folder holding prompt.md or case.yaml, which is not searched below.
+function caseDirs(dir) {
   if (!fs.existsSync(dir)) return [];
+  if (hasCaseFile(dir)) return [dir];
+  const found = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory() && !NOT_CASES.has(entry.name))
+      found.push(...caseDirs(path.join(dir, entry.name)));
+  }
+  return found;
+}
+
+// A string-form allowed_tools splits on commas outside parentheses, so Bash(npm run a,b) stays one entry.
+function splitTools(text) {
+  const parts = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "(") depth += 1;
+    else if (text[i] === ")") depth = Math.max(0, depth - 1);
+    else if (text[i] === "," && depth === 0) {
+      parts.push(text.slice(from, i));
+      from = i + 1;
+    }
+  }
+  parts.push(text.slice(from));
+  return parts;
+}
+
+// The case name and its tools outside the read-only set, sorted. The name is the frontmatter or case.yaml `name`, else the folder name, as `--case` globs match it.
+function caseOf(dir) {
+  const read = (file) =>
+    fs.readFileSync(path.join(dir, file), "utf8").replace(/^﻿/, "");
+  const docs = [];
+  if (fs.existsSync(path.join(dir, "prompt.md"))) {
+    const text = read("prompt.md");
+    if (text.startsWith("---")) docs.push(parseFrontmatter(text).data);
+  }
+  if (fs.existsSync(path.join(dir, "case.yaml")))
+    docs.push(parseYaml(read("case.yaml")).data);
+  const named = docs.find((data) => typeof data.name === "string" && data.name !== "");
+  const tools = docs
+    .flatMap((data) => {
+      const value = data.allowed_tools;
+      const list = Array.isArray(value)
+        ? value
+        : typeof value === "string"
+          ? splitTools(value)
+          : [];
+      return list.filter((t) => typeof t === "string").map((t) => t.trim());
+    })
+    .filter((t) => t !== "" && !isReadOnlyTool(t));
+  return {
+    name: named ? named.name : path.basename(dir),
+    tools: [...new Set(tools)].sort(),
+  };
+}
+
+// `*` and `?` as a shell glob reads them, against the whole name.
+function globMatches(glob, name) {
+  const source = glob
+    .split("")
+    .map((ch) =>
+      ch === "*" ? ".*" : ch === "?" ? "." : ch.replace(/[\\^$.|+()[\]{}]/g, "\\$&"),
+    )
+    .join("");
+  return new RegExp(`^${source}$`).test(name);
+}
+
+// Reads meta.name from each workflows/*.js, so the allow list follows the scripts.
+function workflowGrants(target, plugin) {
   const args = [];
-  for (const file of fs
-    .readdirSync(dir)
-    .filter((f) => f.endsWith(".js"))
-    .sort()) {
-    const text = fs.readFileSync(path.join(dir, file), "utf8");
-    const name = metaName(text);
-    if (!name) throw new RunError(`workflows/${file} has no meta.name`);
-    args.push("--allow-tools", `Workflow(${plugin}:${name})`);
+  const dir = path.join(target, "workflows");
+  if (fs.existsSync(dir)) {
+    for (const file of fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith(".js"))
+      .sort()) {
+      const text = fs.readFileSync(path.join(dir, file), "utf8");
+      const name = metaName(text);
+      if (!name) throw new RunError(`workflows/${file} has no meta.name`);
+      args.push("--allow-tools", `Workflow(${plugin}:${name})`);
+    }
   }
   return args;
 }
 
-function claudeArgs({ target, plugin, caseGlob }) {
+// --allow-tools applies to every case of an invocation, and a case that leaves out Write or Edit must not get them. So cases are grouped by their set of tools outside the read-only set. One group runs as one invocation, with the user's glob or none. Several groups run one invocation per case, because --case takes one glob, each with its own grants. An invocation's cost cap is the plugin's cap times its share of the selected cases, so the plugin's cap holds.
+function planRuns(target, plugin, caseGlob) {
+  const all = caseDirs(path.join(target, "evals")).map(caseOf);
+  const picked = caseGlob ? all.filter((c) => globMatches(caseGlob, c.name)) : all;
+  const groups = new Set(picked.map((c) => c.tools.join("\n")));
+  const cap = CAPS[plugin];
+  if (groups.size <= 1) {
+    const tools = picked.length ? picked[0].tools : [];
+    return [{ caseGlob, tools, cap: String(cap), label: caseGlob || "all cases" }];
+  }
+  return picked.map((c) => ({
+    caseGlob: c.name,
+    tools: c.tools,
+    cap: String(Math.floor((cap * 10000) / picked.length) / 10000),
+    label: c.name,
+  }));
+}
+
+function claudeArgs({ target, plugin, caseGlob, tools, cap }) {
   return [
     "plugin",
     "eval",
@@ -161,9 +272,10 @@ function claudeArgs({ target, plugin, caseGlob }) {
     "--judge-model",
     JUDGE_MODEL,
     "--max-cost-usd",
-    String(CAPS[plugin]),
+    cap,
     ...(caseGlob ? ["--case", caseGlob] : []),
-    ...allowToolsArgs(target, plugin),
+    ...workflowGrants(target, plugin),
+    ...tools.flatMap((tool) => ["--allow-tools", tool]),
   ];
 }
 
@@ -245,103 +357,124 @@ function run({ root, argv, env = process.env }) {
       target = tmp;
     }
 
-    const before = new Set(resultDirs(target));
-    const beforeAny = new Set(resultDirs(target, { aggregate: false }));
-    const spawned = spawnSync(
-      "claude",
-      claudeArgs({ target, plugin, caseGlob: opts.caseGlob }),
-      {
-        env,
-        stdio: ["ignore", "ignore", "pipe"],
-        encoding: "utf8",
-        // The default 1 MB buffer kills a paid run on a long stderr.
-        maxBuffer: 1 << 30,
-      },
-    );
-    if (opts.old) {
-      try {
-        const folders = resultDirs(target, { aggregate: false })
-          .filter((d) => !beforeAny.has(d))
-          .sort();
-        copyOldResults(target, pluginDir, folders);
-      } catch (err) {
-        keep = true;
+    // One `claude plugin eval` invocation of the plan; returns its rows and partial-run notes, or throws a RunError.
+    const runOne = (plan) => {
+      const notes = [];
+      const before = new Set(resultDirs(target));
+      const beforeAny = new Set(resultDirs(target, { aggregate: false }));
+      const spawned = spawnSync(
+        "claude",
+        claudeArgs({ target, plugin, ...plan }),
+        {
+          env,
+          stdio: ["ignore", "ignore", "pipe"],
+          encoding: "utf8",
+          // The default 1 MB buffer kills a paid run on a long stderr.
+          maxBuffer: 1 << 30,
+        },
+      );
+      if (opts.old) {
+        try {
+          const folders = resultDirs(target, { aggregate: false })
+            .filter((d) => !beforeAny.has(d))
+            .sort();
+          copyOldResults(target, pluginDir, folders);
+        } catch (err) {
+          keep = true;
+          throw new RunError(
+            `could not copy the eval results, they stay in ${tmp}: ${String(err.message).replace(/\s*\n\s*/g, " ")}`,
+          );
+        }
+      }
+      const added = resultDirs(target)
+        .filter((d) => !before.has(d))
+        .sort();
+      if (!added.length) {
+        const stderrLast = String(spawned.stderr || "")
+          .split("\n")
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .pop();
+        const cause = (spawned.error && spawned.error.message) || stderrLast;
         throw new RunError(
-          `could not copy the eval results, they stay in ${tmp}: ${String(err.message).replace(/\s*\n\s*/g, " ")}`,
+          `the eval run left no new aggregate-result.json${cause ? `: ${cause}` : ""}`,
         );
       }
-    }
-    const added = resultDirs(target)
-      .filter((d) => !before.has(d))
-      .sort();
-    if (!added.length) {
-      const stderrLast = String(spawned.stderr || "")
-        .split("\n")
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .pop();
-      const cause = (spawned.error && spawned.error.message) || stderrLast;
-      throw new RunError(
-        `the eval run left no new aggregate-result.json${cause ? `: ${cause}` : ""}`,
-      );
-    }
 
-    const resultFile = path.join(
-      target,
-      "evals",
-      "results",
-      added[added.length - 1],
-      "aggregate-result.json",
-    );
-    let aggregate;
-    try {
-      aggregate = JSON.parse(fs.readFileSync(resultFile, "utf8"));
-    } catch (err) {
-      throw new RunError(
-        `aggregate-result.json is not valid JSON: ${err.message}`,
+      const resultFile = path.join(
+        target,
+        "evals",
+        "results",
+        added[added.length - 1],
+        "aggregate-result.json",
       );
-    }
-    const isObject = (v) =>
-      v !== null && typeof v === "object" && !Array.isArray(v);
-    if (
-      !isObject(aggregate) ||
-      !Array.isArray(aggregate.cases) ||
-      !aggregate.cases.every(isObject)
-    ) {
-      throw new RunError(
-        "aggregate-result.json does not hold a cases array of objects",
+      let aggregate;
+      try {
+        aggregate = JSON.parse(fs.readFileSync(resultFile, "utf8"));
+      } catch (err) {
+        throw new RunError(
+          `aggregate-result.json is not valid JSON: ${err.message}`,
+        );
+      }
+      const isObject = (v) =>
+        v !== null && typeof v === "object" && !Array.isArray(v);
+      if (
+        !isObject(aggregate) ||
+        !Array.isArray(aggregate.cases) ||
+        !aggregate.cases.every(isObject)
+      ) {
+        throw new RunError(
+          "aggregate-result.json does not hold a cases array of objects",
+        );
+      }
+      const arm = opts.old ? "old" : "new";
+      const unnamed = aggregate.cases.findIndex(
+        (c) => typeof c.name !== "string",
       );
+      if (unnamed !== -1) {
+        throw new RunError(
+          `aggregate-result.json case ${unnamed + 1} has no string name`,
+        );
+      }
+      const rows = aggregate.cases.map((c) => {
+        const score = isObject(c.aggregates) ? c.aggregates.score : undefined;
+        const text =
+          typeof score === "number" && Number.isFinite(score)
+            ? score.toFixed(2)
+            : "n/a";
+        return `| ${c.name.replace(/\s+/g, " ").trim().replaceAll("|", "\\|")} | ${text} | ${arm} | ${MODEL} | ${JUDGE_MODEL} |`;
+      });
+      if (!rows.length) throw new RunError("aggregate-result.json has no cases");
+      // A killed claude can leave rows behind, and a run that ended that way is not a complete one.
+      if (spawned.error || spawned.signal) {
+        notes.push(
+          `partial run: claude ended by ${spawned.signal || spawned.error.message}`,
+        );
+      }
+      if (aggregate.partial === true) {
+        const reason = aggregate.partialReason;
+        const given = typeof reason === "string" && reason.trim() !== "";
+        notes.push(`partial run: ${given ? reason : "no reason given"}`);
+      }
+      return { rows, notes };
+    };
+
+    const rows = [];
+    const failures = [];
+    for (const plan of planRuns(target, plugin, opts.caseGlob)) {
+      try {
+        const out = runOne(plan);
+        rows.push(...out.rows);
+        lines.push(...out.notes);
+      } catch (err) {
+        if (!(err instanceof RunError)) throw err;
+        failures.push(err.message);
+      }
     }
-    const arm = opts.old ? "old" : "new";
-    const unnamed = aggregate.cases.findIndex(
-      (c) => typeof c.name !== "string",
-    );
-    if (unnamed !== -1) {
-      throw new RunError(
-        `aggregate-result.json case ${unnamed + 1} has no string name`,
-      );
-    }
-    const rows = aggregate.cases.map((c) => {
-      const score = isObject(c.aggregates) ? c.aggregates.score : undefined;
-      const text =
-        typeof score === "number" && Number.isFinite(score)
-          ? score.toFixed(2)
-          : "n/a";
-      return `| ${c.name.replace(/\s+/g, " ").trim().replaceAll("|", "\\|")} | ${text} | ${arm} | ${MODEL} | ${JUDGE_MODEL} |`;
-    });
-    if (!rows.length) throw new RunError("aggregate-result.json has no cases");
+    // Paid rows are kept when a later invocation fails; a run with no row at all is the error.
+    if (!rows.length) throw new RunError(failures[0]);
     appendRows(path.join(pluginDir, "evals", "RESULTS.md"), rows);
-    // A killed claude can leave rows behind, and a run that ended that way is not a complete one.
-    if (spawned.error || spawned.signal) {
-      lines.push(
-        `partial run: claude ended by ${spawned.signal || spawned.error.message}`,
-      );
-    }
-    if (aggregate.partial === true) {
-      const reason = aggregate.partialReason;
-      const given = typeof reason === "string" && reason.trim() !== "";
-      lines.push(`partial run: ${given ? reason : "no reason given"}`);
-    }
+    for (const failure of failures) lines.push(`partial run: ${failure}`);
     return { code: 0, lines };
   } catch (err) {
     if (!(err instanceof RunError)) throw err;

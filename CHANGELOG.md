@@ -5,6 +5,49 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Rewrite 6: Designer
+
+**Theme:** The designer is rewritten as one `design` skill, two read-only agents, one workflow and one script, so a brief becomes a mid-fidelity design set in the app's own look and words, reviewed on one local page and moved into the design directory only when you approve it.
+
+### ✨ Designer plugin
+
+| Issue | PR | What |
+|---|---|---|
+| #144 Create the designer plugin and its six evals | #169 | `plugins/milestone-designer/` is a valid plugin at `0.0.0` with six evals on a seeded app: `backend-brief-stops`, `mid-fi-default`, `user-words`, `whole-run-order`, `no-approval-no-move` and `built-in-named`. The `mid-fi-default` grader flags a color only as the value of a CSS color property, and `whole-run-order` fails on an approval question asked in the last message or through `AskUserQuestion`. |
+| #145 Add design-set.js start with config, design-doc gate, slug and brief copy | #169 | `design-set.js start <brief>` reads `designer.json` and `driver.json`, exits 3 when `.project/design-system.md` has no filled section, and derives the slug from an issue title, a file's first `# ` heading or an inline brief's first line. It exits 4 with one line naming both briefs when the slug belongs to another brief, copies a brief that is not tracked or ignored into the set, and prints the paths as one JSON line. A refusal writes nothing. |
+| #146 Add the ux-architect and wireframer agents and the wireframes workflow | #169 | The read-only `ux-architect` returns screens, flows, states, gaps and departures as one object. The `wireframer` writes its one screen file, and the `wireframes` workflow draws four screens at a time or only the screens a review round names. |
+| #147 Add the check command to design-set.js | #169 | `design-set.js check <slug>` prints `ok` for a staged set that meets `contracts/design-set.md`, else one `<rule>: <detail>` line per failure. It fails a missing or renamed heading, an unnamed control, a destructive control with no confirm step, a listed screen with no file, a screen file that is not listed or is a parked screen, and a screen that holds a script or loads anything outside the file. It writes nothing. |
+| #148 Draw in mid-fidelity with the app's own look and words | #169 | Screens use the app's tokens, type, spacing and components, and their text is your words, text quoted from the app, or marked `[draft]`. A hand-built component outside the inventory is a product gap, a framework control never is, and a brief with no screen returns an empty inventory. |
+| #149 Add design-set.js review and its self-contained page | #169 | `design-set.js review <slug>` writes one `review.html` in staging and opens it with the system opener. The page lists the parked questions first, then every screen in an `iframe srcdoc`, then the flows, required states and copy. It runs no script and loads nothing from the network. |
+| #150 Add design-set.js approve and discard with staging | #169 | A run is staged at `.milestone-config/.runtime/designer/<slug>/`, and a repeat run starts from the committed set. `approve` runs `check`, stamps `Status: approved <date>`, replaces the committed set without `review.html`, deletes staging and prints `/milestone-feeder:plan <brief>`. It refuses a folder that is not a design set or has a link on its path, and exits 4 when the committed set's brief is another one. A killed `approve` is repaired by running it again. `discard` deletes staging and leaves the committed set alone. |
+| #151 Add the design skill | #169 | `/milestone-designer:design` reads the brief, stops on one with no screen, asks about each departure before it writes `spec.md`, draws through `wireframes`, checks, opens the review page and waits. It runs `approve` only on your approval or on an order that covers design and what follows, offers `discard` only for a clash in staging, and publishes the page as a private Artifact when you ask to share it. |
+| #152 Write the designer's README, CHANGELOG entry and live check | #169 | The README names the install line, the paths, the commands and their exit codes. The designer's CHANGELOG has its `## Unreleased` entry, and `docs/live-check.md` has the designer's section. |
+
+### 🔧 Fixes
+
+| Issue | PR | What |
+|---|---|---|
+| Milestone-end findings | #169 | `scripts/evals.js` runs `claude plugin eval` once per group of cases that share the same non-read-only `allowed_tools`, with each case's own `--allow-tools` grants and the plugin's `Workflow(...)` grants. Each call gets its share of the plugin's cost cap, and `RESULTS.md` keeps one row per case. A string-form `allowed_tools` splits on commas outside parentheses, so `Bash(a,b)` stays one grant. |
+| Milestone-end findings | #169 | The feeder `plan` skill expands a `domainSkills` entry that ends in `:*` into the skill names of the session before the architect runs, and the `design` skill does the same. A name the session does not hold is passed to no agent and is printed as one line. |
+
+### Consumer notes
+
+- No plugin version and no catalog entry changes: `plugin.json` is `0.0.0` and `marketplace.json` is untouched until item 7.1.
+- `/milestone-designer:setup` is removed, because the bootstrapper owns config. Run `/milestone-bootstrapper:plan` to write the filled `.project/design-system.md` that `start` needs. `start` exits 3 without it.
+- The `designer.json` keys `designTool`, `designSyncProjectId`, `uxArchitectAgent` and `wireframerAgent` are retired, because nothing reads them, and `/milestone-bootstrapper:update` offers to remove them.
+- DesignSync, the Codex layer, the rerun diff, held folders, `needs-input-<slug>.md` and the plugin repo's own validator are not carried over. The review page replaces the push, and git shows the diff.
+- A repeat run for a slug with a committed set starts from that set, and `start` copies only the regular `<stem>.html` files of its `screens/` folder into staging.
+
+### ⚖️ Post-run audit trail
+
+Judgment-call PRs: none.
+
+- The milestone end used two of three fix dispatches and two of three `/code-review` runs. The second run's fixes were built by the scripts fix agent, continued, and checked on the main thread and by tests that fail on the commit before them, and no reviewer read them.
+- The issue texts of #128, #144, #145, #146, #147, #149, #150 and #151 were amended during the milestone end. A comment on each holds the old and the new lines.
+- The coherence review had 3 findings and changed no code, and the reviewer leaves A and B were checked. `discard` keeps stopping on an unreadable `designer.json`, because it needs the design directory to protect a `.<slug>.old`, and the `whole-run-order` staging grader keeps the exact slug its prompt fixes.
+- `approve` deletes a `.<slug>.new` or `.<slug>.old` folder in the design directory by name, so a folder of your own with exactly that name is deleted by the next `approve` of that slug.
+- The `win32` opener and path branches, and the review page's CSP and `srcdoc` rendering in a browser, were not run on this build.
+
 ## Rewrite 5: Feeder
 
 **Theme:** The feeder is rewritten as one `plan` skill and two workflows with scripts between them, and `deploy.js` is its only writer to GitHub, so a brief becomes a plan file you review and then a milestone that a rerun does not duplicate.
