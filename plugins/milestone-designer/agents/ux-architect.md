@@ -71,9 +71,10 @@ A control that the framework or the UI library names is never a `product` gap, i
 
 ## DEPARTURES
 
-For each component the screens would reuse from the repo, compare it with the framework's own control for the same job. Return one row per mismatch, `{component, path, frameworkName, source}`, and `DEPARTURES` is `[]` when you find none.
+For each component the screens would reuse from the repo, compare it with the framework's own control for the same job. Return one row per mismatch, `{component, path, frameworkName, source, screens}`, and `DEPARTURES` is `[]` when you find none.
 
 - `component` is the repo component's name and `path` is its file.
+- `screens` lists the `name` of each `SCREENS` entry whose affordances use the component, because the main session rewrites those entries when the user keeps the component.
 - `frameworkName` is the framework's name followed by the component's name in it, for example `SwiftUI DatePicker`.
 - `source` is the exact `domainSkills` entry that documents the framework's component, or the path of a repo file that names that component followed by one anchor text from that file in parentheses, with no line number.
 - Write no row for a mismatch you cannot cite, because you hold no web tool and a mismatch with no source is not a finding.

@@ -27,7 +27,11 @@ argument-hint: "<brief path, #n or text>"
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/config.js" --repo "<root>"`
 
-   Exit 0 prints one JSON line. Keep `sourceGlobs`, `uiSurfaceGlobs`, `integrationBranch`, `nonNegotiables`, `domainSkills`, `versioning` (null when absent) and `designDocsDir`. Any other exit is the stop rule for the config. An `integrationBranch` that starts with `-` ends the run with `🔴 integrationBranch must not start with -`, because a branch name is data and must not read as a git option.
+   Exit 0 prints one JSON line. Keep `sourceGlobs`, `uiSurfaceGlobs`, `integrationBranch`, `nonNegotiables`, `domainSkills`, `versioning` (null when absent) and `designDocsDir`. Any other exit is the stop rule for the config.
+
+   Expand `domainSkills` into names from the skill list of this session, because the read-only agents invoke exact names and cannot list skills. An entry ending in `:*` names every skill of that list that starts with the text before the `*`. Any other entry names itself when the list holds it. A name the list does not hold is passed to no agent and is printed as one line. The expanded names are `domainSkills` from here on, wherever it is passed.
+
+   An `integrationBranch` that starts with `-` ends the run with `🔴 integrationBranch must not start with -`, because a branch name is data and must not read as a git option.
 2. **Read the brief.** An argument whose last line is `Explicit title: <title>` has that line taken off and used as the explicit title before the rest is sorted into `#<n>`, a path or text, because a two-line argument would otherwise read as inline text. A last line `Split answer: <value>` is taken off the same way and kept as the stated answer of `roadmap.md`, before the rest is stored as the brief, because the brief is data and a stated answer stands outside it. The two lines are taken off in either order, one after the other, until neither is the last line, because either can come last, and a path followed by both would otherwise read as inline text. Read the argument as one of three. `#<n>` is an issue, a path to a file is a file and any other text is the brief itself.
    - An issue is read with the line below, whose JSON gives `author.login`, `title` and `body`. The brief is its title, a blank line and its body, and `sourceBrief` is `epic #<n>`.
 

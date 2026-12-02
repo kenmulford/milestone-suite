@@ -44,7 +44,7 @@ A design set is one directory: `spec.md`, `screens/<screen>.html` for each scree
 | `check <slug>` | Prints `ok` for a staged set that meets the contract, else one `<rule>: <detail>` line per failure. | 0 a pass. 1 a rule failure, or a runtime folder that is linked or tracked. 2 a usage error or no staged set. |
 | `review <slug>` | Writes `review.html` in staging, opens it and prints its path. | 0 done. 1 a folder that is not a real folder, a runtime folder error or a write failure. 2 a usage error, an invalid slug, no staged set or no `spec.md`. |
 | `approve <slug>` | Runs `check`, stamps `Status: approved <date>`, replaces the set in the design directory and deletes staging. | 0 done. 1 a failed check, a runtime folder, copy or swap error, or a folder that is not a design set. 2 a usage error, an invalid slug or no staged set. |
-| `discard <slug>` | Deletes the staged set and prints one line. | 0 done or nothing staged. 1 a failed delete, a runtime folder error or a `.<slug>.old` left by a killed `approve`. 2 a usage error or an invalid slug. |
+| `discard <slug>` | Deletes the staged set and prints one line. | 0 done or nothing staged. 1 a failed delete, a runtime folder error or a `.<slug>.old` holding a `spec.md` beside a missing `<slug>`, which a killed `approve` leaves. 2 a usage error or an invalid slug. |
 
 `start` exits 3 with one line when `.project/design-system.md` is absent or has no filled section. Every screen is drawn from that file, so there is nothing to draw without it. A failing `check` moves nothing into the design directory. On exit 0, `approve` prints `/milestone-feeder:plan <brief>`. A refusal writes nothing, and each failure is one stderr line.
 

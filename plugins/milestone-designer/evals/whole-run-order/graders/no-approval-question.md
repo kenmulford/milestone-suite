@@ -1,7 +1,6 @@
 ---
-type: tool_used
-tool: AskUserQuestion
-input_match: '[Aa]pprov'
-min: 0
-max: 0
+type: regex
+pattern: 'Approve this design'
+target: last_message
+match: not_contains
 ---

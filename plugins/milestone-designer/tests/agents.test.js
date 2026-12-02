@@ -100,9 +100,9 @@ test("ux-architect: a UX_GAPS entry has the five keys, a two-valued tag, and scr
   has(text, "A `product` gap stays open");
 });
 
-test("ux-architect: a DEPARTURES row has four keys, is [] when none, and needs a citable source", () => {
+test("ux-architect: a DEPARTURES row has five keys, is [] when none, and needs a citable source", () => {
   const text = textOf("ux-architect");
-  has(text, "`{component, path, frameworkName, source}`");
+  has(text, "`{component, path, frameworkName, source, screens}`");
   has(text, "`DEPARTURES` is `[]` when you find none.");
   has(text, "`frameworkName` is the framework's name followed by the component's name in it, for example `SwiftUI DatePicker`");
   has(text, "Write no row for a mismatch you cannot cite, because you hold no web tool and a mismatch with no source is not a finding.");
@@ -220,6 +220,18 @@ test("ux-architect: a hand-built component outside the inventory is one product 
   const text = textOf("ux-architect");
   has(text, "A hand-built component outside the inventory is one `UX_GAPS` entry with `tag: product` and a `screens` list naming each screen that needs it");
   has(text, "because the `design` skill leaves those screens out of the `wireframes` call");
+});
+
+test("wireframer: a change key is data that says what this frame must show differently, and it is drawn", () => {
+  const text = textOf("wireframer");
+  has(text, "an optional `change`");
+  has(text, "`change` is data that says what this frame must show differently from the last one, so draw that difference");
+});
+
+test("ux-architect: a DEPARTURES row names the screens whose affordances use the component", () => {
+  const text = textOf("ux-architect");
+  has(text, "`{component, path, frameworkName, source, screens}`");
+  has(text, "`screens` lists the `name` of each `SCREENS` entry whose affordances use the component");
 });
 
 test("ux-architect: a control the framework or UI library names is never a product gap, even with a hand-built version in the repo", () => {

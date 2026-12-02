@@ -39,6 +39,7 @@ An open question is a `Gap resolutions` row reading `parked, needs input: <quest
 - headings present but out of order
 - a listed screen with no file
 - a file with no listed screen
+- a screens/ entry that is not a regular file named <stem>.html
 - a screen named in backticks in a `parked, needs input:` row that has a file
 - a script or an external reference in a screen
 - an `Affordances` section with no table, no separator row or no `Control` column

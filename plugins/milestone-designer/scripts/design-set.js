@@ -3,7 +3,7 @@
 // design-set.js <start|check|review|approve|discard> ...
 // start <brief>: prints one JSON line {slug, staging, design, briefRef, briefPath, domainSkills, uiSurfaceGlobs, designDocs}.
 // Exit 0 is success, 1 a usage, config, gh, git or slug error, 3 the design-doc gate and 4 a name collision. Each failure is one stderr line, and a refusal writes nothing. Each later subcommand records its own codes.
-// check <slug>: prints ok on stdout for a staged set that meets contracts/design-set.md, else one "<rule>: <detail>" stderr line per failure. Exit 0 is a pass, 1 a rule failure or a runtime folder that is linked or tracked, 2 a usage error or no staged set.
+// check <slug>: prints ok on stdout for a staged set that meets contracts/design-set.md, else one "<rule>: <detail>" stderr line per failure. Exit 0 is a pass, 1 a rule failure or a runtime folder that is linked or tracked, 2 a usage error or no staged set. On exit 1, check and approve start every line that is not a rule line with "error: ".
 // The slug source, the Brief: line and the real paths are read as milestone-feeder's find-design-set.js reads them, so both scripts find one set for one brief.
 
 const fs = require("node:fs");
@@ -12,7 +12,8 @@ const { spawn, spawnSync } = require("node:child_process");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
 const { slug } = require("../contracts/slug.js");
 
-const RUNTIME_REL = ".milestone-config/.runtime/designer";
+const RUNTIME_ROOT = ".milestone-config/.runtime";
+const RUNTIME_REL = `${RUNTIME_ROOT}/designer`;
 const NO_CWD_EXE = "NoDefaultCurrentDirectoryInExePath";
 const USAGE = "usage: design-set.js <start|check|review|approve|discard>";
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
@@ -56,9 +57,10 @@ function lstatOrNull(p) {
   }
 }
 
-// Windows paths differ in case alone, and git and realpath do not agree on the slash.
+// Windows paths differ in case alone and in the slash. Posix volumes, macOS included, may be case-sensitive, so a path that differs in case there is another path, and a link such as docs -> Docs must not read as the same one.
 const samePath = (a, b) => (process.platform === "win32" ? fold(a).toLowerCase() === fold(b).toLowerCase() : fold(a) === fold(b));
 
+// The link test uses the JS realpathSync, which keeps the typed case of each real segment and resolves each link, so a path typed in another case is not a link and docs -> Docs is. realpathSync.native returns the case on disk, so it is used wherever a path is written or made relative.
 // null when absent. A link, an entry that is not of `kind` ("file" or "folder"; any kind when it is omitted) and an entry with a link on its path are refused, so the one place that decides a path is real is here. `refusal` builds the Stop of a site whose message is its own.
 function realEntry(abs, shown, kind, refusal = () => new Stop(1, `${shown} must be a real ${kind}`)) {
   const st = lstatOrNull(abs);
@@ -115,19 +117,19 @@ function spawnTool(cmd, args, cwd) {
 
 // As contracts/runtime-dir.js finds it: the nearest ancestor holding any .git entry, a worktree's being a file.
 function findRoot(cwd) {
-  const start = fs.realpathSync(cwd);
+  const start = fs.realpathSync.native(cwd);
   for (let dir = start; ; dir = path.dirname(dir)) {
     if (lstatOrNull(path.join(dir, ".git")) !== null) return { root: dir, git: true };
     if (path.dirname(dir) === dir) return { root: start, git: false };
   }
 }
 
-// The real path of a path that may not exist yet: its nearest existing ancestor, resolved, plus the missing rest.
-function realPath(p) {
+// The real path of a path that may not exist yet: its nearest existing ancestor, resolved by `resolve`, plus the missing rest.
+function realPath(p, resolve = fs.realpathSync.native) {
   const rest = [];
   for (let cur = p; ; cur = path.dirname(cur)) {
     try {
-      return path.join(fs.realpathSync(cur), ...rest.reverse());
+      return path.join(resolve(cur), ...rest.reverse());
     } catch (err) {
       if (err.code !== "ENOENT" && err.code !== "ENOTDIR") throw err;
       if (path.dirname(cur) === cur) throw err;
@@ -164,6 +166,8 @@ function stringList(raw, key) {
   if (!Array.isArray(value) || !value.every((s) => typeof s === "string")) {
     throw new Stop(1, `driver.json: ${key} must be an array of strings`);
   }
+  // workflows/wireframes.js rejects an empty entry after the architect has run.
+  if (value.includes("")) throw new Stop(1, `driver.json: ${key} must hold no empty string`);
   return [...value];
 }
 
@@ -172,12 +176,19 @@ function designDirOf(root, designer) {
   const value = Object.hasOwn(designer, "designDocsDir") ? designer.designDocsDir : DEFAULT_DESIGN_DIR;
   const bad = (why) => new Stop(1, `designer.json: designDocsDir ${why}`);
   if (typeof value !== "string" || value.trim() === "") throw bad("must be a non-empty string");
+  // On posix a backslash is a name character, so the committed path would differ per platform.
+  if (value.includes("\\")) throw bad("must use / as its separator");
   const asked = path.resolve(root, value);
   const dir = realPath(asked);
   const rel = path.relative(root, dir);
   const inside = isInside(rel);
   if (rel === "" || (inside && fold(rel).split("/")[0].toLowerCase() === ".git")) {
     throw bad("must not be the repo root or inside .git");
+  }
+  // approve and discard delete here, and the runtime folder holds staging.
+  const runtime = fold(rel).toLowerCase();
+  if (inside && (runtime === RUNTIME_ROOT || runtime.startsWith(`${RUNTIME_ROOT}/`))) {
+    throw bad(`must not be under ${RUNTIME_ROOT}`);
   }
   const shown = inside ? fold(rel) : fold(dir);
   // A regular file, or a file on the path, would crash the first read below it with ENOTDIR.
@@ -260,7 +271,7 @@ function readBrief(arg, root, cwd) {
   } catch (err) {
     throw fsStop(1, `cannot read the brief ${fold(file)}`, err);
   }
-  const real = fs.realpathSync(file);
+  const real = fs.realpathSync.native(file);
   const rel = path.relative(root, real);
   const heading = /^# (.*)$/m.exec(stripBom(bytes.toString("utf8")));
   return {
@@ -326,7 +337,7 @@ function readStaged(file) {
   return st !== null && st.isFile() ? fs.readFileSync(file) : null;
 }
 
-// A set's Brief: value names this brief when it equals briefRef, or when it names <design>/brief.md and that file holds this brief's bytes, so a brief copied and later committed does not collide with its own set.
+// A set's Brief: value names this brief when it equals briefRef, or when it names <design>/brief.md and that file holds this brief's bytes, so a brief copied and later committed does not collide with its own set. `named` is how the exit-4 line shows this brief. approve sets `designOnly`: its staged set names itself, so only the committed set is compared, a staged brief.md is the new one by definition, and a committed <design>/brief.md must hold the staged bytes even when the two Brief: lines match.
 function assertNoCollision(ctx) {
   // Each file of a site is read when first asked for and once.
   const siteOf = (shown, abs, read) => {
@@ -339,20 +350,26 @@ function assertNoCollision(ctx) {
       },
     };
   };
-  const sites = [siteOf(ctx.design, ctx.designAbs, regularBytes), siteOf(ctx.staging, ctx.stagingAbs, readStaged)];
+  const committed = siteOf(ctx.design, ctx.designAbs, regularBytes);
+  const staged = siteOf(ctx.staging, ctx.stagingAbs, readStaged);
+  const sites = ctx.designOnly ? [committed] : [committed, staged];
   for (const site of sites) {
     const spec = site.file("spec.md");
     const value = spec === null ? null : briefValueOf(splitLines(spec));
     if (value === null) continue;
     const own = site.file("brief.md");
     const copyRef = [`${ctx.design}/brief.md`, "<design>/brief.md"].includes(fold(value));
-    const names = value === ctx.briefRef || (copyRef && ctx.bytes !== null && own !== null && own.equals(ctx.bytes));
-    if (!names) throw new Stop(4, `the set at ${site.shown} has Brief: ${value}, which names another brief than ${ctx.briefRef}`);
+    const sameBytes = copyRef && ctx.bytes !== null && own !== null && own.equals(ctx.bytes);
+    // Two inline briefs of one slug both read Brief: <design>/brief.md, so in approve the string says nothing and only the bytes tell them apart.
+    const names = ctx.designOnly && copyRef ? sameBytes : value === ctx.briefRef || sameBytes;
+    if (!names) throw new Stop(4, `the set at ${site.shown} has Brief: ${value}, which names another brief than ${ctx.named}`);
   }
-  if (!ctx.copied) return;
+  if (ctx.designOnly) return;
+  // A staged brief.md belongs to the brief that copied it, so it is stale when this run copies nothing or copies other bytes. A committed brief.md is checked only when this run copies a brief.
   for (const site of sites) {
     const own = site.file("brief.md");
-    if (own !== null && !own.equals(ctx.bytes)) {
+    if (own === null || !(ctx.copied || site === staged)) continue;
+    if (ctx.bytes === null || !own.equals(ctx.bytes)) {
       throw new Stop(4, `${site.shown}/brief.md holds another brief than ${ctx.label}`);
     }
   }
@@ -371,8 +388,20 @@ function runtimeFolder(root) {
   return real;
 }
 
+// A staging folder is deleted by renaming it to .<slug>.del and then deleting that, so a run killed in the delete leaves a folder no command reads as a set. The next start, approve or discard finishes the delete.
+function dropDeleted(real, name) {
+  fs.rmSync(path.join(real, `.${name}.del`), { recursive: true, force: true });
+}
+
+function deleteStaging(dir) {
+  const gone = path.join(path.dirname(dir), `.${path.basename(dir)}.del`);
+  fs.renameSync(dir, gone);
+  fs.rmSync(gone, { recursive: true });
+}
+
 function makeStaging(root, name) {
   const real = runtimeFolder(root);
+  dropDeleted(real, name);
   const dir = path.join(real, name);
   try {
     fs.mkdirSync(dir);
@@ -416,10 +445,12 @@ function start(args, cwd) {
     briefPath = `${staging}/brief.md`;
   }
   const committed = path.join(config.designDir.dir, name);
-  // assertNoCollision reads through the committed folder, so a link or a file there stops the run first.
+  // assertNoCollision reads through the committed folder, so a link or a file there stops the run first. A folder approve would refuse stops here too, before any agent runs.
   realEntry(committed, design, "folder");
+  assertReplaceable(config.designDir, committed);
   assertNoCollision({
     briefRef,
+    named: brief.kind === "inline" ? `the inline brief "${brief.source}"` : briefRef,
     bytes: brief.bytes,
     copied,
     label: brief.label,
@@ -431,10 +462,10 @@ function start(args, cwd) {
 
   const notice = config.designDir.inside ? "" : `designDocsDir is outside the repo: ${config.designDir.shown}. Continuing.\n`;
   const stagingDir = makeStaging(root, name);
-  // An empty staging folder holds no run, so it is seeded; a staged run waiting for review is never overwritten, and discard is the reset. A folder that is not a design set is never copied, because designDocsDir may name a folder that is not ours.
+  // An empty staging folder holds no run, so it is seeded; a staged run waiting for review is never overwritten, and discard is the reset. A folder that is not a design set is never copied, because designDocsDir may name a folder that is not ours. Only the regular <stem>.html entries of screens/ are seeded, because check fails any other entry and approve then replaces the set without it.
   if (committedSet(committed) !== null && fs.readdirSync(stagingDir).length === 0) {
     try {
-      copyTree(committed, stagingDir);
+      copyTree(committed, stagingDir, [], (rel, st) => !/^screens\/[^/]+$/.test(rel) || (st.isFile() && SCREEN_FILE.test(rel.slice("screens/".length))));
     } catch (err) {
       fs.rmSync(stagingDir, { recursive: true, force: true });
       throw err;
@@ -714,24 +745,35 @@ function slugArg(cmd, args) {
   return args[0];
 }
 
-// The staging folder of a slug, read only after runtimeDir found no link or tracked file below the runtime folder. `required` stops a slug with no staged set.
-function stagingOf(root, name, required = false) {
-  const dir = path.join(runtimeFolder(root), name);
+// The staging folder of a slug, read only after runtimeDir found no link or tracked file below the runtime folder. `required` stops a slug with no staged set; `sweep` finishes the delete of an earlier killed run first.
+function stagingOf(root, name, { required = false, sweep = false } = {}) {
+  const real = runtimeFolder(root);
+  if (sweep) dropDeleted(real, name);
+  const dir = path.join(real, name);
   const shown = `${RUNTIME_REL}/${name}`;
   const present = realEntry(dir, shown, "folder") !== null;
   if (required && !present) throw new Stop(2, `no staged set at ${shown}`);
   return { dir, shown, present };
 }
 
+// approve copies screens/ whole, so an entry that is not a regular <stem>.html file is reported by name, not skipped.
+const SCREEN_FILE = /^[a-z0-9][a-z0-9-]*\.html$/;
+
 function stagedScreens(dir, shown) {
   const screensDir = path.join(dir, "screens");
-  if (realEntry(screensDir, `${shown}/screens`, "folder") === null) return [];
+  if (realEntry(screensDir, `${shown}/screens`, "folder") === null) return { screens: [], invalid: [] };
   const screens = [];
+  const invalid = [];
   for (const file of fs.readdirSync(screensDir).sort()) {
-    const bytes = file.endsWith(".html") ? readStaged(path.join(screensDir, file)) : null;
+    const st = fs.lstatSync(path.join(screensDir, file));
+    if (!st.isFile() || !SCREEN_FILE.test(file)) {
+      invalid.push(file);
+      continue;
+    }
+    const bytes = readStaged(path.join(screensDir, file));
     if (bytes !== null) screens.push({ stem: file.slice(0, -".html".length), file: `screens/${file}`, html: bytes.toString("utf8") });
   }
-  return screens;
+  return { screens, invalid };
 }
 
 // The table rows of Gap resolutions with a cell that starts "parked, needs input:", each with its text and cells.
@@ -746,7 +788,7 @@ const reportOf = (failures) => `${failures.map(oneLine).join("\n")}\n`;
 
 // The staged set is read after the runtimeDir call found no link or tracked file below the runtime folder, and readStaged still refuses a link, so a committed set is reachable only through its staged copy. spec is the text of spec.md, null when there is none.
 function setFailures(dir, shown) {
-  const screens = stagedScreens(dir, shown);
+  const { screens, invalid } = stagedScreens(dir, shown);
   const failures = [];
   const raw = readStaged(path.join(dir, "spec.md"));
   let spec = null;
@@ -780,13 +822,14 @@ function setFailures(dir, shown) {
       else if (!listed.includes(s.stem)) failures.push(`screen-file-not-listed: ${s.file} has no "### ${s.stem}" heading under Per-screen layout`);
     }
   }
+  for (const file of invalid) failures.push(`screen-entry-invalid: screens/${file} is not a regular <stem>.html file`);
   for (const s of screens) failures.push(...screenFailures(s.html, s.file));
   return { failures, spec };
 }
 
 function check(args, cwd) {
   const name = slugArg("check", args);
-  const staged = stagingOf(findRoot(cwd).root, name, true);
+  const staged = stagingOf(findRoot(cwd).root, name, { required: true });
   const { failures } = setFailures(staged.dir, staged.shown);
   if (failures.length === 0) return { status: 0, stdout: "ok\n", stderr: "" };
   return { status: 1, stdout: "", stderr: reportOf(failures) };
@@ -808,10 +851,10 @@ const escapeText = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").r
 // Inside a quoted attribute value only & and " end or alter the text, so this is all a screen needs to decode to its own bytes.
 const escapeAttr = (text) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
-// The system opener, as the argv spawn takes it. start reads a first quoted argument as the window title, so the win32 row passes an empty one.
+// The system opener, as the argv spawn takes it. cmd /c start would parse & | ^ in the path, and explorer.exe takes the path as one argument; it exits 1 on success, which startOpener ignores.
 function openerFor(platform, file) {
   if (platform === "darwin") return ["open", [file]];
-  if (platform === "win32") return ["cmd", ["/c", "start", "", file]];
+  if (platform === "win32") return ["explorer.exe", [file]];
   return ["xdg-open", [file]];
 }
 
@@ -874,11 +917,11 @@ function reviewPage(name, parked, screens, sections) {
 // open is a test seam: commands[name] calls with two arguments, so a run starts the real opener.
 function review(args, cwd, open = startOpener) {
   const name = slugArg("review", args);
-  const { dir, shown } = stagingOf(findRoot(cwd).root, name, true);
+  const { dir, shown } = stagingOf(findRoot(cwd).root, name, { required: true });
   const raw = readStaged(path.join(dir, "spec.md"));
   if (raw === null) throw new Stop(2, `no spec.md at ${shown}/spec.md`);
 
-  const screens = stagedScreens(dir, shown);
+  const { screens } = stagedScreens(dir, shown);
   const lines = linesOf(raw);
   const fenced = fenceMask(lines);
   const sections = Object.fromEntries(REVIEW_SECTIONS.map(([heading]) => [heading, reviewSection(lines, fenced, heading)]));
@@ -893,21 +936,29 @@ function review(args, cwd, open = startOpener) {
   return { status: 0, stdout: `${target}\n`, stderr: "" };
 }
 
-// A killed approve leaves the committed set at .<slug>.old and no <slug>.
-const interrupted = (base, name) => lstatOrNull(path.join(base, name)) === null && lstatOrNull(path.join(base, `.${name}.old`)) !== null;
+// A real folder holding a regular spec.md: what approve replaces, and what a .<slug>.old must hold to be restored rather than deleted as a half-deleted leftover.
+function holdsSpec(dir) {
+  const st = lstatOrNull(dir);
+  return st !== null && st.isDirectory() && regularBytes(path.join(dir, "spec.md")) !== null;
+}
+
+// A killed approve leaves the committed set at .<slug>.old and no <slug>. Approve restores such a .<slug>.old and deletes any other, so discard and approve read it alike.
+const interrupted = (base, name) => lstatOrNull(path.join(base, name)) === null && holdsSpec(path.join(base, `.${name}.old`));
 
 // approve <slug>: prints /milestone-feeder:plan <brief> for a staged set that passes check, and replaces the committed set with it. Exit 0 is success, 1 a failed check (its stderr lines), runtime folder, copy or swap or a refusal to touch a folder that is not a design set, 2 a usage error, an invalid slug or no staged set.
-// discard <slug>: deletes the staged set and prints one line. Exit 0 is success or nothing staged, 1 a failed delete, a runtime folder error or a .<slug>.old left by a killed approve, 2 a usage error or an invalid slug.
-// Copies regular files and folders only, so a link or any other entry stops the copy and no target outside the set is read. The skip names are matched at the top level only.
-function copyTree(from, to, skip = []) {
+// discard <slug>: deletes the staged set and prints one line. Exit 0 is success or nothing staged, 1 a failed delete, a runtime folder error or a .<slug>.old holding a spec.md beside a missing <slug> (a killed approve), 2 a usage error or an invalid slug.
+// Copies regular files and folders only, so a link or any other entry stops the copy and no target outside the set is read. The skip names are matched at the top level only. `keep(rel, st)` drops an entry when it returns false, where rel is the "/" path below `from`.
+function copyTree(from, to, skip = [], keep = () => true, rel = "") {
   for (const name of fs.readdirSync(from)) {
-    if (skip.includes(name.toLowerCase())) continue;
+    if (rel === "" && skip.includes(name.toLowerCase())) continue;
     const src = path.join(from, name);
     const dst = path.join(to, name);
     const st = fs.lstatSync(src);
+    const at = rel === "" ? name : `${rel}/${name}`;
+    if (!keep(at, st)) continue;
     if (st.isDirectory()) {
       fs.mkdirSync(dst);
-      copyTree(src, dst);
+      copyTree(src, dst, skip, keep, at);
     } else if (st.isFile()) {
       fs.copyFileSync(src, dst, fs.constants.COPYFILE_EXCL);
     } else {
@@ -943,37 +994,53 @@ function withStatus(text, day) {
 }
 
 // designDocsDir comes from the repo's own designer.json and may name any folder, so approve renames or deletes only a folder that holds a design set. The path approve reads is the one designer.json names, and designDirOf has already followed every link on it, so a different real path means a link would carry the rename and delete into its target, and the same check on each entry keeps one from leaving the real design folder.
-function assertReplaceable(designDir, entries) {
+// A set is replaceable when it is a real folder holding a regular spec.md; its Brief: line is optional, because a set with none counts as this brief's. The .<slug>.old and .<slug>.new leftovers are recognized by name, so any real folder of that name is deleted, and a link or a file of that name stops the run. start calls this too, so no agent runs on a folder approve would refuse.
+function assertReplaceable(designDir, set, leftovers = []) {
   const { dir: base, asked } = designDir;
-  if (!samePath(asked, base)) {
+  if (!samePath(realPath(asked, fs.realpathSync), asked)) {
     throw new Stop(1, `designDocsDir ${fold(asked)} has a link on its path and resolves to ${fold(base)}, so approve leaves it alone`);
   }
-  for (const entry of entries) {
-    const linked = () => new Stop(1, `${fold(entry)} is a link or resolves outside ${fold(base)}, so approve leaves it alone`);
-    if (realEntry(entry, fold(entry), undefined, linked) !== null && committedSet(entry) === null) {
-      throw new Stop(1, `${fold(entry)} is not a design set, so approve leaves it alone`);
-    }
+  const linked = (entry) => () => new Stop(1, `${fold(entry)} is a link or resolves outside ${fold(base)}, so approve leaves it alone`);
+  if (realEntry(set, fold(set), undefined, linked(set)) !== null && !holdsSpec(set)) {
+    throw new Stop(1, `${fold(set)} is not a design set, so approve leaves it alone`);
+  }
+  for (const entry of leftovers) {
+    const st = realEntry(entry, fold(entry), undefined, linked(entry));
+    if (st !== null && !st.isDirectory()) throw new Stop(1, `${fold(entry)} is not a folder, so approve leaves it alone`);
   }
 }
 
 function approve(args, cwd) {
   const name = slugArg("approve", args);
   const { root } = findRoot(cwd);
-  const staged = stagingOf(root, name, true);
+  const staged = stagingOf(root, name, { required: true, sweep: true });
   const designDir = designDirOf(root, readJsonObject(root, "designer"));
   const base = designDir.dir;
   const design = path.join(base, name);
   const old = path.join(base, `.${name}.old`);
   const fresh = path.join(base, `.${name}.new`);
-  assertReplaceable(designDir, [design, old, fresh]);
+  assertReplaceable(designDir, design, [old, fresh]);
 
-  // A killed run that left the old set at .<slug>.old and no <slug> is undone before the rules run, so a failing set leaves the old set in place.
+  // A killed run that left the old set at .<slug>.old and no <slug> is undone before the rules run, so a failing set leaves the old set in place. A .<slug>.old with no spec.md is a half-deleted leftover and is deleted below.
   if (interrupted(base, name)) fs.renameSync(old, design);
   fs.rmSync(fresh, { recursive: true, force: true });
   fs.rmSync(old, { recursive: true, force: true });
 
   const { failures, spec: read } = setFailures(staged.dir, staged.shown);
   if (failures.length > 0) return { status: 1, stdout: "", stderr: reportOf(failures) };
+
+  // The collision check is start's, run before anything is written: the committed set's Brief: must name the staged set's brief.
+  const stagedBrief = briefValueOf(splitLines(read));
+  assertNoCollision({
+    briefRef: stagedBrief,
+    named: stagedBrief,
+    bytes: readStaged(path.join(staged.dir, "brief.md")),
+    designOnly: true,
+    design: `${designDir.shown}/${name}`,
+    designAbs: design,
+    staging: staged.shown,
+    stagingAbs: staged.dir,
+  });
 
   const spec = path.join(staged.dir, "spec.md");
   const text = withStatus(read, new Date().toISOString().slice(0, 10));
@@ -987,21 +1054,21 @@ function approve(args, cwd) {
   if (lstatOrNull(design) !== null) fs.renameSync(design, old);
   fs.renameSync(fresh, design);
   fs.rmSync(old, { recursive: true, force: true });
-  fs.rmSync(staged.dir, { recursive: true });
+  deleteStaging(staged.dir);
   return { status: 0, stdout: `/milestone-feeder:plan ${oneLine(briefValueOf(splitLines(text)))}\n`, stderr: "" };
 }
 
 function discard(args, cwd) {
   const name = slugArg("discard", args);
   const { root } = findRoot(cwd);
-  const staged = stagingOf(root, name);
+  const staged = stagingOf(root, name, { sweep: true });
   if (!staged.present) return { status: 0, stdout: `nothing is staged at ${staged.shown}\n`, stderr: "" };
   const base = designDirOf(root, readJsonObject(root, "designer")).dir;
   if (interrupted(base, name)) {
     throw new Stop(1, `.${name}.old holds the committed set of ${name} and ${name} is absent, so staging is kept for the next approve`);
   }
   try {
-    fs.rmSync(staged.dir, { recursive: true });
+    deleteStaging(staged.dir);
   } catch (err) {
     throw fsStop(1, `cannot delete ${staged.shown}`, err);
   }
@@ -1009,6 +1076,7 @@ function discard(args, cwd) {
 }
 
 const commands = { start, check, review, approve, discard };
+const PREFIXED = new Set(["check", "approve"]);
 
 function run(argv, cwd = process.cwd()) {
   const name = argv[0];
@@ -1019,8 +1087,11 @@ function run(argv, cwd = process.cwd()) {
     return commands[name](argv.slice(1), cwd);
   } catch (err) {
     const stop = err instanceof Stop;
+    const status = stop ? err.status : 1;
     const line = stop ? err.line : String(err && err.message).split(/\r?\n/)[0];
-    return { status: stop ? err.status : 1, stdout: "", stderr: `${oneLine(line)}\n` };
+    // check and approve print rule lines on exit 1 too, so any other exit-1 line carries a prefix the skill can tell apart.
+    const prefix = status === 1 && PREFIXED.has(name) ? "error: " : "";
+    return { status, stdout: "", stderr: `${prefix}${oneLine(line)}\n` };
   }
 }
 

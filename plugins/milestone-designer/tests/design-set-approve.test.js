@@ -94,14 +94,17 @@ function snapshot(repo) {
   return { files: filesOf(path.join(repo.root, "docs")), names: entries(designs), staged: filesOf(path.join(repo.root, ...RUNTIME.split("/"))) };
 }
 
-// Folders a design directory may hold that are not design sets: each has files a delete would lose.
+// Folders a design directory may hold that are not design sets: each has files a delete would lose. A design set is a real folder holding a regular spec.md; its Brief: line is optional.
 const FOREIGN = {
   "no spec.md": { "notes.txt": "mine\n", "keep/more.txt": "mine\n" },
-  "no Brief value": { "spec.md": "Brief:\n\n## Flows\nx\n", "notes.txt": "mine\n" },
-  "Brief below a heading": { "spec.md": "## Flows\nBrief: #1\n", "notes.txt": "mine\n" },
   "spec.md is a folder": { "spec.md/inner.txt": "mine\n", "notes.txt": "mine\n" },
-  // find-design-set.js splits the raw text, so a BOM keeps the first line from starting with Brief: and it finds no value, which makes this folder no set to it.
+};
+// Sets whose spec.md holds no Brief: value that names a brief.
+const BRIEFLESS = {
+  "Brief below a heading": { "spec.md": "## Flows\nBrief: #1\n", "notes.txt": "mine\n" },
+  // find-design-set.js splits the raw text, so a BOM keeps the first line from starting with Brief: and it finds no value, which makes this set one with no Brief: line.
   "BOM before the header": { "spec.md": `${String.fromCharCode(0xfeff)}Brief: other.md\n\n## Flows\nx\n`, "notes.txt": "mine\n" },
+  "no Brief line": { "spec.md": "Status: approved 2020-01-01\n\n## Flows\nx\n", "notes.txt": "mine\n" },
 };
 
 // The same set whatever day it was approved on.
@@ -189,7 +192,7 @@ test("start leaves staging that already exists unchanged, and exits 4 with both 
   stage({ "spec.md": "Status: approved 2026-12-01\nBrief: briefs/other.md\n\n## Flows\n" }, { repo, name: "login-flow" });
   const other = filesOf(stagingPath(repo, "login-flow"));
   const line = refused(cmd(repo, "start", ["Login flow"]), 4);
-  assert.ok(line.includes(`${RUNTIME}/login-flow`) && line.includes("briefs/other.md") && line.includes(BRIEF), line);
+  assert.ok(line.includes(`${RUNTIME}/login-flow`) && line.includes("briefs/other.md") && line.includes('the inline brief "Login flow"'), line);
   assert.deepEqual(filesOf(stagingPath(repo, "login-flow")), other);
 
   const differ = ready();
@@ -312,14 +315,15 @@ test("a second approve after a run killed before the staging delete exits 0 and 
 test("approve restores a .<slug>.old before check, removes .<slug>.new and .<slug>.old, and a passing run then replaces the set", () => {
   const old = { "spec.md": specOf(`Status: approved 2020-01-01\nBrief: ${BRIEF}\n`), "screens/login.html": SCREEN };
   const repo = ready();
-  write(repo.root, "docs/designs/.login-flow.old/spec.md", specOf("Brief: #1\n"));
+  write(repo.root, "docs/designs/.login-flow.old/spec.md", SPEC);
+  write(repo.root, "docs/designs/.login-flow.old/brief.md", "Login flow");
   write(repo.root, "docs/designs/.login-flow.new/spec.md", specOf("Brief: #1\n"));
   write(repo.root, "docs/designs/.login-flow.new/junk.txt", "half a copy\n");
-  stage({ "spec.md": SPEC, "screens/login.html": SCREEN }, { repo, name: "login-flow" });
+  stage({ "spec.md": SPEC, "brief.md": "Login flow", "screens/login.html": SCREEN }, { repo, name: "login-flow" });
   const out = cmd(repo, "approve", ["login-flow"]);
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(entries(path.join(repo.root, "docs", "designs")), ["login-flow"]);
-  assert.deepEqual(Object.keys(filesOf(designOf(repo, "login-flow"))).sort(), ["screens/login.html", "spec.md"]);
+  assert.deepEqual(Object.keys(filesOf(designOf(repo, "login-flow"))).sort(), ["brief.md", "screens/login.html", "spec.md"]);
 
   const failing = ready();
   commitSet(failing, "login-flow", old);
@@ -337,9 +341,9 @@ test("approve restores a .<slug>.old before check, removes .<slug>.new and .<slu
 
 test("a .<slug>.old left beside a present <slug> is removed by the next approve", () => {
   const repo = ready();
-  commitSet(repo, "login-flow", { "spec.md": specOf("Brief: #1\n") });
+  commitSet(repo, "login-flow", { "spec.md": SPEC, "brief.md": "Login flow" });
   write(repo.root, "docs/designs/.login-flow.old/spec.md", specOf("Brief: #0\n"));
-  stage({ "spec.md": SPEC, "screens/login.html": SCREEN }, { repo, name: "login-flow" });
+  stage({ "spec.md": SPEC, "brief.md": "Login flow", "screens/login.html": SCREEN }, { repo, name: "login-flow" });
   assert.equal(cmd(repo, "approve", ["login-flow"]).status, 0);
   assert.deepEqual(entries(path.join(repo.root, "docs", "designs")), ["login-flow"]);
   assert.ok(filesOf(designOf(repo, "login-flow"))["spec.md"].includes(`Brief: ${BRIEF}`));
@@ -366,7 +370,7 @@ test("discard deletes staging with one line, leaves the committed set unchanged,
   assert.equal(again.stdout.split("\n").length, 2, again.stdout);
 });
 
-test("discard with <slug> absent and a .<slug>.old present deletes nothing and exits 1, and with <slug> present it deletes staging", () => {
+test("discard with <slug> absent and a .<slug>.old holding a spec.md deletes nothing and exits 1, and with <slug> present it deletes staging", () => {
   const repo = ready();
   write(repo.root, "docs/designs/.login-flow.old/spec.md", SPEC);
   stage({ "spec.md": SPEC }, { repo, name: "login-flow" });
@@ -398,9 +402,8 @@ test("a link in staging stops approve and discard with exit 1 and the runtime-di
   const first = child.stderr.split("\n")[0];
   assert.match(first, /link\.html must not be a link/);
 
-  for (const name of ["approve", "discard"]) {
-    assert.equal(refused(cmd(repo, name, ["login-flow"]), 1), first);
-  }
+  assert.equal(refused(cmd(repo, "approve", ["login-flow"]), 1), `error: ${first}`);
+  assert.equal(refused(cmd(repo, "discard", ["login-flow"]), 1), first);
   assert.equal(fs.readFileSync(target, "utf8"), "outside\n");
   assert.equal(fs.existsSync(path.join(repo.root, "docs")), false);
   assert.ok(fs.existsSync(stagingPath(repo, "login-flow")));
@@ -409,7 +412,7 @@ test("a link in staging stops approve and discard with exit 1 and the runtime-di
 test("a designDocsDir outside the repo is written by approve the same way", () => {
   const repo = ready();
   const outside = temp("design-outside-");
-  write(repo.root, ".milestone-config/designer.json", JSON.stringify({ designDocsDir: outside }));
+  write(repo.root, ".milestone-config/designer.json", JSON.stringify({ designDocsDir: fold(outside) }));
   started(repo, "Login flow");
   stage({ "spec.md": SPEC, "screens/login.html": SCREEN }, { repo, name: "login-flow" });
   const out = cmd(repo, "approve", ["login-flow"]);
@@ -451,23 +454,105 @@ test("approve refuses a <slug> folder that is not a design set with exit 1 and t
   }
 });
 
-test("approve refuses a .<slug>.old or a .<slug>.new that is not a design set, with <slug> absent or present, and touches nothing", () => {
+test("approve deletes a .<slug>.old or a .<slug>.new folder that holds no design set, with <slug> absent or present, and a passing run follows", () => {
+  const holds = { "an empty folder": {}, ...FOREIGN };
   for (const entry of [".login-flow.old", ".login-flow.new"]) {
-    for (const [label, files] of Object.entries(FOREIGN)) {
+    for (const [label, files] of Object.entries(holds)) {
       for (const present of [false, true]) {
         const repo = ready();
+        fs.mkdirSync(path.join(repo.root, "docs", "designs", entry), { recursive: true });
         for (const [rel, content] of Object.entries(files)) write(repo.root, `docs/designs/${entry}/${rel}`, content);
-        if (present) commitSet(repo, "login-flow", { "spec.md": SPEC });
-        stageLogin(repo);
-        const before = snapshot(repo);
-        refusedWith(cmd(repo, "approve", ["login-flow"]), entry, "not a design set");
-        assert.deepEqual(snapshot(repo), before, `${entry} ${label} ${present}`);
+        if (present) commitSet(repo, "login-flow", { "spec.md": SPEC, "brief.md": "Login flow" });
+        stage({ "spec.md": SPEC, "brief.md": "Login flow", "screens/login.html": SCREEN }, { repo, name: "login-flow" });
+        const out = cmd(repo, "approve", ["login-flow"]);
+        assert.equal(out.status, 0, `${entry} ${label} ${present} ${out.stderr}`);
+        assert.deepEqual(entries(path.join(repo.root, "docs", "designs")), ["login-flow"], `${entry} ${label} ${present}`);
+        assert.deepEqual(Object.keys(filesOf(designOf(repo, "login-flow"))).sort(), ["brief.md", "screens/login.html", "spec.md"], `${entry} ${label} ${present}`);
       }
     }
   }
 });
 
-test("approve refuses a <slug>, .<slug>.old or .<slug>.new whose spec.md is a link, and its target is untouched", NO_LINKS, () => {
+test("approve refuses a .<slug>.old or .<slug>.new that is a regular file, and touches nothing", () => {
+  for (const entry of [".login-flow.old", ".login-flow.new"]) {
+    const repo = ready();
+    write(repo.root, `docs/designs/${entry}`, "mine\n");
+    stageLogin(repo);
+    const before = snapshot(repo);
+    refusedWith(cmd(repo, "approve", ["login-flow"]), entry, "not a folder");
+    assert.deepEqual(snapshot(repo), before, entry);
+  }
+});
+
+test("approve replaces a committed set that has no Brief: value, because the brief counts it as this brief's", () => {
+  for (const [label, files] of Object.entries(BRIEFLESS)) {
+    const repo = ready();
+    for (const [rel, content] of Object.entries(files)) write(repo.root, `docs/designs/login-flow/${rel}`, content);
+    assert.equal(started(repo, "Login flow").slug, "login-flow", label);
+    stageLogin(repo);
+    const out = cmd(repo, "approve", ["login-flow"]);
+    assert.equal(out.status, 0, `${label} ${out.stderr}`);
+    assert.deepEqual(Object.keys(filesOf(designOf(repo, "login-flow"))).sort(), ["brief.md", "screens/login.html", "spec.md"], label);
+  }
+});
+
+test("approve exits 4 with one line naming both briefs when the committed set names another brief, and changes nothing", () => {
+  const repo = ready();
+  commitSet(repo, "login-flow", { "spec.md": specOf("Brief: docs/a.md\n"), "screens/login.html": SCREEN });
+  stage({ "spec.md": specOf("Brief: docs/b.md\n"), "screens/login.html": SCREEN }, { repo, name: "login-flow" });
+  const before = snapshot(repo);
+  const line = refused(cmd(repo, "approve", ["login-flow"]), 4);
+  assert.ok(line.includes("docs/a.md") && line.includes("docs/b.md") && line.includes("docs/designs/login-flow"), line);
+  assert.ok(!line.startsWith("error: "), line);
+  assert.deepEqual(snapshot(repo), before);
+  assert.equal(designStatus(repo), "");
+});
+
+test("a committed Brief: <design>/brief.md names the staged brief when the staged brief.md has its bytes, and another brief when it has not", () => {
+  const committed = { "spec.md": specOf("Brief: <design>/brief.md\n"), "brief.md": "Login flow", "screens/login.html": SCREEN };
+  const same = ready();
+  commitSet(same, "login-flow", committed);
+  stage({ "spec.md": SPEC, "brief.md": "Login flow", "screens/login.html": SCREEN }, { repo: same, name: "login-flow" });
+  assert.equal(cmd(same, "approve", ["login-flow"]).status, 0);
+
+  const differ = ready();
+  commitSet(differ, "login-flow", committed);
+  stage({ "spec.md": SPEC, "brief.md": "Another brief", "screens/login.html": SCREEN }, { repo: differ, name: "login-flow" });
+  const before = snapshot(differ);
+  const line = refused(cmd(differ, "approve", ["login-flow"]), 4);
+  assert.ok(line.includes("<design>/brief.md") && line.includes(BRIEF), line);
+  assert.deepEqual(snapshot(differ), before);
+});
+
+test("approve and discard delete a leftover .<slug>.del of a killed staging delete, with staging present or absent", () => {
+  for (const sub of ["approve", "discard"]) {
+    for (const present of [true, false]) {
+      const repo = ready();
+      write(repo.root, `${RUNTIME}/.login-flow.del/spec.md`, "half a set\n");
+      write(repo.root, `${RUNTIME}/.login-flow.del/screens/a.html`, "x\n");
+      if (present) stageLogin(repo);
+      const out = cmd(repo, sub, ["login-flow"]);
+      assert.equal(out.status, present || sub === "discard" ? 0 : 2, `${sub} ${present} ${out.stderr}`);
+      assert.equal(fs.existsSync(path.join(repo.root, ...RUNTIME.split("/"), ".login-flow.del")), false, `${sub} ${present}`);
+    }
+  }
+});
+
+test("approve prints every exit-1 line that is not a rule line with the prefix error:, and a rule failure has none", () => {
+  const repo = ready();
+  write(repo.root, ".milestone-config/designer.json", "{");
+  stageLogin(repo);
+  assert.equal(refused(cmd(repo, "approve", ["login-flow"]), 1), "error: .milestone-config/designer.json: invalid JSON");
+
+  const failing = ready();
+  stage({ "spec.md": SPEC }, { repo: failing, name: "login-flow" });
+  const out = cmd(failing, "approve", ["login-flow"]);
+  assert.equal(out.status, 1);
+  assert.match(out.stderr, /^listed-screen-no-file: /);
+  assert.doesNotMatch(out.stderr, /error: /);
+});
+
+test("approve refuses a <slug> whose spec.md is a link, and deletes a .<slug>.old or .<slug>.new whose spec.md is one, and the target is untouched", NO_LINKS, () => {
   for (const entry of ["login-flow", ".login-flow.old", ".login-flow.new"]) {
     const repo = ready();
     const target = path.join(temp("spec-target-"), "spec.md");
@@ -476,8 +561,13 @@ test("approve refuses a <slug>, .<slug>.old or .<slug>.new whose spec.md is a li
     fs.symlinkSync(target, path.join(repo.root, "docs", "designs", entry, "spec.md"));
     stageLogin(repo);
     const before = snapshot(repo);
-    refusedWith(cmd(repo, "approve", ["login-flow"]), entry, "not a design set");
-    assert.deepEqual(snapshot(repo), before, entry);
+    if (entry === "login-flow") {
+      refusedWith(cmd(repo, "approve", ["login-flow"]), entry, "not a design set");
+      assert.deepEqual(snapshot(repo), before, entry);
+    } else {
+      assert.equal(cmd(repo, "approve", ["login-flow"]).status, 0, entry);
+      assert.deepEqual(entries(path.join(repo.root, "docs", "designs")), ["login-flow"], entry);
+    }
     assert.equal(fs.readFileSync(target, "utf8"), SPEC);
   }
 });
@@ -506,7 +596,7 @@ test("approve refuses a designDocsDir that names a regular file, or has one on i
     write(repo.root, ".milestone-config/designer.json", JSON.stringify({ designDocsDir: configured }));
     stageLogin(repo);
     const before = snapshot(repo);
-    assert.equal(refused(cmd(repo, "approve", ["login-flow"]), 1), `${configured} must be a real folder`);
+    assert.equal(refused(cmd(repo, "approve", ["login-flow"]), 1), `error: ${configured} must be a real folder`);
     assert.deepEqual(snapshot(repo), before, configured);
     assert.equal(fs.readFileSync(path.join(repo.root, "designs.txt"), "utf8"), "not a folder\n");
   }
@@ -530,9 +620,15 @@ test("approve refuses a design directory with a link anywhere on its path, and t
   }
 });
 
-test("start does not seed from a <slug> folder that is not a design set: exit 0, staging holds only the copied brief and the folder is untouched", () => {
+test("start exits 1 for a <slug> folder that is not a design set and makes no staging, and does not seed from a set with no Brief: value", () => {
   for (const [label, files] of Object.entries(FOREIGN)) {
-    if (label === "no Brief value") continue;
+    const repo = ready();
+    for (const [rel, content] of Object.entries(files)) write(repo.root, `docs/designs/login-flow/${rel}`, content);
+    const before = snapshot(repo);
+    refusedWith(cmd(repo, "start", ["Login flow"]), "docs/designs/login-flow", "not a design set");
+    assert.deepEqual(snapshot(repo), before, label);
+  }
+  for (const [label, files] of Object.entries(BRIEFLESS)) {
     const repo = ready();
     for (const [rel, content] of Object.entries(files)) write(repo.root, `docs/designs/login-flow/${rel}`, content);
     const before = snapshot(repo);
@@ -541,4 +637,85 @@ test("start does not seed from a <slug> folder that is not a design set: exit 0,
     assert.deepEqual([after.files, after.names], [before.files, before.names], label);
     assert.deepEqual(filesOf(stagingPath(repo, "login-flow")), { "brief.md": "Login flow" }, label);
   }
+});
+
+test("start seeds staging with only the regular <stem>.html files of screens/, check on the seeded set reports no screen-entry-invalid, and approve replaces the set without the others", () => {
+  const repo = ready();
+  commitSet(repo, "login-flow", {
+    "spec.md": SPEC,
+    "brief.md": "Login flow",
+    "screens/login.html": SCREEN,
+    "screens/notes.txt": "mine\n",
+    "screens/sub/deep.html": SCREEN,
+  });
+  started(repo, "Login flow");
+  const staged = stagingPath(repo, "login-flow");
+  assert.deepEqual(Object.keys(filesOf(staged)).sort(), ["brief.md", "screens/login.html", "spec.md"]);
+  assert.equal(fs.existsSync(path.join(staged, "screens", "sub")), false);
+  const out = cmd(repo, "check", ["login-flow"]);
+  assert.deepEqual([out.status, out.stdout, out.stderr], [0, "ok\n", ""]);
+  assert.equal(cmd(repo, "approve", ["login-flow"]).status, 0);
+  assert.deepEqual(Object.keys(filesOf(designOf(repo, "login-flow"))).sort(), ["brief.md", "screens/login.html", "spec.md"]);
+});
+
+test("approve exits 4 and changes nothing when the committed and staged brief.md differ or one is missing under one Brief: <design>/brief.md, and passes on equal bytes", () => {
+  const set = (brief) => ({ "spec.md": SPEC, ...(brief === null ? {} : { "brief.md": brief }), "screens/login.html": SCREEN });
+  const cases = [
+    ["differing bytes", "Login flow\nversion A\n", "Login flow\nversion B\n", 4],
+    ["no committed brief.md", null, "Login flow\n", 4],
+    ["no staged brief.md", "Login flow\n", null, 4],
+    ["equal bytes", "Login flow\n", "Login flow\n", 0],
+  ];
+  for (const [label, committed, staged, status] of cases) {
+    const repo = ready();
+    commitSet(repo, "login-flow", set(committed));
+    stage(set(staged), { repo, name: "login-flow" });
+    const before = snapshot(repo);
+    const out = cmd(repo, "approve", ["login-flow"]);
+    if (status === 0) {
+      assert.equal(out.status, 0, `${label} ${out.stderr}`);
+      continue;
+    }
+    const line = refused(out, 4);
+    assert.ok(line.includes(BRIEF) && !line.startsWith("error: "), `${label} ${line}`);
+    assert.deepEqual(snapshot(repo), before, label);
+    assert.equal(designStatus(repo), "", label);
+  }
+});
+
+test("discard lets a .<slug>.old with no spec.md and no <slug> through, because approve deletes it as a leftover", () => {
+  const repo = ready();
+  write(repo.root, "docs/designs/.login-flow.old/notes.txt", "half a set\n");
+  stageLogin(repo);
+  const out = cmd(repo, "discard", ["login-flow"]);
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(fs.existsSync(stagingPath(repo, "login-flow")), false);
+  assert.ok(fs.existsSync(path.join(repo.root, "docs", "designs", ".login-flow.old", "notes.txt")));
+});
+
+test("a designDocsDir typed in another case than its folder is accepted by start and approve, and the set lands in the folder on disk", (t) => {
+  const repo = ready();
+  commitSet(repo, "login-flow", { "spec.md": SPEC, "brief.md": "Login flow", "screens/login.html": SCREEN });
+  if (!fs.existsSync(path.join(repo.root, "DOCS", "DESIGNS"))) return t.skip("a case-sensitive volume");
+  write(repo.root, ".milestone-config/designer.json", JSON.stringify({ designDocsDir: "DOCS/Designs" }));
+  const json = started(repo, "Login flow");
+  assert.equal(json.design, "docs/designs/login-flow");
+  assert.equal(cmd(repo, "approve", ["login-flow"]).status, 0);
+  assert.deepEqual(Object.keys(filesOf(designOf(repo, "login-flow"))).sort(), ["brief.md", "screens/login.html", "spec.md"]);
+});
+
+test("approve refuses a design directory that is a link differing from its target in case alone, where such a link can be made", NO_LINKS, (t) => {
+  const repo = ready();
+  fs.mkdirSync(path.join(repo.root, "Docs", "designs"), { recursive: true });
+  try {
+    fs.symlinkSync("Docs", path.join(repo.root, "docs"), "dir");
+  } catch (err) {
+    if (err.code === "EEXIST") return t.skip("a case-insensitive volume");
+    throw err;
+  }
+  stageLogin(repo);
+  const staged = filesOf(stagingPath(repo, "login-flow"));
+  refusedWith(cmd(repo, "approve", ["login-flow"]), "link");
+  assert.deepEqual(filesOf(stagingPath(repo, "login-flow")), staged);
+  assert.deepEqual(entries(path.join(repo.root, "Docs", "designs")), []);
 });

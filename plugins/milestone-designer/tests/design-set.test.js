@@ -244,8 +244,53 @@ test("a set whose Brief: line names another brief exits 4 with both briefs on on
   const line = refused(start(repo, ["Login flow"]), 4);
   assert.ok(line.includes("docs/designs/login-flow"), line);
   assert.ok(line.includes("briefs/other.md"), line);
-  assert.ok(line.includes("docs/designs/login-flow/brief.md"), line);
+  assert.ok(line.includes('the inline brief "Login flow"'), line);
   assert.equal(snapshot(repo.root), before);
+});
+
+test("an inline brief that collides is named by its first line, beside the committed set's Brief: value", () => {
+  const repo = ready();
+  writeSet(repo, "login-flow", "docs/a.md");
+  const before = snapshot(repo.root);
+  const line = refused(start(repo, ["Login flow\nsecond line\n"]), 4);
+  assert.ok(line.includes("docs/a.md") && line.includes('the inline brief "Login flow"') && !line.includes("second line"), line);
+  assert.equal(snapshot(repo.root), before);
+});
+
+test("start exits 4 when staging holds a brief.md and the new brief is not copied or differs from it, and leaves staging unchanged", () => {
+  const repo = ready();
+  printed(start(repo, ["Login flow"]));
+  commitFile(repo, "briefs/login-flow.md", "Plain text brief\n");
+  const before = snapshot(repo.root);
+  const line = refused(start(repo, ["briefs/login-flow.md"]), 4);
+  assert.ok(line.includes(`${RUNTIME}/login-flow/brief.md`) && line.includes("briefs/login-flow.md"), line);
+  assert.equal(snapshot(repo.root), before);
+});
+
+test("start exits 1 for a committed <slug> folder that approve would refuse, and makes no staging", () => {
+  const repo = ready();
+  write(repo.root, "docs/designs/login-flow/notes.txt", "mine\n");
+  const before = snapshot(repo.root);
+  assert.match(refused(start(repo, ["Login flow"]), 1), /docs\/designs\/login-flow is not a design set/);
+  assert.equal(snapshot(repo.root), before);
+  assert.equal(fs.existsSync(stagingPath(repo, "login-flow")), false);
+});
+
+test("a brief typed in another case than its file is reported in the case on disk", (t) => {
+  const repo = ready();
+  commitFile(repo, "Docs/Brief.md", "# Case brief\n");
+  if (!fs.existsSync(path.join(repo.root, "docs", "brief.md"))) return t.skip("a case-sensitive volume");
+  const json = printed(start(repo, ["docs/brief.md"]));
+  assert.equal(json.briefRef, "Docs/Brief.md");
+  assert.equal(json.briefPath, "Docs/Brief.md");
+});
+
+test("start deletes a leftover .<slug>.del of a killed staging delete", () => {
+  const repo = ready();
+  write(repo.root, `${RUNTIME}/.login-flow.del/spec.md`, "half a set\n");
+  write(repo.root, `${RUNTIME}/.login-flow.del/screens/a.html`, "x\n");
+  printed(start(repo, ["Login flow"]));
+  assert.equal(fs.existsSync(path.join(repo.root, ...RUNTIME.split("/"), ".login-flow.del")), false);
 });
 
 test("a set with no Brief: line, a Brief: line after its first ## heading, or this brief's line exits 0", () => {
@@ -256,9 +301,11 @@ test("a set with no Brief: line, a Brief: line after its first ## heading, or th
   writeSet(repo, "login-flow", null, "Brief: briefs/other.md\n");
   assert.equal(printed(start(repo, ["Login flow"])).slug, "login-flow");
 
-  commitFile(repo, "briefs/login-flow.md", "Plain text brief\n");
-  writeSet(repo, "login-flow", "briefs/login-flow.md");
-  const json = printed(start(repo, ["briefs/login-flow.md"]));
+  // Staging holds the copy of the inline run above, which a tracked brief of another text would leave stale, so this one starts clean.
+  const tracked = ready();
+  commitFile(tracked, "briefs/login-flow.md", "Plain text brief\n");
+  writeSet(tracked, "login-flow", "briefs/login-flow.md");
+  const json = printed(start(tracked, ["briefs/login-flow.md"]));
   assert.equal(json.briefRef, "briefs/login-flow.md");
   assert.equal(json.briefPath, "briefs/login-flow.md");
 });
@@ -330,6 +377,7 @@ test("a dangling spec.md link in staging exits 1 from start with one must-be-rea
 test("a copied brief whose bytes differ from the brief.md at the design folder or the staging folder exits 4 and writes nothing", () => {
   for (const dir of ["docs/designs/login-flow", `${RUNTIME}/login-flow`]) {
     const repo = ready();
+    if (dir.startsWith("docs/")) writeSet(repo, "login-flow", "docs/designs/login-flow/brief.md");
     write(repo.root, `${dir}/brief.md`, "Login flow\nolder text\n");
     const before = snapshot(repo.root);
     const line = refused(start(repo, ["Login flow\nnewer text\n"]), 4);
@@ -388,7 +436,7 @@ test("the brief and the root are real paths, and a subfolder run finds the root"
 test("a designDocsDir outside the repo exits 0 with one stderr line and writes nothing there", () => {
   const repo = ready();
   const outside = temp("design-outside-");
-  write(repo.root, ".milestone-config/designer.json", JSON.stringify({ designDocsDir: outside }));
+  write(repo.root, ".milestone-config/designer.json", JSON.stringify({ designDocsDir: fold(outside) }));
   const out = start(repo, ["Outside dir"]);
   const json = printed(out);
   assert.equal(out.stderr, `designDocsDir is outside the repo: ${fold(outside)}. Continuing.\n`);
@@ -418,6 +466,11 @@ test("a usage, config, gh or slug error exits 1 with one line and writes nothing
     ["a designDocsDir inside .git", ["x"], (r) => write(r.root, ".milestone-config/designer.json", '{"designDocsDir":".git/designs"}'), /designDocsDir/],
     ["a uiSurfaceGlobs that is a string", ["x"], (r) => write(r.root, ".milestone-config/driver.json", '{"uiSurfaceGlobs":"src"}'), /uiSurfaceGlobs/],
     ["a domainSkills with a number", ["x"], (r) => write(r.root, ".milestone-config/driver.json", '{"domainSkills":[1]}'), /domainSkills/],
+    ["a domainSkills with an empty string", ["x"], (r) => write(r.root, ".milestone-config/driver.json", '{"domainSkills":[""]}'), /domainSkills must hold no empty string/],
+    ["a uiSurfaceGlobs with an empty string", ["x"], (r) => write(r.root, ".milestone-config/driver.json", '{"uiSurfaceGlobs":["src/**",""]}'), /uiSurfaceGlobs must hold no empty string/],
+    ["a designDocsDir under the runtime folder", ["x"], (r) => write(r.root, ".milestone-config/designer.json", '{"designDocsDir":".milestone-config/.runtime/x"}'), /designDocsDir must not be under \.milestone-config\/\.runtime/],
+    ["the runtime folder itself as designDocsDir", ["x"], (r) => write(r.root, ".milestone-config/designer.json", '{"designDocsDir":".milestone-config/.runtime"}'), /designDocsDir must not be under \.milestone-config\/\.runtime/],
+    ["a designDocsDir with a backslash", ["x"], (r) => write(r.root, ".milestone-config/designer.json", JSON.stringify({ designDocsDir: "docs\\design" })), /designDocsDir must use \/ as its separator/],
     ["an empty inline brief", [""], () => {}, /slug/],
     ["an inline brief with no letter or digit", ["!!! ???"], () => {}, /slug/],
     ["an inline brief whose first line is empty", ["\nAdd a thing"], () => {}, /slug/],
@@ -469,6 +522,7 @@ test("every command stops on a tracked file in the runtime folder with exit 1 an
       const line = refused(out, 1);
       assert.match(line, /is tracked by git/, sub);
       assert.doesNotMatch(line, RULE_LINE, sub);
+      assert.equal(line.startsWith("error: "), sub === "check" || sub === "approve", sub);
     }
     assert.equal(fs.existsSync(path.join(stagingPath(repo, "tracked"), "review.html")), false, sub);
 

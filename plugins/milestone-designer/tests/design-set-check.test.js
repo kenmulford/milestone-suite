@@ -245,7 +245,32 @@ test("a listed screen with no file fails listed-screen-no-file, and a file with 
   assert.match(out.stderr, /login/);
   const extra = fails({ "spec.md": SPEC, "screens/login.html": SCREEN, "screens/orphan.html": SCREEN }, ["screen-file-not-listed"]);
   assert.match(extra.stderr, /orphan/);
-  passes({ "spec.md": SPEC, "screens/login.html": SCREEN, "screens/notes.txt": "not a screen\n" });
+});
+
+test("an entry of screens/ that is not a regular <stem>.html file fails screen-entry-invalid, and a valid a-b.html passes", () => {
+  const spec = swap(MINIMAL, "## Per-screen layout\nx\n", "## Per-screen layout\n### a-b\nx\n");
+  passes({ "spec.md": spec, "screens/a-b.html": SCREEN });
+  const rows = [
+    ["foo.HTML", { "screens/foo.HTML": SCREEN }],
+    ["foo.htm", { "screens/foo.htm": SCREEN }],
+    ["foo.svg", { "screens/foo.svg": "<svg></svg>\n" }],
+    ["Foo.html", { "screens/Foo.html": SCREEN }],
+    ["notes.txt", { "screens/notes.txt": "not a screen\n" }],
+    ["sub", { "screens/sub/x.txt": "x\n" }],
+  ];
+  for (const [name, files] of rows) {
+    const out = fails({ "spec.md": spec, "screens/a-b.html": SCREEN, ...files }, ["screen-entry-invalid"]);
+    assert.ok(out.stderr.startsWith(`screen-entry-invalid: screens/${name} is not a regular <stem>.html file`), out.stderr);
+  }
+});
+
+test("a link in screens/ stops check with exit 1 and a line that is no rule line", { skip: process.platform === "win32" && "a symlink needs a privilege on Windows" }, () => {
+  const { repo, name, dir } = stage({ "spec.md": MINIMAL, "screens/real.html": SCREEN });
+  fs.symlinkSync(path.join(dir, "screens", "real.html"), path.join(dir, "screens", "link.html"));
+  const out = check(repo, [name]);
+  fs.rmSync(dir, { recursive: true });
+  assert.equal(out.status, 1, out.stderr);
+  assert.match(out.stderr, /^error: .*link\.html must not be a link\n$/);
 });
 
 test("a screen named in backticks in a parked row with a file fails parked-screen-drawn in place of screen-file-not-listed", () => {

@@ -83,7 +83,8 @@ test("commands holds review", () => {
 
 test("openerFor holds one row for darwin, win32 and any other platform", () => {
   assert.deepEqual(openerFor("darwin", "/tmp/r.html"), ["open", ["/tmp/r.html"]]);
-  assert.deepEqual(openerFor("win32", "C:\\r\\review.html"), ["cmd", ["/c", "start", "", "C:\\r\\review.html"]]);
+  assert.deepEqual(openerFor("win32", "C:\\r\\review.html"), ["explorer.exe", ["C:\\r\\review.html"]]);
+  assert.deepEqual(openerFor("win32", "C:\\a&b\\^c|d\\review.html"), ["explorer.exe", ["C:\\a&b\\^c|d\\review.html"]]);
   assert.deepEqual(openerFor("linux", "/tmp/r.html"), ["xdg-open", ["/tmp/r.html"]]);
   assert.deepEqual(openerFor("freebsd", "/tmp/r.html"), ["xdg-open", ["/tmp/r.html"]]);
 });

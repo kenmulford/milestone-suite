@@ -247,6 +247,14 @@ test("the config line prints the stderr line behind a 🔴 when driver.json is a
   }
 });
 
+test("a plugin:* domainSkills entry is expanded from the session's skill list in step 1, before the first agent call", () => {
+  const sentence =
+    "Expand `domainSkills` into names from the skill list of this session, because the read-only agents invoke exact names and cannot list skills. An entry ending in `:*` names every skill of that list that starts with the text before the `*`. Any other entry names itself when the list holds it. A name the list does not hold is passed to no agent";
+  const step = skill.stepText("Read the config");
+  assert.equal(step.split(sentence).length - 1, 1);
+  assert.ok(raw().indexOf(sentence) < raw().indexOf("`milestone-feeder:breakdown`"));
+});
+
 test("the title rungs run in order, with the 1.3.0 case, the milestone read and the tag read", () => {
   const step = skill.stepText("Resolve the title");
   assert.ok(step.includes(TITLE_ORDER));

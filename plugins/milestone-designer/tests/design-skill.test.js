@@ -101,7 +101,7 @@ test("the rule for a line that needs a human, the unattended rule and the no-app
   assert.ok(stops.includes(NO_APPROVAL));
   assert.ok(
     stops.includes(
-      "`discard` runs only on an answer of rejected, and never to clear a stop, because staging may hold an earlier run's work.",
+      "`discard` runs only on an answer of rejected or when the user asks for it, never on the skill's own initiative to clear a stop, because staging may hold an earlier run's work.",
     ),
   );
 });
@@ -118,7 +118,7 @@ test("the departure question is carried byte for byte once, in the departures st
   const step = skill.stepText("Ask each departure");
   assert.equal(step.split(DEPARTURE_QUESTION).length - 1, 1);
   assert.equal(raw().split(DEPARTURE_QUESTION).length - 1, 1);
-  assert.ok(step.includes("`{component, path, frameworkName, source}`"));
+  assert.ok(step.includes("`{component, path, frameworkName, source, screens}`"));
   assert.ok(step.includes("one question per row and up to four in a call"));
   assert.ok(step.includes("`custom: <component>, asked: \"<the user's words>\"`"));
   assert.ok(step.includes("one line per departure that starts with `🔴 <component> at <path>: ` and goes on with the question, which ends with `?`"));
@@ -321,4 +321,77 @@ test("no prompt names frontend-design and the text carries no capital-letter emp
   const text = raw();
   assert.ok(!text.toLowerCase().includes("frontend-design"));
   assertNoEmphasis(text.replace(/`[^`\n]*`/g, ""));
+});
+
+test("a redraw for a named change or a failing rule amends the entry with labels and a change key, in steps 7 and 9", () => {
+  const draw = skill.stepText("Draw");
+  assert.ok(draw.includes("the new visible words go into its `labels`"));
+  assert.ok(draw.includes("a `change` key"));
+  assert.ok(skill.stepText("Check").includes("`change` set to the failing rule line"));
+  assert.ok(skill.stepText("Approve or discard").includes("`change` set to the user's words"));
+});
+
+test("a Keep answer rewrites the affordance strings of each screen that uses the component, and the row names those screens", () => {
+  const step = skill.stepText("Ask each departure");
+  assert.ok(step.includes("`{component, path, frameworkName, source, screens}`"));
+  assert.ok(step.includes("`screens` names the screens whose affordances use the component"));
+  assert.ok(step.includes("rewrites that component's affordance strings in the `entry` of each screen of `screens` to the same `custom:` form"));
+});
+
+test("each wireframes call first deletes the staged file of each screen in screens that has one, so a failed drawing is left to check", () => {
+  const draw = skill.stepText("Draw");
+  assert.ok(draw.includes("Before each `wireframes` call, delete the staged file of each screen in `screens` that already has one, with the `rm` line of step 7, because a failed drawing would otherwise leave the old file and pass `check`."));
+  assert.ok(draw.includes("`listed-screen-no-file`"));
+});
+
+test("the start line runs in the session's working directory and every other design-set.js line in the root", () => {
+  const first = skill.stepText("Read the brief");
+  assert.ok(first.includes("Every other `design-set.js` line below runs with `<root>` as its working directory"));
+  assert.ok(first.includes("`start` finds `<root>` itself"));
+  assert.ok(first.includes("A file is read with the Read tool at its path joined to the session's working directory"));
+  assert.ok(skill.stepText("Start").includes("in the session's working directory"));
+});
+
+test("a start exit 4 names discard only when its line names the staging path, an approve exit 4 never does, and an empty SCREENS line no longer claims staging is unchanged", () => {
+  const start = skill.stepText("Start");
+  assert.ok(start.includes('After an exit 4 whose line names the staging path `.milestone-config/.runtime/designer/<slug>`, the turn also names `node "${CLAUDE_PLUGIN_ROOT}/scripts/design-set.js" discard <slug>` as the reset the user may ask for, with `<slug>` taken from that path and checked against the slug pattern'));
+  assert.ok(start.includes("After an exit 4 whose line names the design directory instead, the turn says the committed set's `Brief:` or the brief has to change and names no `discard`"));
+  assert.ok(!start.includes("the skill runs `discard` only when the user asks"), "the discard rule is stated once, in the stop rules");
+  const approve = skill.stepText("Approve or discard");
+  assert.ok(approve.includes("Exit 4 prints `🔴 ` followed by its line and names no `discard`, because an `approve` exit 4 always concerns the committed set"));
+  assert.ok(!approve.includes("discard <slug>"));
+  assert.ok(skill.stepText("Run the architect").includes("`The brief implies no screen, so no spec.md was written.`"));
+  assert.ok(!raw().includes("staging is unchanged"));
+});
+
+test("a plugin:* domainSkills entry is expanded from the session's skill list before the first agent call", () => {
+  const text = raw();
+  const sentence =
+    "Expand `domainSkills` into names from the skill list of this session, because the read-only agents invoke exact names and cannot list skills. An entry ending in `:*` names every skill of that list that starts with the text before the `*`. Any other entry names itself when the list holds it. A name the list does not hold is passed to no agent";
+  assert.equal(text.split(sentence).length - 1, 1);
+  assert.ok(text.indexOf(sentence) > text.indexOf('design-set.js" start'));
+  assert.ok(text.indexOf(sentence) < text.indexOf("`milestone-designer:ux-architect`"));
+  assert.ok(skill.stepText("Run the architect").includes("`domainSkills` is the expanded list"));
+});
+
+test("an ordered run goes on to step 11, not step 9", () => {
+  assert.ok(skill.stepText("Review").includes("A run that an order covers goes on to step 11 with no question."));
+});
+
+test("error: lines and screen-entry-invalid end the turn after the red circle instead of being fixed", () => {
+  const check = skill.stepText("Check");
+  assert.ok(check.includes("A line that starts `error: ` is not a rule line and ends the turn with `🔴 ` and the line"));
+  assert.ok(check.includes("`screen-entry-invalid` ends the turn the same way, because the skill writes only `<stem>.html` files and that entry was made by hand"));
+  assert.ok(skill.stepText("Approve or discard").includes("An `error: ` line and a `screen-entry-invalid` line end the turn here as step 7 says"));
+});
+
+test("a value that fails its pattern ends the run with a named kind", () => {
+  const stops = sectionOf(raw(), "Stop rules");
+  assert.ok(stops.includes("ends the run with `🔴 <value> is not a valid <kind>`, `<kind>` one of `slug`, `issue number`, `login`, `screen name`"));
+});
+
+test("the file-delete line single-quotes its path and escapes each quote", () => {
+  const check = skill.stepText("Check");
+  assert.equal(skill.spansOf(check).filter((s) => s.startsWith("rm -- ")).join("|"), "rm -- '<file>'");
+  assert.ok(check.includes("each `'` written `'\\''`, because `<root>` passes no pattern"));
 });
