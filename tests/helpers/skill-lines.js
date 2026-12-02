@@ -190,6 +190,24 @@ function gitLine(skill, line, values, env) {
 
 const DASH = new RegExp(`[${String.fromCharCode(0x2013, 0x2014)}]`);
 
+// One fixed string per statement; the failure message names it.
+function has(text, fixed) {
+  assert.ok(text.includes(fixed), `missing: ${fixed}`);
+}
+
+function once(text, fixed) {
+  assert.equal(text.split(fixed).length - 1, 1, `not exactly once: ${fixed}`);
+}
+
+const EMPHASIS = ["MUST", "NEVER", "ALWAYS", "CRITICAL", "IMPORTANT", "ONLY", "NOT", "DO"];
+
+// A prompt states a rule with its reason and never with capital letters; a caller that allows capitals inside code spans strips them first.
+function assertNoEmphasis(text) {
+  for (const word of EMPHASIS) {
+    assert.ok(!new RegExp(`\\b${word}\\b`).test(text), `capital-letter emphasis: ${word}`);
+  }
+}
+
 // The shape every SKILL.md keeps: no BOM, no CR, a final newline, under the line cap and no dash glyph.
 function assertSkillFile(file, { maxLines = 500 } = {}) {
   const bytes = fs.readFileSync(file);
@@ -225,4 +243,4 @@ function ruleMatches(rule, line) {
   return new RegExp(`^${escaped.join(".*")}$`).test(line);
 }
 
-module.exports = { skillLines, spansOf, tokenize, argvOf, runLine, readText, fold, gitLine, assertSkillFile, sectionOf, ascending, ruleMatches };
+module.exports = { skillLines, spansOf, tokenize, argvOf, runLine, readText, fold, gitLine, DASH, has, once, assertNoEmphasis, assertSkillFile, sectionOf, ascending, ruleMatches };

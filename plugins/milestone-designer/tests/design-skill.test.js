@@ -11,6 +11,7 @@ const {
   readText,
   fold,
   assertSkillFile,
+  assertNoEmphasis,
   sectionOf,
   ascending,
 } = require("../../../tests/helpers/skill-lines.js");
@@ -42,8 +43,8 @@ const LOOP = [
 
 const DEPARTURE_QUESTION =
   "We noticed this existing component isn't in line with <framework> <component name>. Do you want to align to the framework's convention or keep it custom?";
-const NO_ONE_TO_ANSWER = `With no one to answer (a print-mode, scheduled or driver run, or an \`AskUserQuestion\` call that returns no answer), new work uses the framework's own answer, the existing component is not touched, and the last message prints each departure as one line that starts with ${RED}, holds the question with the component's name and path, and ends with \`?\``;
-const NO_APPROVAL = `With neither, including in a print-mode run, no \`approve\` call is made and the turn ends at the review page with nothing moved, and its last message prints the \`review.html\` path and one line starting with ${RED} that asks for approval, changes or rejection`;
+const NO_ONE_TO_ANSWER = `With no one to answer (a print-mode, scheduled or driver run, or an \`AskUserQuestion\` call that returns no answer), new work uses the framework's own answer, the existing component is not touched, and the last message prints each departure as one line in the form step 4 gives, because an unattended run never ends a turn waiting on a human`;
+const NO_APPROVAL = "With neither, including in a print-mode run, no `approve` call is made and the turn ends at the review page with nothing moved, and its last message is the one step 8 gives";
 const FEEDER_MISSING =
   'The feeder is not installed here, so nothing was planned. Run /milestone-feeder:plan "<brief>" when it is.';
 const NO_SCREEN_LINE =
@@ -57,7 +58,6 @@ const lineOf = (subcommand) =>
 
 test("SKILL.md stays under 500 lines and has no BOM, no CR, no dash glyph and a final newline", () => {
   assertSkillFile(SKILL_FILE);
-  assert.ok(raw().split("\n").length < 500);
 });
 
 test("the frontmatter holds name design, a quoted argument-hint, a description and no disable-model-invocation", () => {
@@ -121,7 +121,8 @@ test("the departure question is carried byte for byte once, in the departures st
   assert.ok(step.includes("`{component, path, frameworkName, source}`"));
   assert.ok(step.includes("one question per row and up to four in a call"));
   assert.ok(step.includes("`custom: <component>, asked: \"<the user's words>\"`"));
-  assert.ok(step.includes("`🔴 <component> at <path>: ` followed by the question"));
+  assert.ok(step.includes("one line per departure that starts with `🔴 <component> at <path>: ` and goes on with the question, which ends with `?`"));
+  assert.equal(raw().split("<component> at <path>").length - 1, 1, "the unattended line's shape is stated in step 4 alone");
   assert.ok(
     step.includes(
       "no `parked, needs input:` row is written for it",
@@ -152,6 +153,8 @@ test("spec.md headings are named in the contract order, Copy last", () => {
   ]);
   assert.ok(spec.includes("The frames fix layout and words, and the app's own pattern decides navigation."));
   assert.ok(spec.includes("no `Status:` line, because `approve` writes it"));
+  assert.ok(!spec.includes("drawing call"), "the ask-before-draw order is stated in the stop rules alone");
+  assert.ok(sectionOf(raw(), "Stop rules").includes("No `spec.md` and no drawing call comes before every departure is asked, because the answer decides which control a screen keeps, and an order answers no departure."));
 });
 
 test("the no-screen stop is in step 1, before the start line, and names no command", () => {
@@ -250,12 +253,16 @@ test("start exits, the workflow error, the architect and the review path are car
   const review = skill.stepText("Review");
   assert.ok(review.includes("Print the path that `review` prints as its last stdout line, because a started opener can still show nothing."));
   assert.ok(review.includes(`\`${RED} Approve this design, name the changes you want, or reject it?\``));
+  ascending(review, ["with the departure lines of an unattended run first, then the path, then the line", `${RED} Approve this design`]);
 });
 
 test("the order step calls the feeder skill with the briefRef in double quotes after approve, and asks no approval", () => {
   const step = skill.stepText("Carry on when ordered");
   assert.ok(step.includes("so no approval question is asked"));
-  assert.ok(step.includes("After every departure was asked"));
+  assert.ok(step.includes("The run reaches step 8 and then runs `approve`"));
+  assert.equal(raw().split("An order covers").length - 1, 1, "an order is defined once");
+  assert.ok(sectionOf(raw(), "Stop rules").includes("or on an order that covers design and what follows, because `approve` moves the set into the design directory"));
+  assert.ok(!raw().includes("it is the approval"));
   assert.ok(step.includes("calls the Skill tool with the skill `milestone-feeder:plan` and the `briefRef` of the run in double quotes as its args"));
   assert.ok(step.includes("the run ends with the set approved"));
   assert.ok(step.indexOf("`approve`") < step.indexOf("milestone-feeder:plan"));
@@ -313,8 +320,5 @@ test("the workflow the skill calls is allowed by the shared permission rules", (
 test("no prompt names frontend-design and the text carries no capital-letter emphasis", () => {
   const text = raw();
   assert.ok(!text.toLowerCase().includes("frontend-design"));
-  const prose = text.replace(/`[^`\n]*`/g, "");
-  for (const word of ["MUST", "NEVER", "ALWAYS", "ONLY", "NOT", "DO"]) {
-    assert.ok(!new RegExp(`\\b${word}\\b`).test(prose), word);
-  }
+  assertNoEmphasis(text.replace(/`[^`\n]*`/g, ""));
 });

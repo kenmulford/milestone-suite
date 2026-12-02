@@ -4,20 +4,16 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
 
-const { tempPool } = require("../../../tests/helpers/temp.js");
 const { repoPool } = require("../../../tests/helpers/repo.js");
+const { SCRIPT, write, swap, stagingPath, sharedRepo, stage, cli, tree } = require("./helpers/design-set.js");
 
 const PLUGIN = path.resolve(__dirname, "..");
-const SCRIPT = path.join(PLUGIN, "scripts", "design-set.js");
-const { commands } = require(SCRIPT);
+const { commands, run } = require(SCRIPT);
 
-const temp = tempPool();
 const repoOf = repoPool();
 
 const BOM = String.fromCharCode(0xfeff);
-const RUNTIME = ".milestone-config/.runtime/designer";
 const RULE_LINE = /^[a-z]+(-[a-z]+)+: /;
 
 const SPEC = `Status: approved 2026-12-01
@@ -79,50 +75,24 @@ x
 x
 `;
 
-function write(root, rel, content) {
-  const file = path.join(root, rel);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, content);
-  return file;
-}
-
-// A swap that finds nothing would leave a valid set and make its test pass for the wrong reason.
-function swap(text, from, to) {
-  assert.ok(text.includes(from), `fixture lacks ${JSON.stringify(from)}`);
-  return text.replace(from, to);
-}
-
-let shared = null;
-let count = 0;
-const sharedRepo = () => {
-  if (shared === null) shared = repoOf();
-  return shared;
-};
-
-// Stages a set under a fresh slug of the shared repo; files maps a path in the set to its content.
-function stage(files, repo = sharedRepo(), name = `set-${++count}`) {
-  fs.mkdirSync(path.join(repo.root, ...RUNTIME.split("/"), name), { recursive: true });
-  for (const [rel, content] of Object.entries(files)) write(repo.root, `${RUNTIME}/${name}/${rel}`, content);
-  return { repo, name };
-}
-
-function check(repo, args, cwd = repo.root) {
-  const out = spawnSync(process.execPath, [SCRIPT, "check", ...args], { cwd, env: repo.env, encoding: "utf8" });
-  return { status: out.status, stdout: out.stdout, stderr: out.stderr };
-}
+// In process, so a rule case does not start a child; the cases that read exit codes or bytes use cli().
+const check = (repo, args) => run(["check", ...args], repo.root);
 
 const lines = (out) => out.stderr.split("\n").filter((l) => l !== "");
 const rules = (out) => lines(out).map((l) => l.split(":")[0]);
 
+// Each helper deletes the set it staged, so the shared repo does not grow.
 function passes(files) {
-  const { repo, name } = stage(files);
+  const { repo, name, dir } = stage(files);
   const out = check(repo, [name]);
+  fs.rmSync(dir, { recursive: true });
   assert.deepEqual([out.status, out.stdout, out.stderr], [0, "ok\n", ""]);
 }
 
 function fails(files, expected) {
-  const { repo, name } = stage(files);
+  const { repo, name, dir } = stage(files);
   const out = check(repo, [name]);
+  fs.rmSync(dir, { recursive: true });
   assert.equal(out.status, 1, out.stderr + out.stdout);
   assert.equal(out.stdout, "");
   assert.deepEqual(rules(out), expected, out.stderr);
@@ -139,6 +109,9 @@ test("commands holds check", () => {
 
 test("a set that meets the contract exits 0 and prints ok on stdout", () => {
   passes({ "spec.md": SPEC, "screens/login.html": SCREEN, "review.html": "<p>review page</p>\n" });
+  const { repo, name } = stage({ "spec.md": SPEC, "screens/login.html": SCREEN });
+  const out = cli(repo, "check", [name]);
+  assert.deepEqual([out.status, out.stdout, out.stderr], [0, "ok\n", ""]);
 });
 
 test("a set with no screens, no Status line, no Copy, no custom row and no parked row exits 0", () => {
@@ -456,26 +429,12 @@ test("one run prints every failure, each as one rule: detail line on stderr", ()
     "screens/login.html": "<script>x()</script>",
     "screens/orphan.html": '<img src="http://x.test/a.png">',
   });
-  const out = check(repo, [name]);
+  const out = cli(repo, "check", [name]);
   assert.equal(out.status, 1);
   assert.equal(out.stdout, "");
   assert.deepEqual(rules(out).sort(), ["bad-status-line", "empty-control", "missing-brief-line", "screen-external-reference", "screen-file-not-listed", "screen-script"]);
   for (const line of lines(out)) assert.match(line, RULE_LINE);
 });
-
-function tree(dir) {
-  const rows = [];
-  const walk = (d) => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      const full = path.join(d, e.name);
-      const st = fs.lstatSync(full);
-      rows.push(`${path.relative(dir, full).split(path.sep).join("/")} ${st.isDirectory() ? "dir" : `${st.mtimeMs}:${fs.readFileSync(full).toString("base64")}`}`);
-      if (e.isDirectory()) walk(full);
-    }
-  };
-  walk(dir);
-  return rows.join("\n");
-}
 
 test("a staged set seeded from a failing committed set is reported, and the staged and committed sets stay byte for byte", () => {
   const repo = repoOf();
@@ -484,7 +443,7 @@ test("a staged set seeded from a failing committed set is reported, and the stag
   write(repo.root, "docs/designs/login/screens/login.html", "<script>x()</script>");
   repo.git(["add", "--", "docs"]);
   repo.git(["commit", "-m", "add a failing set"]);
-  const staged = path.join(repo.root, ...RUNTIME.split("/"), "login");
+  const staged = stagingPath(repo, "login");
   fs.mkdirSync(path.dirname(staged), { recursive: true });
   fs.cpSync(committed, staged, { recursive: true });
   const before = [tree(committed), tree(staged)];
@@ -495,23 +454,22 @@ test("a staged set seeded from a failing committed set is reported, and the stag
   assert.equal(repo.git(["status", "--porcelain", "--", "docs"]), "");
 });
 
-test("a tracked file under the runtime folder stops the run with exit 1, the child's line and no rule name", () => {
-  const repo = repoOf();
-  write(repo.root, `${RUNTIME}/tracked/spec.md`, MINIMAL);
-  repo.git(["add", "-f", "--", RUNTIME]);
-  const out = check(repo, ["tracked"]);
-  assert.equal(out.status, 1, out.stderr);
+test("a dangling spec.md link in staging stops check with exit 1 and the runtime-dir line", { skip: process.platform === "win32" && "a symlink needs a privilege on Windows" }, () => {
+  const { repo, name, dir } = stage({}, { repo: repoOf() });
+  fs.symlinkSync(path.join(dir, "nowhere.md"), path.join(dir, "spec.md"));
+  const out = check(repo, [name]);
+  assert.equal(out.status, 1, out.stderr + out.stdout);
   assert.equal(out.stdout, "");
   assert.equal(lines(out).length, 1, out.stderr);
+  assert.match(out.stderr, /spec\.md must not be a link/);
   assert.doesNotMatch(out.stderr, RULE_LINE);
 });
 
 test("check works from a folder below the repo root", () => {
-  const repo = sharedRepo();
-  const { name } = stage({ "spec.md": MINIMAL });
-  const sub = path.join(repo.root, "nested");
-  fs.mkdirSync(sub, { recursive: true });
-  const out = check(repo, [name], sub);
+  const { repo, name } = stage({ "spec.md": MINIMAL });
+  const nested = path.join(repo.root, "nested");
+  fs.mkdirSync(nested, { recursive: true });
+  const out = cli(repo, "check", [name], { cwd: nested });
   assert.deepEqual([out.status, out.stdout, out.stderr], [0, "ok\n", ""]);
 });
 
@@ -531,12 +489,4 @@ test("the contract lists each rule of check, and the plugin copy is the same fil
     assert.ok(section.includes(line), line);
   }
   assert.equal(fs.readFileSync(path.join(PLUGIN, "contracts", "design-set.md"), "utf8"), text);
-});
-
-test("check reads a staged set from a temp folder with no git repository around it", () => {
-  const dir = temp("check-nogit-");
-  const out = spawnSync(process.execPath, [SCRIPT, "check", "none"], { cwd: dir, encoding: "utf8" });
-  assert.notEqual(out.status, 0);
-  assert.equal(out.stdout, "");
-  assert.doesNotMatch(out.stderr, RULE_LINE);
 });

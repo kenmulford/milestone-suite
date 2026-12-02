@@ -23,7 +23,6 @@ const CONTRACT_FILES = [
 
 const tmp = tempPool();
 const manifest = () => JSON.parse(fs.readFileSync(MANIFEST, "utf8"));
-const wordCount = (text) => text.split(/\s+/).filter(Boolean).length;
 
 function walk(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -46,11 +45,12 @@ const needsClaude = {
   skip: !claudeFound && "the claude command is not on PATH",
 };
 
-// The copy sits in a scratch folder so the real plugin is never edited.
+// The copy sits in a scratch folder so the real plugin is never edited. It leaves out evals/ and tests/, which validate does not read and which hold most of the files.
 function scratchCopy() {
   const root = tmp("designer-skeleton-");
   const dest = path.join(root, "plugins", NAME);
-  fs.cpSync(PLUGIN, dest, { recursive: true });
+  const left = new Set(["evals", "tests"]);
+  fs.cpSync(PLUGIN, dest, { recursive: true, filter: (src) => !left.has(path.relative(PLUGIN, src)) });
   return { root, dest, rel: `plugins/${NAME}` };
 }
 
@@ -88,18 +88,6 @@ test("LICENSE is the MIT text of the other plugins and CHANGELOG.md holds Unrele
   assert.ok(changelog.startsWith("# Changelog"));
   const headings = changelog.split(/\r?\n/).filter((l) => l.startsWith("## "));
   assert.deepEqual(headings, ["## Unreleased"]);
-});
-
-test("README is longer than 40 words and states the requirements and the install line", () => {
-  const readme = fs.readFileSync(path.join(PLUGIN, "README.md"), "utf8");
-  assert.ok(wordCount(readme) > 40, `${wordCount(readme)} words`);
-  assert.ok(readme.includes("Claude Code 2.1.299 or later"));
-  assert.ok(readme.includes("Node 22 or later"));
-  assert.ok(
-    readme.includes(
-      `/plugin install ${NAME} --marketplace kenmulford/milestone-suite`,
-    ),
-  );
 });
 
 test("contracts holds the five files its copy table names and nothing else", () => {

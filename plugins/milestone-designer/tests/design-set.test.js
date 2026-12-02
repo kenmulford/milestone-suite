@@ -7,23 +7,22 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const { tempPool } = require("../../../tests/helpers/temp.js");
-const { repoPool } = require("../../../tests/helpers/repo.js");
+const { repoPool, commitFile } = require("../../../tests/helpers/repo.js");
 const { stubPool, skip } = require("../../../tests/helpers/gh.js");
-
-const PLUGIN = path.resolve(__dirname, "..");
-const SCRIPT = path.join(PLUGIN, "scripts", "design-set.js");
-const { commands, spawnTool } = require(SCRIPT);
+const { fold } = require("../../../tests/helpers/skill-lines.js");
+const { SCRIPT, RUNTIME, write, stagingPath, cli, refused, tree } = require("./helpers/design-set.js");
+const { commands, run, spawnTool } = require(SCRIPT);
 
 const temp = tempPool();
 const repoOf = repoPool();
 const stubOf = stubPool();
 
 const BOM = String.fromCharCode(0xfeff);
+const RULE_LINE = /^[a-z]+(-[a-z]+)+: /;
 const VAR = "NoDefaultCurrentDirectoryInExePath";
 const USAGE = "usage: design-set.js <start|check|review|approve|discard>";
 const GATE = "No filled section in .project/design-system.md. Run /milestone-bootstrapper:plan.";
 const KEYS = ["slug", "staging", "design", "briefRef", "briefPath", "domainSkills", "uiSurfaceGlobs", "designDocs"];
-const RUNTIME = ".milestone-config/.runtime/designer";
 
 const FILLED = `# Design system
 
@@ -70,27 +69,19 @@ None
 | None | none needed |
 `;
 
-const fold = (s) => String(s).replaceAll("\\", "/");
-
-function write(root, rel, content) {
-  const file = path.join(root, rel);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, content);
-  return file;
-}
-
 function ready(doc = FILLED) {
   const repo = repoOf();
   if (doc !== null) write(repo.root, ".project/design-system.md", doc);
   return repo;
 }
 
-function start(repo, args, { cwd = repo.root, gh } = {}) {
-  const argv = [SCRIPT, "start", ...args];
-  const out = gh
-    ? gh.run(process.execPath, argv, { cwd, env: gh.env(repo.env) })
-    : spawnSync(process.execPath, argv, { cwd, env: repo.env, encoding: "utf8" });
-  return { status: out.status, stdout: out.stdout, stderr: out.stderr };
+// In process unless the case needs a gh stub first on PATH or a working folder other than the root.
+function start(repo, args, { cwd, gh } = {}) {
+  if (gh) {
+    const out = gh.run(process.execPath, [SCRIPT, "start", ...args], { cwd: cwd ?? repo.root, env: gh.env(repo.env) });
+    return { status: out.status, stdout: out.stdout, stderr: out.stderr };
+  }
+  return cwd ? cli(repo, "start", args, { cwd }) : run(["start", ...args], repo.root);
 }
 
 const printed = (out) => {
@@ -99,42 +90,13 @@ const printed = (out) => {
   return JSON.parse(out.stdout);
 };
 
-// A refusal is one stderr line, an empty stdout and the status asked for; the line is returned.
-function refused(out, status) {
-  assert.equal(out.status, status, out.stderr + out.stdout);
-  assert.equal(out.stdout, "");
-  const parts = out.stderr.split("\n");
-  assert.equal(parts.length, 2, out.stderr);
-  assert.equal(parts[1], "");
-  return parts[0];
-}
-
 // Every file and folder outside .git, so a refusal can be shown to write nothing.
-function snapshot(root) {
-  const rows = [];
-  const walk = (dir) => {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      if (dir === root && e.name === ".git") continue;
-      const full = path.join(dir, e.name);
-      const st = fs.lstatSync(full);
-      rows.push(`${fold(path.relative(root, full))} ${st.isDirectory() ? "dir" : `${st.size}:${st.mtimeMs}`}`);
-      if (e.isDirectory()) walk(full);
-    }
-  };
-  walk(root);
-  return rows.join("\n");
-}
+const snapshot = (root) => tree(root, { skip: (rel) => rel === ".git" });
 
 const issueRow = (n, title) => ({ match: ["issue", "view", String(n), "--json", "title"], stdout: JSON.stringify({ title }) });
-const readStaged = (repo, name, file) => fs.readFileSync(path.join(repo.root, ...RUNTIME.split("/"), name, file));
-const stagedExists = (repo, name, file) => fs.existsSync(path.join(repo.root, ...RUNTIME.split("/"), name, file));
+const readStaged = (repo, name, file) => fs.readFileSync(path.join(stagingPath(repo, name), file));
+const stagedExists = (repo, name, file) => fs.existsSync(path.join(stagingPath(repo, name), file));
 const designStatus = (repo, dir = "docs/designs") => repo.git(["status", "--porcelain", "--", dir]);
-
-function commit(repo, rel, content) {
-  write(repo.root, rel, content);
-  repo.git(["add", "--", rel]);
-  repo.git(["commit", "-m", `add ${rel}`]);
-}
 
 function writeSet(repo, name, brief, extra = "") {
   const head = brief === null ? "" : `Brief: ${brief}\n`;
@@ -294,7 +256,7 @@ test("a set with no Brief: line, a Brief: line after its first ## heading, or th
   writeSet(repo, "login-flow", null, "Brief: briefs/other.md\n");
   assert.equal(printed(start(repo, ["Login flow"])).slug, "login-flow");
 
-  commit(repo, "briefs/login-flow.md", "Plain text brief\n");
+  commitFile(repo, "briefs/login-flow.md", "Plain text brief\n");
   writeSet(repo, "login-flow", "briefs/login-flow.md");
   const json = printed(start(repo, ["briefs/login-flow.md"]));
   assert.equal(json.briefRef, "briefs/login-flow.md");
@@ -344,6 +306,27 @@ test("a staged spec.md that names another brief exits 4 with the staged path and
   assert.equal(snapshot(repo.root), before);
 });
 
+test("a link at <design>/<slug> whose target holds a set naming another brief exits 1, not 4, and writes nothing", { skip: process.platform === "win32" && "a symlink needs a privilege on Windows" }, () => {
+  const repo = ready();
+  const target = temp("design-link-");
+  write(target, "spec.md", "Status: approved 2026-12-01\nBrief: briefs/other.md\n\n## Flows\n");
+  fs.mkdirSync(path.join(repo.root, "docs", "designs"), { recursive: true });
+  fs.symlinkSync(target, path.join(repo.root, "docs", "designs", "login-flow"), "dir");
+  const before = snapshot(repo.root);
+  assert.match(refused(start(repo, ["Login flow"]), 1), /docs\/designs\/login-flow must be a real folder/);
+  assert.equal(snapshot(repo.root), before);
+});
+
+test("a dangling spec.md link in staging exits 1 from start with one must-be-real line and writes nothing", { skip: process.platform === "win32" && "a symlink needs a privilege on Windows" }, () => {
+  const repo = ready();
+  const dir = stagingPath(repo, "login-flow");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.symlinkSync(path.join(dir, "nowhere.md"), path.join(dir, "spec.md"));
+  const before = snapshot(repo.root);
+  assert.match(refused(start(repo, ["Login flow"]), 1), /spec\.md must be a real path, not a link$/);
+  assert.equal(snapshot(repo.root), before);
+});
+
 test("a copied brief whose bytes differ from the brief.md at the design folder or the staging folder exits 4 and writes nothing", () => {
   for (const dir of ["docs/designs/login-flow", `${RUNTIME}/login-flow`]) {
     const repo = ready();
@@ -376,7 +359,7 @@ test("a file brief outside the repo is copied", () => {
 
 test("a tracked brief and an ignored brief are not copied and keep their repo path", () => {
   const repo = ready();
-  commit(repo, "briefs/tracked.md", "# Tracked brief\n");
+  commitFile(repo, "briefs/tracked.md", "# Tracked brief\n");
   write(repo.root, ".gitignore", "private/\n");
   write(repo.root, "private/kept.md", "# Kept brief\n");
   for (const [rel, name] of [["briefs/tracked.md", "tracked-brief"], ["private/kept.md", "kept-brief"]]) {
@@ -390,7 +373,7 @@ test("a tracked brief and an ignored brief are not copied and keep their repo pa
 
 test("the brief and the root are real paths, and a subfolder run finds the root", { skip: process.platform === "win32" && "a symlink needs a privilege on Windows" }, () => {
   const repo = ready();
-  commit(repo, "briefs/real.md", "no heading\n");
+  commitFile(repo, "briefs/real.md", "no heading\n");
   fs.symlinkSync("real.md", path.join(repo.root, "briefs", "link.md"));
   const json = printed(start(repo, ["briefs/link.md"]));
   assert.equal(json.slug, "real");
@@ -411,6 +394,17 @@ test("a designDocsDir outside the repo exits 0 with one stderr line and writes n
   assert.equal(out.stderr, `designDocsDir is outside the repo: ${fold(outside)}. Continuing.\n`);
   assert.equal(json.design, `${fold(outside)}/outside-dir`);
   assert.deepEqual(fs.readdirSync(outside), []);
+});
+
+test("a designDocsDir that names a regular file, or has one on its path, exits 1 from start with one line and writes nothing", () => {
+  for (const [configured, shown] of [["designs.txt", "designs.txt"], ["designs.txt/sub", "designs.txt/sub"]]) {
+    const repo = ready();
+    write(repo.root, "designs.txt", "not a folder\n");
+    write(repo.root, ".milestone-config/designer.json", JSON.stringify({ designDocsDir: configured }));
+    const before = snapshot(repo.root);
+    assert.equal(refused(start(repo, ["Login flow"]), 1), `${shown} must be a real folder`);
+    assert.equal(snapshot(repo.root), before, configured);
+  }
 });
 
 test("a usage, config, gh or slug error exits 1 with one line and writes nothing", () => {
@@ -453,10 +447,34 @@ test("a #<n> whose gh read fails exits 1 with one line and writes nothing", { sk
   }
 });
 
-test("a tracked file in the runtime folder stops the run with exit 1 and the copy's first line", () => {
-  const repo = ready();
-  write(repo.root, ".milestone-config/.runtime/leftover.txt", "x\n");
-  repo.git(["add", "-f", "--", ".milestone-config/.runtime/leftover.txt"]);
-  const line = refused(start(repo, ["Tracked runtime"]), 1);
-  assert.match(line, /is tracked by git/);
+// Every command reaches the runtime folder through one guard, so one table holds its three cases: a tracked file, a run from a folder below the root, and no repository around the run.
+// The last column is the exit code of that last case: start stops at the design-doc gate, check, review and approve at the absent staged set, and discard of an absent set is a no-op.
+const GUARDED = [
+  ["start", ["Tracked runtime"], 3],
+  ["check", ["tracked"], 2],
+  ["review", ["tracked"], 2],
+  ["approve", ["tracked"], 2],
+  ["discard", ["tracked"], 0],
+];
+
+test("every command stops on a tracked file in the runtime folder with exit 1 and the copy's first line, from the root and from a folder below it, and stops with no repository around the run", () => {
+  for (const [sub, args, bareStatus] of GUARDED) {
+    const repo = ready();
+    write(repo.root, `${RUNTIME}/tracked/spec.md`, "x\n");
+    write(repo.root, ".milestone-config/.runtime/leftover.txt", "x\n");
+    repo.git(["add", "-f", "--", ".milestone-config/.runtime"]);
+    const nested = path.join(repo.root, "nested");
+    fs.mkdirSync(nested);
+    for (const out of [run([sub, ...args], repo.root), cli(repo, sub, args, { cwd: nested })]) {
+      const line = refused(out, 1);
+      assert.match(line, /is tracked by git/, sub);
+      assert.doesNotMatch(line, RULE_LINE, sub);
+    }
+    assert.equal(fs.existsSync(path.join(stagingPath(repo, "tracked"), "review.html")), false, sub);
+
+    const bare = cli(null, sub, args, { cwd: temp("guard-nogit-"), env: process.env });
+    assert.equal(bare.status, bareStatus, bare.stderr + bare.stdout);
+    assert.equal(bare.stdout === "", bareStatus !== 0, sub);
+    assert.doesNotMatch(bare.stderr, RULE_LINE, sub);
+  }
 });

@@ -9,13 +9,13 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
+const { runtimeDir } = require("../contracts/runtime-dir.js");
 const { slug } = require("../contracts/slug.js");
 
-const RUNTIME_DIR = path.join(__dirname, "..", "contracts", "runtime-dir.js");
 const RUNTIME_REL = ".milestone-config/.runtime/designer";
 const NO_CWD_EXE = "NoDefaultCurrentDirectoryInExePath";
 const USAGE = "usage: design-set.js <start|check|review|approve|discard>";
-const START_USAGE = "usage: design-set.js start <brief>";
+const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 const DESIGN_SYSTEM = ".project/design-system.md";
 const TOKENS = ".project/tokens.json";
 const DEFAULT_DESIGN_DIR = "docs/designs";
@@ -35,6 +35,17 @@ const stripBom = (text) => (text.startsWith(BOM) ? text.slice(1) : text);
 const fold = (text) => String(text).replace(/\\/g, "/");
 const oneLine = (text) => String(text).replace(CONTROL, " ").trim();
 const isInside = (rel) => rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+const usageOf = (cmd) => `usage: design-set.js ${cmd} <${cmd === "start" ? "brief" : "slug"}>`;
+const fsStop = (status, what, err) => new Stop(status, `${what} (${err.code || "error"})`);
+// Split as find-design-set.js splits, so a BOM stays on the first line; only check reads past it, through linesOf.
+const splitLines = (data) => String(data).split(/\r?\n/);
+const linesOf = (data) => splitLines(stripBom(String(data)));
+
+// The header ends at the first line starting "## ", fenced or not, as find-design-set.js reads it.
+function headerOf(lines) {
+  const end = lines.findIndex((l) => l.startsWith("## "));
+  return lines.slice(0, end < 0 ? lines.length : end);
+}
 
 function lstatOrNull(p) {
   try {
@@ -43,6 +54,18 @@ function lstatOrNull(p) {
     if (err.code === "ENOENT") return null;
     throw err;
   }
+}
+
+// Windows paths differ in case alone, and git and realpath do not agree on the slash.
+const samePath = (a, b) => (process.platform === "win32" ? fold(a).toLowerCase() === fold(b).toLowerCase() : fold(a) === fold(b));
+
+// null when absent. A link, an entry that is not of `kind` ("file" or "folder"; any kind when it is omitted) and an entry with a link on its path are refused, so the one place that decides a path is real is here. `refusal` builds the Stop of a site whose message is its own.
+function realEntry(abs, shown, kind, refusal = () => new Stop(1, `${shown} must be a real ${kind}`)) {
+  const st = lstatOrNull(abs);
+  if (st === null) return null;
+  const wrong = st.isSymbolicLink() || (kind === "file" && !st.isFile()) || (kind === "folder" && !st.isDirectory());
+  if (wrong || !samePath(fs.realpathSync(abs), abs)) throw refusal();
+  return st;
 }
 
 // find-design-set.js treats only a regular file (after links) as a file brief and as a set file.
@@ -64,17 +87,20 @@ function childEnv() {
   return env;
 }
 
-function spawnTool(cmd, args, cwd) {
+function withNoCwdExe(fn) {
   const had = Object.hasOwn(process.env, NO_CWD_EXE);
   const saved = process.env[NO_CWD_EXE];
   process.env[NO_CWD_EXE] = "1";
-  let r;
   try {
-    r = spawnSync(cmd, args, { cwd, env: childEnv(), encoding: "utf8", maxBuffer: Infinity, windowsHide: true });
+    return fn();
   } finally {
     if (had) process.env[NO_CWD_EXE] = saved;
     else delete process.env[NO_CWD_EXE];
   }
+}
+
+function spawnTool(cmd, args, cwd) {
+  const r = withNoCwdExe(() => spawnSync(cmd, args, { cwd, env: childEnv(), encoding: "utf8", maxBuffer: Infinity, windowsHide: true }));
   const stderr = (r.stderr || "").replace(/\r/g, "");
   const status = r.error ? null : r.status;
   const first = stderr.split("\n").find((l) => l.trim() !== "");
@@ -117,7 +143,7 @@ function readJsonObject(root, name) {
     text = fs.readFileSync(path.join(root, rel), "utf8");
   } catch (err) {
     if (err.code === "ENOENT") return {};
-    throw new Stop(1, `${rel}: cannot read it (${err.code || "error"})`);
+    throw fsStop(1, `${rel}: cannot read it`, err);
   }
   let value;
   try {
@@ -141,17 +167,29 @@ function stringList(raw, key) {
   return [...value];
 }
 
+// `asked` is the path as designer.json names it, before a link on it is followed.
 function designDirOf(root, designer) {
   const value = Object.hasOwn(designer, "designDocsDir") ? designer.designDocsDir : DEFAULT_DESIGN_DIR;
   const bad = (why) => new Stop(1, `designer.json: designDocsDir ${why}`);
   if (typeof value !== "string" || value.trim() === "") throw bad("must be a non-empty string");
-  const dir = realPath(path.resolve(root, value));
+  const asked = path.resolve(root, value);
+  const dir = realPath(asked);
   const rel = path.relative(root, dir);
   const inside = isInside(rel);
   if (rel === "" || (inside && fold(rel).split("/")[0].toLowerCase() === ".git")) {
     throw bad("must not be the repo root or inside .git");
   }
-  return { dir, shown: inside ? fold(rel) : fold(dir), inside };
+  const shown = inside ? fold(rel) : fold(dir);
+  // A regular file, or a file on the path, would crash the first read below it with ENOTDIR.
+  let st = null;
+  try {
+    st = fs.lstatSync(dir);
+  } catch (err) {
+    if (err.code === "ENOTDIR") throw new Stop(1, `${shown} must be a real folder`);
+    if (err.code !== "ENOENT") throw err;
+  }
+  if (st !== null && !st.isDirectory()) throw new Stop(1, `${shown} must be a real folder`);
+  return { dir, asked, shown, inside };
 }
 
 function readConfig(root) {
@@ -168,7 +206,7 @@ function readConfig(root) {
 function sectionsOf(text) {
   const sections = [];
   let current = null;
-  for (const line of stripBom(text).split(/\r?\n/)) {
+  for (const line of linesOf(text)) {
     if (line.startsWith("## ")) {
       current = [];
       sections.push(current);
@@ -187,7 +225,7 @@ function assertDesignDocs(root) {
     text = fs.readFileSync(path.join(root, DESIGN_SYSTEM), "utf8");
   } catch (err) {
     if (["ENOENT", "ENOTDIR", "EISDIR"].includes(err.code)) throw new Stop(3, GATE_LINE);
-    throw new Stop(1, `${DESIGN_SYSTEM}: cannot read it (${err.code || "error"})`);
+    throw fsStop(1, `${DESIGN_SYSTEM}: cannot read it`, err);
   }
   if (!sectionsOf(text).some((lines) => !lines.some(unfilledLine))) throw new Stop(3, GATE_LINE);
 }
@@ -214,14 +252,13 @@ function readBrief(arg, root, cwd) {
   }
   const file = path.resolve(cwd, arg);
   if (!isFile(file)) {
-    const text = stripBom(arg);
-    return { kind: "inline", label: "the inline text", bytes: Buffer.from(arg, "utf8"), rel: null, source: text.split(/\r?\n/)[0] };
+    return { kind: "inline", label: "the inline text", bytes: Buffer.from(arg, "utf8"), rel: null, source: linesOf(arg)[0] };
   }
   let bytes;
   try {
     bytes = fs.readFileSync(file);
   } catch (err) {
-    throw new Stop(1, `cannot read the brief ${fold(file)} (${err.code})`);
+    throw fsStop(1, `cannot read the brief ${fold(file)}`, err);
   }
   const real = fs.realpathSync(file);
   const rel = path.relative(root, real);
@@ -253,48 +290,68 @@ function isCopied(brief, root, git) {
   return true;
 }
 
-function briefValueOf(buf) {
-  for (const line of buf.toString("utf8").split(/\r?\n/)) {
-    if (line.startsWith("## ")) return null;
+// null when the header holds no Brief: line, else its trimmed value. Every caller but check passes splitLines, because the feeder finds no Brief: line behind a BOM and the two scripts must agree on which folders are sets.
+function briefValueOf(lines) {
+  for (const line of headerOf(lines)) {
     const m = /^Brief:(.*)$/.exec(line);
     if (m !== null) return m[1].trim();
   }
   return null;
 }
 
-const readSet = (file) => (isFile(file) ? fs.readFileSync(file) : null);
+// A committed set is read through realEntry's folder only, so a regular file in it is read and a link is read as absent.
+function regularBytes(file) {
+  const st = lstatOrNull(file);
+  return st !== null && st.isFile() ? fs.readFileSync(file) : null;
+}
 
-// The staging folder is trusted only through the runtime-dir.js copy, which has not run yet, so a file in it is read only when no link is on its path.
+// designDocsDir may name a folder that is not ours, so a folder is a design set only when it holds a regular spec.md whose header has a Brief: value.
+function committedSet(dir) {
+  const st = lstatOrNull(dir);
+  if (st === null || !st.isDirectory()) return null;
+  const spec = regularBytes(path.join(dir, "spec.md"));
+  const briefValue = spec === null ? null : briefValueOf(splitLines(spec));
+  return briefValue ? { spec, briefValue } : null;
+}
+
+// The staging folder is trusted only through the runtimeDir call, which has not run yet, so a file in it is read only when no link is on its path.
 function readStaged(file) {
-  let real;
+  let st;
   try {
-    real = fs.realpathSync(file);
+    st = realEntry(file, fold(file), undefined, () => new Stop(1, `${fold(file)} must be a real path, not a link`));
   } catch (err) {
-    if (err.code === "ENOENT" || err.code === "ENOTDIR") return null;
+    if (err.code === "ENOTDIR") return null;
     throw err;
   }
-  if (real !== file) throw new Stop(1, `${fold(file)} must be a real path, not a link`);
-  return fs.lstatSync(real).isFile() ? fs.readFileSync(real) : null;
+  return st !== null && st.isFile() ? fs.readFileSync(file) : null;
 }
 
 // A set's Brief: value names this brief when it equals briefRef, or when it names <design>/brief.md and that file holds this brief's bytes, so a brief copied and later committed does not collide with its own set.
 function assertNoCollision(ctx) {
-  const sites = [
-    { shown: ctx.design, abs: ctx.designAbs, read: readSet },
-    { shown: ctx.staging, abs: ctx.stagingAbs, read: readStaged },
-  ];
+  // Each file of a site is read when first asked for and once.
+  const siteOf = (shown, abs, read) => {
+    const seen = new Map();
+    return {
+      shown,
+      file: (name) => {
+        if (!seen.has(name)) seen.set(name, read(path.join(abs, name)));
+        return seen.get(name);
+      },
+    };
+  };
+  const sites = [siteOf(ctx.design, ctx.designAbs, regularBytes), siteOf(ctx.staging, ctx.stagingAbs, readStaged)];
   for (const site of sites) {
-    const spec = site.read(path.join(site.abs, "spec.md"));
-    const value = spec === null ? null : briefValueOf(spec);
+    const spec = site.file("spec.md");
+    const value = spec === null ? null : briefValueOf(splitLines(spec));
     if (value === null) continue;
-    const own = site.read(path.join(site.abs, "brief.md"));
+    const own = site.file("brief.md");
     const copyRef = [`${ctx.design}/brief.md`, "<design>/brief.md"].includes(fold(value));
     const names = value === ctx.briefRef || (copyRef && ctx.bytes !== null && own !== null && own.equals(ctx.bytes));
     if (!names) throw new Stop(4, `the set at ${site.shown} has Brief: ${value}, which names another brief than ${ctx.briefRef}`);
   }
   if (!ctx.copied) return;
   for (const site of sites) {
-    const own = site.read(path.join(site.abs, "brief.md"));
+    const own = site.file("brief.md");
     if (own !== null && !own.equals(ctx.bytes)) {
       throw new Stop(4, `${site.shown}/brief.md holds another brief than ${ctx.label}`);
     }
@@ -302,9 +359,12 @@ function assertNoCollision(ctx) {
 }
 
 function runtimeFolder(root) {
-  const out = spawnTool(process.execPath, [RUNTIME_DIR, "designer"], root);
-  if (!out.ok) throw new Stop(1, out.problem);
-  const real = fs.realpathSync(out.stdout.split(/\r?\n/)[0]);
+  let real;
+  try {
+    real = runtimeDir("designer", root);
+  } catch (err) {
+    throw new Stop(1, String(err.message).split(/\r?\n/)[0]);
+  }
   if (fold(path.relative(root, real)) !== RUNTIME_REL) {
     throw new Stop(1, `the runtime folder is ${fold(real)}, not ${RUNTIME_REL}`);
   }
@@ -319,23 +379,22 @@ function makeStaging(root, name) {
   } catch (err) {
     if (err.code !== "EEXIST") throw err;
   }
-  const st = fs.lstatSync(dir);
-  if (st.isSymbolicLink() || !st.isDirectory()) throw new Stop(1, `${RUNTIME_REL}/${name} must be a real folder`);
+  realEntry(dir, `${RUNTIME_REL}/${name}`, "folder");
   return dir;
 }
 
 function copyBrief(dir, bytes, shown) {
   const target = path.join(dir, "brief.md");
-  const st = lstatOrNull(target);
-  if (st === null) {
+  const another = () => new Stop(4, `${shown}/brief.md holds another brief than this run's`);
+  if (realEntry(target, `${shown}/brief.md`, "file", another) === null) {
     fs.writeFileSync(target, bytes, { flag: "wx" });
-  } else if (!st.isFile() || !fs.readFileSync(target).equals(bytes)) {
-    throw new Stop(4, `${shown}/brief.md holds another brief than this run's`);
+  } else if (!fs.readFileSync(target).equals(bytes)) {
+    throw another();
   }
 }
 
 function start(args, cwd) {
-  if (args.length !== 1) throw new Stop(1, START_USAGE);
+  if (args.length !== 1) throw new Stop(1, usageOf("start"));
   const { root, git } = findRoot(cwd);
   const config = readConfig(root);
   assertDesignDocs(root);
@@ -356,27 +415,24 @@ function start(args, cwd) {
     briefRef = `${design}/brief.md`;
     briefPath = `${staging}/brief.md`;
   }
+  const committed = path.join(config.designDir.dir, name);
+  // assertNoCollision reads through the committed folder, so a link or a file there stops the run first.
+  realEntry(committed, design, "folder");
   assertNoCollision({
     briefRef,
     bytes: brief.bytes,
     copied,
     label: brief.label,
     design,
-    designAbs: path.join(config.designDir.dir, name),
+    designAbs: committed,
     staging,
     stagingAbs: path.join(root, ...staging.split("/")),
   });
 
-  const committed = path.join(config.designDir.dir, name);
-  const committedStat = lstatOrNull(committed);
-  if (committedStat !== null && (committedStat.isSymbolicLink() || !committedStat.isDirectory())) {
-    throw new Stop(1, `${design} must be a real folder`);
-  }
-
   const notice = config.designDir.inside ? "" : `designDocsDir is outside the repo: ${config.designDir.shown}. Continuing.\n`;
   const stagingDir = makeStaging(root, name);
   // An empty staging folder holds no run, so it is seeded; a staged run waiting for review is never overwritten, and discard is the reset. A folder that is not a design set is never copied, because designDocsDir may name a folder that is not ours.
-  if (committedStat !== null && isDesignSet(committed) && fs.readdirSync(stagingDir).length === 0) {
+  if (committedSet(committed) !== null && fs.readdirSync(stagingDir).length === 0) {
     try {
       copyTree(committed, stagingDir);
     } catch (err) {
@@ -472,8 +528,6 @@ function affordanceRows(lines, fenced) {
   return null;
 }
 
-const SLUG = /^[a-z0-9][a-z0-9-]*$/;
-const CHECK_USAGE = "usage: design-set.js check <slug>";
 const EXPECTED = ["Flows", "Per-screen layout", "Required states", "Affordances", "Pattern to mirror", "Gap resolutions"];
 // URL-valued attributes of the HTML spec's attribute index; any name ending in href (xlink:href) is judged too.
 const REFERENCING = new Set(["src", "href", "srcset", "action", "data", "poster", "formaction", "background", "ping", "codebase", "cite", "longdesc", "manifest", "archive", "lowsrc", "dynsrc"]);
@@ -522,9 +576,10 @@ function headingFailures(lines, fenced) {
   return out;
 }
 
+// null when the heading is absent: an exact "## <name>" line outside a fence, up to the next "## " line outside a fence.
 function sectionRange(lines, fenced, name) {
   const from = lines.findIndex((l, i) => !fenced[i] && l === `## ${name}`);
-  if (from < 0) return [];
+  if (from < 0) return null;
   const to = lines.findIndex((l, i) => i > from && !fenced[i] && l.startsWith("## "));
   return lines.slice(from + 1, to < 0 ? lines.length : to).map((l, i) => ({ text: l, fenced: fenced[from + 1 + i] }));
 }
@@ -653,54 +708,68 @@ function screenFailures(html, file) {
   return out;
 }
 
-// The staged set is read after the runtime-dir.js copy found no link or tracked file below the runtime folder, and readStaged still refuses a link, so a committed set is reachable only through its staged copy.
-function check(args, cwd) {
-  if (args.length !== 1) throw new Stop(2, CHECK_USAGE);
-  const name = args[0];
-  if (!SLUG.test(name)) throw new Stop(2, `${CHECK_USAGE}, where slug matches ${SLUG.source}`);
-  const { root } = findRoot(cwd);
+function slugArg(cmd, args) {
+  if (args.length !== 1) throw new Stop(2, usageOf(cmd));
+  if (!SLUG.test(args[0])) throw new Stop(2, `${usageOf(cmd)}, where slug matches ${SLUG.source}`);
+  return args[0];
+}
+
+// The staging folder of a slug, read only after runtimeDir found no link or tracked file below the runtime folder. `required` stops a slug with no staged set.
+function stagingOf(root, name, required = false) {
   const dir = path.join(runtimeFolder(root), name);
   const shown = `${RUNTIME_REL}/${name}`;
-  const st = lstatOrNull(dir);
-  if (st === null) throw new Stop(2, `no staged set at ${shown}`);
-  if (st.isSymbolicLink() || !st.isDirectory()) throw new Stop(1, `${shown} must be a real folder`);
+  const present = realEntry(dir, shown, "folder") !== null;
+  if (required && !present) throw new Stop(2, `no staged set at ${shown}`);
+  return { dir, shown, present };
+}
 
+function stagedScreens(dir, shown) {
   const screensDir = path.join(dir, "screens");
-  const sst = lstatOrNull(screensDir);
-  if (sst !== null && (sst.isSymbolicLink() || !sst.isDirectory())) throw new Stop(1, `${shown}/screens must be a real folder`);
+  if (realEntry(screensDir, `${shown}/screens`, "folder") === null) return [];
   const screens = [];
-  for (const file of sst === null ? [] : fs.readdirSync(screensDir).sort()) {
+  for (const file of fs.readdirSync(screensDir).sort()) {
     const bytes = file.endsWith(".html") ? readStaged(path.join(screensDir, file)) : null;
     if (bytes !== null) screens.push({ stem: file.slice(0, -".html".length), file: `screens/${file}`, html: bytes.toString("utf8") });
   }
+  return screens;
+}
 
+// The table rows of Gap resolutions with a cell that starts "parked, needs input:", each with its text and cells.
+function parkedRows(lines, fenced) {
+  return (sectionRange(lines, fenced, "Gap resolutions") ?? [])
+    .filter((l) => !l.fenced && /^[ \t]*\|/.test(l.text))
+    .map((l) => ({ text: l.text, cells: splitCells(l.text) }))
+    .filter((row) => row.cells.some((c) => c.startsWith("parked, needs input:")));
+}
+
+const reportOf = (failures) => `${failures.map(oneLine).join("\n")}\n`;
+
+// The staged set is read after the runtimeDir call found no link or tracked file below the runtime folder, and readStaged still refuses a link, so a committed set is reachable only through its staged copy. spec is the text of spec.md, null when there is none.
+function setFailures(dir, shown) {
+  const screens = stagedScreens(dir, shown);
   const failures = [];
   const raw = readStaged(path.join(dir, "spec.md"));
+  let spec = null;
   if (raw === null) {
     failures.push(`missing-spec: ${shown} has no spec.md`);
   } else {
-    const whole = raw.toString("utf8");
-    if (whole.startsWith(BOM)) failures.push("spec-bom: spec.md starts with a byte order mark");
-    const lines = stripBom(whole).split(/\r?\n/);
+    spec = raw.toString("utf8");
+    if (spec.startsWith(BOM)) failures.push("spec-bom: spec.md starts with a byte order mark");
+    const lines = linesOf(spec);
     const fenced = fenceMask(lines);
-    // The header ends at the first line starting "## ", fenced or not, as find-design-set.js reads it.
-    const first = lines.findIndex((l) => l.startsWith("## "));
-    const header = lines.slice(0, first < 0 ? lines.length : first);
-    const status = header.find((l) => l.startsWith("Status:"));
+    const status = headerOf(lines).find((l) => l.startsWith("Status:"));
     if (status !== undefined && !/^Status: approved \d{4}-\d{2}-\d{2}$/.test(status)) {
       failures.push(`bad-status-line: spec.md has "${status}", not "Status: approved <YYYY-MM-DD>"`);
     }
-    const brief = header.map((l) => /^Brief:(.*)$/.exec(l)).find((m) => m !== null);
-    if (brief === undefined || brief[1].trim() === "") failures.push("missing-brief-line: spec.md has no Brief: line with a value");
+    if (!briefValueOf(lines)) failures.push("missing-brief-line: spec.md has no Brief: line with a value");
     failures.push(...headingFailures(lines, fenced), ...affordanceFailures(lines, fenced));
 
-    const listed = sectionRange(lines, fenced, "Per-screen layout")
+    const listed = (sectionRange(lines, fenced, "Per-screen layout") ?? [])
       .filter((l) => !l.fenced && l.text.startsWith("### "))
       .map((l) => l.text.slice(4).trim());
     const parked = new Set();
-    for (const l of sectionRange(lines, fenced, "Gap resolutions")) {
-      if (l.fenced || !/^[ \t]*\|/.test(l.text) || !splitCells(l.text).some((c) => c.startsWith("parked, needs input:"))) continue;
-      for (const m of l.text.matchAll(/`([^`]+)`/g)) parked.add(m[1].trim());
+    for (const { text } of parkedRows(lines, fenced)) {
+      for (const m of text.matchAll(/`([^`]+)`/g)) parked.add(m[1].trim());
     }
     const stems = new Set(screens.map((s) => s.stem));
     for (const screen of listed) {
@@ -712,12 +781,17 @@ function check(args, cwd) {
     }
   }
   for (const s of screens) failures.push(...screenFailures(s.html, s.file));
-
-  if (failures.length === 0) return { status: 0, stdout: "ok\n", stderr: "" };
-  return { status: 1, stdout: "", stderr: `${failures.map(oneLine).join("\n")}\n` };
+  return { failures, spec };
 }
 
-const REVIEW_USAGE = "usage: design-set.js review <slug>";
+function check(args, cwd) {
+  const name = slugArg("check", args);
+  const staged = stagingOf(findRoot(cwd).root, name, true);
+  const { failures } = setFailures(staged.dir, staged.shown);
+  if (failures.length === 0) return { status: 0, stdout: "ok\n", stderr: "" };
+  return { status: 1, stdout: "", stderr: reportOf(failures) };
+}
+
 const REVIEW_SECTIONS = [
   ["Flows", "flows"],
   ["Required states", "required-states"],
@@ -744,36 +818,25 @@ function openerFor(platform, file) {
 // The opener is started detached, with no stdio, and never waited for, so a missing opener or a non-zero exit of one changes neither what review prints nor its exit code.
 function startOpener(file, cwd) {
   const [cmd, args] = openerFor(process.platform, file);
-  const had = Object.hasOwn(process.env, NO_CWD_EXE);
-  const saved = process.env[NO_CWD_EXE];
-  process.env[NO_CWD_EXE] = "1";
   try {
-    const child = spawn(cmd, args, { cwd, env: childEnv(), detached: true, stdio: "ignore", windowsHide: true });
-    child.on("error", () => {});
-    child.unref();
+    withNoCwdExe(() => {
+      const child = spawn(cmd, args, { cwd, env: childEnv(), detached: true, stdio: "ignore", windowsHide: true });
+      child.on("error", () => {});
+      child.unref();
+    });
   } catch {
     // The path is printed either way.
-  } finally {
-    if (had) process.env[NO_CWD_EXE] = saved;
-    else delete process.env[NO_CWD_EXE];
   }
 }
 
-// null when the heading is absent, as check reads one: an exact "## <name>" line outside a fence, up to the next "## " line outside a fence.
+// null when the heading is absent, as check reads one.
 function reviewSection(lines, fenced, name) {
-  if (!lines.some((l, i) => !fenced[i] && l === `## ${name}`)) return null;
-  const text = sectionRange(lines, fenced, name).map((l) => l.text).join("\n");
-  return text.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
+  const range = sectionRange(lines, fenced, name);
+  if (range === null) return null;
+  return range.map((l) => l.text).join("\n").replace(/^(?:[ \t]*\n)+/, "").trimEnd();
 }
 
-// The row test is check's: a table row with a cell that starts "parked, needs input:".
-function parkedItems(lines, fenced) {
-  return sectionRange(lines, fenced, "Gap resolutions")
-    .filter((l) => !l.fenced && /^[ \t]*\|/.test(l.text))
-    .map((l) => splitCells(l.text))
-    .filter((cells) => cells.some((c) => c.startsWith("parked, needs input:")))
-    .map((cells) => cells.join(" | "));
-}
+const parkedItems = (lines, fenced) => parkedRows(lines, fenced).map((row) => row.cells.join(" | "));
 
 function reviewPage(name, parked, screens, sections) {
   const out = [
@@ -810,61 +873,31 @@ function reviewPage(name, parked, screens, sections) {
 
 // open is a test seam: commands[name] calls with two arguments, so a run starts the real opener.
 function review(args, cwd, open = startOpener) {
-  if (args.length !== 1) throw new Stop(2, REVIEW_USAGE);
-  const name = args[0];
-  if (!SLUG.test(name)) throw new Stop(2, `${REVIEW_USAGE}, where slug matches ${SLUG.source}`);
-  const { root } = findRoot(cwd);
-  const dir = path.join(runtimeFolder(root), name);
-  const shown = `${RUNTIME_REL}/${name}`;
-  const st = lstatOrNull(dir);
-  if (st === null) throw new Stop(2, `no staged set at ${shown}`);
-  if (st.isSymbolicLink() || !st.isDirectory()) throw new Stop(1, `${shown} must be a real folder`);
+  const name = slugArg("review", args);
+  const { dir, shown } = stagingOf(findRoot(cwd).root, name, true);
   const raw = readStaged(path.join(dir, "spec.md"));
   if (raw === null) throw new Stop(2, `no spec.md at ${shown}/spec.md`);
 
-  const screensDir = path.join(dir, "screens");
-  const sst = lstatOrNull(screensDir);
-  if (sst !== null && (sst.isSymbolicLink() || !sst.isDirectory())) throw new Stop(1, `${shown}/screens must be a real folder`);
-  const screens = [];
-  for (const file of sst === null ? [] : fs.readdirSync(screensDir).sort()) {
-    const bytes = file.endsWith(".html") ? readStaged(path.join(screensDir, file)) : null;
-    if (bytes !== null) screens.push({ stem: file.slice(0, -".html".length), html: bytes.toString("utf8") });
-  }
-
-  const lines = stripBom(raw.toString("utf8")).split(/\r?\n/);
+  const screens = stagedScreens(dir, shown);
+  const lines = linesOf(raw);
   const fenced = fenceMask(lines);
   const sections = Object.fromEntries(REVIEW_SECTIONS.map(([heading]) => [heading, reviewSection(lines, fenced, heading)]));
   const target = path.join(dir, "review.html");
-  const tst = lstatOrNull(target);
-  if (tst !== null && !tst.isFile()) throw new Stop(1, `${shown}/review.html must be a regular file`);
+  realEntry(target, `${shown}/review.html`, "file", () => new Stop(1, `${shown}/review.html must be a regular file`));
   try {
     fs.writeFileSync(target, reviewPage(name, parkedItems(lines, fenced), screens, sections));
   } catch (err) {
-    throw new Stop(1, `cannot write ${shown}/review.html (${err.code || "error"})`);
+    throw fsStop(1, `cannot write ${shown}/review.html`, err);
   }
   open(target, dir);
   return { status: 0, stdout: `${target}\n`, stderr: "" };
 }
 
+// A killed approve leaves the committed set at .<slug>.old and no <slug>.
+const interrupted = (base, name) => lstatOrNull(path.join(base, name)) === null && lstatOrNull(path.join(base, `.${name}.old`)) !== null;
+
 // approve <slug>: prints /milestone-feeder:plan <brief> for a staged set that passes check, and replaces the committed set with it. Exit 0 is success, 1 a failed check (its stderr lines), runtime folder, copy or swap or a refusal to touch a folder that is not a design set, 2 a usage error, an invalid slug or no staged set.
 // discard <slug>: deletes the staged set and prints one line. Exit 0 is success or nothing staged, 1 a failed delete, a runtime folder error or a .<slug>.old left by a killed approve, 2 a usage error or an invalid slug.
-const approveUsage = (name) => `usage: design-set.js ${name} <slug>`;
-
-function slugArg(name, args) {
-  if (args.length !== 1) throw new Stop(2, approveUsage(name));
-  if (!SLUG.test(args[0])) throw new Stop(2, `${approveUsage(name)}, where slug matches ${SLUG.source}`);
-  return args[0];
-}
-
-// The staging folder of a slug, read only after the runtime-dir.js copy found no link below the runtime folder.
-function stagingOf(root, name) {
-  const dir = path.join(runtimeFolder(root), name);
-  const shown = `${RUNTIME_REL}/${name}`;
-  const st = lstatOrNull(dir);
-  if (st !== null && (st.isSymbolicLink() || !st.isDirectory())) throw new Stop(1, `${shown} must be a real folder`);
-  return { dir, shown, present: st !== null };
-}
-
 // Copies regular files and folders only, so a link or any other entry stops the copy and no target outside the set is read. The skip names are matched at the top level only.
 function copyTree(from, to, skip = []) {
   for (const name of fs.readdirSync(from)) {
@@ -887,8 +920,7 @@ function copyTree(from, to, skip = []) {
 function withStatus(text, day) {
   const lines = text.split("\n");
   const bare = (l) => l.replace(/\r$/, "");
-  const end = lines.findIndex((l) => l.startsWith("## "));
-  const head = end < 0 ? lines.length : end;
+  const head = headerOf(lines).length;
   const stamp = (l) => `Status: approved ${day}${l.endsWith("\r") ? "\r" : ""}`;
   const has = lines.some((l, i) => i < head && bare(l).startsWith("Status:"));
   const out = [];
@@ -910,66 +942,41 @@ function withStatus(text, day) {
   return out.join("\n");
 }
 
-// designDocsDir comes from the repo's own designer.json and may name any folder, so approve renames or deletes only a folder that holds a design set: a real folder with a regular spec.md whose header has a Brief: value, as briefValueOf reads it.
-function isDesignSet(dir) {
-  const st = lstatOrNull(dir);
-  if (st === null || !st.isDirectory()) return false;
-  const spec = path.join(dir, "spec.md");
-  const sst = lstatOrNull(spec);
-  if (sst === null || !sst.isFile()) return false;
-  const value = briefValueOf(fs.readFileSync(spec));
-  return value !== null && value !== "";
-}
-
-// Windows paths differ in case alone, and git and realpath do not agree on the slash.
-const samePath = (a, b) => (process.platform === "win32" ? fold(a).toLowerCase() === fold(b).toLowerCase() : fold(a) === fold(b));
-
-// The path approve reads is the one designer.json names, resolved from the repo root. designDirOf has already followed every link on it, so a different real path means a link would carry the rename and delete into its target, and the same check on each entry keeps one from leaving the real design folder.
-function assertReplaceable(root, designer, base, entries) {
-  const value = Object.hasOwn(designer, "designDocsDir") ? designer.designDocsDir : DEFAULT_DESIGN_DIR;
-  const asked = path.resolve(root, value);
+// designDocsDir comes from the repo's own designer.json and may name any folder, so approve renames or deletes only a folder that holds a design set. The path approve reads is the one designer.json names, and designDirOf has already followed every link on it, so a different real path means a link would carry the rename and delete into its target, and the same check on each entry keeps one from leaving the real design folder.
+function assertReplaceable(designDir, entries) {
+  const { dir: base, asked } = designDir;
   if (!samePath(asked, base)) {
     throw new Stop(1, `designDocsDir ${fold(asked)} has a link on its path and resolves to ${fold(base)}, so approve leaves it alone`);
   }
-  let realBase = null;
   for (const entry of entries) {
-    if (lstatOrNull(entry) === null) continue;
-    realBase ??= fs.realpathSync(base);
-    let real = null;
-    try {
-      real = fs.realpathSync(entry);
-    } catch (err) {
-      if (err.code !== "ENOENT" && err.code !== "ENOTDIR") throw err;
+    const linked = () => new Stop(1, `${fold(entry)} is a link or resolves outside ${fold(base)}, so approve leaves it alone`);
+    if (realEntry(entry, fold(entry), undefined, linked) !== null && committedSet(entry) === null) {
+      throw new Stop(1, `${fold(entry)} is not a design set, so approve leaves it alone`);
     }
-    if (real === null || !samePath(real, path.join(realBase, path.basename(entry)))) {
-      throw new Stop(1, `${fold(entry)} is a link or resolves outside ${fold(base)}, so approve leaves it alone`);
-    }
-    if (!isDesignSet(entry)) throw new Stop(1, `${fold(entry)} is not a design set, so approve leaves it alone`);
   }
 }
 
 function approve(args, cwd) {
   const name = slugArg("approve", args);
   const { root } = findRoot(cwd);
-  const staged = stagingOf(root, name);
-  if (!staged.present) throw new Stop(2, `no staged set at ${staged.shown}`);
-  const designer = readJsonObject(root, "designer");
-  const base = designDirOf(root, designer).dir;
+  const staged = stagingOf(root, name, true);
+  const designDir = designDirOf(root, readJsonObject(root, "designer"));
+  const base = designDir.dir;
   const design = path.join(base, name);
   const old = path.join(base, `.${name}.old`);
   const fresh = path.join(base, `.${name}.new`);
-  assertReplaceable(root, designer, base, [design, old, fresh]);
+  assertReplaceable(designDir, [design, old, fresh]);
 
-  // A killed run that left the old set at .<slug>.old and no <slug> is undone before check runs, so a failing check leaves the old set in place.
-  if (lstatOrNull(design) === null && lstatOrNull(old) !== null) fs.renameSync(old, design);
+  // A killed run that left the old set at .<slug>.old and no <slug> is undone before the rules run, so a failing set leaves the old set in place.
+  if (interrupted(base, name)) fs.renameSync(old, design);
   fs.rmSync(fresh, { recursive: true, force: true });
   fs.rmSync(old, { recursive: true, force: true });
 
-  const checked = check([name], cwd);
-  if (checked.status !== 0) return { status: 1, stdout: "", stderr: checked.stderr };
+  const { failures, spec: read } = setFailures(staged.dir, staged.shown);
+  if (failures.length > 0) return { status: 1, stdout: "", stderr: reportOf(failures) };
 
   const spec = path.join(staged.dir, "spec.md");
-  const text = withStatus(readStaged(spec).toString("utf8"), new Date().toISOString().slice(0, 10));
+  const text = withStatus(read, new Date().toISOString().slice(0, 10));
   fs.writeFileSync(spec, text);
 
   fs.mkdirSync(fresh, { recursive: true });
@@ -981,7 +988,7 @@ function approve(args, cwd) {
   fs.renameSync(fresh, design);
   fs.rmSync(old, { recursive: true, force: true });
   fs.rmSync(staged.dir, { recursive: true });
-  return { status: 0, stdout: `/milestone-feeder:plan ${oneLine(briefValueOf(Buffer.from(text, "utf8")))}\n`, stderr: "" };
+  return { status: 0, stdout: `/milestone-feeder:plan ${oneLine(briefValueOf(splitLines(text)))}\n`, stderr: "" };
 }
 
 function discard(args, cwd) {
@@ -990,13 +997,13 @@ function discard(args, cwd) {
   const staged = stagingOf(root, name);
   if (!staged.present) return { status: 0, stdout: `nothing is staged at ${staged.shown}\n`, stderr: "" };
   const base = designDirOf(root, readJsonObject(root, "designer")).dir;
-  if (lstatOrNull(path.join(base, name)) === null && lstatOrNull(path.join(base, `.${name}.old`)) !== null) {
+  if (interrupted(base, name)) {
     throw new Stop(1, `.${name}.old holds the committed set of ${name} and ${name} is absent, so staging is kept for the next approve`);
   }
   try {
     fs.rmSync(staged.dir, { recursive: true });
   } catch (err) {
-    throw new Stop(1, `cannot delete ${staged.shown} (${err.code || "error"})`);
+    throw fsStop(1, `cannot delete ${staged.shown}`, err);
   }
   return { status: 0, stdout: `deleted ${staged.shown}\n`, stderr: "" };
 }

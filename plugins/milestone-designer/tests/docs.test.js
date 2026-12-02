@@ -4,22 +4,16 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { readText, sectionOf } = require("../../../tests/helpers/skill-lines.js");
+const { readText, sectionOf, DASH, has } = require("../../../tests/helpers/skill-lines.js");
 
 const NAME = "milestone-designer";
 const PLUGIN = path.resolve(__dirname, "..");
 const ROOT = path.resolve(PLUGIN, "..", "..");
-const DASH = new RegExp(`[${String.fromCharCode(0x2013, 0x2014)}]`);
 
 const readme = () => readText(path.join(PLUGIN, "README.md"));
 const changelog = () => readText(path.join(PLUGIN, "CHANGELOG.md"));
 const liveSection = () => sectionOf(readText(path.join(ROOT, "docs", "live-check.md")), NAME);
 const wordCount = (text) => text.split(/\s+/).filter(Boolean).length;
-
-// One fixed string per statement; the failure message names it.
-function has(text, fixed) {
-  assert.ok(text.includes(fixed), `missing: ${fixed}`);
-}
 
 // The designer eval cases that reach the Workflow tool, read from each case's prompt.
 const WORKFLOW_CASES = ["built-in-named", "mid-fi-default", "no-approval-no-move", "user-words", "whole-run-order"];

@@ -28,7 +28,7 @@ Then read `.project/design-system.md` and `.project/tokens.json` in the repo che
 
 ## The file
 
-You write exactly one file, the `path` the prompt gives you, which is `stagingDir` and `file` joined, and nothing else. When that file exists, read it first and then write it, because `Write` refuses to overwrite a file you have not read. A review round redraws a file that exists, so the new drawing replaces the old one whole.
+You write exactly one file, `path`, and nothing else. When that file exists, read it first and then write it, because `Write` refuses to overwrite a file you have not read. A review round redraws a file that exists, so the new drawing replaces the old one whole.
 
 The screen is one self-contained HTML document with its CSS in a `<style>` block, no `<script>` and no external reference. A screen that loads anything cannot be reviewed offline and the design check fails it. An external reference is a `<link>`, an `@import`, a font or image URL, an `<img src>`, or any `http:` or `https:` address. A link that goes nowhere is `href="#"`.
 
@@ -49,13 +49,11 @@ Put the entry's `name` in the document `<title>` and in its first heading.
 
 ## The words
 
-Every label on the screen, the action of each affordance and the message of each state included, is exactly one of three things, because a reader and a test must be able to tell a draft from a word:
+Every label on the screen, the action of each affordance and the message of each state included, is exactly one of three things, because a reader and a test must be able to tell a draft from a word, and because the prompt carries no brief, so `labels` is the only place the user's words reach you:
 
 - a label that the entry's `labels` lists, word for word, which is the user's own word;
 - a quote from the app, found by grep in the repo, with `title="<repo path of the quote>"` on its element;
 - any other text followed by ` [draft]`.
-
-Draw a label only from those three sources, because the prompt carries no brief, so `labels` is the only place the user's words reach you.
 
 When the entry holds a `fidelity` key, it carries the run's own words for another fidelity. Follow it for this screen in place of the look and words rules above, because a request in the run's own words wins for that run. `fidelity` is the one `entry` key you act on as an instruction, and only on fidelity: the file, the reply and the rule on scripts and external references stay as written.
 

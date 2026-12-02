@@ -8,18 +8,15 @@ const { spawnSync } = require("node:child_process");
 
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { repoPool } = require("../../../tests/helpers/repo.js");
-
-const PLUGIN = path.resolve(__dirname, "..");
-const SCRIPT = path.join(PLUGIN, "scripts", "design-set.js");
+const { fold } = require("../../../tests/helpers/skill-lines.js");
+const { SCRIPT, RUNTIME, write, swap, stagingPath, sharedRepo, stage, cli, refused, tree } = require("./helpers/design-set.js");
 const { commands, run, openerFor } = require(SCRIPT);
 
 const temp = tempPool();
 const repoOf = repoPool();
 
-const RUNTIME = ".milestone-config/.runtime/designer";
 const RULE_LINE = /^[a-z]+(-[a-z]+)+: /;
 const POSIX = { skip: process.platform === "win32" && "cmd resolves from the system folder and a PATH stub cannot replace it" };
-const fold = (text) => String(text).replace(/\\/g, "/");
 
 const SPEC = `Status: approved 2026-12-01
 Brief: docs/designs/login/brief.md
@@ -62,33 +59,6 @@ The settings screen.
 const page = (name) => `<!doctype html><html><head><style>body{margin:0}</style></head><body><p>${name}</p></body></html>\n`;
 const SCREENS = { "screens/login.html": page("login"), "screens/settings.html": page("settings"), "screens/home.html": page("home") };
 
-function write(root, rel, content) {
-  const file = path.join(root, rel);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, content);
-  return file;
-}
-
-// A swap that finds nothing would leave the fixture whole and make its test pass for the wrong reason.
-function swap(text, from, to) {
-  assert.ok(text.includes(from), `fixture lacks ${JSON.stringify(from)}`);
-  return text.replace(from, to);
-}
-
-let shared = null;
-let count = 0;
-const sharedRepo = () => {
-  if (shared === null) shared = repoOf();
-  return shared;
-};
-
-// Stages a set under a fresh slug of the shared repo; files maps a path in the set to its content.
-function stage(files, repo = sharedRepo(), name = `set-${++count}`) {
-  fs.mkdirSync(path.join(repo.root, ...RUNTIME.split("/"), name), { recursive: true });
-  for (const [rel, content] of Object.entries(files)) write(repo.root, `${RUNTIME}/${name}/${rel}`, content);
-  return { repo, name, dir: path.join(repo.root, ...RUNTIME.split("/"), name) };
-}
-
 // The opener is a function the test hands in, so no test of review starts an opener, on any system.
 function review(repo, name, cwd = repo.root) {
   const opened = [];
@@ -97,35 +67,15 @@ function review(repo, name, cwd = repo.root) {
 }
 
 // run() holds the real opener, so it is called only for a run that fails before the opener starts.
-function refused(repo, args, cwd = repo.root) {
-  const out = run(["review", ...args], cwd);
-  assert.notEqual(out.status, 0, "a refusal exits non-zero");
-  assert.equal(out.stdout, "");
-  return out;
+function refuse(repo, args, status) {
+  return refused(run(["review", ...args], repo.root), status);
 }
 
-const stderrLines = (out) => out.stderr.split("\n").filter((l) => l !== "");
 const pageOf = (dir) => fs.readFileSync(path.join(dir, "review.html"), "utf8");
 const srcdocs = (html) => [...html.matchAll(/<iframe title="[^"]*" srcdoc="([^"]*)"/g)].map((m) => m[1]);
 const decode = (value) => value.replace(/&(amp|quot);/g, (_, entity) => (entity === "amp" ? "&" : '"'));
 const section = (html, id) => (new RegExp(`<section id="${id}">([^]*?)</section>`).exec(html) || [null, null])[1];
 const items = (html) => [...html.matchAll(/<li>([^]*?)<\/li>/g)].map((m) => m[1]);
-
-function snapshot(dir, skip = () => false) {
-  const rows = [];
-  const walk = (d) => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      const full = path.join(d, e.name);
-      const rel = fold(path.relative(dir, full));
-      if (skip(rel)) continue;
-      const st = fs.lstatSync(full);
-      rows.push(`${rel} ${st.isDirectory() ? "dir" : `${st.mtimeMs}:${fs.readFileSync(full).toString("base64")}`}`);
-      if (e.isDirectory()) walk(full);
-    }
-  };
-  walk(dir);
-  return rows.join("\n");
-}
 
 test("commands holds review", () => {
   assert.equal(typeof commands.review, "function");
@@ -273,27 +223,20 @@ test("a spec.md read with CRLF line ends gives the same page text with no carria
 test("no slug, a second argument or a slug outside the pattern exits 2 with one stderr line, no rule name and no file", () => {
   const repo = sharedRepo();
   for (const args of [[], ["a", "b"], ["Bad_Slug"], ["../x"], ["-a"], [""], ["a/b"], ["a.b"]]) {
-    const out = refused(repo, args);
-    assert.equal(out.status, 2, `${JSON.stringify(args)} ${out.stderr}`);
-    assert.equal(stderrLines(out).length, 1, out.stderr);
-    assert.doesNotMatch(out.stderr, RULE_LINE);
+    assert.doesNotMatch(refuse(repo, args, 2), RULE_LINE, JSON.stringify(args));
   }
-  assert.equal(fs.existsSync(path.join(repo.root, ...RUNTIME.split("/"), "x")), false);
+  assert.equal(fs.existsSync(stagingPath(repo, "x")), false);
 });
 
 test("an absent staging folder, and one with no spec.md, exit 2 with one stderr line naming the path and write no review.html", () => {
-  const absent = refused(sharedRepo(), ["never-staged"]);
-  assert.equal(absent.status, 2);
-  assert.equal(stderrLines(absent).length, 1);
-  assert.ok(fold(absent.stderr).includes(`${RUNTIME}/never-staged`), absent.stderr);
-  assert.equal(fs.existsSync(path.join(sharedRepo().root, ...RUNTIME.split("/"), "never-staged")), false);
+  const absent = refuse(sharedRepo(), ["never-staged"], 2);
+  assert.ok(fold(absent).includes(`${RUNTIME}/never-staged`), absent);
+  assert.equal(fs.existsSync(stagingPath(sharedRepo(), "never-staged")), false);
 
   const { repo, name, dir } = stage({ "screens/login.html": page("login") });
-  const out = refused(repo, [name]);
-  assert.equal(out.status, 2);
-  assert.equal(stderrLines(out).length, 1);
-  assert.ok(fold(out.stderr).includes(`${RUNTIME}/${name}/spec.md`), out.stderr);
-  assert.doesNotMatch(out.stderr, RULE_LINE);
+  const line = refuse(repo, [name], 2);
+  assert.ok(fold(line).includes(`${RUNTIME}/${name}/spec.md`), line);
+  assert.doesNotMatch(line, RULE_LINE);
   assert.equal(fs.existsSync(path.join(dir, "review.html")), false);
 });
 
@@ -301,9 +244,9 @@ test("a second review replaces review.html, and a run changes no file other than
   const repo = repoOf();
   write(repo.root, "docs/designs/login/spec.md", SPEC);
   write(repo.root, "docs/designs/login/screens/login.html", page("login"));
-  const { name, dir } = stage({ "spec.md": SPEC, ...SCREENS }, repo, "login");
+  const { name, dir } = stage({ "spec.md": SPEC, ...SCREENS }, { repo, name: "login" });
   const skip = (rel) => rel === "review.html";
-  const before = [snapshot(dir, skip), snapshot(path.join(repo.root, "docs"))];
+  const before = [tree(dir, { skip }), tree(path.join(repo.root, "docs"))];
 
   const first = review(repo, name);
   const html = pageOf(dir);
@@ -312,17 +255,15 @@ test("a second review replaces review.html, and a run changes no file other than
   assert.equal(pageOf(dir), html);
   assert.deepEqual([first.status, second.status], [0, 0]);
   assert.equal(first.opened.length + second.opened.length, 2);
-  assert.deepEqual([snapshot(dir, skip), snapshot(path.join(repo.root, "docs"))], before);
+  assert.deepEqual([tree(dir, { skip }), tree(path.join(repo.root, "docs"))], before);
 });
 
 test("a review.html that cannot be written exits 1 with one stderr line and starts no opener", () => {
   const { repo, name, dir } = stage({ "spec.md": SPEC });
   fs.mkdirSync(path.join(dir, "review.html"));
-  const out = refused(repo, [name]);
-  assert.equal(out.status, 1);
-  assert.equal(stderrLines(out).length, 1);
-  assert.ok(out.stderr.includes("review.html"), out.stderr);
-  assert.doesNotMatch(out.stderr, RULE_LINE);
+  const line = refuse(repo, [name], 1);
+  assert.ok(line.includes("review.html"), line);
+  assert.doesNotMatch(line, RULE_LINE);
 });
 
 test(
@@ -332,51 +273,30 @@ test(
     const { repo, name, dir } = stage({ "spec.md": SPEC });
     write(dir, "review.html", "old\n");
     fs.chmodSync(path.join(dir, "review.html"), 0o444);
-    const out = refused(repo, [name]);
-    assert.equal(out.status, 1);
-    assert.equal(stderrLines(out).length, 1);
+    refuse(repo, [name], 1);
     assert.equal(fs.readFileSync(path.join(dir, "review.html"), "utf8"), "old\n");
   },
 );
 
-test("a tracked file under the runtime folder stops the run with exit 1, the child's line, no rule name and no review.html", () => {
-  const repo = repoOf();
-  write(repo.root, `${RUNTIME}/tracked/spec.md`, SPEC);
-  repo.git(["add", "-f", "--", RUNTIME]);
-  const out = refused(repo, ["tracked"]);
-  assert.equal(out.status, 1, out.stderr);
-  assert.equal(stderrLines(out).length, 1, out.stderr);
-  assert.doesNotMatch(out.stderr, RULE_LINE);
-  assert.equal(fs.existsSync(path.join(repo.root, ...RUNTIME.split("/"), "tracked", "review.html")), false);
-});
-
 test("a link in the runtime folder stops the run with exit 1", { skip: process.platform === "win32" && "a symlink needs a privilege on Windows" }, () => {
   const repo = repoOf();
-  const { name, dir } = stage({ "spec.md": SPEC }, repo);
+  const { name, dir } = stage({ "spec.md": SPEC }, { repo });
   const elsewhere = temp("review-link-");
   fs.symlinkSync(elsewhere, path.join(dir, "linked"));
-  const out = refused(repo, [name]);
-  assert.equal(out.status, 1, out.stderr);
-  assert.equal(stderrLines(out).length, 1);
+  refuse(repo, [name], 1);
   assert.equal(fs.existsSync(path.join(dir, "review.html")), false);
   assert.deepEqual(fs.readdirSync(elsewhere), []);
 });
 
-test("review works from a folder below the repo root", () => {
+test("review works from a folder below the repo root and prints the absolute path of review.html", () => {
   const { repo, name, dir } = stage({ "spec.md": SPEC });
-  const sub = path.join(repo.root, "nested");
-  fs.mkdirSync(sub, { recursive: true });
-  const out = review(repo, name, sub);
+  const nested = path.join(repo.root, "nested");
+  fs.mkdirSync(nested, { recursive: true });
+  const out = review(repo, name, nested);
   assert.equal(out.status, 0, out.stderr);
   assert.equal(fold(out.stdout), `${fold(path.join(dir, "review.html"))}\n`);
-});
-
-test("review reads a staged set from a temp folder with no git repository around it", () => {
-  const dir = temp("review-nogit-");
-  const out = spawnSync(process.execPath, [SCRIPT, "review", "none"], { cwd: dir, encoding: "utf8" });
-  assert.notEqual(out.status, 0);
-  assert.equal(out.stdout, "");
-  assert.doesNotMatch(out.stderr, RULE_LINE);
+  assert.ok(path.isAbsolute(out.stdout.trim()));
+  assert.deepEqual(out.opened.map(fold), [fold(path.join(dir, "review.html"))]);
 });
 
 // The three spawn cases below start the real script, which starts an opener detached and never waits for it, so each case puts a stub first on PATH.
@@ -390,17 +310,13 @@ async function waitFor(file) {
   return false;
 }
 
-function cli(repo, name, env) {
-  return spawnSync(process.execPath, [SCRIPT, "review", name], { cwd: repo.root, env, encoding: "utf8" });
-}
-
 function openerCase(code) {
   const { repo, name, dir } = stage({ "spec.md": SPEC, ...SCREENS });
   const bin = temp("review-opener-");
   const mark = path.join(temp("review-mark-"), "args");
   fs.writeFileSync(path.join(bin, OPENER), `#!/bin/sh\nprintf '%s\\n' "$@" > "$OPENER_MARK.tmp"\nmv "$OPENER_MARK.tmp" "$OPENER_MARK"\nexit ${code}\n`, { mode: 0o755 });
   const env = { ...repo.env, PATH: `${bin}${path.delimiter}${repo.env.PATH}`, OPENER_MARK: mark };
-  return { out: cli(repo, name, env), mark, target: path.join(dir, "review.html") };
+  return { out: cli(repo, "review", [name], { env }), mark, target: path.join(dir, "review.html") };
 }
 
 for (const code of [0, 1]) {
@@ -420,7 +336,7 @@ test("a machine with no opener on PATH still prints the path of review.html and 
   assert.notEqual(realGit, "");
   const bin = temp("review-nopener-");
   fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\nPATH='${repo.env.PATH}' exec '${realGit}' "$@"\n`, { mode: 0o755 });
-  const out = cli(repo, name, { ...repo.env, PATH: bin });
+  const out = cli(repo, "review", [name], { env: { ...repo.env, PATH: bin } });
   assert.equal(out.status, 0, out.stderr);
   assert.equal(out.stderr, "");
   assert.equal(fold(out.stdout), `${fold(path.join(dir, "review.html"))}\n`);
