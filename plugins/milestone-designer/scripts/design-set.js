@@ -475,10 +475,16 @@ function affordanceRows(lines, fenced) {
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 const CHECK_USAGE = "usage: design-set.js check <slug>";
 const EXPECTED = ["Flows", "Per-screen layout", "Required states", "Affordances", "Pattern to mirror", "Gap resolutions"];
-const TAG = /<[a-z](?:"[^"]*"|'[^']*'|[^>"'])*>/gi;
-const ATTR = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-const REFERENCING = new Set(["src", "href", "srcset", "action"]);
-const isExternal = (target) => !/^(#|data:)/i.test(target);
+// URL-valued attributes of the HTML spec's attribute index; any name ending in href (xlink:href) is judged too.
+const REFERENCING = new Set(["src", "href", "srcset", "action", "data", "poster", "formaction", "background", "ping", "codebase", "cite", "longdesc", "manifest", "archive", "lowsrc", "dynsrc"]);
+const LOADING_TAGS = new Set(["iframe", "frame", "frameset", "object", "embed", "applet", "base", "portal"]);
+const HTML_SPACE = new Set(["\t", "\n", "\f", "\r", " "]);
+const ENTITIES = { colon: ":", sol: "/", lpar: "(", rpar: ")", amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", Tab: "\t", NewLine: "\n" };
+const NAMED_ENTITY = /&[A-Za-z][A-Za-z0-9]*;/;
+const STYLE_ELEMENT = /<style\b[^]*?(?:<\/style|$)/gi;
+const ALLOWED_DATA = /^data:image\/(?:png|gif|jpeg|webp)[;,]/i;
+const SRCSET_ONE = /^(?:#[^\s,]*|data:image\/(?:png|gif|jpeg|webp)(?:;[^\s,;]*)*,[A-Za-z0-9+/=%]*)(?:[\t\n\f\r ]+[0-9.]+[wx])?$/i;
+const isExternal = (target) => !(target.startsWith("#") || ALLOWED_DATA.test(target));
 const bare = (target) => target.replace(/[\s"']/g, "");
 
 function headingFailures(lines, fenced) {
@@ -544,21 +550,104 @@ function affordanceFailures(lines, fenced) {
   return out;
 }
 
+const fromCodePoint = (n) => (n === 0 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) ? String.fromCharCode(0xfffd) : String.fromCodePoint(n));
+
+// One pass, as a browser reads a character reference: numeric references and the named ones above; any other &name; is left as written.
+function decodeEntities(text) {
+  return text.replace(/&(?:#[xX]([0-9a-fA-F]+);?|#([0-9]+);?|([A-Za-z][A-Za-z0-9]*);)/g, (all, hex, dec, name) => {
+    if (name !== undefined) return Object.hasOwn(ENTITIES, name) ? ENTITIES[name] : all;
+    return fromCodePoint(hex !== undefined ? parseInt(hex, 16) : parseInt(dec, 10));
+  });
+}
+
+// A CSS escape is one to six hex digits and an optional space, or a backslash and any one character; a backslash before a newline is a line continuation.
+function unescapeCss(text) {
+  return text.replace(/\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(?:\r\n|[\n\r\f])|([^]))/g, (all, hex, ch) => (hex !== undefined ? fromCodePoint(parseInt(hex, 16)) : (ch ?? "")));
+}
+
+// Every "<" followed by a letter is read as a tag start, read to its ">" as the HTML tokenizer reads it, so a tag a parser reads in another context (raw text, foreign content) is still seen.
+function tagsOf(html) {
+  const tags = [];
+  for (let at = html.indexOf("<"); at >= 0; at = html.indexOf("<", at + 1)) {
+    if (!/[a-z]/i.test(html[at + 1] ?? "")) continue;
+    let i = at + 1;
+    while (i < html.length && !HTML_SPACE.has(html[i]) && html[i] !== "/" && html[i] !== ">") i++;
+    const tag = { name: html.slice(at + 1, i).toLowerCase(), attrs: [] };
+    for (;;) {
+      while (HTML_SPACE.has(html[i]) || html[i] === "/") i++;
+      if (i >= html.length || html[i] === ">") break;
+      const from = i++;
+      while (i < html.length && !HTML_SPACE.has(html[i]) && html[i] !== "/" && html[i] !== ">" && html[i] !== "=") i++;
+      const name = html.slice(from, i).toLowerCase();
+      while (HTML_SPACE.has(html[i])) i++;
+      let value;
+      if (html[i] === "=") {
+        i++;
+        while (HTML_SPACE.has(html[i])) i++;
+        const quote = html[i];
+        if (quote === '"' || quote === "'") {
+          const end = html.indexOf(quote, i + 1);
+          value = html.slice(i + 1, end < 0 ? html.length : end);
+          i = end < 0 ? html.length : end + 1;
+        } else {
+          const start = i;
+          while (i < html.length && !HTML_SPACE.has(html[i]) && html[i] !== ">") i++;
+          value = html.slice(start, i);
+        }
+      }
+      tag.attrs.push({ name, value });
+    }
+    tags.push(tag);
+  }
+  return tags;
+}
+
+// decoded is an attribute value after decodeEntities. A browser drops tab and newline anywhere in a URL and trims control characters and spaces at its ends.
+function externalTarget(name, decoded) {
+  if (NAMED_ENTITY.test(decoded) || name === "ping" || name === "archive") return true;
+  const value = decoded.replace(/[\t\n\r]/g, "").replace(/^[\0-\x20]+|[\0-\x20]+$/g, "");
+  return name === "srcset" ? !SRCSET_ONE.test(value) : isExternal(value);
+}
+
+function cssReferences(text) {
+  const css = unescapeCss(text);
+  const refs = [];
+  for (const m of css.matchAll(/url\(([^)]*)\)|(?<![\w-])src\(([^)]*)\)/gi)) {
+    const target = bare(m[1] ?? m[2]);
+    if (isExternal(target)) refs.push(`url(${target})`);
+  }
+  if (/@import/i.test(css)) refs.push("@import");
+  if (/image-set\(/i.test(css)) refs.push("image-set(");
+  return refs;
+}
+
 function screenFailures(html, file) {
   const out = [];
   let script = /<script/i.test(html);
   const refs = [];
-  for (const tag of html.match(TAG) ?? []) {
-    for (const m of tag.slice(1).replace(/^[^\s/>]+/, "").matchAll(ATTR)) {
-      const name = m[1].toLowerCase();
-      const value = m[2] ?? m[3] ?? m[4];
+  const styled = [...html.matchAll(STYLE_ELEMENT)].map((m) => m[0]);
+  const judge = (name, decoded) => {
+    if (externalTarget(name, decoded)) refs.push(`${name}="${decoded}"`);
+  };
+  for (const tag of tagsOf(html)) {
+    const has = (name) => tag.attrs.some((a) => a.name === name);
+    if (LOADING_TAGS.has(tag.name)) refs.push(`<${tag.name}>`);
+    if (tag.name === "meta" && has("http-equiv")) refs.push("<meta http-equiv>");
+    if (tag.name === "iframe" && has("srcdoc")) script = true;
+    const animated = tag.attrs.find((a) => a.name === "attributename")?.value ?? "";
+    const animatesHref = (tag.name === "animate" || tag.name === "set") && /^(?:xlink:)?href$/.test(decodeEntities(animated).trim().toLowerCase());
+    for (const { name, value } of tag.attrs) {
       if (value === undefined) continue;
       if (/^on[a-z]+$/.test(name)) script = true;
-      else if (REFERENCING.has(name) && isExternal(value.trim())) refs.push(`${name}="${value}"`);
+      else if (REFERENCING.has(name) || (name.endsWith("href") && !name.startsWith("data-"))) judge(name, decodeEntities(value));
+      else if (name === "style") styled.push(value);
+      else if (animatesHref && (name === "to" || name === "from")) judge("href", decodeEntities(value));
+      else if (animatesHref && name === "values") for (const v of decodeEntities(value).split(";")) if (v.trim() !== "") judge("href", v);
     }
   }
-  for (const m of html.matchAll(/url\(([^)]*)\)/gi)) if (isExternal(bare(m[1]))) refs.push(`url(${bare(m[1])})`);
-  for (const m of html.matchAll(/@import\s*(["'])([^"']*)\1/gi)) if (isExternal(bare(m[2]))) refs.push(`@import ${bare(m[2])}`);
+  // A style element's text is entity-decoded in foreign content, so both readings are searched, and an entity left undecoded in CSS could stand for a character of url( or @import.
+  for (const text of [html, decodeEntities(html)]) refs.push(...cssReferences(text));
+  if (styled.some((text) => NAMED_ENTITY.test(decodeEntities(text)))) refs.push("an undecoded entity in CSS");
   if (script) out.push(`screen-script: ${file} holds a script tag or an on<event> attribute`);
   if (refs.length > 0) out.push(`screen-external-reference: ${file} loads ${refs[0].slice(0, 80)}`);
   return out;

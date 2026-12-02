@@ -323,6 +323,132 @@ test("an external reference in a screen fails screen-external-reference, and # a
   }
 });
 
+const external = (html) => fails(withScreen(html), ["screen-external-reference"]);
+
+test("a URL-valued attribute outside src, href, srcset and action fails screen-external-reference", () => {
+  for (const html of [
+    '<div data="x.swf"></div>',
+    '<video poster="x.png"></video>',
+    '<button formaction="/post">x</button>',
+    '<table><tr><td background="x.png">x</td></tr></table>',
+    '<a ping="https://x.test/p">x</a>',
+    '<svg><use xlink:href="x.svg#a"/></svg>',
+    '<div codebase="x"></div>',
+    '<blockquote cite="https://x.test/q">x</blockquote>',
+    '<img longdesc="d.html">',
+    '<div manifest="m.appcache"></div>',
+    '<div archive="a.jar"></div>',
+    '<img lowsrc="a.png">',
+    '<img dynsrc="a.avi">',
+    '<x-widget XLINK:HREF="x.svg">x</x-widget>',
+    '<div foohref="x"></div>',
+  ]) {
+    external(html);
+  }
+});
+
+test("a tag that loads or navigates by design fails screen-external-reference, and an iframe with srcdoc fails screen-script too", () => {
+  for (const html of [
+    "<iframe></iframe>",
+    "<frameset></frameset>",
+    "<frame>",
+    "<object></object>",
+    "<embed>",
+    "<applet></applet>",
+    "<base>",
+    "<portal></portal>",
+    '<meta http-equiv="refresh" content="0">',
+    "<META HTTP-EQUIV=refresh>",
+  ]) {
+    external(html);
+  }
+  fails(withScreen('<iframe srcdoc="&lt;p&gt;x&lt;/p&gt;"></iframe>'), ["screen-script", "screen-external-reference"]);
+  passes(withScreen('<meta charset="utf-8"><meta name="viewport" content="width=device-width">'));
+});
+
+test("an entity-encoded value is decoded before it is judged, and an undecoded name counts as external", () => {
+  for (const html of [
+    '<div style="background:u&#114;l(https://x.test/a.png)"></div>',
+    '<div style="background:u&#x72;l(&#x68;ttps://x.test/a.png)"></div>',
+    '<div style="background:url&lpar;https://x.test/a.png&rpar;"></div>',
+    '<div style="background:&bsol;75 rl(https://x.test/a.png)"></div>',
+    '<a href="#&bsol;x">x</a>',
+    '<svg><style>@&#105;mport "a.css";</style></svg>',
+  ]) {
+    external(html);
+  }
+  passes(withScreen('<a href="&#35;top">x</a><a href="&#x23;">x</a><p title="&amp;">x</p>'));
+  passes(withScreen('<div style="font-family:&quot;Segoe UI&quot;,sans-serif"></div>'));
+});
+
+test("a data: target is allowed only for png, gif, jpeg and webp images", () => {
+  for (const html of [
+    '<img src="data:text/html,x">',
+    '<img src="data:image/svg+xml;base64,AAAA">',
+    '<a href="data:text/html;base64,AAAA">x</a>',
+    '<img src="DATA:image/svg+xml,x">',
+    '<img src="data:image/pngx;base64,AAAA">',
+    '<img src=" data:text/html,x">',
+    '<img src="&#x20;data:image/svg+xml,x">',
+    "<style>div{background:url(data:image/svg+xml,x)}</style>",
+    "<style>div{background:url( 'data:text/html,x' )}</style>",
+    '<img srcset="data:image/png;base64,AA, https://x.test/a.png 2x">',
+  ]) {
+    external(html);
+  }
+});
+
+test("a CSS escape is unescaped before url(, image-set( and @import are looked for, and @import with any target is external", () => {
+  for (const html of [
+    "<style>div{background:\\75 rl(https://x.test/a.png)}</style>",
+    "<style>div{background:\\000075rl(https://x.test/a.png)}</style>",
+    "<style>div{background:u\\rl(https://x.test/a.png)}</style>",
+    "<style>div{background:ur\\6c (https://x.test/a.png)}</style>",
+    '<div style="background:\\75 rl(https://x.test/a.png)"></div>',
+    '<style>@\\69mport "a.css";</style>',
+    '<style>@import "#x";</style>',
+    "<style>@import url(#x);</style>",
+    "<style>@import url('data:image/png;base64,AA');</style>",
+    '<style>div{background:image-set("a.png" 1x)}</style>',
+    '<style>div{background:-webkit-image-set("a.png" 1x)}</style>',
+  ]) {
+    external(html);
+  }
+});
+
+test("an animate or set element that animates href or xlink:href has its to, from and values judged", () => {
+  for (const html of [
+    '<svg><a><animate attributeName="href" to="https://x.test/"/></a></svg>',
+    '<svg><a><set attributeName="xlink:href" to="x.html"/></a></svg>',
+    '<svg><a><animate attributeName="XLINK:HREF" from="#a" to="x.html"/></a></svg>',
+    '<svg><a><animate attributeName="href" values="#a;https://x.test/"/></a></svg>',
+    '<svg><a><animate attributeName="href" from="https://x.test/" to="#a"/></a></svg>',
+    '<svg><a><animate attributeName="href" to="data:text/html,x"/></a></svg>',
+  ]) {
+    external(html);
+  }
+  passes(withScreen('<svg><a><animate attributeName="href" values="#a;#b;" to="#c"/><set attributeName="fill" to="red"/></a></svg>'));
+});
+
+test("an unquoted value that holds a quote does not hide the tag from the check", () => {
+  external('<img src=https://x.test/a"b><p class="x">hi</p>');
+  external("<p>x</p><img src=https://x.test/a.png title='");
+});
+
+test("an allowed data:image target and a # link still pass", () => {
+  passes(withScreen([
+    '<img src="data:image/png;base64,AAAA">',
+    '<img src="data:image/gif;base64,AAAA">',
+    '<img src="data:image/jpeg;base64,AAAA">',
+    '<img src="DATA:image/webp;base64,AAAA">',
+    '<img srcset="data:image/png;base64,AAAA 2x">',
+    '<a href="#top">Top</a>',
+    '<svg><use href="#a"/><use xlink:href="#b"/></svg>',
+    "<style>div{background:url(data:image/png;base64,AA)}</style>",
+    '<div style="background:url(#g)"></div>',
+  ].join("\n")));
+});
+
 test("one run prints every failure, each as one rule: detail line on stderr", () => {
   const spec = swap(swap(SPEC, "Brief: docs/designs/login/brief.md\n", ""), "Status: approved 2026-12-01", "Status: draft");
   const { repo, name } = stage({
