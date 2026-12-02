@@ -14,4 +14,5 @@
 - Removed: DesignSync, `designSyncProjectId`, `designTool` and the agent-name keys `uxArchitectAgent` and `wireframerAgent`, because the review page replaces the push and nothing reads the keys.
 - Removed: the rerun diff, held folders, name echo and `needs-input-<slug>.md`, because git shows the diff and gaps live in the spec.
 - Removed: the size gate, the validator, their tests and CI, and the plugin repo's own `.project/` folder and its `brief:<line>` citations, because root CI replaces the checks and the citations name paths that exist only in that repo.
+- Removed: the eval suite, because `claude plugin eval` can't run a case that writes with Bash. The live check in `docs/live-check.md` is the release gate.
 - Existing users: run `/milestone-bootstrapper:plan` to write the filled `.project/design-system.md` that `start` needs, because there is no setup skill, and `start` exits 3 without it.

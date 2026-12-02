@@ -19,4 +19,3 @@
 # Rewrite scratch
 .milestone-config/.runtime/
 .claude/worktrees/
-plugins/*/evals/results/

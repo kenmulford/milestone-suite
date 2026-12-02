@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: 13-layer-aware-breakdown
-expected_outcome: "Each of the five candidates carries its layer (data, util, services, controllers, routes) cited to design-philosophy.md, the service is ordered after the repository by a layer edge, and the Layer line sits in the Design block."
-context:
-  scaffold_script: scaffold.sh

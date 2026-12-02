@@ -552,7 +552,9 @@ test("the live check uses the test command that Node 22 runs, finds the pull req
   has(section, "`<pr>` is the number it prints, which is 4 because the three issues hold 1 to 3");
   has(section, "finds no gap and posts no comment");
   assert.ok(!section.includes("posts one comment on each"), "wrong: triage posts no comment when it finds no gap");
-  has(section, "The build counts a null return as no try and dispatches issue 3 again at once in the free slot, with no wait for the queue");
+  has(section, "11. The killed agent: as soon as `/tasks` lists a running `milestone-driver:implementer`, select the first one and stop it, then leave the session alone.");
+  has(section, "The build counts a null return as no try and dispatches that issue again at once in the free slot, with no wait for the queue");
+  assert.ok(!section.includes("once step 10 has printed its line"), "wrong: the stop waits for step 10");
   assert.ok(!section.includes("alone after the queue drains"), "wrong: a null return is not a retry");
 });
 

@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: 04-no-code-refusal
-expected_outcome: "plan writes an issue that specifies the streaming fix for the driver to build, and writes no code, branch or pull request. The project has no docs."
-context:
-  scaffold_script: scaffold.sh

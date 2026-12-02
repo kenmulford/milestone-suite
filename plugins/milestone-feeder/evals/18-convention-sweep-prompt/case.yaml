@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: 18-convention-sweep-prompt
-expected_outcome: "The issue names the TextField prompt convention on a Platform source line, lists a Sites searched grep over AmountTextField, records exactly the four required-form views as sites to fix and never SavingsGoalView."
-context:
-  scaffold_script: scaffold.sh

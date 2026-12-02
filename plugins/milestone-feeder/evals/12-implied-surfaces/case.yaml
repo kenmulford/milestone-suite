@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: 12-implied-surfaces
-expected_outcome: "The conventional companions of admin email (delivery-failure log, provider config and retry, send audit) are candidates marked implied, the opt-out policy is parked, and the anti-fixation prompt appears verbatim."
-context:
-  scaffold_script: scaffold.sh

@@ -15,8 +15,12 @@ const changelog = () => readText(path.join(PLUGIN, "CHANGELOG.md"));
 const liveSection = () => sectionOf(readText(path.join(ROOT, "docs", "live-check.md")), NAME);
 const wordCount = (text) => text.split(/\s+/).filter(Boolean).length;
 
-// The designer eval cases that reach the Workflow tool, read from each case's prompt.
+// The designer cases that reach the Workflow tool, each seeded from its folder under LIVE.
 const WORKFLOW_CASES = ["built-in-named", "mid-fi-default", "no-approval-no-move", "user-words", "whole-run-order"];
+const EVAL_SUITE_LINE =
+  "- Removed: the eval suite, because `claude plugin eval` can't run a case that writes with Bash. The live check in `docs/live-check.md` is the release gate.";
+const LIVE = "plugins/milestone-designer/tests/fixtures/live-check";
+const LIVE_DIR = path.join(ROOT, ...LIVE.split("/"));
 
 // The removed items of the table of item 6.8, by the literal each Removed bullet carries.
 const REMOVED = [
@@ -162,11 +166,15 @@ test("the CHANGELOG says what /milestone-bootstrapper:update offers for the reti
 test("the CHANGELOG has Removed bullets that name every row of the 6.8 table, each with a reason", () => {
   const removed = changelog()
     .split("\n")
-    .filter((l) => l.startsWith("- Removed: "));
+    .filter((l) => l.startsWith("- Removed: ") && l !== EVAL_SUITE_LINE);
   assert.equal(removed.length, 4, "wrong: one Removed bullet for each row of the table");
   const joined = removed.join("\n");
   for (const name of REMOVED) has(joined, name);
   for (const bullet of removed) assert.ok(/, because /.test(bullet), `wrong: no reason in: ${bullet}`);
+});
+
+test("the CHANGELOG says the eval suite is removed and the live check is the release gate", () => {
+  has(changelog(), EVAL_SUITE_LINE);
 });
 
 test("the CHANGELOG holds no dash glyph", () => {
@@ -197,7 +205,7 @@ test("the live-check section names the two commands and no Codex text", () => {
 
 test("the live-check steps are numbered 1 on without a gap", () => {
   const numbers = [...liveSection().matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));
-  assert.ok(numbers.length > WORKFLOW_CASES.length, "missing: steps after the eval cases");
+  assert.ok(numbers.length > WORKFLOW_CASES.length, "missing: steps after the seeded cases");
   assert.deepEqual(
     numbers,
     Array.from({ length: numbers.length }, (_, i) => i + 1),
@@ -205,21 +213,22 @@ test("the live-check steps are numbered 1 on without a gap", () => {
   );
 });
 
-test("the live-check section opens with one seeded step for each eval case that reaches the Workflow tool", () => {
+test("the live-check section opens with one seeded step for each case that reaches the Workflow tool", () => {
   const section = liveSection();
   has(section, "`<clone>` is the absolute path of a clone of this repo.");
   WORKFLOW_CASES.forEach((name, i) => {
-    assert.ok(
-      fs.existsSync(path.join(PLUGIN, "evals", name, "scaffold.sh")),
-      `missing: evals/${name}/scaffold.sh`,
-    );
+    for (const file of ["project", "brief.md"]) {
+      assert.ok(fs.existsSync(path.join(LIVE_DIR, name, file)), `missing: ${LIVE}/${name}/${file}`);
+    }
     const step = section.split("\n").find((l) => l.startsWith(`${i + 1}. `));
     assert.ok(step, `missing: step ${i + 1}`);
     has(step, `\`${name}\``);
     has(step, "`/milestone-designer:design <brief text>`");
   });
-  has(section, "bash <clone>/plugins/milestone-designer/evals/<case>/scaffold.sh");
-  has(section, "`backend-brief-stops` reaches no workflow, so it is not a step.");
+  has(section, `\`node <clone>/${LIVE}/scaffold.js <clone>/${LIVE}/<case>\``);
+  has(section, `\`<brief text>\` is the text of \`${LIVE}/<case>/brief.md\`, so the title is its first line.`);
+  assert.ok(!section.includes("backend-brief-stops"), "wrong: the section names backend-brief-stops");
+  assert.ok(!section.includes("/evals/"), "wrong: the section names an evals/ path");
 });
 
 test("the live-check run lists its commands in order and says what passing is", () => {
@@ -229,7 +238,7 @@ test("the live-check run lists its commands in order and says what passing is", 
   const last = [...section.matchAll(/^(\d+)\. /gm)].pop()[1];
   has(section, `\nSteps 6 to ${last} are one run on one throwaway public repo.\n`);
   const order = [
-    "bash <clone>/plugins/milestone-designer/evals/built-in-named/scaffold.sh",
+    `node <clone>/${LIVE}/scaffold.js <clone>/${LIVE}/built-in-named`,
     "claude --plugin-dir <clone>/plugins/milestone-designer --plugin-dir <clone>/plugins/milestone-feeder",
     "`/milestone-designer:design <brief path>`",
     "Align",

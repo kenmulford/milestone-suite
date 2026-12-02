@@ -16,5 +16,6 @@
 - Removed: the notice engine, `validate-plugin-structure.py`, `check-contract-strings.sh`, `check-vocabulary.sh` and `RESULTS.md`, because root CI, `contracts/` and the evals replace them.
 - Removed: the file map, grounding digest, incremental re-plan, issue-template translation, the `logic` label and the line `build order: milestone X of N`, because agents read the repo or nothing read them.
 - Removed: the keys `projectDocs`, `architectAgent`, `issueAuthorAgent`, `issueSize`, `agentIssueTemplate` and feeder `sourceGlobs`, because nothing reads them.
+- Removed: the eval suite, because `claude plugin eval` can't run a case that writes with Bash. The live check in `docs/live-check.md` is the release gate.
 - A 1.2.2 plan file parses and renders byte-equal, so an existing user keeps their plan files.
 - Existing users: run `/milestone-bootstrapper:plan` to write the profile this plugin reads, because there is no setup skill, and an absent `driver.json` stops `plan`, `create`, `update` and `file` with one line naming it.

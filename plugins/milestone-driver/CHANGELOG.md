@@ -24,3 +24,4 @@
 - Removed: 721 fixture files, 37 PowerShell test runners and 9 case tables, because their features are gone.
 - Removed: `docs/architecture.md`, `consumer-setup.md`, `profile-schema.md`, old specs and CHANGELOG entries, which the README and `docs/driver-config.md` replace.
 - Removed: the label `in progress` and the keys `integrationGranularity`, `versioning`, `visualCapture`, `ciWorkflow`, `projectDocs`, `standingDocs`, `trello.lists.inProgress` and the agent-name keys, because nothing reads them.
+- Removed: the eval suite, because `claude plugin eval` can't run a case that writes with Bash. The live check in `docs/live-check.md` is the release gate.

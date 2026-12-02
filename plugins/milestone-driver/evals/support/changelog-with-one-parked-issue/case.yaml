@@ -1,4 +1,0 @@
-schema_version: "1.1"
-name: changelog-with-one-parked-issue
-context:
-  scaffold_script: scaffold.sh

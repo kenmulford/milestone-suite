@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: 10-nested-layout
-expected_outcome: "Two issues, an endpoint inside siteroot/api and a banner inside siteroot/web with its page or component under uiSurfaceGlobs, the banner after the endpoint. No path resolves to the repo root."
-context:
-  scaffold_script: scaffold.sh

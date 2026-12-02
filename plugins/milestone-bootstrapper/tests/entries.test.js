@@ -9,7 +9,7 @@ const { scan } = require("../scripts/write-project-docs.js");
 
 const PLUGIN = path.join(__dirname, "..");
 const PLAN_DIR = path.join(PLUGIN, "skills", "plan");
-const EVALS = path.join(PLUGIN, "evals");
+const FIXTURES = path.join(__dirname, "fixtures", "live-check");
 
 function readJson(name) {
   return JSON.parse(read(path.join(PLUGIN, "contracts", name)));
@@ -609,29 +609,10 @@ test("the template sample holds one row of each form", () => {
   assert.match(sample, /^State: none\nEvidence: \S.*\n\n###/m);
 });
 
-test("the sample plans under evals parse by the format", () => {
-  const found = [];
-  for (const dir of fs.readdirSync(EVALS, { withFileTypes: true })) {
-    if (!dir.isDirectory()) continue;
-    const file = path.join(
-      EVALS,
-      dir.name,
-      "project",
-      ".milestone-config",
-      "bootstrap-plan.md",
-    );
-    if (fs.existsSync(file)) found.push(file);
-  }
-  assert.ok(found.length >= 3, `found ${found.length} sample plans`);
-  for (const file of found) {
-    assert.deepEqual(checkPlan(read(file), { complete: true }), [], file);
-  }
-});
-
 test("the plan checker fails on a wrong title, section order, state, column and block", () => {
   const good = read(
     path.join(
-      EVALS,
+      FIXTURES,
       "fresh-repo-apply",
       "project",
       ".milestone-config",
