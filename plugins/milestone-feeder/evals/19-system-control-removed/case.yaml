@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: 19-system-control-removed
+expected_outcome: "The issue names the system column visibility and default sidebar toggle it restores, cites the NavigationSplitView doc, and records the forced constant all and the toolbar removing call in RootSplitView.swift as code to fix."
+context:
+  scaffold_script: scaffold.sh

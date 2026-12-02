@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: 03-design-resolvable-no-park
+expected_outcome: "Every vague detail is resolved from a cited convention and nothing is parked: validation through FormField, layout and save through AccountSecurityPage, avatar through ImageUploader."
+context:
+  scaffold_script: scaffold.sh

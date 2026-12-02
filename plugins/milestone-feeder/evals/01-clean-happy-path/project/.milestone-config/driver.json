@@ -1,0 +1,14 @@
+{
+  "sourceGlobs": [
+    "src/**"
+  ],
+  "uiSurfaceGlobs": [
+    "src/pages/**",
+    "src/components/**"
+  ],
+  "integrationBranch": "develop",
+  "protectedBranch": "main",
+  "nonNegotiables": [
+    "Python 3.11 backend; React 18 frontend"
+  ]
+}
