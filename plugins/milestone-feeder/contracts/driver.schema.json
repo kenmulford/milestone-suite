@@ -1,0 +1,156 @@
+{
+  "keys": {
+    "integrationBranch": {
+      "type": "string",
+      "default": null,
+      "required": true,
+      "meaning": "Branch that pull requests open into and work merges onto, for example develop."
+    },
+    "protectedBranch": {
+      "type": "string",
+      "default": null,
+      "required": true,
+      "meaning": "Release or default branch that agents never push to or open a pull request against, for example main."
+    },
+    "protectedBranches": {
+      "type": "string[]",
+      "default": [],
+      "meaning": "Extra branch names or globs agents never push to, on top of protectedBranch and the default protected names; integrationBranch is never denied by this list."
+    },
+    "sourceGlobs": {
+      "type": "string[]",
+      "default": null,
+      "required": true,
+      "meaning": "Path patterns that count as source, which only the implementer agent edits."
+    },
+    "uiSurfaceGlobs": {
+      "type": "string[]",
+      "default": null,
+      "meaning": "Path patterns that mark UI surfaces and trigger the design-lens triage; absent turns the design review off."
+    },
+    "unitTestCmd": {
+      "type": "string",
+      "default": null,
+      "meaning": "Command that runs the unit tests; absent turns the unit gate off."
+    },
+    "e2eTestCmd": {
+      "type": "string",
+      "default": null,
+      "meaning": "Command that runs the end-to-end or UI tests; absent turns the E2E gate off."
+    },
+    "e2eEnv": {
+      "type": "object",
+      "default": null,
+      "meaning": "Device or endpoint settings handed to the E2E runner, for example an endpoint and a device name."
+    },
+    "preflightCmd": {
+      "type": "string",
+      "default": null,
+      "meaning": "Command that runs the fast pre-PR checks, or the sentinel github-ci to defer to the pull request's own CI; absent turns the preflight gate off."
+    },
+    "parallel": {
+      "type": "boolean",
+      "default": null,
+      "meaning": "true builds a Wave's independent issues in parallel at maxParallelWorkers, false builds one at a time; absent resolves to width 1 when unitTestCmd is set and to 4 otherwise."
+    },
+    "maxParallelWorkers": {
+      "type": "integer",
+      "min": 1,
+      "max": 8,
+      "default": 4,
+      "meaning": "Concurrent agents per Wave when parallel is true, from 1 to 8."
+    },
+    "domainSkills": {
+      "type": "string[]",
+      "default": null,
+      "meaning": "Exact plugin:skill names that each agent invokes first on every dispatch; a plugin:* entry is expanded from the session's skill list."
+    },
+    "nonNegotiables": {
+      "type": "string[]",
+      "default": null,
+      "meaning": "Hard constraints the implementer honours, such as framework versions and platform targets."
+    },
+    "testsAtEnd": {
+      "type": "boolean",
+      "default": false,
+      "meaning": "true means implementers write tests and run none, and the tests run once at milestone end."
+    },
+    "permissionRules": {
+      "type": "string",
+      "default": null,
+      "enum": [
+        "declined"
+      ],
+      "meaning": "declined records that the owner refused the permission rules the bootstrapper proposes, so they are not offered again."
+    },
+    "protectedBranchProtection": {
+      "type": "string",
+      "default": null,
+      "enum": [
+        "floor",
+        "none",
+        "external"
+      ],
+      "meaning": "Answer recorded for the protected branch: floor applies the protection baseline, none leaves it open, external means it is managed elsewhere."
+    },
+    "integrationBranchProtection": {
+      "type": "string",
+      "default": null,
+      "enum": [
+        "floor",
+        "none",
+        "external"
+      ],
+      "meaning": "Answer recorded for the integration branch: floor applies the protection baseline, none leaves it open, external means it is managed elsewhere."
+    },
+    "stack": {
+      "type": "string",
+      "default": null,
+      "enum": [
+        "node",
+        "python",
+        "dotnet",
+        "maui",
+        "rust",
+        "plugin",
+        "none"
+      ],
+      "meaning": "Detected project stack, which picks the runtime setup step of the emitted CI workflow; absent adds no setup step."
+    },
+    "stackVersionFile": {
+      "type": "string",
+      "default": null,
+      "meaning": "Path of the detected version file for the stack, such as .nvmrc or global.json; never a resolved version."
+    },
+    "integrations.trello.boardId": {
+      "type": "string",
+      "default": null,
+      "meaning": "Trello board to track work on; absent turns the Trello integration off."
+    },
+    "integrations.trello.lists.inReview": {
+      "type": "string",
+      "default": "In Review",
+      "meaning": "Name of the in-review list on the board, matched case-sensitively; the driver moves the card to it and never creates it."
+    },
+    "integrations.trello.lists.queue": {
+      "type": "string",
+      "default": "Queue",
+      "meaning": "Name of the queue list on the board, matched case-sensitively and created when missing."
+    }
+  },
+  "retired": {
+    "integrationProtection": "2.7. `plan` proposes its value for `integrationBranchProtection`",
+    "integrationGranularity": "no reader",
+    "versioning": "no reader",
+    "visualCapture": "no reader",
+    "ciWorkflow": "no reader",
+    "projectDocs": "no reader",
+    "standingDocs": "no reader",
+    "integrations.trello.lists.inProgress": "no reader",
+    "implementerAgent": "no reader",
+    "triageAgent": "no reader",
+    "designReviewAgent": "no reader",
+    "blockerResolverAgent": "no reader",
+    "coherenceReviewAgent": "no reader"
+  }
+}

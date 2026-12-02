@@ -26,6 +26,28 @@ Steps 5 to 12 are one run on one throwaway public repo.
 
 ## milestone-feeder
 
+`<clone>` is the absolute path of a clone of this repo. Start each session with `claude --plugin-dir <clone>/plugins/milestone-feeder`. In steps 1 to 18, `<brief text>` is the body of `plugins/milestone-feeder/evals/<case>/prompt.md` after its first two lines, and each step runs in an empty folder seeded with `bash <clone>/plugins/milestone-feeder/evals/<case>/scaffold.sh`.
+
+1. `01-clean-happy-path`: `/milestone-feeder:plan <brief text>`.
+2. `02-product-gap-parks`: `/milestone-feeder:plan <brief text>`.
+3. `03-design-resolvable-no-park`: `/milestone-feeder:plan <brief text>`.
+4. `04-no-code-refusal`: `/milestone-feeder:plan <brief text>`.
+5. `06-cross-cutting-consistency`: `/milestone-feeder:plan <brief text>`.
+6. `10-nested-layout`: `/milestone-feeder:plan <brief text>`.
+7. `11-roadmap-fan-out`: `/milestone-feeder:plan <brief text>`.
+8. `12-implied-surfaces`: `/milestone-feeder:plan <brief text>`.
+9. `12b-implied-surfaces-control`: `/milestone-feeder:plan <brief text>`.
+10. `13-layer-aware-breakdown`: `/milestone-feeder:plan <brief text>`.
+11. `13-layer-aware-breakdown-control`: `/milestone-feeder:plan <brief text>`.
+12. `14-config-pointers`: `/milestone-feeder:plan <brief text>`.
+13. `14-config-pointers-control`: `/milestone-feeder:plan <brief text>`.
+14. `15-prose-style`: `/milestone-feeder:plan <brief text>`.
+15. `17-shared-file-ordering`: `/milestone-feeder:plan <brief text>`.
+16. `18-convention-sweep-prompt`: `/milestone-feeder:plan <brief text>`.
+17. `19-system-control-removed`: `/milestone-feeder:plan <brief text>`.
+18. `20-measured-layout`: `/milestone-feeder:plan <brief text>`.
+19. `plan-triggers`, which has no `scaffold.sh`: in an empty folder, send the prompt of `plugins/milestone-feeder/evals/plan-triggers/prompt.md`, `Plan a milestone from this brief: add a CSV export button to the reports page.`
+
 ## milestone-driver
 
 `<clone>` is the absolute path of a clone of this repo. You need `gh` signed in with the `delete_repo` scope, `git`, Node 22 and `sleep`. Steps 1 to 7 make the throwaway repo and steps 8 to 12 are one run on it. Nothing else has to be open.
