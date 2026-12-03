@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Patch: version.js link check in driver 2.1.0
+
+- Stop version.js when .claude-plugin is a link or no folder (#222)
+
 ## Restore run behaviors: driver 2.1.0 and bootstrapper 1.1.0
 
 - Restore the integrations.trello.lists.inProgress profile key (#204)
