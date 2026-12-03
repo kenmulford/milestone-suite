@@ -116,6 +116,7 @@ test("a plan row that holds a Hand checks section against a live issue that does
   assert.equal(out.stdout, "#A\t11\tmatched\n");
   assert.deepEqual(writesOf(stub), []);
   assert.equal(fs.readFileSync(repo.recordFile, "utf8"), before);
+  assert.equal(out.stderr, "reconcile: update posts no hand-check comment, so the hand checks of issue #11 are not posted by this run: - Open the export on a phone (staging)\n");
 });
 
 test("a row created by reconcile holds no hand check in its body, and no comment is posted", { skip }, () => {
@@ -127,6 +128,19 @@ test("a row created by reconcile holds no hand check in its body, and no comment
   assert.deepEqual(JSON.parse(postsOf(stub)[0].stdin).body, "One.\n");
   assert.equal(stub.calls().filter((c) => isWrite(c.argv) && c.argv[1].endsWith("/comments")).length, 0);
   assert.equal(recordOf(repo).issues["#A"].body, "One.\n");
+  assert.equal(out.stderr, "reconcile: update posts no hand-check comment, so the hand checks of issue #11 are not posted by this run: - Open the export on a phone (staging)\n");
+});
+
+test("a row with no hand check prints no hand-check warning, and a closed row prints none either", { skip }, () => {
+  const hand = "One.\n\n## Hand checks\n\n- Open the export on a phone (staging)\n";
+  const plain = scratch([{ tag: "#A", title: "First", body: "One.\n" }], { record: record({ "#A": { number: 11, body: "One.\n", title: "First" } }) });
+  const quiet = reconcile(newStub(table({ issues: [{ number: 11, title: "First", body: "One.\n" }] })), plain);
+  assert.equal(quiet.status, 0, quiet.stdout + quiet.stderr);
+  assert.equal(quiet.stderr, "");
+  const closed = scratch([{ tag: "#A", title: "First", body: hand }], { record: record({ "#A": { number: 11, body: "One.\n", title: "First" } }) });
+  const out = reconcile(newStub(table({ issues: [{ number: 11, title: "First", state: "closed", body: "One.\n" }] })), closed);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stderr, "");
 });
 
 test("a lone CR in a body survives the three-way merge into the printed and patched body", { skip }, () => {

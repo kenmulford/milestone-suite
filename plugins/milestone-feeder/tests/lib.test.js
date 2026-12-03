@@ -117,6 +117,21 @@ test("cutSection: only the exact heading is cut, with trailing blanks allowed, a
   });
 });
 
+test("dependencyText reads the Dependencies section through cutSection, so a fenced heading is no section and the next level-two heading ends it", () => {
+  const { dependencyText } = require(path.join(SCRIPTS, "deploy.js"));
+  assert.equal(dependencyText("A.\n\n## Dependencies\n\n- #B\n- #C\n\n## Hand checks\n\n- #D\n"), "- #B\n- #C");
+  assert.equal(dependencyText("A.\n\n```\n## Dependencies\n- #B\n```\n"), "");
+  assert.equal(dependencyText("A.\n\n## Dependencies\n\n```\n## inner\n- #B\n```\n"), "```\n## inner\n- #B\n```");
+  assert.equal(dependencyText("A.\n"), "");
+});
+
+test("deploy-core.js reads the Hand checks heading from the contract and holds no copy of it", () => {
+  const { cutHandChecks } = require(path.join(SCRIPTS, "lib", "deploy-core.js"));
+  const opener = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "contracts", "comments.json"), "utf8")).openers.handChecks;
+  assert.deepEqual(cutHandChecks(`A.\n\n${opener}\n\n- x\n`), { body: "A.\n", handChecks: `${opener}\n\n- x` });
+  assert.ok(!fs.readFileSync(path.join(SCRIPTS, "lib", "deploy-core.js"), "utf8").includes(`"${opener}"`));
+});
+
 test("a fence indented 4 spaces masks its lines for deploy.js tag scan", () => {
   const { findTags } = require(path.join(SCRIPTS, "deploy.js"));
   assert.deepEqual(

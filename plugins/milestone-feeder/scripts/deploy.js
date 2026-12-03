@@ -232,11 +232,14 @@ function deployRun(file, adopt, context, warnings) {
     ghWrite(writeArgs(`milestones/${milestoneNumber}`, "PATCH"), { description }, "description patch");
   holds.push({ where: "the milestone description", text: description });
   if (comment !== null) ghWrite(writeArgs(`issues/${comment.n}/comments`, "POST"), { body: comment.body }, `comment on #${comment.n}`);
-  // A matched issue's comments were read with its facts before the first write, and a created one has none. A closed issue is never written.
+  // A matched issue's comments were read with its facts before the first write, and a created one has none. A closed issue is never written. The text is rewritten like a body and held for the clean check, because a plan tag left in it links nothing or links an unrelated issue.
   for (const row of rows) {
     if (row.handChecks === "" || status.get(row.tag) === "closed") continue;
     const comments = createdTags.has(row.tag) ? [] : matched.get(row.tag).facts.comments;
-    postHandChecks(entries.get(row.tag).number, row.handChecks, comments, permissions);
+    const number = entries.get(row.tag).number;
+    const text = rewriteTags(row.handChecks, numbers);
+    postHandChecks(number, text, comments, permissions);
+    holds.push({ where: `the hand checks comment of issue #${number}`, text });
   }
 
   const remaining = holds.flatMap((h) => findTags(h.text, planTags).map((f) => `deploy: plan tag ${f.tag} is left in ${h.where}, line ${f.line}\n`));

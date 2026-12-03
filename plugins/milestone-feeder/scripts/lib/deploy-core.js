@@ -390,28 +390,14 @@ function backLinkPattern() {
 
 // The text under the `## Dependencies` heading, up to the next level-two heading; the tag scan skips code in it.
 function dependencyText(body) {
-  const out = [];
-  const lines = body.split("\n");
-  const inFence = fenceMask(lines);
-  let inside = false;
-  lines.forEach((line, i) => {
-    if (inFence[i]) {
-      if (inside) out.push(line);
-    } else if (/^## /.test(line)) {
-      inside = line.trimEnd() === "## Dependencies";
-    } else if (inside) {
-      out.push(line);
-    }
-  });
-  return out.join("\n");
+  return cutSection(body, "## Dependencies").section;
 }
 
-const HAND_CHECKS = "## Hand checks";
-
-// The body without its hand-check section and the comment text that carries it, which is "" when the section is absent or blank. The section is cut so the issue body, the compare with the live body and the record never hold it, because no agent can resolve a check that waits on a person.
+// The body without its hand-check section and the comment text that carries it, which is "" when the section is absent or blank. The section is cut so the issue body, the compare with the live body and the record never hold it, because no agent can resolve a check that waits on a person. The heading is the driver's opener, read from the contract so the two cannot drift.
 function cutHandChecks(body) {
-  const { body: cut, section } = cutSection(body, HAND_CHECKS);
-  return { body: cut, handChecks: section === "" ? "" : `${HAND_CHECKS}\n\n${section}` };
+  const heading = contract("comments.json").openers.handChecks;
+  const { body: cut, section } = cutSection(body, heading);
+  return { body: cut, handChecks: section === "" ? "" : `${heading}\n\n${section}` };
 }
 
 // The comment goes on an open issue and is skipped when a comment of an account with write access already holds the text, so a rerun writes nothing. `permissions` holds an answer for every commenter, because the issue was examined first; a comment of an account without write access can be anyone's text and never counts.

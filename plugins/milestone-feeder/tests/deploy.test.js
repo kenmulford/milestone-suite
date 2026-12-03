@@ -1257,6 +1257,59 @@ test("a failed hand-check post exits 4 with gh's error and its label, and leaves
   assert.equal(recordOf(repo).clean, false);
 });
 
+const TAGGED = [
+  { tag: "#A", title: "First thing", body: "Needs #B.\n\n## Hand checks\n\n- Verify #B on a phone (staging)\n" },
+  { tag: "#B", title: "Second thing", body: "After #A.\n" },
+];
+const TAGGED_COMMENT = "## Hand checks\n\n- Verify #12 on a phone (staging)";
+
+test("a plan tag in a hand check is rewritten to its issue number before the comment is posted", { skip }, () => {
+  const repo = scratch(TAGGED);
+  const stub = newStub(withPosts(table({ creates: [11, 12] }), 11));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  const comments = commentPosts(stub);
+  assert.equal(comments.length, 1);
+  assert.deepEqual(bodyOf(comments[0]), { body: TAGGED_COMMENT });
+});
+
+test("a rerun with the rewritten hand-check comment in place makes zero writes", { skip }, () => {
+  const repo = scratch(TAGGED, { record: doneRecord(["#A", "#B"]) });
+  const numbers = new Map([
+    ["#A", 11],
+    ["#B", 12],
+  ]);
+  const stub = newStub(
+    table({
+      milestones: [milestone(7, rewriteTags(repo.plan.waves, numbers))],
+      issues: {
+        7: [
+          { number: 11, title: "First thing", body: "Needs #12.\n", comments: [{ body: `${TAGGED_COMMENT}\n` }] },
+          { number: 12, title: "Second thing", body: "After #11.\n" },
+        ],
+      },
+    }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(writesOf(stub), []);
+});
+
+test("a plan tag that the rewrite leaves in a hand-check comment is named, and the record stays unclean", { skip }, () => {
+  // "#2" is rewritten to "#12", which is itself a plan tag, so the posted text still holds one.
+  const rows = [
+    { tag: "#2", title: "First thing", body: "Hand.\n\n## Hand checks\n\n- Verify #2 on a phone (staging)\n" },
+    { tag: "#12", title: "Second thing", body: "Plain.\n" },
+  ];
+  const repo = scratch(rows);
+  const stub = newStub(withPosts(table({ creates: [12, 5] }), 12));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.deepEqual(bodyOf(commentPosts(stub)[0]), { body: "## Hand checks\n\n- Verify #12 on a phone (staging)" });
+  assert.match(out.stderr, /deploy: plan tag #12 is left in the hand checks comment of issue #12, line \d+/);
+  assert.equal(recordOf(repo).clean, false);
+});
+
 // ---- backlink
 
 const CARD = "https://trello.com/c/abc123";

@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "783e73cf721d24718a5e7e44c7ae714ab067ee269cdd55b3e88f13aff8a0c5e3";
+const DIGEST = "e01203c39ad3d884cf83008f32ea2128589af19ac3ecbe2a7a1fba22488faeb0";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -114,6 +114,18 @@ test("an issue whose every criterion is a hand check gets one empty commit with 
     const next = build.indexOf(clause);
     assert.ok(next > at, `${clause} stands in The build, after the line before it`);
     at = next;
+  }
+});
+
+test("a comment whose first line is ## Hand checks is not judged and is no work, as the reviewers are told, because the issue file carries every write-access comment", () => {
+  const text = read();
+  const clause = "A comment whose first line is `## Hand checks` is not judged, because it gates nothing, and none of its lines is work for you.";
+  assert.equal(text.split(clause).length - 1, 1);
+  const brief = text.slice(text.indexOf("## The brief"), text.indexOf("## Where you work"));
+  assert.ok(brief.includes(`- ${clause}`));
+  for (const agent of ["triage-reviewer.md", "reviewer.md"]) {
+    const other = fs.readFileSync(path.join(PLUGIN, "agents", agent), "utf8");
+    assert.ok(other.includes("A comment whose first line is `## Hand checks` is not judged, because it gates nothing."), agent);
   }
 });
 
