@@ -261,6 +261,33 @@ test("a manifest that is a link or no regular file is a stop", POSIX, () => {
   assert.equal(call(w).status, 1);
 });
 
+const FOLDER_STOP = { stop: ".claude-plugin is not a folder or is a link" };
+
+test("a .claude-plugin that is a link is a stop and the file it points at is not written", POSIX, () => {
+  const w = world({ manifest: null });
+  const target = path.join(w.root, "elsewhere");
+  fs.mkdirSync(target);
+  fs.writeFileSync(path.join(target, "plugin.json"), manifestText("0.2.0"));
+  fs.symlinkSync(target, path.dirname(w.manifest));
+  assert.deepEqual(call(w), { status: 1, line: FOLDER_STOP });
+  assert.equal(fs.readFileSync(path.join(target, "plugin.json"), "utf8"), manifestText("0.2.0"));
+  assert.deepEqual(fs.readdirSync(target), ["plugin.json"]);
+  w.profile({ versioning: true });
+  assert.deepEqual(call(w), { status: 1, line: FOLDER_STOP });
+  fs.rmSync(path.dirname(w.manifest));
+  fs.symlinkSync(path.join(w.root, "nowhere"), path.dirname(w.manifest));
+  assert.deepEqual(call(w), { status: 1, line: FOLDER_STOP });
+  w.profile({ versioning: false });
+  assert.deepEqual(call(w), skipped());
+});
+
+test("a .claude-plugin that is a regular file is a stop", POSIX, () => {
+  const w = world({ manifest: null });
+  fs.writeFileSync(path.dirname(w.manifest), manifestText("0.2.0"));
+  assert.deepEqual(call(w), { status: 1, line: FOLDER_STOP });
+  assert.equal(fs.readFileSync(path.dirname(w.manifest), "utf8"), manifestText("0.2.0"));
+});
+
 test("a write that fails is a stop and leaves the file as it was", () => {
   const w = world();
   fs.mkdirSync(`${w.manifest}.${process.pid}.tmp`);

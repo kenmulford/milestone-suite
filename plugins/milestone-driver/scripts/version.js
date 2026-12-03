@@ -11,7 +11,7 @@ const { readConfig } = require("./read-config.js");
 const { rangeHoldsChange, writeAtomic } = require("./changelog.js");
 const { RUN_BRANCH } = require("./engine/state.js");
 const { oneLine, isObject, stripBom } = require("./shared/text.js");
-const { readPlain } = require("./shared/files.js");
+const { lstatOrNull, plainFolder, readPlain } = require("./shared/files.js");
 const { EXIT_PROFILE, UsageError, StopError, statusOf, resolveRepo, parseFlags } = require("./shared/cli.js");
 
 const FLAGS = ["repo", "run", "title"];
@@ -141,6 +141,9 @@ function dispatch(argv, options) {
   const config = readConfig(repo);
   if (config.versioning === false) return skipped();
   const file = path.join(repo, ".claude-plugin", "plugin.json");
+  // readPlain guards the file and not its folder, and a write through a linked folder lands outside the repo. A missing folder is left to readPlain, which skips.
+  const folder = path.dirname(file);
+  if (lstatOrNull(folder) !== null && !plainFolder(repo, folder)) throw new StopError(".claude-plugin is not a folder or is a link");
   const read = readPlain(file, MANIFEST, StopError);
   if (read === null) return skipped(config.versioning === true ? `no ${MANIFEST}` : undefined);
   checkObject(read.bytes);
