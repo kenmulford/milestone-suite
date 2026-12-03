@@ -74,21 +74,39 @@ function createArgv(label) {
 }
 
 test(
-  "3 of 9 labels present under other descriptions: 6 creates, 0 edits",
+  "3 of 10 labels present under other descriptions: 7 creates, 0 edits",
   { skip },
   (t) => {
     const present = ["blocked", "ui", "md-epic"];
     const { stub, repo } = setup(t, [AUTH_OK, listRow(present), CREATE_OK]);
     const out = run(stub, ["--repo", repo]);
     assert.equal(out.status, 0, out.stderr);
-    assert.equal(creates(stub).length, 6);
+    assert.equal(creates(stub).length, 7);
     const absent = LABELS.filter((l) => !present.includes(l.name));
     assert.deepEqual(creates(stub), absent.map(createArgv));
     assert.equal(
       out.stdout,
       absent.map((l) => `created label ${l.name}\n`).join("") +
-        "labels: 6 created, 3 present\n",
+        "labels: 7 created, 3 present\n",
     );
+    assertCreateOnly(stub);
+  },
+);
+
+test(
+  "a 1.x in progress label counts as present and no call edits it",
+  { skip },
+  (t) => {
+    const { stub, repo } = setup(t, [
+      AUTH_OK,
+      listRow(["in progress"]),
+      CREATE_OK,
+    ]);
+    const out = run(stub, ["--repo", repo]);
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(creates(stub).length, 9);
+    assert.ok(!creates(stub).some((a) => a[2] === "in progress"));
+    assert.match(out.stdout, /^labels: 9 created, 1 present$/m);
     assertCreateOnly(stub);
   },
 );
@@ -101,7 +119,7 @@ test(
     const out = run(stub, ["--repo", repo]);
     assert.equal(out.status, 0, out.stderr);
     assert.deepEqual(creates(stub), LABELS.map(createArgv));
-    assert.match(out.stdout, /^labels: 9 created, 0 present$/m);
+    assert.match(out.stdout, /^labels: 10 created, 0 present$/m);
     assertCreateOnly(stub);
   },
 );
@@ -112,7 +130,7 @@ for (const [name, stdout] of [
   ["an empty array", "[]\n"],
 ]) {
   test(
-    `gh label list exiting 0 and printing ${name} is an empty set: 9 creates, exit 0`,
+    `gh label list exiting 0 and printing ${name} is an empty set: 10 creates, exit 0`,
     { skip },
     (t) => {
       const { stub, repo } = setup(t, [
@@ -123,7 +141,7 @@ for (const [name, stdout] of [
       const out = run(stub, ["--repo", repo]);
       assert.equal(out.status, 0, out.stderr);
       assert.deepEqual(creates(stub), LABELS.map(createArgv));
-      assert.match(out.stdout, /^labels: 9 created, 0 present$/m);
+      assert.match(out.stdout, /^labels: 10 created, 0 present$/m);
       assert.equal(out.stderr, "");
       assertCreateOnly(stub);
     },
@@ -138,7 +156,7 @@ test("a second run after the first makes 0 writes", { skip }, (t) => {
   const out = run(second.stub, ["--repo", second.repo]);
   assert.equal(out.status, 0, out.stderr);
   assert.equal(creates(second.stub).length, 0);
-  assert.equal(out.stdout, "labels: 0 created, 9 present\n");
+  assert.equal(out.stdout, "labels: 0 created, 10 present\n");
   assertCreateOnly(second.stub);
 });
 
@@ -146,14 +164,14 @@ test("--repo defaults to the working folder", { skip }, (t) => {
   const { stub, repo } = setup(t, [AUTH_OK, listRow([]), CREATE_OK]);
   const out = run(stub, [], { cwd: repo });
   assert.equal(out.status, 0, out.stderr);
-  assert.equal(creates(stub).length, 9);
+  assert.equal(creates(stub).length, 10);
 });
 
 test("a name differing only in case counts as present", { skip }, (t) => {
   const { stub, repo } = setup(t, [AUTH_OK, listRow(["Blocked"]), CREATE_OK]);
   const out = run(stub, ["--repo", repo]);
   assert.equal(out.status, 0, out.stderr);
-  assert.equal(creates(stub).length, 8);
+  assert.equal(creates(stub).length, 9);
   assert.ok(!creates(stub).some((a) => a[2] === "blocked"));
   assertCreateOnly(stub);
 });
@@ -337,7 +355,7 @@ test(
     ]);
     const out = run(stub, ["--repo", repo]);
     assert.equal(out.status, 0, out.stderr);
-    assert.equal(creates(stub).length, 9);
+    assert.equal(creates(stub).length, 10);
   },
 );
 

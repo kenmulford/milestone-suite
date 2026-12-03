@@ -75,6 +75,11 @@
       "default": false,
       "meaning": "true means implementers write tests and run none, and the tests run once at milestone end."
     },
+    "versioning": {
+      "type": "boolean",
+      "default": null,
+      "meaning": "Whether a run sets the version of the root `.claude-plugin/plugin.json` from the milestone title. `false` never sets it, absent sets it when the title names one version, and `true` also prints a notice when it does not."
+    },
     "permissionRules": {
       "type": "string",
       "default": null,
@@ -127,6 +132,11 @@
       "default": null,
       "meaning": "Trello board to track work on; absent turns the Trello integration off."
     },
+    "integrations.trello.lists.inProgress": {
+      "type": "string",
+      "default": "In Progress",
+      "meaning": "Name of the in-progress list on the board, matched case-sensitively and never created. The driver moves the card to it when a build starts."
+    },
     "integrations.trello.lists.inReview": {
       "type": "string",
       "default": "In Review",
@@ -141,12 +151,10 @@
   "retired": {
     "integrationProtection": "2.7. `plan` proposes its value for `integrationBranchProtection`",
     "integrationGranularity": "no reader",
-    "versioning": "no reader",
     "visualCapture": "no reader",
     "ciWorkflow": "no reader",
     "projectDocs": "no reader",
     "standingDocs": "no reader",
-    "integrations.trello.lists.inProgress": "no reader",
     "implementerAgent": "no reader",
     "triageAgent": "no reader",
     "designReviewAgent": "no reader",

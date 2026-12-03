@@ -10,7 +10,7 @@ const { scan } = require("../scripts/write-project-docs.js");
 const { copyPlugin } = require("./helpers/plugin.js");
 
 const SCRIPT = path.join(__dirname, "..", "scripts", "write-project-docs.js");
-const TEMPLATES = path.join(__dirname, "..", "skills", "apply", "templates");
+const ASSETS = path.join(__dirname, "..", "skills", "apply", "assets");
 const CONTRACT = JSON.parse(
   fs.readFileSync(
     path.join(__dirname, "..", "contracts", "standing-docs.json"),
@@ -110,7 +110,7 @@ function fx() {
   };
 }
 
-const tpl = (doc) => fs.readFileSync(path.join(TEMPLATES, `${doc}.md`), "utf8");
+const tpl = (doc) => fs.readFileSync(path.join(ASSETS, `${doc}.md`), "utf8");
 const cap = (content) => ({ state: "captured", content });
 const sections = (text) => text.split(/^(?=## )/m);
 
@@ -219,7 +219,7 @@ test("each doc is seeded from its template, tokens.json too, and all 36 headings
   assert.equal(total, 36);
   assert.deepEqual(
     JSON.parse(fs.readFileSync(path.join(f.project, "tokens.json"), "utf8")),
-    JSON.parse(fs.readFileSync(path.join(TEMPLATES, "tokens.json"), "utf8")),
+    JSON.parse(fs.readFileSync(path.join(ASSETS, "tokens.json"), "utf8")),
   );
   assert.deepEqual(
     fs.readdirSync(f.project).sort(),
@@ -797,6 +797,49 @@ for (const [label, text] of [
     assert.deepEqual(fs.readdirSync(repo), []);
   });
 }
+
+// The asset is the failure the new folder can introduce, so the seed is read from a plugin copy that holds it in one folder only.
+const CONVENTIONS_ASSET = fs.readFileSync(
+  path.join(ASSETS, "conventions.md"),
+  "utf8",
+);
+const CONTRACT_TEXT = fs.readFileSync(
+  path.join(__dirname, "..", "contracts", "standing-docs.json"),
+  "utf8",
+);
+
+function seedFromCopy(folder) {
+  const plugin = temp("pd-plugin-");
+  const copy = copyPlugin(plugin, "write-project-docs.js", {
+    "standing-docs.json": CONTRACT_TEXT,
+  });
+  const dir = path.join(plugin, "skills", "apply", folder);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "conventions.md"), CONVENTIONS_ASSET);
+  const repo = temp("pd-repo-");
+  const r = spawnSync(process.execPath, [copy, "conventions"], {
+    cwd: repo,
+    encoding: "utf8",
+  });
+  return { r, repo };
+}
+
+test("a plugin copy whose templates stand only under skills/apply/templates exits 2 with one line naming the template and writes no file", () => {
+  const { r, repo } = seedFromCopy("templates");
+  assert.equal(r.status, 2, r.stderr);
+  assert.equal(r.stdout, "");
+  assert.match(r.stderr, /^[^\n]*cannot read template conventions\.md[^\n]*\n$/);
+  assert.deepEqual(fs.readdirSync(repo), []);
+});
+
+test("a plugin copy with the asset under skills/apply/assets seeds the doc", () => {
+  const { r, repo } = seedFromCopy("assets");
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(
+    fs.readFileSync(path.join(repo, ".project", "conventions.md"), "utf8"),
+    CONVENTIONS_ASSET,
+  );
+});
 
 test("--repo defaults to the working directory", () => {
   const repo = temp("pd-cwd-");

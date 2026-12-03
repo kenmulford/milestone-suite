@@ -5,6 +5,30 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Patch: version.js link check in driver 2.1.0
+
+- Stop version.js when .claude-plugin is a link or no folder (#222)
+
+## Restore run behaviors: driver 2.1.0 and bootstrapper 1.1.0
+
+- Restore the integrations.trello.lists.inProgress profile key (#204)
+- Move the Trello card to the in-progress list when a build starts (#205)
+- Add the in progress label to the label contract (#206)
+- Report unmerged run-branch issues from engine.js clean --run (#207)
+- Label open issues with unmerged work in progress and remove the label when they ship (#208)
+- Restore the versioning profile key as a boolean (#209)
+- Add version.js to derive the plugin version from the milestone title (#210)
+- Commit the title version in step 8 of solve-milestone (#211)
+- Add cost.js and prices.json to price a run from its transcripts (#212)
+- Write the cost record and print the cost line at the end of every run (#213)
+- Add the read-only bootstrapper check skill for runtime and domainSkills drift (#214)
+- Set the five plugin versions and add their CHANGELOG entries (#215)
+- Align solve-milestone skill with Claude Code plugin skills (#216)
+- Align solve-issue skill description with Claude Code plugin skills (#217)
+- Align bootstrapper plan skill with Claude Code plugin skills (#218)
+- Align bootstrapper apply skill with Claude Code plugin skills (#219)
+- Align bootstrapper update skill description with Claude Code plugin skills (#220)
+
 ## Patch: driver 2.0.4
 
 - Align the implementer and reviewer hand-check definitions for app-run criteria (#201)

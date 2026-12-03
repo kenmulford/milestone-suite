@@ -63,7 +63,7 @@ test("every contract file has LF line ends and a final newline, and each .json i
   }
 });
 
-test("labels.json holds the nine labels in order", () => {
+test("labels.json holds the ten labels in order", () => {
   const labels = JSON.parse(readContract("labels.json"));
   assert.deepEqual(
     labels.map((l) => [l.name, l.color]),
@@ -73,6 +73,7 @@ test("labels.json holds the nine labels in order", () => {
       ["needs decision", "D93F0B"],
       ["needs review", "0E8A16"],
       ["judgment call", "FBCA04"],
+      ["in progress", "1D76DB"],
       ["ui", "5319E7"],
       ["risk:light", "C2E0C6"],
       ["risk:heavy", "B60205"],
@@ -86,6 +87,10 @@ test("labels.json holds the nine labels in order", () => {
   assert.equal(
     labels[0].description,
     "Can't proceed; waiting on something external (unmerged dependency, unverified E2E)",
+  );
+  assert.equal(
+    labels[5].description,
+    "Branch open with partial or parked work; not yet done",
   );
 });
 

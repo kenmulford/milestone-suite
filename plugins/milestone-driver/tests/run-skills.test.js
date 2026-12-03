@@ -100,6 +100,24 @@ test("each frontmatter holds name and description only, so no disable-model-invo
   }
   assert.match(M.front, /\/milestone-driver:solve-milestone <number or exact title>/);
   assert.match(I.front, /\/milestone-driver:solve-issue <n>/);
+  const issueDescription = I.front.split("\n").find((l) => l.startsWith("description: "));
+  assert.match(issueDescription, /^description: This skill should be used when the user /);
+  assert.match(issueDescription, /\/milestone-driver:solve-issue <n>/);
+  assert.match(issueDescription, /solve, fix or drive an issue autonomously/);
+  assert.match(issueDescription, /Needs auto mode/);
+});
+
+test("solve-milestone states its description in the third person and keeps its three detail files in references/, none beside SKILL.md", () => {
+  const description = M.front.split("\n").find((l) => l.startsWith("description: "));
+  assert.equal(
+    description,
+    "description: This skill should be used when the user types \"/milestone-driver:solve-milestone <number or exact title>\" or asks to \"solve, drive or work a milestone autonomously\". It drives one GitHub milestone from triage to a merged pull request with nobody present, by the 17-step table in this skill. Needs auto mode.",
+  );
+  const dir = path.join(PLUGIN, "skills", "solve-milestone");
+  for (const name of ["close-out.md", "trello.md", "process-contract.md"]) {
+    assert.ok(fs.existsSync(path.join(dir, "references", name)), `references/${name} exists`);
+    assert.ok(!fs.existsSync(path.join(dir, name)), `${name} is not beside SKILL.md`);
+  }
 });
 
 test("the step table is the first thing after the frontmatter, with 17 rows in step order and a failure cell on each", () => {
@@ -127,7 +145,7 @@ const ROW_PINS = {
   2: [["engine.js begin"], ["Tracked changes", "names the files"]],
   3: [["`engine.js brief`, then `triage-issues`", "with the process audit beside it when due"], ["A null triage and a failed process check: step 3"]],
   4: [["Triage and Resolved comments", "/milestone-feeder:remediate <n>"], ["`milestone-feeder` absent: one line, and the issue parks"]],
-  5: [["`needs decision`", "`\u{1F534} Parked - `", "PushNotification", "launch `build` in the same turn"], ["All parked and nothing folded: end"]],
+  5: [["`needs decision`", "`\u{1F534} Parked - `", "PushNotification", "the start section of `trello.md`", "launch `build` in the same turn"], ["All parked and nothing folded: end"]],
   6: [["`build`"], ["A `halted` build, an `error` and a `build` that does not run: step 6", "An issue that fails three tries: step 7"]],
   7: [["`\u{1F534} Blocked - `", "`needs decision`"], ["Nothing folded: end, no push"]],
   8: [
@@ -147,7 +165,7 @@ const ROW_PINS = {
   ],
   14: [["`gh pr merge <pr> --squash --delete-branch --match-head-commit <sha>`", "`<sha>` is the local commit `ready` passed"], ["A non-zero exit: the view line of step 14"]],
   15: [["`engine.js save`", "`git switch <integrationBranch>`", "`git pull --ff-only`", "close-out", "Trello"], ["Tracked changes left: no switch and no pull"]],
-  16: [["`engine.js clean`"], ["one line"]],
+  16: [["`engine.js clean`", "`${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-end.md`"], ["A failure is one line, and step 17 runs"]],
   17: [["final board", "PushNotification"], []],
 };
 
@@ -208,10 +226,13 @@ test("the fixed red lines are exactly the listed ones, byte for byte, and no oth
   assert.ok(read(path.join(PLUGIN, "workflows", "build.js")).includes("Build halted: three null returns in a row, last issue #${s.number}"));
 });
 
+// `--start` reads no repo and takes no other argument, so its line is neither given --repo "<root>" nor run with an appended flag.
+const START = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/cost.js" --start';
+
 // A line of a skill that a shell reads: the script's own flag table answers an appended unknown flag with that flag's name, so a renamed flag in the line is reported first.
 for (const [name, file] of Object.entries(FILES)) {
   test(`${name}: every script line passes only flags its script knows, and passes --repo "<root>"`, () => {
-    const lines = shellLines(read(file)).filter((l) => l.includes("${CLAUDE_PLUGIN_ROOT}/scripts/"));
+    const lines = shellLines(read(file)).filter((l) => l.includes("${CLAUDE_PLUGIN_ROOT}/scripts/") && l !== START);
     assert.ok(lines.length >= (name === "milestone" ? 14 : 3), `${lines.length} script lines`);
     for (const line of lines) {
       assert.ok(line.includes('--repo "<root>"'), line);
@@ -247,7 +268,7 @@ test("the merge line fits the allow rule of the permission rules and no deny rul
     }
   }
   assert.match(stepOf(M.body, 14), /The main session runs it, as the end rules say/);
-  assert.match(sectionOf(M.body, "End and stop rules"), /The main session runs every `gh` write and every `git push` of steps 5 to 15 itself, because an agent's merge is denied and a write inside a script cannot be seen\. No agent is asked to push, merge, open a pull request or write to GitHub/);
+  assert.match(sectionOf(M.body, "End and stop rules"), /The main session runs every `gh` write and every `git push` of steps 5 to 16 itself, because an agent's merge is denied and a write inside a script cannot be seen\. No agent is asked to push, merge, open a pull request or write to GitHub/);
 });
 
 const WORKFLOWS = { build: "build", review: "review", fix: "fix" };
@@ -318,9 +339,39 @@ test("steps 8, 11, 12, 14 and 15 run their commands in the brief's order and wit
   ]);
   const fifteen = stepOf(M.body, 15);
   assert.ok(fifteen.indexOf("close-out.md") > fifteen.indexOf("pull --ff-only") && fifteen.indexOf("trello.md") > fifteen.indexOf("close-out.md"));
-  assert.ok(fifteen.includes("${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/close-out.md") && fifteen.includes("${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/trello.md"));
+  assert.ok(fifteen.includes("${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/close-out.md") && fifteen.includes("${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/trello.md"));
   assert.ok(fifteen.includes("`integrations.trello.boardId` is set"));
-  assert.ok(sectionOf(M.body, "End and stop rules").includes("It sets no version and creates no tag, release or `--admin` or `--auto` merge"));
+  assert.ok(sectionOf(M.body, "End and stop rules").includes("It sets no version but the one of step 8 and creates no tag, release or `--admin` or `--auto` merge"));
+});
+
+test("step 8 runs version.js after the CHANGELOG commit lines, commits a set version with the status check and restore, and reports each other result as one board line", () => {
+  const eight = stepOf(M.body, 8);
+  const spans = spansOf(eight);
+  const STATUS = 'git -C "<root>" status --porcelain --untracked-files=no';
+  const VERSION = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/version.js" --repo "<root>" --run "<run branch>" --title \'<title>\'';
+  const CHANGELOG_RESTORE = 'git -C "<root>" restore --staged --worktree --source=HEAD -- "CHANGELOG.md"';
+  assert.ok(spans.every((s) => /^(node|git) /.test(s)), "every step 8 line is a node or git line");
+  assert.deepEqual(spans.slice(spans.indexOf(CHANGELOG_RESTORE)), [
+    CHANGELOG_RESTORE,
+    VERSION,
+    'git -C "<root>" add -- ".claude-plugin/plugin.json"',
+    'git -C "<root>" commit -m "Set the version to <to>"',
+    'git -C "<root>" restore --staged --worktree --source=HEAD -- ".claude-plugin/plugin.json"',
+  ]);
+  assert.equal(spans.filter((s) => s === STATUS).length, 1, "the status line is reused, not repeated");
+  const after = eight.slice(eight.indexOf("scripts/version.js"));
+  contains(after, [
+    "`action` `set`",
+    "`<to>` enters the message as it is, because the extractor allows only digits, letters, `.`, `-` and `+`",
+    "then run the status line again",
+    "A line of output means the commit did not land",
+    "print `The version commit failed, so .claude-plugin/plugin.json was restored.` and go on",
+    "`unchanged` and `skipped` without a `note` make no commit and print nothing",
+    "`skipped` with a `note` prints `Notice: no version set: <note>.` and commits nothing",
+    "An exit other than 0 prints `Version skipped: <line>` as one line and goes on",
+  ]);
+  assert.ok(eight.indexOf("scripts/changelog.js") < eight.indexOf("scripts/version.js"));
+  assert.ok(!sectionOf(M.body, "Steps").replace(eight, "").includes("version.js"), "only step 8 runs version.js");
 });
 
 test("the entries at 10, 13 and 15 name the values the run lacks and the one command that gives each", () => {
@@ -339,6 +390,35 @@ test("the entries at 10, 13 and 15 name the values the run lacks and the one com
     "`<round>` is the `round` of `<run folder>/finish.json`",
     "run branch and `<run folder>`",
   ]) assert.ok(entries.includes(s), s);
+});
+
+test("step 5 follows the start section of trello.md after the brief line and before the build launch, and an entry at 8, 10 or 15 moves no card", () => {
+  const five = stepOf(M.body, 5);
+  const trello = "${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/trello.md";
+  const at = five.indexOf(trello);
+  assert.ok(at > five.indexOf("\n5. Run the brief line of step 3."), "after the brief line");
+  assert.ok(at < five.indexOf("launch `build` in the same turn"), "before the build launch");
+  contains(five, [
+    "When `integrations.trello.boardId` is set in the profile and the launch below has at least one issue",
+    "follow its start section here, after the brief line of item 5 and before the `build` launch, in the same turn",
+    "A run that launches no `build` moves no card, and with the key unset nothing about Trello is read or printed",
+    "A failed call there prints one line and the launch follows, because Trello is never a gate",
+  ]);
+  contains(sectionOf(M.body, "Entries"), ["An entry at 8, 10 or 15 moves no card at the start, because those entries skip steps 3 to 7."]);
+  assert.ok(fs.existsSync(path.join(PLUGIN, "skills", "solve-milestone", "references", "trello.md")));
+});
+
+test("solve-issue runs no start section, and the README and the config page name the start move, the three lists and the one line a board without the list prints", () => {
+  contains(sectionOf(I.body, "Differences"), ["No start section of `trello.md` runs at step 5 and nothing is printed for it, because the close-out already prints `Trello: card skipped - no milestone`."]);
+  contains(read(path.join(PLUGIN, "README.md")), [
+    "the card of the milestone moves between three lists of the board: `Queue`, `In Progress` and `In Review`",
+    "It moves to `In Progress` when a build starts, at step 5 before the `build` launch, and to `In Review` at the close-out",
+    "a board without the in-progress list prints `Trello: move skipped - list <inProgress> missing` once per run until its owner adds that list or names another in `integrations.trello.lists.inProgress`",
+  ]);
+  const row = read(path.join(PLUGIN, "docs", "driver-config.md")).split("\n").find((l) => l.startsWith("| `integrations.trello.boardId` |"));
+  assert.ok(row);
+  assert.ok(row.includes("Set, the start of a build and the close-out read the Trello reference"), row);
+  assert.ok(row.includes("Unset, nothing about Trello is read or printed"), row);
 });
 
 test("the values name the argument, quote the title in single quotes with each quote written '\\'' and fold nothing into a command", () => {
@@ -377,6 +457,75 @@ test("the final board prints the hand-checks file after the Process bullet, only
   assert.match(I.text, /red lines and final board/);
 });
 
+test("the task items run the cost.js --start line, hold its since in the step 1 task item through compaction, and the skill holds no date command", () => {
+  assert.deepEqual(spansOf(M.body).filter((s) => s.includes("scripts/cost.js")), [START]);
+  const items = sectionOf(M.body, "Task items");
+  assert.deepEqual(spansOf(items), [START]);
+  contains(items, [
+    "When it makes the task items, the run runs the line below and writes the `since` it prints as `since: <value>` into the text of the step 1 task item, because a value held only in context is lost at compaction.",
+    "After compaction it reads `since` back from that item.",
+    "A `--start` exit other than 0 writes no `since`, so step 16 prints `Cost record skipped: no start time`.",
+  ]);
+  const cost = read(path.join(PLUGIN, "scripts", "cost.js"));
+  assert.ok(cost.includes('argv.includes("--start")'));
+  const out = runLine(START, {}, { cwd: ROOT, env: process.env, pluginRoot: PLUGIN });
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /^\{"ok":true,"since":"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"\}\n$/);
+  assert.ok(!spansOf(M.body).some((s) => /\bdate\b/.test(s)), "a date command line");
+  assert.ok(!/\$\(date|`date[ `]/.test(M.body), "a date command in the text");
+  assert.ok(!I.body.includes("cost.js"), "solve-issue keeps its text");
+});
+
+test("every script line of solve-milestone is a node, git or gh line, and the cost record adds no step to the table or to close-out.md", () => {
+  for (const s of spansOf(M.body).filter((l) => l.includes("${CLAUDE_PLUGIN_ROOT}/scripts/"))) assert.ok(/^node /.test(s), s);
+  assert.equal(TABLE.rows.length, 17);
+  assert.ok(!CLOSE.includes("cost"), "close-out.md keeps its text");
+  assert.ok(!TABLE.rows[15].join(" ").includes("cost"), "row 16 keeps its text");
+  assert.ok(!stepOf(M.body, 16).includes("cost"), "step 16 of SKILL.md keeps its text, because run-end.md carries the cost step");
+});
+
+test("the final board names the three cost lines in one bullet with no red marker, after the failed-call bullet and before the Process bullet, and the cost stays out of the pull request body", () => {
+  const board = sectionOf(M.body, "Final board");
+  const bullets = board.split("\n").filter((l) => l.startsWith("- "));
+  const cost = bullets.filter((l) => l.includes("`Cost record skipped: <reason>`"));
+  assert.equal(cost.length, 1);
+  contains(cost[0], [
+    "the `Cost:` line",
+    "the `Unpriced:` line",
+    "`Cost record skipped: <reason>`",
+    "of step 16, as `run-end.md` words them",
+    "with no red marker",
+    "because the record asks the person for nothing",
+    "The cost never enters the pull request body, because the pull request opens before the run ends.",
+  ]);
+  assert.ok(!cost[0].includes(RED));
+  const at = (s) => bullets.findIndex((b) => b.includes(s));
+  assert.equal(bullets.indexOf(cost[0]), at("One line for each close-out or Trello call that failed after its retry") + 1);
+  assert.equal(bullets.indexOf(cost[0]) + 1, at("`Process: <file>, <row>, <change>`"));
+});
+
+test("the README states the cost record, its file, its price date, the hand-updated prices.json and the 30 days of the run folder, and names the record in its step 16 item", () => {
+  const readme = read(path.join(PLUGIN, "README.md"));
+  const section = sectionOf(readme, "Cost record");
+  contains(section, [
+    "Every run ends with a priced cost record and one board line.",
+    "`cost.js --start`",
+    "step 16 runs `cost.js` after `clean` and the labels",
+    "`Cost: $<totalUsd> at the prices of <asOf>, main session $<mainUsd>. Record: <file>`",
+    "`Unpriced: <models>` follows it",
+    "`Cost record skipped: <reason>`",
+    "The record is `cost-<stamp>.json` in the run folder",
+    "`<asOf>` is the price date of `prices.json`, which is updated by hand with a new `asOf`.",
+    "The record leaves with its run folder after 30 days untouched (`MAX_AGE_MS` in `contracts/runtime-dir.js`).",
+    "The cost is never in the pull request body, because the pull request opens before the run ends.",
+    "`solve-issue` writes the record the same way",
+  ]);
+  assert.ok(readme.indexOf("\n## Cost record\n") < readme.indexOf("\n## Hooks\n"));
+  assert.ok(read(path.join(ROOT, "contracts", "runtime-dir.js")).includes("const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;"));
+  const step = readme.split("\n").find((l) => l.startsWith("16. "));
+  assert.ok(step.includes("labels each open issue with unmerged work and writes the cost record of the run"), step);
+});
+
 test("the labels the skill creates carry the bytes of labels.json", () => {
   const labels = JSON.parse(read(path.join(ROOT, "contracts", "labels.json")));
   const created = shellLines(M.body).filter((l) => l.startsWith("gh label create"));
@@ -403,6 +552,7 @@ test("solve-issue states its differences, reads the table of solve-milestone and
   const outsideEpic = shellLines(I.body.replace(sectionOf(I.body, "Epic parents"), ""));
   assert.ok(!outsideEpic.some((l) => l.includes("--milestone") && !l.includes("--milestone-guard")), "a milestone flag in solve-issue");
   assert.ok(!lines.some((l) => l.includes("changelog.js")));
+  assert.ok(!lines.some((l) => l.includes("version.js")), "an issue run has no milestone title, so it sets no version");
 });
 
 const itemOf = (text, n) => {
@@ -462,7 +612,7 @@ test("each line named by its place is the right one: the rev-parse and log lines
 
 test("solve-issue step 8 drops the CHANGELOG part only and keeps the tracked-changes check between save and switch", () => {
   const diff = sectionOf(I.body, "Differences");
-  assert.ok(diff.includes("Step 8 writes no CHANGELOG entry and runs no `changelog.js`: it runs the `save` line, the status line with its tracked-changes red line, then the switch line, and nothing after them"));
+  assert.ok(diff.includes("Step 8 writes no CHANGELOG entry and sets no version, and runs no `changelog.js` or `version.js`: it runs the `save` line, the status line with its tracked-changes red line, then the switch line, and nothing after them"));
   assert.ok(!diff.includes("`engine.js save`, `git switch <run branch>` and nothing after them"));
 });
 
@@ -536,7 +686,7 @@ const contains = (text, strings) => {
   for (const s of strings) assert.ok(text.includes(s), s);
 };
 const TRIAGE = read(path.join(PLUGIN, "skills", "triage", "SKILL.md"));
-const CLOSE = read(path.join(PLUGIN, "skills", "solve-milestone", "close-out.md"));
+const CLOSE = read(path.join(PLUGIN, "skills", "solve-milestone", "references", "close-out.md"));
 
 test("triage, remediation, parking, label removal and build leave out the folded issues, because build refuses one", () => {
   contains(stepOf(M.body, 3), ["`issues` in that file and in steps 4 and 5 means the `issues` of the brief without each number its `folded` lists, because a folded issue is built already and `build` refuses it"]);
@@ -567,6 +717,22 @@ test("departures.md is written by each of steps 14, 15 and 16 over what is there
   assert.ok(!stop.includes("a file that exists is not written again"));
   for (const n of [14, 15, 16]) contains(stepOf(M.body, n), ["Write `departures.md` by the end rule first."]);
   assert.ok(!stepOf(M.body, 16).includes("skips a file that exists"));
+});
+
+test("step 7 writes the unmerged work line into its task item, and step 16 passes the run branch to clean and reads the reference file after it", () => {
+  contains(stepOf(M.body, 7), [
+    "Write `unmerged work: #<n>, #<m>` into the text of the task item of this step for each entry of `failed` with a non-null `commit`, because step 16 runs after compaction and the text of a task item survives it",
+  ]);
+  const sixteen = stepOf(M.body, 16);
+  const clean = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" clean --run "<run branch>" --repo "<root>"';
+  assert.deepEqual(spansOf(sixteen), [clean]);
+  contains(sixteen, [
+    "The line below prints `left`, `unmerged`, `lock` and `failed`.",
+    "Leave out `--run \"<run branch>\"` when `state` printed no run branch.",
+    "Then read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-end.md` with the Read tool and follow it with `unmerged` and the `unmerged work:` text of the task item of step 7, after the lock line and before step 17.",
+    "An exit other than 0 is the line `Clean failed: <line>` in place of the lock line, and `run-end.md` still runs with the `unmerged work:` text alone, because a failed `clean` loses only `unmerged`, which the task item names as well. Step 17 runs after it.",
+  ]);
+  assert.ok(!M.body.includes("clean --repo"), "no clean line without --run");
 });
 
 test("the final board reads the issues by the milestone number, so an all-digit title is no issue number, and drops pull requests", { skip: spawnSync("jq", ["--version"]).status !== 0 && "jq is not installed" }, () => {

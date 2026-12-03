@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- The `driver.schema.json` copy follows the contract, because the contract gained `integrations.trello.lists.inProgress`.
+
 ## 1.0.0
 
 - `review` takes one scope: no argument for `<integrationBranch>...HEAD`, a branch, `#<n>` or a pull request URL (open, closed or merged), a range, or `app [pattern]`. It dispatches the coherence-reviewer agent once and prints the write-up.

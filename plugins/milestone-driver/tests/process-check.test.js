@@ -17,7 +17,7 @@ const SCRIPT = process.env.PROCESS_CHECK_SCRIPT
   ? path.resolve(process.env.PROCESS_CHECK_SCRIPT)
   : path.join(PLUGIN, "scripts", "process-check.js");
 const TREE = path.resolve(path.dirname(SCRIPT), "..");
-const CONTRACT = path.join(TREE, "skills", "solve-milestone", "process-contract.md");
+const CONTRACT = path.join(TREE, "skills", "solve-milestone", "references", "process-contract.md");
 const NAMES = [
   "Planning",
   "Packet content",
@@ -249,8 +249,19 @@ test("an edit of the contract makes the check due", () => {
   const rows = rowsFile([]);
   assert.equal(call("--verify", "--repo", dir, "--rows", rows).status, 0);
   assert.equal(call("--status", "--repo", dir).stdout, "current\n");
-  fs.appendFileSync(path.join(copy, "skills", "solve-milestone", "process-contract.md"), "\n");
+  fs.appendFileSync(path.join(copy, "skills", "solve-milestone", "references", "process-contract.md"), "\n");
   assert.equal(call("--status", "--repo", dir).stdout, "due\n");
+});
+
+test("a plugin copy that lacks references/process-contract.md exits 1 with one process-check line", () => {
+  const copy = temp("plugin-");
+  for (const part of ["scripts", "hooks", "contracts", "skills"]) fs.cpSync(path.join(TREE, part), path.join(copy, part), { recursive: true });
+  fs.rmSync(path.join(copy, "skills", "solve-milestone", "references", "process-contract.md"));
+  const dir = project({ "CLAUDE.md": "c\n" });
+  const r = spawnSync(process.execPath, [path.join(copy, "scripts", "process-check.js"), "--status", "--repo", dir], { encoding: "utf8", env: cleanEnv() });
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, "");
+  assert.match(r.stderr, /^process-check: the contract cannot be read[^\n]*\n$/);
 });
 
 test("a repo with none of the scanned files and no driver.json is due, exit 0, and current after verify", () => {
@@ -964,7 +975,7 @@ test("step 3 runs the status line before the triage launch, the audit in the sam
     "Run the status line before the first `triage-issues` launch",
     "in the same turn as that launch",
     "`Repo root:` with `<root>`",
-    "`Contract:` with the absolute path of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/process-contract.md`",
+    "`Contract:` with the absolute path of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/process-contract.md`",
     STATUS_LINE,
     "The audit does not delay `build`",
     "after the closing brief of step 4 and before the `build` launch of step 5",

@@ -37,22 +37,28 @@ The run is the 17 steps of `solve-milestone`. Each step names what happens when 
 5. A parked issue gets `needs decision`, one `🔴 Parked - ` comment and one red line with its question and default. Then `build` starts.
 6. `build` runs one implementer agent per clean issue, at the width the profile gives, and an issue gets three tries. Each commit folds onto the run branch with one `Issue: #<n>` line.
 7. An issue that parked in `build` gets a `🔴 Parked - ` comment, one that failed three tries gets a `🔴 Blocked - ` comment, and each gets `needs decision`.
-8. `engine.js save`, a switch to the run branch, then one CHANGELOG entry under `## <milestone title>`.
+8. `engine.js save`, a switch to the run branch, then one CHANGELOG entry under `## <milestone title>`, then the version commit `Set the version to <to>`.
 9. `gate.js` runs the unit, preflight and E2E commands once over the run branch, in the background, while `review` reviews the whole range. Every must-fix finding and every red gate goes to one `fix`, then a verify review, then the gates again. At 3 implementer dispatches and 1 planner dispatch the run halts with one red line, pushes nothing and opens no pull request. An empty range skips steps 10 to 14.
 10. `engine.js ready` merges the run branch and the integration branch where either holds a commit the other lacks, and exits 0 only when `gates.json` and `finish.json` match the tree and nothing is open.
 11. `git push -u origin <run branch>`.
 12. The branch's open pull request is reused, else `gh pr create --base <integrationBranch>` opens one.
 13. `engine.js ci` reads only the checks of the commit `ready` passed. Green continues. A different head ends with one red line, and red gets one more `fix`. With no check after 90 seconds, a local gate that passed on the same tree makes it green, and one red line ends the run when none did or when `preflightCmd` is `github-ci`.
 14. `gh pr merge <pr> --squash --delete-branch --match-head-commit <sha>`.
-15. `engine.js save`, a switch to the integration branch, `git pull --ff-only`, then the close-out: the Decision Log comments, the `## Hand checks` comments gathered into `.milestone-config/.runtime/hand-checks/<run branch>.md` with each `/` written `-`, each shipped issue closed, the milestone closed when it has issues and none is open, and the Trello card when `integrations.trello.boardId` is set.
-16. `engine.js clean` lists what is left and releases this session's run lock.
+15. `engine.js save`, a switch to the integration branch, `git pull --ff-only`, then the close-out: the Decision Log comments, the `## Hand checks` comments gathered into `.milestone-config/.runtime/hand-checks/<run branch>.md` with each `/` written `-`, each shipped issue closed after it loses `in progress`, the milestone closed when it has issues and none is open, and the Trello card when `integrations.trello.boardId` is set.
+16. `engine.js clean` lists what is left and releases this session's run lock, then `skills/solve-milestone/references/run-end.md` labels each open issue with unmerged work and writes the cost record of the run.
 17. One PushNotification, then the board: every issue with its state, every parked question with its default, every open worktree, stash and saved ref, and the notices.
 
 Step 5 removes `needs decision`, `needs design` and `blocked` from an issue that triage finds clean, because a labeled issue is triaged again on each run. `triage` applies and removes no label.
 
+Step 16 adds the label `in progress` to an open issue with unmerged work, and the close-out removes it when the issue ships. Unmerged work is an `Issue: #<n>` trailer on the run branch above the integration branch, or the last commit of a failed `build`. The label is no park label, so a labeled issue builds on the next run. A repo that kept the 1.x label gets no create call, because its name matches ignoring case, and a repo without it gets the label at the first issue that needs it.
+
+With `integrations.trello.boardId` set, the card of the milestone moves between three lists of the board: `Queue`, `In Progress` and `In Review`. It moves to `In Progress` when a build starts, at step 5 before the `build` launch, and to `In Review` at the close-out. The driver creates no list, so a board without the in-progress list prints `Trello: move skipped - list <inProgress> missing` once per run until its owner adds that list or names another in `integrations.trello.lists.inProgress`.
+
+The `versioning` key of `driver.json` governs the version commit of step 8. `false` never sets the version, absent sets the version of a root `.claude-plugin/plugin.json` when the milestone title names one version, and `true` also prints `Notice: no version set: <note>.` when it does not. A set version is one commit, `Set the version to <to>`, after the CHANGELOG commit, and a rerun of step 8 makes no second one.
+
 Only the main session runs `git push`, `gh pr create`, `gh pr merge` and `gh issue close`. An agent never does.
 
-`solve-issue` runs the same 17 steps for a list of one issue at width 1. It writes no CHANGELOG entry at step 8 and closes no milestone. Its halt line prints the issue number where a milestone run prints the milestone number. A milestone run prints `🔴 Milestone <number> halted before the PR (cap spent): <items>`.
+`solve-issue` runs the same 17 steps for a list of one issue at width 1. It writes no CHANGELOG entry at step 8 and closes no milestone. It sets no version, because an issue run has no milestone title. Its halt line prints the issue number where a milestone run prints the milestone number. A milestone run prints `🔴 Milestone <number> halted before the PR (cap spent): <items>`.
 
 ## Resume
 
@@ -93,6 +99,18 @@ Then it prints one command that files them as an issue. A person runs that comma
 `--status` writes the hash of the state it read to `process-pin.txt` in the run folder, and `--verify` exits 1 when its own read is another state, so a file edited between the audit and `--verify` keeps no row.
 
 A row is kept only when its quote occurs exactly once in its file, its replacement is `DELETE` or `See milestone-driver process-contract row "<row>".`, and it is within the caps of 300 characters of change and 1,000 of quote. The issue body stays under 60,000 characters, because the rows that would pass it are dropped.
+
+## Cost record
+
+Every run ends with a priced cost record and one board line. The run writes its start time into the step 1 task item with `cost.js --start`, and step 16 runs `cost.js` after `clean` and the labels, so a run that went on after compaction still prices from its start. The board line is:
+
+`Cost: $<totalUsd> at the prices of <asOf>, main session $<mainUsd>. Record: <file>`
+
+`Unpriced: <models>` follows it when a message has a model that `prices.json` lacks, or ran at a speed or in a region whose price differs from the standard one. A record that fails prints `Cost record skipped: <reason>` and the run goes on, because the record asks nothing of you.
+
+The record is `cost-<stamp>.json` in the run folder, where `<stamp>` is the start time without `-` and `:`. It holds the token counts and the dollars per model and per agent, so the run can be priced again. `<asOf>` is the price date of `prices.json`, which is updated by hand with a new `asOf`. The record leaves with its run folder after 30 days untouched (`MAX_AGE_MS` in `contracts/runtime-dir.js`).
+
+The cost is never in the pull request body, because the pull request opens before the run ends. `solve-issue` writes the record the same way, because it makes the same task items and runs the same step 16.
 
 ## Hooks
 

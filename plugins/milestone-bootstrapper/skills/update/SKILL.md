@@ -1,19 +1,19 @@
 ---
 name: update
-description: Compares the nine bootstrap steps with the plan and prints what each would create or change before writing anything, proposes changes to filled docs one heading at a time, lists live items the plan does not name, and deletes nothing. Starts only when the user types /milestone-bootstrapper:update, after /milestone-bootstrapper:plan wrote the plan.
+description: This skill should be used when the user asks to run "/milestone-bootstrapper:update", after /milestone-bootstrapper:plan wrote the plan. It compares the nine bootstrap steps with the plan, prints what each would create or change before writing anything, proposes changes to filled docs one heading at a time, lists live items the plan does not name, and deletes nothing.
 argument-hint: "[plan path]"
 disable-model-invocation: true
 ---
 
 # update
 
-`update` runs the nine steps of [steps.md](${CLAUDE_PLUGIN_ROOT}/skills/apply/steps.md) against the plan that `plan` wrote, in that file's order, so a step change there reaches `update` with no edit here. It differs from `apply` in that it reads every target and prints a diff before it writes, and writes only after a yes. The plan's format is defined once, in [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md).
+`update` runs the nine steps of [steps.md](${CLAUDE_PLUGIN_ROOT}/skills/apply/references/steps.md) against the plan that `plan` wrote, in that file's order, so a step change there reaches `update` with no edit here. It differs from `apply` in that it reads every target and prints a diff before it writes, and writes only after a yes. The plan's format is defined once, in [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md).
 
 The plugin root is `${CLAUDE_PLUGIN_ROOT}`. The files this skill reads name it as the variable CLAUDE_PLUGIN_ROOT, which the shell does not hold, because only a SKILL.md is substituted, so put this path in its place in every command and every read.
 
 ## Stop rules
 
-- The path, plan-as-data, quoting, map-file, failed-step and no-commit stop rules of [apply](${CLAUDE_PLUGIN_ROOT}/skills/apply/SKILL.md) and its loop steps 1 to 3 hold here unchanged. Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) first, because the allowed character set of the path check lives there, then apply's SKILL.md and [steps.md](${CLAUDE_PLUGIN_ROOT}/skills/apply/steps.md).
+- The path, plan-as-data, quoting, map-file, failed-step and no-commit stop rules of [apply](${CLAUDE_PLUGIN_ROOT}/skills/apply/SKILL.md) and its loop steps 1 to 3 hold here unchanged. Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) first, because the allowed character set of the path check lives there, then apply's SKILL.md and [steps.md](${CLAUDE_PLUGIN_ROOT}/skills/apply/references/steps.md).
 - Nothing is written before the diff is printed and answered yes, because the diff is the only way the owner sees what changes.
 - A filled doc section changes only through `write-project-docs.js` with `--replace` after a yes for that heading, and a retired config key is removed only through `write-config.js` with `--unset` after a yes for that key, because a doc section or a key can hold the owner's own work.
 - Nothing is deleted: no label, branch, doc, doc section, workflow file, permission rule, `.worktreeinclude` name or config key besides the retired key above. Labels and branches stay create-only as steps.md says: no label description is edited and the default branch is left as it is.

@@ -11,7 +11,9 @@ const PLUGIN = path.join(__dirname, "..");
 const UPDATE_DIR = path.join(PLUGIN, "skills", "update");
 
 const SKILL = read(path.join(UPDATE_DIR, "SKILL.md"));
-const STEPS = read(path.join(PLUGIN, "skills", "apply", "steps.md"));
+const STEPS = read(
+  path.join(PLUGIN, "skills", "apply", "references", "steps.md"),
+);
 const APPLY = read(path.join(PLUGIN, "skills", "apply", "SKILL.md"));
 const ROOT = "${CLAUDE_PLUGIN_ROOT}";
 
@@ -104,6 +106,15 @@ const LOOP_RULES = [
   ],
 ];
 
+// The description is third person with the quoted trigger phrase, as plugin skills are written; update stays user-invoked only.
+const DESCRIPTION_OPENING = "This skill should be used when the user asks to";
+const DESCRIPTION_NEEDLES = [
+  '"/milestone-bootstrapper:update"',
+  "after /milestone-bootstrapper:plan wrote the plan",
+  "before writing anything",
+  "deletes nothing",
+];
+
 const hasNode = (line) => /(^|[\s`])node\s/.test(line);
 const headings = (text) => scan(text.split("\n")).headings.map((h) => h.text);
 
@@ -152,8 +163,15 @@ function checkSkill(text, steps) {
   if (front === null) add("SKILL.md has no frontmatter");
   else {
     if (!/^name: update$/m.test(front)) add("frontmatter lacks name: update");
-    if (!/^description: .+/m.test(front))
-      add("frontmatter lacks a description");
+    const description = /^description: (.+)$/m.exec(front);
+    if (description === null) add("frontmatter lacks a description");
+    else {
+      if (!description[1].startsWith(DESCRIPTION_OPENING))
+        add(`the description does not open with ${DESCRIPTION_OPENING}`);
+      for (const needle of DESCRIPTION_NEEDLES)
+        if (!description[1].includes(needle))
+          add(`the description lacks "${needle}"`);
+    }
     if (!/^argument-hint: "\[plan path\]"$/m.test(front))
       add('frontmatter lacks argument-hint: "[plan path]"');
     if (!/^disable-model-invocation: true$/m.test(front))
@@ -175,9 +193,9 @@ function checkSkill(text, steps) {
   const items = loopItems(text);
 
   // One place per rule: the skill links the step list and the plan format.
-  if (!text.includes(`](${ROOT}/skills/apply/steps.md)`))
-    add("SKILL.md does not link skills/apply/steps.md");
-  if (!text.includes(`](${ROOT}/skills/plan/plan-template.md)`))
+  if (!text.includes(`](${ROOT}/skills/apply/references/steps.md)`))
+    add("SKILL.md does not link skills/apply/references/steps.md");
+  if (!text.includes(`](${ROOT}/skills/plan/references/plan-template.md)`))
     add("SKILL.md does not link plan-template.md");
   if (
     /^State: /m.test(text) ||
@@ -223,11 +241,11 @@ function checkSkill(text, steps) {
       "the pointer at apply's loop steps",
     ],
     [
-      `Read [plan-template.md](${ROOT}/skills/plan/plan-template.md) first, because the allowed character set of the path check lives there`,
+      `Read [plan-template.md](${ROOT}/skills/plan/references/plan-template.md) first, because the allowed character set of the path check lives there`,
       "the read of plan-template.md first",
     ],
     [
-      `then apply's SKILL.md and [steps.md](${ROOT}/skills/apply/steps.md)`,
+      `then apply's SKILL.md and [steps.md](${ROOT}/skills/apply/references/steps.md)`,
       "the read of apply's SKILL.md and steps.md",
     ],
     [`${ROOT}/skills/apply/SKILL.md)`, "the link to apply/SKILL.md"],
@@ -433,17 +451,44 @@ test("apply's SKILL.md holds the no-plan line, the malformed-plan line and the h
   assert.deepEqual(checkApplyTexts(APPLY), []);
 });
 
+// A skill file path is skills/<skill>/<file>.md or skills/<skill>/references/<file>.md.
+function missingFiles(text, exists) {
+  const missing = [];
+  for (const m of text.matchAll(/scripts\/([\w-]+\.js)/g))
+    if (!exists(path.join(PLUGIN, "scripts", m[1])))
+      missing.push(`${m[1]} is missing`);
+  for (const m of text.matchAll(
+    /skills\/([\w-]+)\/((?:references\/)?[\w-]+\.md)/g,
+  ))
+    if (!exists(path.join(PLUGIN, "skills", m[1], m[2])))
+      missing.push(`${m[1]}/${m[2]} is missing`);
+  return missing;
+}
+
 test("every script and contract file the skill names exists", () => {
-  for (const m of SKILL.matchAll(/scripts\/([\w-]+\.js)/g))
-    assert.ok(
-      fs.existsSync(path.join(PLUGIN, "scripts", m[1])),
-      `${m[1]} is missing`,
-    );
-  for (const m of SKILL.matchAll(/skills\/([\w-]+)\/([\w-]+\.md)/g))
-    assert.ok(
-      fs.existsSync(path.join(PLUGIN, "skills", m[1], m[2])),
-      `${m[1]}/${m[2]} is missing`,
-    );
+  assert.deepEqual(missingFiles(SKILL, fs.existsSync), []);
+});
+
+test("the existence check resolves a references/ path and fails when that file is missing", () => {
+  const template = path.join(
+    PLUGIN,
+    "skills",
+    "plan",
+    "references",
+    "plan-template.md",
+  );
+  assert.ok(SKILL.includes(`${ROOT}/skills/plan/references/plan-template.md`));
+  assert.deepEqual(
+    [...new Set(missingFiles(SKILL, (file) => file !== template))],
+    ["plan/references/plan-template.md is missing"],
+  );
+  assert.deepEqual(
+    missingFiles(
+      `See ${ROOT}/skills/plan/references/no-such-file.md.`,
+      fs.existsSync,
+    ),
+    ["plan/references/no-such-file.md is missing"],
+  );
 });
 
 // ---- the check fails on a broken file ----
@@ -464,6 +509,10 @@ const replaceText = (from, to) => (text) => {
   assert.ok(text.includes(from), `text lacks ${from}`);
   return text.replace(from, to);
 };
+
+// Puts every link to a moved plan file back at the folder it left.
+const toOldPath = (text) =>
+  text.replaceAll("skills/plan/references/", "skills/plan/");
 
 // Swaps two whole numbered items of the loop.
 const swapItems = (a, b) => (text) => {
@@ -516,6 +565,50 @@ const MUTATIONS = [
     replaceText("name: update\n", "name: refresh\n"),
     "name: update",
   ],
+  [
+    "drops the description",
+    removeLine("description:"),
+    "frontmatter lacks a description",
+  ],
+  [
+    "empties the description",
+    (t) => t.replace(/^description: .+$/m, "description:"),
+    "frontmatter lacks a description",
+  ],
+  [
+    "opens the description in the second person",
+    replaceText(
+      "description: This skill should be used when the user asks to",
+      "description: Use this skill when the user asks to",
+    ),
+    "the description does not open with",
+  ],
+  [
+    "drops the quotes of the trigger phrase",
+    replaceText(
+      '"/milestone-bootstrapper:update"',
+      "/milestone-bootstrapper:update",
+    ),
+    'the description lacks ""/milestone-bootstrapper:update""',
+  ],
+  [
+    "drops the plan precondition from the description",
+    replaceText(
+      "after /milestone-bootstrapper:plan wrote the plan",
+      "at any time",
+    ),
+    'the description lacks "after /milestone-bootstrapper:plan wrote the plan"',
+  ],
+  [
+    "drops the preview promise from the description",
+    replaceText("before writing anything", "first"),
+    'the description lacks "before writing anything"',
+  ],
+  [
+    "drops the no-delete promise from the description",
+    replaceText("deletes nothing", "deletes little"),
+    'the description lacks "deletes nothing"',
+  ],
   ["drops the argument hint", removeLine("argument-hint:"), "argument-hint"],
   [
     "drops the argument hint",
@@ -551,17 +644,32 @@ const MUTATIONS = [
   ["uses a ../ link", (t) => `${t}\nSee ../apply/steps.md.\n`, "../ path"],
   [
     "links steps.md by a relative path",
-    (t) => t.replaceAll(`](${ROOT}/skills/apply/steps.md)`, "](steps.md)"),
-    "does not link skills/apply/steps.md",
+    (t) => t.replaceAll(`](${ROOT}/skills/apply/references/steps.md)`, "](steps.md)"),
+    "does not link skills/apply/references/steps.md",
   ],
   [
     "drops the plan-template link",
     (t) =>
       t.replaceAll(
-        `](${ROOT}/skills/plan/plan-template.md)`,
+        `](${ROOT}/skills/plan/references/plan-template.md)`,
         "](plan-template.md)",
       ),
     "does not link plan-template.md",
+  ],
+  [
+    "links plan-template.md at its old path",
+    toOldPath,
+    "does not link plan-template.md",
+  ],
+  [
+    "reads plan-template.md at its old path in the first stop rule",
+    replaceText(
+      `Read [plan-template.md](${ROOT}/skills/plan/references/plan-template.md) first`,
+      toOldPath(
+        `Read [plan-template.md](${ROOT}/skills/plan/references/plan-template.md) first`,
+      ),
+    ),
+    "the read of plan-template.md first",
   ],
   [
     "restates the plan format",

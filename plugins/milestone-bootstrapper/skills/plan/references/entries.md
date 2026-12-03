@@ -27,12 +27,14 @@ A Repo setup row the owner answered holds the evidence `answered`. An existing v
 | `domainSkills` | when shown | The session's skill list: exact `plugin:skill` names whose description names the repo's stack; an existing driver.json value | Those names; absent when no skill fits. |
 | `nonNegotiables` | when shown | An existing driver.json value; framework versions and platform targets pinned in manifests, such as `engines`, `<TargetFramework>`, deployment target | One line per pin the repo states. |
 | `testsAtEnd` | when shown | An existing driver.json value only | The existing value only. |
+| `versioning` | when shown | An existing driver.json value only | The existing value only. |
 | `permissionRules` | never | `.claude/settings.local.json` already holds every rule of `${CLAUDE_PLUGIN_ROOT}/contracts/permission-rules.json`; an existing driver.json value `declined` | State `none` when the rules are present or driver.json holds `declined`, otherwise `captured` with an empty Value. `plan` does not ask, because `apply` shows the rules and asks once. |
 | `protectedBranchProtection` | always | The probe line for the protected branch; a protection or ruleset the repo already has | One of `floor`, `none`, `external`. |
 | `integrationBranchProtection` | always | The probe line for the integration branch; a retired `integrationProtection` key in an existing driver.json | The retired key's value when it holds one, else none. |
 | `stack` | if not shown | Manifests: `package.json` is `node`, `pyproject.toml` or `requirements.txt` is `python`, a `*.csproj` is `dotnet` (`maui` when it names `UseMaui` or `Microsoft.Maui`), `Cargo.toml` is `rust`, `.claude-plugin/plugin.json` is `plugin` | The matching value. A Swift repo, or one whose only manifest is a tooling `Gemfile` such as fastlane's, is `none`, because the Gemfile is tooling and not the app. Two app roots with different stacks are `[TBD]` naming both. No manifest and no source is `[TBD]`. |
 | `stackVersionFile` | when shown | `.nvmrc`, `.node-version`, `.python-version`, `global.json`, `rust-toolchain.toml` | The path of the file found, never a resolved version. |
 | `integrations.trello.boardId` | when shown | An existing driver.json value only | The existing value only. |
+| `integrations.trello.lists.inProgress` | when shown | An existing driver.json value only | The existing value only. |
 | `integrations.trello.lists.inReview` | when shown | An existing driver.json value only | The existing value only. |
 | `integrations.trello.lists.queue` | when shown | An existing driver.json value only | The existing value only. |
 
@@ -53,7 +55,7 @@ A Repo setup row the owner answered holds the evidence `answered`. An existing v
 
 | Entry | Ask | Evidence | Proposal |
 | --- | --- | --- | --- |
-| `labels` | never | The nine labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` | `captured` with an empty Value, or `none` with the evidence `declined` when the owner declines, because the step creates the missing ones and reads the live labels itself. The list is not restated here. |
+| `labels` | never | The ten labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` | `captured` with an empty Value, or `none` with the evidence `declined` when the owner declines, because the step creates the missing ones and reads the live labels itself. The list is not restated here. |
 | `branches` | never | The two answered branches | `captured` with an empty Value, or `none` with the evidence `declined` when the owner declines, because the step creates the missing ones; `[TBD]` naming the key when a branch answer is open. |
 | `ci` | if not shown | A build that needs a macOS runner (Xcode, Swift, fastlane); more than one app root; `integrationBranch`, `unitTestCmd` and `preflightCmd` answers | `none` when the build needs a macOS runner or the repo has more than one app root, or when `preflightCmd` is `github-ci`, because the repo's own CI is the gate. Otherwise `captured` only when `integrationBranch`, `unitTestCmd` and `preflightCmd` are all captured, and `[TBD]` naming the missing key when one is not. |
 | `claude-md-pointer` | if not shown | `CLAUDE.md` already names `.project/` | `none` when it does; else `captured` with an empty Value. |

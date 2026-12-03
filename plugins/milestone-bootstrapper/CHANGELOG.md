@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+
+- The `check` skill is new and read-only: it reports drift in `Runtime & frameworks` and `domainSkills` between the repo and the stored values, and writes nothing.
+- `apply` creates the `in progress` label, because the driver puts it on an open issue with unmerged work. `plan` carries an existing `versioning` and an existing `integrations.trello.lists.inProgress` value, and `update` no longer proposes them unset, because the driver reads both keys again.
+- `entries.md` and `plan-template.md` of `plan` moved to a `references/` folder, `steps.md` of `apply` moved to a `references/` folder and its `templates/` files to an `assets/` folder, and the descriptions of `plan`, `apply` and `update` are in the third person, because the plugin skill layout keeps detail files and assets in those folders and names a skill's use in the third person.
+
 ## 1.0.0
 
 - `plan` reads the repo, proposes a value for each setup entry, asks what the repo does not show, the six answers that decide where the driver pushes and what it edits, the shared-database question and the `.worktreeinclude` offer, and writes the one-confirmation plan file `.milestone-config/bootstrap-plan.md`, which starting `apply` confirms.

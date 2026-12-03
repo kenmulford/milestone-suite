@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.2
+
+- `config.js` prints `integrations.trello.lists.inProgress`, and the copies of `driver.schema.json` and `labels.json` follow the contracts, because the driver reads that key and creates the `in progress` label again.
+
 ## 2.0.1
 
 - `check-issue-body.js` skips a citation head that starts with `/documentation/`, as it skips a URL head, because the repo root cannot resolve an external documentation path. The `architect` and `issue-author` cite external documentation as a full `https://` URL.

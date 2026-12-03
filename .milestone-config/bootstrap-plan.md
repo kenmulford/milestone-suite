@@ -183,7 +183,7 @@ None.
 
 ### environment.md#External services & integrations
 State: captured
-Evidence: plugins/milestone-driver/skills/solve-milestone/trello.md
+Evidence: plugins/milestone-driver/skills/solve-milestone/references/trello.md
 
 GitHub, through the `gh` CLI and the GitHub MCP tools. Trello is optional, through `integrations.trello` in `driver.json` and the Trello MCP tools.
 
