@@ -1,10 +1,10 @@
 # Run end
 
-Step 16 of `solve-milestone` and `solve-issue`, after `clean` printed its line. It labels each open issue whose work exists and is not merged `in progress`, because nothing else on GitHub marks an issue whose commits sit on the run branch or in the last commit of a failed `build`, so it looks untouched. The main session makes every call here, because a script writes nothing to GitHub. The label is no park label, so a labeled issue builds on the next run. Step 7 of `close-out.md` removes it when the issue ships, and no step here does.
+Step 16 of `solve-milestone` and `solve-issue`, after `clean` printed its line. It has two parts, the labels and then the cost record. The labels part labels each open issue whose work exists and is not merged `in progress`, because nothing else on GitHub marks an issue whose commits sit on the run branch or in the last commit of a failed `build`, so it looks untouched. The main session makes every call here, because a script writes nothing to GitHub. The label is no park label, so a labeled issue builds on the next run. Step 7 of `close-out.md` removes it when the issue ships, and no step here does.
 
 Values: `<n>` is an issue number and matches `^[1-9][0-9]*$`, and a value that does not match runs no command. `<error>` is the first line of the error of the call.
 
-The issues are the numbers in `unmerged` of the `clean` line or in the `unmerged work:` text of the task item of step 7, each issue once. A `clean` that failed printed no `unmerged`, so the task item alone names them. With `unmerged` equal to `[]` and no `unmerged work:` text, this file makes no `gh` call and prints nothing.
+The issues are the numbers in `unmerged` of the `clean` line or in the `unmerged work:` text of the task item of step 7, each issue once. A `clean` that failed printed no `unmerged`, so the task item alone names them. With `unmerged` equal to `[]` and no `unmerged work:` text, the labels make no `gh` call and print nothing, and the cost record below still runs.
 
 Read each issue once:
 
@@ -25,3 +25,21 @@ A repo that kept the 1.x label gets no `gh label create` call, because its name 
 `gh issue edit "<n>" --add-label "in progress"`
 
 A failed view, list, create or edit call prints `Label skipped: #<n> in progress: <error>` for the issue the call was for, and the run goes on to the rest of step 16 and step 17, because a label gates nothing. A failed list or create call is that line for each issue that needs the label, because the add needs the label to exist.
+
+## Cost record
+
+It prices this session's transcripts from the start of the run, and a run with no issue to label still has a cost. It runs after the `clean` line of step 16 and after the label calls above. `<root>` is the root of the run, `<run branch>` is the `runBranch` that `state` printed and `<since>` is the value after `since:` in the text of the step 1 task item, because a value held only in context is lost at compaction.
+
+With no run branch from `state`, run no `cost.js` line and print `Cost record skipped: no run branch`. With no `since` in the step 1 task item, which is the case for a run that began under an earlier driver version, run no `cost.js` line and print `Cost record skipped: no start time`. Otherwise run:
+
+`node "${CLAUDE_PLUGIN_ROOT}/scripts/cost.js" --repo "<root>" --run "<run branch>" --since "<since>"`
+
+An exit 0 prints `ok`, `file`, `totalUsd`, `mainUsd` and `unpriced`. Print the line below with `<totalUsd>` and `<mainUsd>` at two decimals and `<file>` the `file` that was printed. `<asOf>` is `asOf` of `${CLAUDE_PLUGIN_ROOT}/scripts/prices.json`, which the Read tool reads at the same path under the plugin root, because it substitutes no plugin-root variable:
+
+`Cost: $<totalUsd> at the prices of <asOf>, main session $<mainUsd>. Record: <file>`
+
+Print the line below only when `unpriced` is not empty, with `<models>` the names joined by `, `:
+
+`Unpriced: <models>`
+
+An exit other than 0 prints `Cost record skipped: <line>`, where `<line>` is its `stop`, `error` or stderr text folded to one line, and the run goes on to step 17, because the record gates nothing.

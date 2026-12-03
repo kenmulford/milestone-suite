@@ -6,7 +6,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 
-const { spansOf, readText } = require("../../../tests/helpers/skill-lines.js");
+const { spansOf, readText, runLine } = require("../../../tests/helpers/skill-lines.js");
 
 const PLUGIN = path.resolve(__dirname, "..");
 const ROOT = path.resolve(PLUGIN, "..", "..");
@@ -66,7 +66,7 @@ test("a closed issue is skipped, and an open issue that has the label gets no li
 });
 
 test("with unmerged equal to [] and no unmerged work text the file makes no gh call and prints nothing", () => {
-  assert.match(RUN_END, /With `unmerged` equal to `\[\]` and no `unmerged work:` text, this file makes no `gh` call and prints nothing\./);
+  assert.match(RUN_END, /With `unmerged` equal to `\[\]` and no `unmerged work:` text, the labels make no `gh` call and print nothing, and the cost record below still runs\./);
 });
 
 test("a failed call prints the board line for the issue it was for and the run goes on with the rest of step 16 and step 17", () => {
@@ -75,13 +75,62 @@ test("a failed call prints the board line for the issue it was for and the run g
   assert.match(RUN_END, /`<error>` is the first line of the error of the call\./);
 });
 
-test("the file holds only gh lines, names no script path and uses only placeholders it defines", () => {
+test("the labels part holds only gh lines, names no script path and uses only placeholders it defines, and the one script line is the cost line below it", () => {
   const spans = spansOf(RUN_END);
-  assert.ok(spans.length > 0 && spans.every((s) => s.startsWith("gh ")), spans.join("\n"));
-  assert.ok(!RUN_END.includes("CLAUDE_PLUGIN_ROOT"));
-  assert.ok(!/scripts\/|\.js\b/.test(RUN_END));
-  for (const line of spans) for (const [, name] of line.matchAll(/<([^<>]+)>/g)) assert.equal(name, "n", line);
-  assert.ok(!spans.some((s) => /--body|--input/.test(s)), "no text enters a command line");
+  const shell = spans.filter((s) => /^(node|git|gh) /.test(s));
+  assert.deepEqual(shell.filter((s) => !s.startsWith("gh ")), [COST]);
+  assert.ok(shell.filter((s) => s.startsWith("gh ")).length > 0);
+  const labels = RUN_END.slice(0, RUN_END.indexOf("\n## Cost record\n"));
+  assert.ok(labels.length > 0 && !labels.includes("CLAUDE_PLUGIN_ROOT"));
+  assert.ok(!/scripts\/|\.js\b/.test(labels));
+  for (const line of shell.filter((s) => s.startsWith("gh "))) for (const [, name] of line.matchAll(/<([^<>]+)>/g)) assert.equal(name, "n", line);
+  assert.ok(!shell.some((s) => /--body|--input/.test(s)), "no text enters a command line");
+});
+
+const COST = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/cost.js" --repo "<root>" --run "<run branch>" --since "<since>"';
+const COST_SECTION = RUN_END.slice(RUN_END.indexOf("\n## Cost record\n"));
+
+test("the cost record runs cost.js once, after the clean line of step 16 and after the label calls, with <since> read from the step 1 task item", () => {
+  assert.ok(RUN_END.includes("\n## Cost record\n"));
+  assert.equal(spansOf(RUN_END).filter((s) => s === COST).length, 1);
+  assert.ok(at(COST) > at(ADD) && at(COST) > at(LIST), "the cost line follows the label calls");
+  assert.ok(RUN_END.indexOf(`\`${COST}\``) > RUN_END.indexOf(`\`${ADD}\``));
+  for (const s of [
+    "It runs after the `clean` line of step 16 and after the label calls above",
+    "`<run branch>` is the `runBranch` that `state` printed",
+    "`<since>` is the value after `since:` in the text of the step 1 task item",
+  ]) assert.ok(COST_SECTION.includes(s), s);
+});
+
+test("with no run branch or no start time the cost record runs no cost.js line and prints its skip line, the run branch first", () => {
+  const branch = "With no run branch from `state`, run no `cost.js` line and print `Cost record skipped: no run branch`.";
+  const since = "With no `since` in the step 1 task item, which is the case for a run that began under an earlier driver version, run no `cost.js` line and print `Cost record skipped: no start time`.";
+  assert.ok(COST_SECTION.includes(branch), branch);
+  assert.ok(COST_SECTION.includes(since), since);
+  assert.ok(COST_SECTION.indexOf(branch) < COST_SECTION.indexOf(since));
+  assert.ok(COST_SECTION.indexOf(since) < COST_SECTION.indexOf(`\`${COST}\``));
+});
+
+test("a record prints the Cost line with two decimals and the price date of prices.json, Unpriced only for a non-empty list, and any other exit prints the skip line and goes on", () => {
+  const cost = "`Cost: $<totalUsd> at the prices of <asOf>, main session $<mainUsd>. Record: <file>`";
+  const unpriced = "`Unpriced: <models>`";
+  assert.deepEqual(spansOf(COST_SECTION).filter((s) => /^(Cost|Unpriced)/.test(s)), [cost.slice(1, -1), unpriced.slice(1, -1)]);
+  for (const s of [
+    "with `<totalUsd>` and `<mainUsd>` at two decimals",
+    "`<asOf>` is `asOf` of `${CLAUDE_PLUGIN_ROOT}/scripts/prices.json`",
+    "Print the line below only when `unpriced` is not empty, with `<models>` the names joined by `, `",
+    "An exit other than 0 prints `Cost record skipped: <line>`, where `<line>` is its `stop`, `error` or stderr text folded to one line, and the run goes on to step 17, because the record gates nothing.",
+  ]) assert.ok(COST_SECTION.includes(s), s);
+  const prices = JSON.parse(fs.readFileSync(path.join(PLUGIN, "scripts", "prices.json"), "utf8"));
+  assert.match(prices.asOf, /^\d{4}-\d{2}-\d{2}$/);
+});
+
+test("the cost line passes only flags cost.js knows and stands in the form its record mode reads", () => {
+  const values = { root: ROOT, "run branch": "milestone-1-x", since: "2026-12-03T10:00:00Z" };
+  const out = runLine(`${COST} --zzz`, values, { cwd: ROOT, env: process.env, pluginRoot: PLUGIN });
+  assert.notEqual(out.status, 0);
+  assert.match(out.stdout + out.stderr, /unknown (flag|argument) --zzz/);
+  assert.ok(fs.readFileSync(path.join(PLUGIN, "scripts", "cost.js"), "utf8").includes('const FLAGS = ["repo", "run", "since"];'));
 });
 
 const jqFound = spawnSync("jq", ["--version"], { encoding: "utf8" }).status === 0;

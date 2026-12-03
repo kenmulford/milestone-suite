@@ -45,7 +45,7 @@ The run is the 17 steps of `solve-milestone`. Each step names what happens when 
 13. `engine.js ci` reads only the checks of the commit `ready` passed. Green continues. A different head ends with one red line, and red gets one more `fix`. With no check after 90 seconds, a local gate that passed on the same tree makes it green, and one red line ends the run when none did or when `preflightCmd` is `github-ci`.
 14. `gh pr merge <pr> --squash --delete-branch --match-head-commit <sha>`.
 15. `engine.js save`, a switch to the integration branch, `git pull --ff-only`, then the close-out: the Decision Log comments, the `## Hand checks` comments gathered into `.milestone-config/.runtime/hand-checks/<run branch>.md` with each `/` written `-`, each shipped issue closed after it loses `in progress`, the milestone closed when it has issues and none is open, and the Trello card when `integrations.trello.boardId` is set.
-16. `engine.js clean` lists what is left and releases this session's run lock, then `skills/solve-milestone/references/run-end.md` labels each open issue with unmerged work.
+16. `engine.js clean` lists what is left and releases this session's run lock, then `skills/solve-milestone/references/run-end.md` labels each open issue with unmerged work and writes the cost record of the run.
 17. One PushNotification, then the board: every issue with its state, every parked question with its default, every open worktree, stash and saved ref, and the notices.
 
 Step 5 removes `needs decision`, `needs design` and `blocked` from an issue that triage finds clean, because a labeled issue is triaged again on each run. `triage` applies and removes no label.
@@ -97,6 +97,18 @@ Then it prints one command that files them as an issue. A person runs that comma
 `--status` writes the hash of the state it read to `process-pin.txt` in the run folder, and `--verify` exits 1 when its own read is another state, so a file edited between the audit and `--verify` keeps no row.
 
 A row is kept only when its quote occurs exactly once in its file, its replacement is `DELETE` or `See milestone-driver process-contract row "<row>".`, and it is within the caps of 300 characters of change and 1,000 of quote. The issue body stays under 60,000 characters, because the rows that would pass it are dropped.
+
+## Cost record
+
+Every run ends with a priced cost record and one board line. The run writes its start time into the step 1 task item with `cost.js --start`, and step 16 runs `cost.js` after `clean` and the labels, so a run that went on after compaction still prices from its start. The board line is:
+
+`Cost: $<totalUsd> at the prices of <asOf>, main session $<mainUsd>. Record: <file>`
+
+`Unpriced: <models>` follows it when a message has a model that `prices.json` lacks, or ran at a speed or in a region whose price differs from the standard one. A record that fails prints `Cost record skipped: <reason>` and the run goes on, because the record asks nothing of you.
+
+The record is `cost-<stamp>.json` in the run folder, where `<stamp>` is the start time without `-` and `:`. It holds the token counts and the dollars per model and per agent, so the run can be priced again. `<asOf>` is the price date of `prices.json`, which is updated by hand with a new `asOf`. The record leaves with its run folder after 30 days untouched (`MAX_AGE_MS` in `contracts/runtime-dir.js`).
+
+The cost is never in the pull request body, because the pull request opens before the run ends. `solve-issue` writes the record the same way, because it makes the same task items and runs the same step 16.
 
 ## Hooks
 

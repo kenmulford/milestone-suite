@@ -226,10 +226,13 @@ test("the fixed red lines are exactly the listed ones, byte for byte, and no oth
   assert.ok(read(path.join(PLUGIN, "workflows", "build.js")).includes("Build halted: three null returns in a row, last issue #${s.number}"));
 });
 
+// `--start` reads no repo and takes no other argument, so its line is neither given --repo "<root>" nor run with an appended flag.
+const START = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/cost.js" --start';
+
 // A line of a skill that a shell reads: the script's own flag table answers an appended unknown flag with that flag's name, so a renamed flag in the line is reported first.
 for (const [name, file] of Object.entries(FILES)) {
   test(`${name}: every script line passes only flags its script knows, and passes --repo "<root>"`, () => {
-    const lines = shellLines(read(file)).filter((l) => l.includes("${CLAUDE_PLUGIN_ROOT}/scripts/"));
+    const lines = shellLines(read(file)).filter((l) => l.includes("${CLAUDE_PLUGIN_ROOT}/scripts/") && l !== START);
     assert.ok(lines.length >= (name === "milestone" ? 14 : 3), `${lines.length} script lines`);
     for (const line of lines) {
       assert.ok(line.includes('--repo "<root>"'), line);
@@ -422,6 +425,75 @@ test("the final board prints the hand-checks file after the Process bullet, only
   assert.equal(bullets.indexOf(hand[0]) + 1, at("One red line for every parked question"));
   assert.ok(!I.body.includes("Hand checks"));
   assert.match(I.text, /red lines and final board/);
+});
+
+test("the task items run the cost.js --start line, hold its since in the step 1 task item through compaction, and the skill holds no date command", () => {
+  assert.deepEqual(spansOf(M.body).filter((s) => s.includes("scripts/cost.js")), [START]);
+  const items = sectionOf(M.body, "Task items");
+  assert.deepEqual(spansOf(items), [START]);
+  contains(items, [
+    "When it makes the task items, the run runs the line below and writes the `since` it prints as `since: <value>` into the text of the step 1 task item, because a value held only in context is lost at compaction.",
+    "After compaction it reads `since` back from that item.",
+    "A `--start` exit other than 0 writes no `since`, so step 16 prints `Cost record skipped: no start time`.",
+  ]);
+  const cost = read(path.join(PLUGIN, "scripts", "cost.js"));
+  assert.ok(cost.includes('argv.includes("--start")'));
+  const out = runLine(START, {}, { cwd: ROOT, env: process.env, pluginRoot: PLUGIN });
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /^\{"ok":true,"since":"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"\}\n$/);
+  assert.ok(!spansOf(M.body).some((s) => /\bdate\b/.test(s)), "a date command line");
+  assert.ok(!/\$\(date|`date[ `]/.test(M.body), "a date command in the text");
+  assert.ok(!I.body.includes("cost.js"), "solve-issue keeps its text");
+});
+
+test("every script line of solve-milestone is a node, git or gh line, and the cost record adds no step to the table or to close-out.md", () => {
+  for (const s of spansOf(M.body).filter((l) => l.includes("${CLAUDE_PLUGIN_ROOT}/scripts/"))) assert.ok(/^node /.test(s), s);
+  assert.equal(TABLE.rows.length, 17);
+  assert.ok(!CLOSE.includes("cost"), "close-out.md keeps its text");
+  assert.ok(!TABLE.rows[15].join(" ").includes("cost"), "row 16 keeps its text");
+  assert.ok(!stepOf(M.body, 16).includes("cost"), "step 16 of SKILL.md keeps its text, because run-end.md carries the cost step");
+});
+
+test("the final board names the three cost lines in one bullet with no red marker, after the failed-call bullet and before the Process bullet, and the cost stays out of the pull request body", () => {
+  const board = sectionOf(M.body, "Final board");
+  const bullets = board.split("\n").filter((l) => l.startsWith("- "));
+  const cost = bullets.filter((l) => l.includes("`Cost record skipped: <reason>`"));
+  assert.equal(cost.length, 1);
+  contains(cost[0], [
+    "the `Cost:` line",
+    "the `Unpriced:` line",
+    "`Cost record skipped: <reason>`",
+    "of step 16, as `run-end.md` words them",
+    "with no red marker",
+    "because the record asks the person for nothing",
+    "The cost never enters the pull request body, because the pull request opens before the run ends.",
+  ]);
+  assert.ok(!cost[0].includes(RED));
+  const at = (s) => bullets.findIndex((b) => b.includes(s));
+  assert.equal(bullets.indexOf(cost[0]), at("One line for each close-out or Trello call that failed after its retry") + 1);
+  assert.equal(bullets.indexOf(cost[0]) + 1, at("`Process: <file>, <row>, <change>`"));
+});
+
+test("the README states the cost record, its file, its price date, the hand-updated prices.json and the 30 days of the run folder, and names the record in its step 16 item", () => {
+  const readme = read(path.join(PLUGIN, "README.md"));
+  const section = sectionOf(readme, "Cost record");
+  contains(section, [
+    "Every run ends with a priced cost record and one board line.",
+    "`cost.js --start`",
+    "step 16 runs `cost.js` after `clean` and the labels",
+    "`Cost: $<totalUsd> at the prices of <asOf>, main session $<mainUsd>. Record: <file>`",
+    "`Unpriced: <models>` follows it",
+    "`Cost record skipped: <reason>`",
+    "The record is `cost-<stamp>.json` in the run folder",
+    "`<asOf>` is the price date of `prices.json`, which is updated by hand with a new `asOf`.",
+    "The record leaves with its run folder after 30 days untouched (`MAX_AGE_MS` in `contracts/runtime-dir.js`).",
+    "The cost is never in the pull request body, because the pull request opens before the run ends.",
+    "`solve-issue` writes the record the same way",
+  ]);
+  assert.ok(readme.indexOf("\n## Cost record\n") < readme.indexOf("\n## Hooks\n"));
+  assert.ok(read(path.join(ROOT, "contracts", "runtime-dir.js")).includes("const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;"));
+  const step = readme.split("\n").find((l) => l.startsWith("16. "));
+  assert.ok(step.includes("labels each open issue with unmerged work and writes the cost record of the run"), step);
 });
 
 test("the labels the skill creates carry the bytes of labels.json", () => {
