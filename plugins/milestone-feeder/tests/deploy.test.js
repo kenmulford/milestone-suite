@@ -1146,6 +1146,170 @@ test("a plan with no parked row and an epic brief reads and posts nothing about 
   assert.equal(stub.argv().filter((a) => a.some((x) => String(x).includes("issues/42"))).length, 0);
 });
 
+// ---- hand checks
+
+const HAND = "## Hand checks\n\n- Open the export on a phone (staging)\n- Buy the test item (store sandbox)\n";
+const HAND_COMMENT = HAND.trimEnd();
+const HC_ROWS = [
+  { tag: "#A", title: "First thing", body: `Needs #B.\n\n${HAND}` },
+  { tag: "#B", title: "Second thing", body: "After #A.\n" },
+];
+const withPosts = (rows, ...numbers) => [...rows, ...numbers.map((n) => ({ match: write(`issues/${n}/comments`, "POST"), stdout: "{}" }))];
+const commentPosts = (stub) =>
+  stub.calls().filter((c) => /^repos\/\{owner\}\/\{repo\}\/issues\/\d+\/comments$/.test(c.argv[1] ?? "") && isWrite(c.argv));
+
+test("a hand-check section is cut from the issue body, the record and the edit, and posted once as a comment after the body pass", { skip }, () => {
+  const repo = scratch(HC_ROWS);
+  const stub = newStub(withPosts(table({ creates: [11, 12] }), 11));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t11\tcreated\n#B\t12\tcreated\nclean\n");
+  const posts = callsTo(stub, "issues", "POST");
+  assert.equal(bodyOf(posts[0]).body, "Needs #B.\n");
+  assert.deepEqual(bodyOf(callsTo(stub, "issues/11", "PATCH")[0]), { body: "Needs #12.\n" });
+  const comments = commentPosts(stub);
+  assert.equal(comments.length, 1);
+  assert.equal(comments[0].argv[1], `${API}issues/11/comments`);
+  assert.deepEqual(bodyOf(comments[0]), { body: HAND_COMMENT });
+  assert.ok(HAND_COMMENT.startsWith("## Hand checks\n"));
+  const writes = stub.argv().filter(isWrite);
+  const at = writes.findIndex((a) => a[1] === `${API}issues/11/comments`);
+  assert.ok(at > writes.findIndex((a) => a[1] === `${API}issues/12` && a[3] === "PATCH"), "the comment follows the body pass");
+  assert.deepEqual(recordOf(repo), {
+    milestone: 7,
+    clean: true,
+    issues: {
+      "#A": { number: 11, body: "Needs #12.\n", title: "First thing" },
+      "#B": { number: 12, body: "After #11.\n", title: "Second thing" },
+    },
+  });
+});
+
+test("a rerun with the same-text comment of an account with write access makes zero writes, and one without write access does not stop the post", { skip }, () => {
+  const repo = scratch(HC_ROWS, { record: doneRecord(["#A", "#B"]) });
+  const numbers = new Map([
+    ["#A", 11],
+    ["#B", 12],
+  ]);
+  const known = (comments) => [
+    { number: 11, title: "First thing", body: "Needs #12.\n", comments },
+    { number: 12, title: "Second thing", body: "After #11.\n" },
+  ];
+  const world = (comments) => newStub(table({ milestones: [milestone(7, rewriteTags(repo.plan.waves, numbers))], issues: { 7: known(comments) } }));
+  const again = world([{ body: `${HAND_COMMENT}\n` }]);
+  const second = deploy(again, repo);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.equal(second.stdout, "#A\t11\tmatched\n#B\t12\tmatched\nclean\n");
+  assert.deepEqual(writesOf(again), []);
+
+  const stranger = world([{ body: HAND_COMMENT, author: "stranger" }]);
+  assert.equal(deploy(stranger, repo).status, 0);
+  assert.equal(commentPosts(stranger).length, 1);
+  assert.equal(commentPosts(stranger)[0].argv[1], `${API}issues/11/comments`);
+
+  const other = world([{ body: `${HAND_COMMENT}\n- Another check` }]);
+  assert.equal(deploy(other, repo).status, 0);
+  assert.equal(commentPosts(other).length, 1);
+});
+
+test("no section, a blank section and a fenced heading make no comment call, and the fenced line stays in the body", { skip }, () => {
+  const fenced = "Fence:\n\n```\n## Hand checks\n\n- inside\n```\n";
+  const rows = [
+    { tag: "#A", title: "First thing", body: "Plain.\n" },
+    { tag: "#B", title: "Second thing", body: "After.\n\n## Hand checks\n\n" },
+    { tag: "#C", title: "Third thing", body: fenced },
+  ];
+  const repo = scratch(rows);
+  const stub = newStub(withPosts(table({ creates: [11, 12, 13] }), 11, 12, 13));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(commentPosts(stub), []);
+  assert.deepEqual(callsTo(stub, "issues", "POST").map((c) => bodyOf(c).body), ["Plain.\n", "After.\n", fenced]);
+  assert.equal(recordOf(repo).issues["#C"].body, fenced);
+});
+
+test("a matched issue that is closed gets no hand-check comment, as it gets no other write", { skip }, () => {
+  const repo = scratch(HC_ROWS, { record: doneRecord(["#A", "#B"]) });
+  const stub = newStub(
+    table({
+      milestones: [milestone(7, "- Wave 1: #11, #12\n")],
+      issues: {
+        7: [
+          { number: 11, title: "First thing", state: "closed", body: "Needs #B.\n" },
+          { number: 12, title: "Second thing", body: "After #11.\n" },
+        ],
+      },
+    }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout.split("\n")[0], "#A\t11\tclosed");
+  assert.deepEqual(commentPosts(stub), []);
+});
+
+test("a failed hand-check post exits 4 with gh's error and its label, and leaves the record unclean", { skip }, () => {
+  const repo = scratch(HC_ROWS);
+  const rows = withPosts(table({ creates: [11, 12] }), 11);
+  rows.unshift({ match: write("issues/11/comments", "POST"), status: 1, stderr: "HTTP 403: comment refused\n" });
+  const out = deploy(newStub(rows), repo);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.match(out.stderr, /deploy: hand checks comment on #11: HTTP 403: comment refused/);
+  assert.equal(recordOf(repo).clean, false);
+});
+
+const TAGGED = [
+  { tag: "#A", title: "First thing", body: "Needs #B.\n\n## Hand checks\n\n- Verify #B on a phone (staging)\n" },
+  { tag: "#B", title: "Second thing", body: "After #A.\n" },
+];
+const TAGGED_COMMENT = "## Hand checks\n\n- Verify #12 on a phone (staging)";
+
+test("a plan tag in a hand check is rewritten to its issue number before the comment is posted", { skip }, () => {
+  const repo = scratch(TAGGED);
+  const stub = newStub(withPosts(table({ creates: [11, 12] }), 11));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  const comments = commentPosts(stub);
+  assert.equal(comments.length, 1);
+  assert.deepEqual(bodyOf(comments[0]), { body: TAGGED_COMMENT });
+});
+
+test("a rerun with the rewritten hand-check comment in place makes zero writes", { skip }, () => {
+  const repo = scratch(TAGGED, { record: doneRecord(["#A", "#B"]) });
+  const numbers = new Map([
+    ["#A", 11],
+    ["#B", 12],
+  ]);
+  const stub = newStub(
+    table({
+      milestones: [milestone(7, rewriteTags(repo.plan.waves, numbers))],
+      issues: {
+        7: [
+          { number: 11, title: "First thing", body: "Needs #12.\n", comments: [{ body: `${TAGGED_COMMENT}\n` }] },
+          { number: 12, title: "Second thing", body: "After #11.\n" },
+        ],
+      },
+    }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(writesOf(stub), []);
+});
+
+test("a plan tag that the rewrite leaves in a hand-check comment is named, and the record stays unclean", { skip }, () => {
+  // "#2" is rewritten to "#12", which is itself a plan tag, so the posted text still holds one.
+  const rows = [
+    { tag: "#2", title: "First thing", body: "Hand.\n\n## Hand checks\n\n- Verify #2 on a phone (staging)\n" },
+    { tag: "#12", title: "Second thing", body: "Plain.\n" },
+  ];
+  const repo = scratch(rows);
+  const stub = newStub(withPosts(table({ creates: [12, 5] }), 12));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.deepEqual(bodyOf(commentPosts(stub)[0]), { body: "## Hand checks\n\n- Verify #12 on a phone (staging)" });
+  assert.match(out.stderr, /deploy: plan tag #12 is left in the hand checks comment of issue #12, line \d+/);
+  assert.equal(recordOf(repo).clean, false);
+});
+
 // ---- backlink
 
 const CARD = "https://trello.com/c/abc123";

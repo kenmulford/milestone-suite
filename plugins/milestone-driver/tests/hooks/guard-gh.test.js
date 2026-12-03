@@ -19,7 +19,7 @@ isolateGit();
 // Loaded on first use, so a missing gh.js fails the tests that need it and not the whole file.
 const gh = () => require("../../hooks/guard/gh.js");
 
-const { PLUGIN, HOOKS, PROFILE } = support;
+const { PLUGIN, HOOKS, PROFILE, PATH_LINE } = support;
 const ROWS = path.join(PLUGIN, "tests", "data", "protected-branch.cases.tsv");
 const POSIX = { skip: process.platform === "win32" && "needs the POSIX sh shim and a POSIX stub gh" };
 const UB = "unknown base";
@@ -586,6 +586,135 @@ test("with no gh on PATH other than the shim, the shim exits 127 and names the c
   }
 });
 
+// Two copies of the shim on one PATH, the way the 2.0 data folder and a 1.35.0 cache folder sat after /reload-plugins. Every shim call here has a timeout and a hard kill, so a loop between the copies fails the test and does not hang it.
+const NODE_DIR = path.dirname(process.execPath);
+const REENTERED = "milestone-driver: gh shim re-entered, so the call is blocked\n";
+const MARKER = "# milestone-driver gh shim.";
+
+function copyShim() {
+  const data = temp("gh copy ");
+  install({ dir: temp("gh copy cwd "), data, source: HOOKS, say: () => {} });
+  return path.join(data, "shim", "gh");
+}
+
+const dropMarker = (file) => fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(MARKER, "# the gh shim."));
+
+// PATH is exactly `dirs`, so no gh of the machine can answer.
+function viaPath(w, dirs, argv, env = {}) {
+  const e = { ...baseEnv(w.repo, env), PATH: dirs.join(path.delimiter) };
+  const r = spawnSync(w.shim, argv, { cwd: w.repo.root, env: e, encoding: "utf8", timeout: 20000, killSignal: "SIGKILL" });
+  assert.equal(r.error, undefined, `the shim did not end: ${r.error}`);
+  return r;
+}
+
+// A node on PATH that counts its starts and then runs the real one.
+function countingNode() {
+  const dir = temp("gh counting node ");
+  const log = path.join(dir, "starts.log");
+  fs.writeFileSync(path.join(dir, "node"), '#!/bin/sh\necho started >> "$NODE_LOG"\nexec "$NODE_REAL" "$@"\n', { mode: 0o755 });
+  return { dir, env: { NODE_LOG: log, NODE_REAL: process.execPath }, starts: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean).length : 0) };
+}
+
+test("with two shim copies ahead of a stub gh, the first starts the stub once with argv unchanged and returns its exit code", POSIX, () => {
+  const w = world();
+  const second = path.dirname(copyShim());
+  const argv = ["issue", "close", "5"];
+  const stub = newStub([ANY]);
+  const r = viaPath(w, [path.dirname(w.shim), second, stub.dir, NODE_DIR], argv);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [3, "ran\n", ""]);
+  assert.deepEqual(stub.argv(), [argv]);
+});
+
+test("with only shim copies on PATH and no other gh, the shim exits 127 and names the cause", POSIX, () => {
+  const w = world();
+  const second = path.dirname(copyShim());
+  const r = viaPath(w, [path.dirname(w.shim), second, NODE_DIR], ["issue", "list"]);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [127, "", "milestone-driver: no gh found on PATH\n"]);
+});
+
+test("a call that arrives with MILESTONE_DRIVER_SHIM_DEPTH of 1 or more exits 1 and starts no node and no gh", POSIX, () => {
+  const w = world();
+  const counted = countingNode();
+  const stub = newStub([ANY]);
+  for (const depth of ["1", "2", "07", "10"]) {
+    const r = viaPath(w, [path.dirname(w.shim), stub.dir, counted.dir], ["issue", "close", "5"], { ...counted.env, MILESTONE_DRIVER_SHIM_DEPTH: depth });
+    assert.deepEqual([r.status, r.stdout, r.stderr], [1, "", REENTERED], depth);
+  }
+  assert.deepEqual(stub.argv(), []);
+  assert.equal(counted.starts(), 0);
+  const canary = viaPath(w, [path.dirname(w.shim), stub.dir, counted.dir], ["--milestone-guard"], { ...counted.env, MILESTONE_DRIVER_SHIM_DEPTH: "1" });
+  assert.deepEqual([canary.status, canary.stdout, canary.stderr], [0, "milestone-guard ok\n", ""]);
+  assert.equal(counted.starts(), 1);
+});
+
+test("two shim copies without the marker stop at the depth check: the stub runs zero times and the first call exits 1 with one line", POSIX, () => {
+  const w = world();
+  const second = copyShim();
+  dropMarker(w.shim);
+  dropMarker(second);
+  const stub = newStub([ANY]);
+  const r = viaPath(w, [path.dirname(w.shim), path.dirname(second), stub.dir, NODE_DIR], ["issue", "close", "5"]);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [1, "", REENTERED]);
+  assert.deepEqual(stub.argv(), []);
+});
+
+test("a MILESTONE_DRIVER_SHIM_DEPTH that is unset, empty, 0 or not a whole number reads as 0 and the call runs as before", POSIX, () => {
+  const w = world();
+  for (const depth of [undefined, "", "0", "00", "abc", "1.5", "-1", "1x", " 1"]) {
+    const stub = newStub([ANY]);
+    const r = viaPath(w, [path.dirname(w.shim), stub.dir, NODE_DIR], ["issue", "close", "5"], { MILESTONE_DRIVER_SHIM_DEPTH: depth });
+    assert.deepEqual([r.status, r.stdout, r.stderr], [3, "ran\n", ""], String(depth));
+    assert.deepEqual(stub.argv(), [["issue", "close", "5"]], String(depth));
+  }
+});
+
+test("a gh file is skipped when its first 3 lines hold the marker, and taken as the real gh when the marker sits on line 4 or later or is missing", POSIX, () => {
+  const w = world();
+  const fake = (lines) => {
+    const dir = temp("gh fake ");
+    fs.writeFileSync(path.join(dir, "gh"), `${lines.join("\n")}\n`, { mode: 0o755 });
+    return dir;
+  };
+  const body = ["#!/bin/sh", 'echo "real $*"'];
+  const marked = (at) => {
+    const lines = ["#!/bin/sh", "# one", "# two", "# three", "# four"];
+    lines[at - 1] = `${MARKER} Another copy.`;
+    return [...lines, 'echo "real $*"'];
+  };
+  for (const at of [1, 2, 3]) {
+    const stub = newStub([ANY]);
+    const r = viaPath(w, [path.dirname(w.shim), fake(marked(at)), stub.dir, NODE_DIR], ["issue", "list"]);
+    assert.deepEqual([r.status, r.stdout, r.stderr], [3, "ran\n", ""], `line ${at}`);
+  }
+  for (const [label, lines] of [["line 4", marked(4)], ["line 5", marked(5)], ["none", body]]) {
+    const stub = newStub([ANY]);
+    const r = viaPath(w, [path.dirname(w.shim), fake(lines), stub.dir, NODE_DIR], ["issue", "list"]);
+    assert.deepEqual([r.status, r.stdout, r.stderr], [0, "real issue list\n", ""], label);
+    assert.deepEqual(stub.argv(), [], label);
+  }
+});
+
+test("a compiled real gh is taken as the real gh, and reading its first 3 lines prints nothing to stderr", POSIX, () => {
+  const w = world();
+  const dir = temp("gh binary ");
+  fs.symlinkSync(process.execPath, path.join(dir, "gh"));
+  const r = viaPath(w, [path.dirname(w.shim), dir, NODE_DIR], ["--version"]);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, `${process.version}\n`, ""]);
+});
+
+test("a symlink to a shim whose marker is gone is still skipped by the -ef self-test, and the canary runs without a gh search", POSIX, () => {
+  const w = world();
+  dropMarker(w.shim);
+  const links = temp("gh self links ");
+  fs.symlinkSync(w.shim, path.join(links, "gh"));
+  const stub = newStub([ANY]);
+  const r = viaPath(w, [links, stub.dir, NODE_DIR], ["issue", "close", "5"]);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [3, "ran\n", ""]);
+  assert.deepEqual(stub.argv(), [["issue", "close", "5"]]);
+  const canary = viaPath(w, [NODE_DIR], ["--milestone-guard"]);
+  assert.deepEqual([canary.status, canary.stdout, canary.stderr], [0, "milestone-guard ok\n", ""]);
+});
+
 test("the shim finds itself through a relative $0 and a symlink, and passes an empty argument, spaces and shell text through untouched", POSIX, () => {
   const w = world();
   const odd = ["issue", "comment", "1", "--body", "", "a b  c", "tab\there", "line1\nline2", "$HOME `id` $(id) ; echo hi", "*", "-n", "--", "'q'", '"d"'];
@@ -972,7 +1101,7 @@ test("session writes the PATH export, the unalias and the gh function once, in t
   for (let i = 0; i < 2; i++) assert.equal(session(withProfile.repo, data, envFile).status, 0);
   assert.equal(
     fs.readFileSync(envFile, "utf8"),
-    `export PATH='${data}/shim':"$PATH"\nunalias gh 2>/dev/null || true\nfunction gh { "${data}/shim/gh" "$@"; }\n`,
+    `${PATH_LINE(data)}\nunalias gh 2>/dev/null || true\nfunction gh { "${data}/shim/gh" "$@"; }\n`,
   );
   assert.ok(fs.statSync(path.join(data, "shim", "gh")).mode & 0o111);
   const without = world(null);

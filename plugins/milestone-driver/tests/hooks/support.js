@@ -8,6 +8,13 @@ const PLUGIN = path.resolve(__dirname, "..", "..");
 const HOOKS = path.join(PLUGIN, "hooks");
 const PROFILE = { integrationBranch: "develop", protectedBranch: "main", sourceGlobs: ["src/**"] };
 
+// The hook writes the data path with forward slashes on Windows, because the sh of Windows git takes them.
+const slashed = (data) => (process.platform === "win32" ? data.replace(/\\/g, "/") : data);
+
+// The PATH line as install writes it, kept as a literal so a change to the filter in install.js fails the suites that assert it.
+const PATH_LINE = (data) =>
+  `export PATH='${slashed(data)}/shim'"$(r=$PATH:; o=; while [ -n "$r" ]; do d=\${r%%:*}; r=\${r#*:}; case $d in (*/milestone-driver/*/shims|*/milestone-driver-*/shim) ;; (*) o=$o:$d ;; esac; done; printf %s "$o")"`;
+
 // A string is written as given, so a case can write a profile that is not JSON.
 function writeProfile(dir, profile = PROFILE) {
   const text = typeof profile === "string" ? profile : JSON.stringify(profile);
@@ -46,4 +53,4 @@ function copyPlugin(dir, { readConfig = true } = {}) {
   if (readConfig) copyReadConfig(dir);
 }
 
-module.exports = { PLUGIN, HOOKS, PROFILE, writeProfile, envOf, hookCommand, copyReadConfig, copyPlugin };
+module.exports = { PLUGIN, HOOKS, PROFILE, slashed, PATH_LINE, writeProfile, envOf, hookCommand, copyReadConfig, copyPlugin };

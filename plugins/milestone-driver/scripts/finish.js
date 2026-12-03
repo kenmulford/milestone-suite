@@ -21,6 +21,7 @@ const { EXIT_PROFILE, UsageError, StopError, statusOf, resolveRepo, parseFlags }
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const REVIEW_SEVERITIES = ["important", "pre_existing", "nit"];
+const CRITERIA_SEVERITIES = ["important", "hand-check"];
 const SIZES = ["drift-large", "drift-medium", "drift-small", "drift-trivial"];
 const NO_HEADER = "range.diff holds bytes but no diff --git a/ b/ header";
 const COMMANDS = {
@@ -197,7 +198,7 @@ function checkEntries(list, at, kind) {
     const here = `${at}[${i}]`;
     if (!isObject(e) || !isText(e.where) || !isText(e.text)) throw new UsageError(`--result ${here} needs a where and a text`);
     if (kind === "review" && !REVIEW_SEVERITIES.includes(e.severity)) throw new UsageError(`--result ${here} has an unknown severity`);
-    if (kind === "criteria" && e.severity !== "important") throw new UsageError(`--result ${here} has a severity other than important`);
+    if (kind === "criteria" && !CRITERIA_SEVERITIES.includes(e.severity)) throw new UsageError(`--result ${here} has a severity other than important or hand-check`);
     return e;
   });
 }
@@ -249,7 +250,7 @@ function findingsOf(result) {
   const same = (e) => ({ where: e.where, text: e.text });
   add("review", result.review.findings, (e) => e.severity, same);
   add("helpers", result.review.helpers, () => "minor", same);
-  add("criteria", result.review.criteria, () => "important", same);
+  add("criteria", result.review.criteria, (e) => e.severity, same);
   const c = result.coherence;
   add("coherence", c === null ? [] : c.findings, (e) => e.size, (e) => ({ where: e.where, text: e.what }));
   add("proposal", c === null ? [] : c.proposals, () => "minor", (e) => ({ where: e.exemplar, text: `${e.heading}: ${e.rule}` }));

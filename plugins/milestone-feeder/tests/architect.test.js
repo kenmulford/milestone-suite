@@ -56,6 +56,22 @@ test("architect: keeps the nine carried rules, once each", () => {
   }
 });
 
+test("architect: the Hand checks rule holds once, with its carrier, its reasons and the explicit-request exception", () => {
+  const text = agentText();
+  assert.equal(text.split("**Hand checks.**").length - 1, 1, "**Hand checks.** appears once");
+  const rules = text.split(/^(?=## )/m).find((s) => s.startsWith("## Rules\n"));
+  assert.ok(rules, "a Rules section");
+  for (const clause of [
+    "**Hand checks.** A hand check is a step whose actor is a person acting outside the repo: a hand or device check, a purchase, a render or screenshot, a result a person records.",
+    "It is never a candidate of its own unless the brief asks in its own words for that issue, because no agent can resolve an issue that waits on a person and the driver halts on it.",
+    "A hand check rides on the candidate whose change it verifies, or on the candidate nearest its area when it verifies no change of the milestone, and that candidate's `sketch` holds it.",
+    "Where it rides only decides which issue's comment lists it, because a hand check gates nothing.",
+    "When the user's own brief asks in its words for an issue that is a hand check, with no suggestion or question from the feeder leading to it, return that issue as a candidate as asked and block nothing, because the user's explicit request outranks this rule.",
+  ]) {
+    assert.ok(rules.includes(clause), `missing: ${clause}`);
+  }
+});
+
 test("architect: reads under readRoot and the one reference file, and cites the reference by name", () => {
   const text = agentText();
   for (const clause of [

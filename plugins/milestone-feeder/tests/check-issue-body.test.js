@@ -36,6 +36,7 @@ const ADDED_NAMES = [
   "err-flag-before-positionals",
   "err-invariants-invalid-json",
   "fail-sites-subset-js",
+  "pass-hand-checks-section",
 ];
 
 const tmp = tempPool();
@@ -200,6 +201,43 @@ test("a bracket expression opening with a closing bracket reads it as a member",
   fs.writeFileSync(path.join(root, "src", "m.txt"), "a]b\n");
   const got = runIn(root, "- Sites searched: `grep -rnE 'a[]]b' src`\n");
   assert.equal(got.out, 'sites searched: expected "src/m.txt" in the body, found none\n');
+});
+
+test("a /documentation/ head is skipped in the heading and the anchor form and no other absolute head is", () => {
+  const root = tmp("cib-docpath-");
+  fs.writeFileSync(path.join(root, "none.txt"), "");
+  const heading = "`/documentation/swiftui/view#Overview`";
+  const anchor = "`/documentation/swiftui/view (Overview)`";
+  const invariants = path.join(root, "invariants.json");
+  fs.writeFileSync(invariants, JSON.stringify([{ key: "k", value: heading, citation: "c", applies_to: [] }]));
+  const body = (line) => `## Acceptance criteria\n\n- [ ] ${line}\n`;
+  assert.deepEqual(runIn(root, body(`Cite ${heading} here.`), ["--invariants", invariants]), { status: 0, out: "", err: "" });
+  assert.deepEqual(runIn(root, body(`Cite ${anchor} here.`)), { status: 0, out: "", err: "" });
+  const found = (line) => runIn(root, body(`Cite ${line} here.`)).out;
+  const outside = (head) => `citation: expected a path inside the repo root, found "${head}"\n`;
+  assert.equal(found("`/documentationx/a.md#Heading`"), outside("/documentationx/a.md"));
+  assert.equal(found("`/documentation/../a.md#Heading`"), outside("/documentation/../a.md"));
+  assert.equal(found("`/other/a.md (Heading)`"), outside("/other/a.md"));
+  assert.equal(
+    found("`documentation/a.md#Heading`"),
+    'citation: expected a heading "Heading" in documentation/a.md, found 0 (no readable file)\n',
+  );
+});
+
+test("a Hand checks section after Dependencies passes with the edges stage, and the body without it passes the same", () => {
+  const root = tmp("cib-hand-checks-");
+  const without = "## Summary\n\nx\n\n## Acceptance criteria\n\n- [ ] x\n\n## Design (recorded, consistent)\n\n- Convention followed: the sibling export\n\n## Dependencies\n\n- Depends on #A - the shared file\n";
+  const section = "\n## Hand checks\n\n- Open the export on a phone (staging)\n- Depends on #B - not an edge, and not a finding\n";
+  const edges = path.join(root, "edges.txt");
+  fs.writeFileSync(edges, "#A\n");
+  const pass = { status: 0, out: "", err: "" };
+  const defaults = (body) => {
+    fs.writeFileSync(path.join(root, "body.md"), body);
+    const run = spawnSync(process.execPath, [SCRIPT, path.join(root, "body.md"), root, "--edges", edges], { encoding: "utf8" });
+    return { status: run.status, out: run.stdout, err: run.stderr };
+  };
+  assert.deepEqual(defaults(without), pass);
+  assert.deepEqual(defaults(without + section), pass);
 });
 
 test("an unreadable body, a bad --mode and a missing flag value exit 2 with one stderr line", () => {

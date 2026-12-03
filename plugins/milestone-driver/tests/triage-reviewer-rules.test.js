@@ -16,6 +16,20 @@ function section(text, heading) {
   return text.slice(start, next < 0 ? undefined : next);
 }
 
+test("a hand-check criterion, one whose actor is a person and not the build, is neither a blocker nor an advisory", () => {
+  const check = section(read(), "What you check");
+  assert.ok(
+    check.includes("A hand-check criterion, one whose actor is a person and not the build, is neither a blocker nor an advisory, because it does not hold the build."),
+  );
+});
+
+test("a comment whose first line is ## Hand checks is not judged, because it gates nothing", () => {
+  const text = read();
+  const clause = "A comment whose first line is `## Hand checks` is not judged, because it gates nothing.";
+  assert.equal(text.split(clause).length - 1, 1);
+  assert.ok(section(text, "The brief").includes(`- ${clause}`));
+});
+
 test("a ui or bug issue with no Platform source line is a not-buildable blocker", () => {
   const text = section(read(), "Platform source");
   for (const clause of [

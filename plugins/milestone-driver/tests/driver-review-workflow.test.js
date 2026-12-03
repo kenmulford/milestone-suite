@@ -172,6 +172,7 @@ const BAD = {
   "a criteria nit": reply([], [], [{ ...C, severity: "nit" }]),
   "a criteria pre_existing": reply([], [], [{ ...C, severity: "pre_existing" }]),
   "a criteria entry with no severity": reply([], [], [{ where: "w", text: "t" }]),
+  "a hand-check in the findings array": reply([{ ...F, severity: "hand-check" }], [], []),
 };
 
 test("every failed reply is retried once, a second miss returns review null and a notice naming the cause", async () => {
@@ -251,6 +252,14 @@ test("criteria-only: one array is expected, a criteria entry with another severi
   }
   const ok = await runWorkflow(SCRIPT, { args: baseArgs({ kind: "documents" }), agent: () => "text\n" + fence([]) });
   assert.deepEqual(ok.result.review, { findings: [], helpers: [], criteria: [] });
+});
+
+test("a hand-check criteria entry passes through unchanged, in a full review and in criteria-only", async () => {
+  const hand = { ...C, severity: "hand-check" };
+  const { result } = await go({}, { review: reply([F], [H], [C, hand]) });
+  assert.deepEqual(result.review, { findings: [F], helpers: [H], criteria: [C, hand] });
+  const only = await runWorkflow(SCRIPT, { args: baseArgs({ kind: "empty" }), agent: () => fence([hand]) });
+  assert.deepEqual(only.result.review, { findings: [], helpers: [], criteria: [hand] });
 });
 
 const noSource = { rangeDiff: undefined, coherenceSchema: undefined, sourceGlobs: undefined, domainSkills: undefined, decided: undefined, writeUps: undefined };
@@ -403,7 +412,7 @@ test("the file opens with its meta literal, calls neither Date.now nor Math.rand
   const afterComments = text.replace(/^(?:\/\/[^\n]*\n)+/, "");
   assert.ok(afterComments.startsWith("export const meta = {\n  name: 'review',"));
   assert.ok(!/Date\.now|Math\.random|\bimport\(/.test(text));
-  for (const shape of ['{severity, where, text}', '{where, text}', '{severity: "important", where, text}']) {
+  for (const shape of ['{severity, where, text}', '{where, text}', '{severity: "important" or "hand-check", where, text}']) {
     assert.equal(text.split(shape).length - 1, 1, shape);
   }
   const top = text.slice(0, text.indexOf("export const meta"));

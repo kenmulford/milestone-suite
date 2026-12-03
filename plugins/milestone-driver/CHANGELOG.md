@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.2
+
+- The `gh` shim skips every file that carries its marker line and stops a call that re-enters it at depth 1, and the session env line drops stale shim directories from `PATH` before it prepends its own, because after `/reload-plugins` from 1.35.0 two shim copies on `PATH` took each other for the real `gh` and called each other without end.
+- A criterion that only a person can meet (a hand or device check, a purchase, a result a person records) is returned by the reviewer with severity `hand-check` and recorded in `finish.json` with `mustFix` false, so it never enters the fix list, parks an issue or halts the milestone, and the pull request body leaves it out, because a person runs it after the merge.
+- An issue whose every criterion only a person can meet is built as one empty commit with a `Hand check:` line per criterion and is never a failure or a question, close-out posts each check on its issue as a `## Hand checks` comment and gathers those comments into `.milestone-config/.runtime/hand-checks/<run branch>.md`, and the final board prints `Hand checks: <path>`, so a person's checks reach them after the merge. Triage, the reviewer and `state` skip a comment that opens `## Hand checks`, because it gates nothing.
+
 ## 2.0.1
 
 - The guards judge every call by the profile of the repo the session was started from (`CLAUDE_PROJECT_DIR`), and read the payload `cwd` only when it is unset. A checkout under `.claude/worktrees/` and a linked worktree outside the repo folder are judged by that same profile.

@@ -89,7 +89,7 @@ test("labels.json holds the nine labels in order", () => {
   );
 });
 
-test("comments.json holds the five openers and three table headers", () => {
+test("comments.json holds the six openers and three table headers", () => {
   assert.deepEqual(JSON.parse(readContract("comments.json")), {
     openers: {
       parked: "\u{1F534} Parked - ",
@@ -97,6 +97,7 @@ test("comments.json holds the five openers and three table headers", () => {
       triage: "\u{1F534} Triage",
       resolved: "\u{1F7E2} Resolved",
       decisionLog: "\u{1F4CB} Decision Log",
+      handChecks: "## Hand checks",
     },
     tableHeaders: {
       triage: ["Lens / type", "Blocker", "Evidence", "What clears it"],

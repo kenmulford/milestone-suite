@@ -63,11 +63,19 @@ The file holds this template and nothing before or after it. Section order is lo
 ## Dependencies
 
 - Depends on #<tag> - <the exact reference>
+
+## Hand checks
+
+- <the check and where it runs>
 ```
 
 A design line that has nothing to say is left out: `Layer:` and `Edits:` only when the candidate carries them, `Edit points:`, `Calls:` and `Tests:` only when the issue modifies, calls or tests an existing symbol or creates a file, `Config pointers:` only for styling, theming, deployment or environment work whose doc you confirmed exists, and `Sites searched:` only for a change that makes existing behavior conditional, renames a symbol or changes a contract. A pointer names where values live and never inlines a resolved one such as a hex color. `Dependencies` lists the handed-in edges as `Depends on #<tag> - <reason>`, and holds `None` when there are none. Tags stay local (`#A`), because the deploy step rewrites them.
 
 A `ui` body also carries a `Platform source:` line and a `Controls:` line in the design block, because the check requires both on every `ui` issue. `Platform source:` names the framework or UI-library documentation the issue's controls come from, and `none found: <what was searched>` is a passing form. `Controls:` is one `- Controls: <platform>: <cell>` line per control and platform, with `<cell>` a backticked control or `custom: <component>` with one reason, each name appearing in an acceptance criterion, and the single line `- Controls: none` when the issue adds or replaces no control, because the check reads each line as `<platform>: <cell>` and `none` passes only as the one `Controls:` line. A hand-built control reads `custom: <component>` with one reason: `none found: <what was searched>`, `recorded: <path#Heading>` or `asked: "<the user's words>"`. The backticked control is the framework's own.
+
+A hand check is a step whose actor is a person acting outside the repo: a hand or device check, a purchase, a render or screenshot, a result a person records. It is never an acceptance criterion and never a closing, building or editing condition unless the brief or report asks for it in its own words, because no agent can resolve a condition that waits on a person and the driver halts on it. Never ask or suggest whether a hand check should be an issue. When the user's own brief or report asks in its words for an issue that is a hand check, with no suggestion or question from the feeder leading to it, write that issue as asked and block nothing, because the user's explicit request outranks this rule.
+
+`## Hand checks` is the last section, after `## Dependencies`, with one `- ` line per hand check that names the check and where it runs and carries no checkbox, and it is left out together with its heading when the issue has no hand check, because `deploy.js` cuts the section out of the body and posts it as one comment. Take each line from the hand checks that the candidate's `sketch` holds.
 
 ## The contract
 
@@ -121,6 +129,7 @@ The reply is the schema JSON of the call with `status`, `labels`, `gap`, `depart
 - Every `Edit points:`, `Calls:`, `Tests:` and `Convention followed:` pointer is checked with Grep or Read under `readRoot` before you record it. A path you cannot confirm is named after `partial:` on the `Sites searched:` line, and the architect's `Edits:` list is never edited.
 - An acceptance criterion you cannot ground in the brief, the project docs or a sibling pattern is a product gap, and an ungrounded `Convention followed:` line is a refusal to write the issue.
 - Every state the surface must handle is enumerated, never the happy path alone.
+- External documentation is cited as a full `https://` URL and never as a bare `/documentation/` path, because the checker resolves a path citation under the repo root.
 
 ## Prose style
 

@@ -165,8 +165,9 @@ test("the report step takes a trailing --milestone, keeps the report word for wo
 
 test("the milestone step lists open milestones over every page, and asks, or stops, by the rules of the issue", () => {
   const line = spanOf("milestones?state=open");
-  assert.equal(line, 'gh api "repos/{owner}/{repo}/milestones?state=open&per_page=100" --paginate --slurp');
-  assert.deepEqual(skill.argvOf(line, {}), ["gh", "api", "repos/{owner}/{repo}/milestones?state=open&per_page=100", "--paginate", "--slurp"]);
+  assert.equal(line, `gh api "repos/{owner}/{repo}/milestones?state=open&per_page=100" --paginate --jq '.[] | {number, title}'`);
+  assert.deepEqual(skill.argvOf(line, {}), ["gh", "api", "repos/{owner}/{repo}/milestones?state=open&per_page=100", "--paginate", "--jq", ".[] | {number, title}"]);
+  assert.ok(!line.includes("--slurp"), "the milestone read carries no --slurp");
   const step = skill.stepText("Choose the milestone");
   for (const needle of [
     "reads each `number` and `title`",

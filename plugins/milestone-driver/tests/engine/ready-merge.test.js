@@ -355,6 +355,16 @@ test("prBody: the Issue lines are the trailer numbers, ascending, and a notice-f
   assert.ok(body.endsWith("\n"));
 });
 
+test("prBody: a hand-check entry is left out, and the body is the one the same finish.json gives without it", () => {
+  const hand = finding(2, { source: "criteria", severity: "hand-check", mustFix: false });
+  const kept = [finding(1), finding(3)];
+  const without = prBody([1], gatesOf(), finishOf({ findings: kept }));
+  const withHand = prBody([1], gatesOf(), finishOf({ findings: [kept[0], hand, kept[1]] }));
+  assert.equal(withHand, without);
+  assert.ok(!withHand.includes("hand-check") && !withHand.includes("review-2"));
+  assert.equal(prBody([1], gatesOf(), finishOf({ findings: [hand] })), prBody([1], gatesOf(), finishOf()));
+});
+
 test("prBody: 25 issues and many open findings stay under 20,000 characters, listed in finish.json order, then the count of the rest", () => {
   const trailers = Array.from({ length: 25 }, (_, i) => i + 1);
   const findings = Array.from({ length: 300 }, (_, i) => finding(i + 1, { text: `t${i + 1} ${"x".repeat(180)}` }));
