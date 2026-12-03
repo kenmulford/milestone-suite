@@ -1,6 +1,6 @@
 ---
 name: solve-issue
-description: Drives one GitHub issue from triage to a merged pull request with nobody present, by the steps of solve-milestone with a list of one issue. Starts when the user types /milestone-driver:solve-issue <n>, or asks to solve, fix or drive an issue autonomously. Needs auto mode.
+description: This skill should be used when the user types "/milestone-driver:solve-issue <n>" or asks to "solve, fix or drive an issue autonomously". It drives one GitHub issue from triage to a merged pull request with nobody present, by the steps of solve-milestone with a list of one issue. Needs auto mode.
 ---
 
 # solve-issue

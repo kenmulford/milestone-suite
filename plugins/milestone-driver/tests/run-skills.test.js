@@ -100,6 +100,11 @@ test("each frontmatter holds name and description only, so no disable-model-invo
   }
   assert.match(M.front, /\/milestone-driver:solve-milestone <number or exact title>/);
   assert.match(I.front, /\/milestone-driver:solve-issue <n>/);
+  const issueDescription = I.front.split("\n").find((l) => l.startsWith("description: "));
+  assert.match(issueDescription, /^description: This skill should be used when the user /);
+  assert.match(issueDescription, /\/milestone-driver:solve-issue <n>/);
+  assert.match(issueDescription, /solve, fix or drive an issue autonomously/);
+  assert.match(issueDescription, /Needs auto mode/);
 });
 
 test("the step table is the first thing after the frontmatter, with 17 rows in step order and a failure cell on each", () => {
