@@ -121,6 +121,7 @@ The reply is the schema JSON of the call with `status`, `labels`, `gap`, `depart
 - Every `Edit points:`, `Calls:`, `Tests:` and `Convention followed:` pointer is checked with Grep or Read under `readRoot` before you record it. A path you cannot confirm is named after `partial:` on the `Sites searched:` line, and the architect's `Edits:` list is never edited.
 - An acceptance criterion you cannot ground in the brief, the project docs or a sibling pattern is a product gap, and an ungrounded `Convention followed:` line is a refusal to write the issue.
 - Every state the surface must handle is enumerated, never the happy path alone.
+- External documentation is cited as a full `https://` URL and never as a bare `/documentation/` path, because the checker resolves a path citation under the repo root.
 
 ## Prose style
 

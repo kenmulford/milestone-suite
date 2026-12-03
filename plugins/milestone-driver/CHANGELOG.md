@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.2
+
+- The `gh` shim skips every file that carries its marker line and stops a call that re-enters it at depth 1, and the session env line drops stale shim directories from `PATH` before it prepends its own, because after `/reload-plugins` from 1.35.0 two shim copies on `PATH` took each other for the real `gh` and called each other without end.
+
 ## 2.0.1
 
 - The guards judge every call by the profile of the repo the session was started from (`CLAUDE_PROJECT_DIR`), and read the payload `cwd` only when it is unset. A checkout under `.claude/worktrees/` and a linked worktree outside the repo folder are judged by that same profile.

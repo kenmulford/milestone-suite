@@ -26,7 +26,7 @@ The brief is a file path, `#<n>` for an issue, or the text itself. An issue is u
 
 When the architect or an author finds an existing component that departs from its framework's convention, `plan` asks once per component whether to align or keep it custom, before the body is accepted. With no one to answer, new work follows the framework and the question goes in the last message after a 🔴.
 
-The milestone title is the one you give, then the `versioning` key, then the next minor above the highest version of any milestone in any state and any `v*` tag, then a question. It never proposes a title that exists.
+The milestone title is the one you give, then the `versioning` key, then a version inferred from the closed milestones and `v*` tags, then a question. The inferred version starts from the highest version among closed milestones and `v*` tags and never an open milestone. It bumps the patch when the two most recent closed milestones that hold a version share the base's `X.Y` and differ only in patch, so `v0.53.9` and `v0.53.10` closed give `0.53.11`, and bumps the minor otherwise. The title copies the shape of the most recent closed milestone, `v<X.Y.Z> - <name>` or `<name> v<X.Y.Z>`. It never proposes a title that exists in any state, and a repo with no closed milestone or `v*` tag that holds a version is asked.
 
 `plan` reads the checkout when it is clean and an export of `integrationBranch` when it is dirty, so no worktree or branch is left behind. It stops when an agent run adds a path to the checkout.
 
@@ -77,7 +77,7 @@ A clean deploy with no parked row starts `/milestone-driver:solve-milestone` wit
 
 | Key | File | Meaning |
 | --- | --- | --- |
-| `versioning` | `feeder.json` | `semver` or `none`. Absent resolves the title from the milestones and tags. |
+| `versioning` | `feeder.json` | `semver` or `none`. `semver` and absent resolve the title by inference from the closed milestones and tags, and `none` gives the name with no version. |
 | `autoHandoff` | `feeder.json` | `auto` (default) starts the driver after `create`, `off` does not. |
 | `designDocsDir` | `designer.json` | The folder of committed design sets, default `docs/designs`. |
 | `sourceGlobs` | `driver.json` | The files the architect and the authors treat as source. |

@@ -13,7 +13,7 @@ const support = require("./support.js");
 
 isolateGit();
 
-const { PLUGIN, HOOKS } = support;
+const { PLUGIN, HOOKS, slashed, PATH_LINE } = support;
 const POSIX = { skip: process.platform === "win32" && "needs a POSIX shell, a link or a mode bit" };
 
 const temp = tempPool();
@@ -194,9 +194,7 @@ test("on git older than 2.54, a repo reached through a link still sees its track
   ]);
 });
 
-// install writes the data path with forward slashes on Windows, because the sh of Windows git takes them.
-const slashed = (data) => (process.platform === "win32" ? data.replace(/\\/g, "/") : data);
-const PATH_LINE = (data) => `export PATH='${slashed(data)}/shim':"$PATH"`;
+const GH_LINES = (data) => `unalias gh 2>/dev/null || true\nfunction gh { "${slashed(data)}/shim/gh" "$@"; }\n`;
 
 test("install appends the three env lines once per file, only when shim/gh exists", () => {
   const { hooks } = fakePlugin();
@@ -207,11 +205,22 @@ test("install appends the three env lines once per file, only when shim/gh exist
   for (let i = 0; i < 2; i++) run({ dir, data, source: hooks, envFile });
   assert.equal(
     fs.readFileSync(envFile, "utf8"),
-    `export KEEP=1\n${PATH_LINE(data)}\nunalias gh 2>/dev/null || true\nfunction gh { "${slashed(data)}/shim/gh" "$@"; }\n`,
+    `export KEEP=1\n${PATH_LINE(data)}\n${GH_LINES(data)}`,
   );
   const second = path.join(path.dirname(envFile), "second.sh");
   run({ dir, data, source: hooks, envFile: second });
   assert.equal(fs.readFileSync(second, "utf8").split("\n").filter((l) => l === PATH_LINE(data)).length, 1);
+});
+
+test("an env file that already holds the three 2.0.1 lines receives the three new lines once, and a second start appends nothing", () => {
+  const { hooks } = fakePlugin();
+  const dir = temp("guard-nogit-");
+  const data = temp("guard-install-data-");
+  const envFile = path.join(temp("guard-env-"), "env.sh");
+  const old = `export PATH='${slashed(data)}/shim':"$PATH"\n${GH_LINES(data)}`;
+  fs.writeFileSync(envFile, old);
+  for (let i = 0; i < 2; i++) run({ dir, data, source: hooks, envFile });
+  assert.equal(fs.readFileSync(envFile, "utf8"), `${old}${PATH_LINE(data)}\n${GH_LINES(data)}`);
 });
 
 test("install appends no env line without CLAUDE_ENV_FILE or without shim/gh", () => {
@@ -278,6 +287,28 @@ test("the env lines work in a real shell for a data path with a space or a quote
       assert.equal(r.status, 0, `${sh} ${name}: ${r.stderr}`);
       assert.ok(r.stdout.includes("shim:pathed"), `${sh} ${name}: ${r.stdout}`);
       if (callable) assert.ok(r.stdout.includes("shim:viafunction"), `${sh} ${name}: ${r.stdout}`);
+    }
+  }
+});
+
+test("sourcing the env file drops both stale shim directories from PATH, keeps every other entry in order, and leaves no variable but PATH changed", QUIRKS, () => {
+  const { hooks } = fakePlugin();
+  const stale = ["/x/milestone-driver/1.35.0/shims", "/y/milestone-driver-other/shim"];
+  const lookalikes = ["/x/milestone-driver/1.35.0/shims/bin", "/y/milestone-driver-other/shim2"];
+  for (const name of NAMES) {
+    const data = path.join(temp("guard-quirk-"), name);
+    const envFile = path.join(temp("guard-env-"), "env.sh");
+    run({ dir: temp("guard-nogit-"), data, source: hooks, envFile });
+    for (const sh of shellsOf()) {
+      const sourced = (start) => {
+        const script = `PATH=$START_PATH; r=R; o=O; d=D; . "$ENV_FILE"; printf '%s\\n%s\\n%s\\n%s' "$PATH" "$r" "$o" "$d"`;
+        return spawnSync(sh, ["-c", script], { env: { ...cleanEnv(), ENV_FILE: envFile, START_PATH: start.join(":") }, encoding: "utf8" });
+      };
+      const mixed = sourced([stale[0], "/keep/a", stale[1], lookalikes[0], "/keep/with space", lookalikes[1], "", "/keep/b"]);
+      const want = [`${data}/shim`, "/keep/a", lookalikes[0], "/keep/with space", lookalikes[1], "", "/keep/b"].join(":");
+      assert.equal(mixed.stdout, `${want}\nR\nO\nD`, `${sh} ${name}: ${mixed.stderr}`);
+      const plain = sourced(["/usr/bin", "/bin"]);
+      assert.equal(plain.stdout, `${data}/shim:/usr/bin:/bin\nR\nO\nD`, `${sh} ${name}: ${plain.stderr}`);
     }
   }
 });

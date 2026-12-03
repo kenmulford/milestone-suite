@@ -32,9 +32,9 @@ argument-hint: "<bug report> [--milestone <title>]"
 
    Exit 0 prints one JSON line. Keep `sourceGlobs`, `nonNegotiables`, `domainSkills` and `integrationBranch`. Any other exit is the stop rule for the config. An `integrationBranch` that starts with `-` ends the run with `🔴 integrationBranch must not start with -`, because a branch name is data and must not read as a git option.
 2. **Read the report.** The argument is the bug report, with an optional `--milestone <title>` at its end. A trailing `--milestone <title>` is the title, and everything before it is the report, kept word for word. A report with no text is the stop rule for an empty report.
-3. **Choose the milestone.** List the open milestones over every page, because one page holds 30 by default. The skill reads each `number` and `title` from the pages the line prints.
+3. **Choose the milestone.** List the open milestones over every page, because one page holds 30 by default. The skill reads each `number` and `title` from the objects the line prints, one per open milestone, because no other field is read.
 
-   `gh api "repos/{owner}/{repo}/milestones?state=open&per_page=100" --paginate --slurp`
+   `gh api "repos/{owner}/{repo}/milestones?state=open&per_page=100" --paginate --jq '.[] | {number, title}'`
 
    No open milestone is the stop rule for none. The only open milestone is used. With `--milestone <title>` the skill asks nothing and uses the open milestone with that exact title, and a title that names none is the stop rule for an unmatched title. With several open milestones and no `--milestone`, the skill asks once with `AskUserQuestion`, with the milestones as options when four or fewer are open and in the question text when more, and uses the answer, and no answer is the stop rule for several open milestones. A title held by two open milestones names none. Keep the `<number>` of the chosen milestone, which matches `^[1-9][0-9]*$`.
 4. **Check the checkout.** Open the run folder. The first line below prints the feeder folder of the repo and the second the UTC stamp, so reruns never collide. `<outDir>` is the printed folder, a `/` and the stamp, and `mkdir -p` makes it, because the export index below cannot open in a folder that does not exist.
