@@ -13,8 +13,9 @@ Needs Claude Code 2.1.299 or later and Node 22 or later.
 | `/milestone-bootstrapper:plan` | you or Claude | Reads the repo, proposes every entry, asks what the repo does not show and the six answers below, and writes the plan file. |
 | `/milestone-bootstrapper:apply` | you only (user-only) | Writes the plan into the repo in nine steps and ends with one report. |
 | `/milestone-bootstrapper:update` | you only (user-only) | Compares the same nine steps with the plan, prints the diff, and writes only after a yes. |
+| `/milestone-bootstrapper:check` | you or Claude | Reports where the runtime versions and `domainSkills` no longer match the repo, and writes nothing. |
 
-Each skill takes one optional plan path. The default is `.milestone-config/bootstrap-plan.md`, and a path outside the repo is refused.
+`plan`, `apply` and `update` each take one optional plan path, and `check` takes none. The default is `.milestone-config/bootstrap-plan.md`, and a path outside the repo is refused.
 
 ## The plan
 
