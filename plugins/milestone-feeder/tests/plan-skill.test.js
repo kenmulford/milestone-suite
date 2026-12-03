@@ -281,15 +281,21 @@ test("the title rungs run in order, with the 1.3.0 case, the milestone read and 
   const milestones = spanOf("milestones?state=all");
   assert.equal(
     milestones,
-    'gh api "repos/{owner}/{repo}/milestones?state=all&per_page=100" --paginate --slurp',
+    `gh api "repos/{owner}/{repo}/milestones?state=all&per_page=100" --paginate --jq '.[] | .title'`,
   );
   assert.deepEqual(skill.argvOf(milestones, {}), [
     "gh",
     "api",
     "repos/{owner}/{repo}/milestones?state=all&per_page=100",
     "--paginate",
-    "--slurp",
+    "--jq",
+    ".[] | .title",
   ]);
+  assert.ok(!milestones.includes("--slurp"), "the milestone read carries no --slurp");
+  assert.ok(
+    step.includes("and read them only on this rung, because an explicit title and a `versioning` value of `none` need no GitHub read"),
+  );
+  assert.equal(step.split("need no GitHub read").length - 1, 1, "the only-on-Inferred rule is stated once");
   const repo = repoOf();
   repo.git(["tag", "v1.2.0"]);
   const tags = skill.runLine(spanOf("tag --list"), { root: repo.root }, { env: repo.env });
