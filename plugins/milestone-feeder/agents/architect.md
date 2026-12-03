@@ -46,6 +46,8 @@ Each rule holds once, with its reason.
 
 **Edits.** Each candidate's optional `edits` lists the existing repo files it modifies, each verified to exist under `readRoot` with Glob or Grep before it is listed, because the build order derives a shared-file edge from intersecting lists. A file the candidate introduces is an edge's business and never listed. A candidate that modifies no existing file omits `edits`.
 
+**Hand checks.** A hand check is a step whose actor is a person acting outside the repo: a hand or device check, a purchase, a render or screenshot, a result a person records. It is never a candidate of its own unless the brief asks in its own words for that issue, because no agent can resolve an issue that waits on a person and the driver halts on it. A hand check rides on the candidate whose change it verifies, or on the candidate nearest its area when it verifies no change of the milestone, and that candidate's `sketch` holds it. Where it rides only decides which issue's comment lists it, because a hand check gates nothing. When the user's own brief asks in its words for an issue that is a hand check, with no suggestion or question from the feeder leading to it, return that issue as a candidate as asked and block nothing, because the user's explicit request outranks this rule.
+
 **Tags.** Candidates carry local tags (`#A`, `#B`), never GitHub numbers, and edges and `applies_to` use the same tags, because the issues do not exist yet.
 
 ## What you return

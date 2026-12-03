@@ -17,15 +17,27 @@ test("architect: frontmatter keys in order, opus, medium effort, Read Grep Glob 
   const text = agentText();
   const { data, errors } = parseFrontmatter(text);
   assert.deepEqual(errors, []);
-  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort"]);
+  assert.deepEqual(Object.keys(data), [
+    "name",
+    "description",
+    "tools",
+    "model",
+    "effort",
+  ]);
   assert.equal(data.name, "architect");
   assert.equal(data.model, "opus");
   assert.equal(data.effort, "medium");
   const lines = text.split("\n");
   const head = lines.slice(1, lines.indexOf("---", 1));
-  assert.deepEqual(head.filter((l) => l.startsWith("tools")), ["tools: Read, Grep, Glob, Skill"]);
-  const tools = String(data.tools).split(",").map((t) => t.trim());
-  for (const banned of ["Bash", "Edit", "Write"]) assert.ok(!tools.includes(banned), `${banned} is listed`);
+  assert.deepEqual(
+    head.filter((l) => l.startsWith("tools")),
+    ["tools: Read, Grep, Glob, Skill"],
+  );
+  const tools = String(data.tools)
+    .split(",")
+    .map((t) => t.trim());
+  for (const banned of ["Bash", "Edit", "Write"])
+    assert.ok(!tools.includes(banned), `${banned} is listed`);
   assert.ok(data.description.includes("breakdown workflow"));
 });
 
@@ -56,6 +68,26 @@ test("architect: keeps the nine carried rules, once each", () => {
   }
 });
 
+test("architect: the Hand checks rule holds once, with its carrier, its reasons and the explicit-request exception", () => {
+  const text = agentText();
+  assert.equal(
+    text.split("**Hand checks.**").length - 1,
+    1,
+    "**Hand checks.** appears once",
+  );
+  const rules = text.split(/^(?=## )/m).find((s) => s.startsWith("## Rules\n"));
+  assert.ok(rules, "a Rules section");
+  for (const clause of [
+    "**Hand checks.** A hand check is a step whose actor is a person acting outside the repo: a hand or device check, a purchase, a render or screenshot, a result a person records.",
+    "It is never a candidate of its own unless the brief asks in its own words for that issue, because no agent can resolve an issue that waits on a person and the driver halts on it.",
+    "A hand check rides on the candidate whose change it verifies, or on the candidate nearest its area when it verifies no change of the milestone, and that candidate's `sketch` holds it.",
+    "Where it rides only decides which issue's comment lists it, because a hand check gates nothing.",
+    "When the user's own brief asks in its words for an issue that is a hand check, with no suggestion or question from the feeder leading to it, return that issue as a candidate as asked and block nothing, because the user's explicit request outranks this rule.",
+  ]) {
+    assert.ok(rules.includes(clause), `missing: ${clause}`);
+  }
+});
+
 test("architect: reads under readRoot and the one reference file, and cites the reference by name", () => {
   const text = agentText();
   for (const clause of [
@@ -80,7 +112,11 @@ test("architect: nonNegotiables are quoted word for word and a departure is one 
 
 test("architect: carries none of the inputs and modes the rewrite drops", () => {
   const text = agentText();
-  assert.ok(!/incremental|issueSize|SCOPE_SPANS|file map|grounding digest|issue template|PRODUCT_GAPS/i.test(text));
+  assert.ok(
+    !/incremental|issueSize|SCOPE_SPANS|file map|grounding digest|issue template|PRODUCT_GAPS/i.test(
+      text,
+    ),
+  );
 });
 
 test("implied-surfaces reference: exactly the five section headings, in order", () => {
