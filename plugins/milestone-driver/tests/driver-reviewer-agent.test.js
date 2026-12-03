@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "b3d8c6a1e4a0fd0695c73eee1f31c9661cda84e36ddb97177c47ef697a4e8846";
+const DIGEST = "753850e4daee94c0ec6fafa1562103926a02643efd50158ce4e0297e5bdb17b7";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -94,6 +94,17 @@ test("reviewer: a criterion that only a person can meet is returned as hand-chec
     assert.ok(section.includes(clause), clause);
   }
   assert.ok(text.includes("`important`, `pre_existing` or `nit`: `important` is a bug"));
+});
+
+test("reviewer: a criterion that needs the app run on a device or simulator beyond the gate commands is returned as hand-check, and one the gate commands meet is judged as usual", () => {
+  const text = read();
+  const section = text.slice(text.indexOf("## The criteria check"), text.indexOf("## Verify mode"));
+  for (const clause of [
+    "A criterion that needs the app launched or run on a device or simulator, beyond the commands the gates run, is returned with severity `hand-check`, because no build or fix step launches the app.",
+    "A criterion the gate commands meet, such as a UI test inside the `e2e` command, is judged as usual, so one the branch does not meet is still returned as `important`.",
+  ]) {
+    assert.ok(section.includes(clause), clause);
+  }
 });
 
 test("reviewer: a comment whose first line is ## Hand checks is not judged, because it gates nothing", () => {
