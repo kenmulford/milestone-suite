@@ -37,7 +37,27 @@ if [ "${1-}" = "--milestone-guard" ]; then
   exec node "$guard" gh --milestone-guard
 fi
 
-# The first gh on PATH that is not this file. -ef compares the file, so a symlink to the shim is skipped too.
+# Only this shim exports the depth, as 1, so a call that arrives with it set came through a shim already. case reads it as a string, because a value that is not a number would make [ -gt ] print an error.
+case ${MILESTONE_DRIVER_SHIM_DEPTH-} in
+  '' | *[!0-9]*) ;;
+  *[1-9]*)
+    echo "milestone-driver: gh shim re-entered, so the call is blocked" >&2
+    exit 1 ;;
+esac
+
+# A shim copy holds the marker line in its first 3 lines, so two copies on PATH never take each other for the real gh. The check uses the read builtin and no tool that PATH might not hold. Its stderr is discarded because a compiled gh holds NUL bytes that some shells warn about.
+is_shim() {
+  l1= l2= l3=
+  { IFS= read -r l1; IFS= read -r l2; IFS= read -r l3; } 2>/dev/null <"$1"
+  for line in "$l1" "$l2" "$l3"; do
+    case $line in
+      "# milestone-driver gh shim."*) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# The first gh on PATH that is not a shim copy. -ef compares the file, so a symlink to the shim is skipped too.
 real=
 rest=$PATH:
 while [ -n "$rest" ]; do
@@ -45,7 +65,7 @@ while [ -n "$rest" ]; do
   rest=${rest#*:}
   [ -n "$dir" ] || continue
   for name in gh gh.exe; do
-    if [ -f "$dir/$name" ] && [ -x "$dir/$name" ] && ! [ "$dir/$name" -ef "$0" ]; then
+    if [ -f "$dir/$name" ] && [ -x "$dir/$name" ] && ! [ "$dir/$name" -ef "$0" ] && ! is_shim "$dir/$name"; then
       real=$dir/$name
       break 2
     fi
@@ -56,6 +76,9 @@ if [ -z "$real" ]; then
   exit 127
 fi
 
+# Exported before guard.js and the real gh start, so a shim that either one reaches stops at the depth check above.
+MILESTONE_DRIVER_SHIM_DEPTH=1
+export MILESTONE_DRIVER_SHIM_DEPTH
 node "$guard" gh "$real" "$@"
 code=$?
 if [ "$code" -ne 0 ]; then

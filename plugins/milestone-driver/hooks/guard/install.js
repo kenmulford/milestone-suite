@@ -37,11 +37,14 @@ function gitEntry(data, platform) {
   return `[ -z "$CLAUDE_CODE_CHILD_SESSION" ] || [ ! -f '${file}' ] || exec node '${file}' pre-push "$@"; :`;
 }
 
+// Runs in a subshell inside the PATH line, so no variable but PATH changes. It drops the shim folders of other plugin versions (the 1.35.0 cache `shims` and a marketplace `milestone-driver-<name>/shim`), because two shims on PATH took each other for the real gh. Each case pattern opens with `(`, which bash 3.2 needs for a `)` inside `$( )`; ${} cuts the entries without a glob or a word split, and the empty entry is kept.
+const DROP_STALE_SHIMS = `r=$PATH:; o=; while [ -n "$r" ]; do d=\${r%%:*}; r=\${r#*:}; case $d in (*/milestone-driver/*/shims|*/milestone-driver-*/shim) ;; (*) o=$o:$d ;; esac; done; printf %s "$o"`;
+
 // The gh function line keeps the Design's double-quoted form, so a double quote, dollar sign or backtick in the data path breaks it.
 function envLines(data, platform) {
   const dir = shellData(data, platform);
   return [
-    `export PATH='${quoteSingle(dir)}/shim':"$PATH"`,
+    `export PATH='${quoteSingle(dir)}/shim'"$(${DROP_STALE_SHIMS})"`,
     "unalias gh 2>/dev/null || true",
     `function gh { "${dir}/shim/gh" "$@"; }`,
   ];
