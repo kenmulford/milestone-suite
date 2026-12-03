@@ -53,7 +53,7 @@ A Repo setup row the owner answered holds the evidence `answered`. An existing v
 
 | Entry | Ask | Evidence | Proposal |
 | --- | --- | --- | --- |
-| `labels` | never | The nine labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` | `captured` with an empty Value, or `none` with the evidence `declined` when the owner declines, because the step creates the missing ones and reads the live labels itself. The list is not restated here. |
+| `labels` | never | The ten labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` | `captured` with an empty Value, or `none` with the evidence `declined` when the owner declines, because the step creates the missing ones and reads the live labels itself. The list is not restated here. |
 | `branches` | never | The two answered branches | `captured` with an empty Value, or `none` with the evidence `declined` when the owner declines, because the step creates the missing ones; `[TBD]` naming the key when a branch answer is open. |
 | `ci` | if not shown | A build that needs a macOS runner (Xcode, Swift, fastlane); more than one app root; `integrationBranch`, `unitTestCmd` and `preflightCmd` answers | `none` when the build needs a macOS runner or the repo has more than one app root, or when `preflightCmd` is `github-ci`, because the repo's own CI is the gate. Otherwise `captured` only when `integrationBranch`, `unitTestCmd` and `preflightCmd` are all captured, and `[TBD]` naming the missing key when one is not. |
 | `claude-md-pointer` | if not shown | `CLAUDE.md` already names `.project/` | `none` when it does; else `captured` with an empty Value. |

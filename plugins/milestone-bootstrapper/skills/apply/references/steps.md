@@ -41,7 +41,7 @@ The skill writes `CLAUDE.md` and `.worktreeinclude` itself, and reads each with 
 ## labels
 
 - Gate: gh.
-- Target: the nine labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` in the repo.
+- Target: the ten labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` in the repo.
 - Command: `node "${CLAUDE_PLUGIN_ROOT}/scripts/provision-labels.js" --repo "<root>"`
 - Stdout: one `created label <name>` line per label made, then `labels: <n> created, <m> present`.
 - Exit 0: written when `<n>` is above 0, unchanged when it is 0, and skipped on a `🔴 labels skipped` line, which means the script found `gh` unusable.

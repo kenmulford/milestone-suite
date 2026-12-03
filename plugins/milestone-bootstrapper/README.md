@@ -31,7 +31,7 @@ With no plan, `apply` prints one line, `No plan at <path>. Run /milestone-bootst
 
 1. docs: seeds `.project/`, fills `[TBD]` blocks and keeps every filled block, which only `update` changes, after a yes.
 2. configs: sets the planned keys in `.milestone-config/` and keeps every other key.
-3. labels: creates the missing labels of the nine and edits none.
+3. labels: creates the missing labels of the ten and edits none.
 4. branches: creates the missing branches and leaves the default branch as it is.
 5. CI: writes `.github/workflows/ci.yml` when it is absent and never overwrites one.
 6. protection: applies the floor to a branch whose answer is `floor`, and nothing to one whose answer is `none` or `external`.

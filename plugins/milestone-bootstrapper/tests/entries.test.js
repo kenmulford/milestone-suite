@@ -822,7 +822,7 @@ const ENTRIES_RULES = [
   "- Ask `always`: the human answers it; the stop rules",
   "A Repo setup row the owner answered holds the evidence `answered`.",
   "An existing value its schema refuses (type, enum or range) is `[TBD]` naming what the schema accepts, because one refused `--set` writes none of the file's keys.",
-  "| `labels` | never | The nine labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` |",
+  "| `labels` | never | The ten labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` |",
   "| `branches` | never | The two answered branches |",
   "`captured` with an empty Value, or `none` with the evidence `declined` when the owner declines, because the step creates the missing ones and reads the live labels itself",
   "`captured` with an empty Value, or `none` with the evidence `declined` when the owner declines, because the step creates the missing ones; `[TBD]`",
