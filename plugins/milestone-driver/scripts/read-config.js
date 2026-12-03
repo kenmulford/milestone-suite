@@ -40,6 +40,7 @@ const KEYS = [
   ["domainSkills", "strings"],
   ["nonNegotiables", "strings"],
   ["testsAtEnd", "boolean"],
+  ["versioning", "boolean"],
   ["permissionRules", "declined"],
 ];
 
@@ -82,18 +83,19 @@ function readIntegrations(raw) {
     "string",
   );
   const lists = readNode(trello, "lists", "integrations.trello.lists");
-  const inReview =
+  const readList = (name) =>
     lists === undefined
       ? undefined
-      : readLeaf(
-          lists,
-          "inReview",
-          "integrations.trello.lists.inReview",
-          "string",
-        );
+      : readLeaf(lists, name, `integrations.trello.lists.${name}`, "string");
+  const inProgress = readList("inProgress");
+  const inReview = readList("inReview");
   const out = {};
   if (boardId !== undefined) out.boardId = boardId;
-  if (inReview !== undefined) out.lists = { inReview };
+  if (inProgress !== undefined || inReview !== undefined) {
+    out.lists = {};
+    if (inProgress !== undefined) out.lists.inProgress = inProgress;
+    if (inReview !== undefined) out.lists.inReview = inReview;
+  }
   return Object.keys(out).length === 0 ? undefined : { trello: out };
 }
 

@@ -22,7 +22,7 @@ const STANDING_DOCS = path.join(
   "contracts",
   "standing-docs.json",
 );
-const TEMPLATES = path.join(__dirname, "..", "skills", "apply", "templates");
+const ASSETS = path.join(__dirname, "..", "skills", "apply", "assets");
 const STATES = new Set(["captured", "none", "tbd"]);
 
 class Exit extends Error {
@@ -682,7 +682,7 @@ function resolveTarget(repo, rel) {
 
 function readTemplate(name) {
   try {
-    return readText(path.join(TEMPLATES, name));
+    return readText(path.join(ASSETS, name));
   } catch (err) {
     throw new Exit(2, [
       oneLine(`cannot read template ${name}: ${err.message}`),

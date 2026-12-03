@@ -217,7 +217,8 @@ const BAD = [
   ["null", "unitTestCmd=null", /unitTestCmd/],
   ["a flag with no =", "unitTestCmd", /unitTestCmd/],
   ["a value outside the enum", 'stack="cobol"', /stack/],
-  ["a retired key", 'versioning="semver"', /versioning/],
+  ["a retired key", "visualCapture=true", /visualCapture/],
+  ["versioning given a string", 'versioning="semver"', /versioning/],
 ];
 
 test("an unknown key, wrong type, non-JSON value, out-of-enum value or retired key exits 1 naming the key and leaves the file unchanged or uncreated", () => {
@@ -306,21 +307,49 @@ test("a dotted --set creates absent parents, keeps siblings, and exits 1 naming 
   }
 });
 
-test("a dotted --unset removes the leaf and keeps its parents, and exits 0 with no write when a parent is missing or not an object", () => {
+test("a dotted --set of lists.inProgress writes the key and keeps boardId", () => {
   withRoot((root) => {
-    seed(
-      root,
-      canon({
-        integrations: {
-          trello: { lists: { inProgress: "Doing", queue: "Queue" } },
-        },
-      }),
-    );
+    seed(root, canon({ integrations: { trello: { boardId: "b1" } } }));
     const r = run(
       root,
       "driver",
-      "--unset",
-      "integrations.trello.lists.inProgress",
+      "--set",
+      'integrations.trello.lists.inProgress="Doing"',
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readJson(file(root)), {
+      integrations: {
+        trello: { boardId: "b1", lists: { inProgress: "Doing" } },
+      },
+    });
+  });
+});
+
+// The real schema retires no dotted key, so the dotted --unset cases run a copy of the script beside a fixture schema that does.
+const DOTTED_KEY = "integrations.trello.lists.sample";
+
+function runDottedUnset(root, content) {
+  const copy = copyPlugin(path.join(root, "plugin"), "write-config.js", {
+    "driver.schema.json": JSON.stringify({
+      keys: {},
+      retired: { [DOTTED_KEY]: "sample" },
+    }),
+  });
+  const target = seed(root, content);
+  const r = spawnSync(process.execPath, [copy, "driver", "--unset", DOTTED_KEY], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  return { r, target };
+}
+
+test("a dotted --unset removes the leaf and keeps its parents, and exits 0 with no write when a parent is missing or not an object", () => {
+  withRoot((root) => {
+    const { r } = runDottedUnset(
+      root,
+      canon({
+        integrations: { trello: { lists: { sample: "Doing", queue: "Queue" } } },
+      }),
     );
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(readJson(file(root)), {
@@ -328,20 +357,14 @@ test("a dotted --unset removes the leaf and keeps its parents, and exits 0 with 
     });
   });
   withRoot((root) => {
-    seed(
+    const { r } = runDottedUnset(
       root,
-      canon({ integrations: { trello: { lists: { inProgress: "x" } } } }),
-    );
-    const r = run(
-      root,
-      "driver",
-      "--unset",
-      "integrations.trello.lists.inProgress",
+      canon({ integrations: { trello: { lists: { sample: "x" } } } }),
     );
     assert.deepEqual(readJson(file(root)), {
       integrations: { trello: { lists: {} } },
     });
-    assert.equal(r.status, 0);
+    assert.equal(r.status, 0, r.stderr);
   });
   for (const content of [
     '{ "parallel": true }',
@@ -349,16 +372,9 @@ test("a dotted --unset removes the leaf and keeps its parents, and exits 0 with 
     '{ "integrations": { "trello": [] } }',
   ]) {
     withRoot((root) => {
-      const target = seed(root, content);
-      const before = fs.readFileSync(target);
-      const r = run(
-        root,
-        "driver",
-        "--unset",
-        "integrations.trello.lists.inProgress",
-      );
+      const { r, target } = runDottedUnset(root, content);
       assert.equal(r.status, 0, r.stderr);
-      assertSameBytes(target, before);
+      assert.equal(fs.readFileSync(target, "utf8"), content);
     });
   }
 });
@@ -368,13 +384,13 @@ test("--unset removes a retired key and keeps every other key", () => {
     seed(
       root,
       canon({
-        versioning: false,
+        visualCapture: false,
         integrationGranularity: "milestone",
         parallel: true,
         extra: 1,
       }),
     );
-    const r = run(root, "driver", "--unset", "versioning");
+    const r = run(root, "driver", "--unset", "visualCapture");
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(readJson(file(root)), {
       integrationGranularity: "milestone",
@@ -388,7 +404,7 @@ test("--unset removes a retired key and keeps every other key", () => {
 });
 
 test("--unset of a key not on the retired list exits 1 with the file unchanged, and of an absent retired key exits 0 with no write", () => {
-  for (const key of ["parallel", "notAKey"]) {
+  for (const key of ["parallel", "notAKey", "versioning"]) {
     withRoot((root) => {
       const target = seed(root, '{"parallel":true}');
       const before = fs.readFileSync(target);
@@ -399,7 +415,7 @@ test("--unset of a key not on the retired list exits 1 with the file unchanged, 
   withRoot((root) => {
     const target = seed(root, '{ "parallel": true }');
     const before = fs.readFileSync(target);
-    const r = run(root, "driver", "--unset", "versioning");
+    const r = run(root, "driver", "--unset", "visualCapture");
     assert.equal(r.status, 0, r.stderr);
     assertSameBytes(target, before);
   });
@@ -407,10 +423,29 @@ test("--unset of a key not on the retired list exits 1 with the file unchanged, 
 
 test("an --unset that reduces an existing file to {} writes {}", () => {
   withRoot((root) => {
-    seed(root, canon({ versioning: true }));
-    const r = run(root, "driver", "--unset", "versioning");
+    seed(root, canon({ visualCapture: true }));
+    const r = run(root, "driver", "--unset", "visualCapture");
     assert.equal(r.status, 0, r.stderr);
     assert.equal(fs.readFileSync(file(root), "utf8"), "{}\n");
+  });
+});
+
+test("--unset versioning exits 1 naming it as not retired, and --set versioning=true keeps every other key", () => {
+  withRoot((root) => {
+    const target = seed(root, canon({ versioning: true, parallel: true }));
+    const before = fs.readFileSync(target);
+    assertRefused(run(root, "driver", "--unset", "versioning"), /versioning/);
+    assertSameBytes(target, before);
+  });
+  withRoot((root) => {
+    seed(root, canon({ parallel: true, extra: 1 }));
+    const r = run(root, "driver", "--set", "versioning=true");
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readJson(file(root)), {
+      parallel: true,
+      extra: 1,
+      versioning: true,
+    });
   });
 });
 
@@ -501,7 +536,7 @@ test("an unknown argument, a flag with no value and a missing kind each print on
     ["driver", "--set"],
     ["driver", "--unset"],
     ["driver", "--repo"],
-    ["driver", "--set", "--unset", "versioning"],
+    ["driver", "--set", "--unset", "visualCapture"],
     ["driver", "--repo", "a", "--repo", "b"],
     ["driver", "--repo", ""],
     ["driver", "--repo", "--x"],
@@ -524,11 +559,11 @@ test("a key named by two flags is a refusal and nothing is written", () => {
   for (const flags of [
     ["--set", "parallel=true", "--set", "parallel=false"],
     ["--set", "parallel=true", "--set", "parallel=true"],
-    ["--set", "versioning=1", "--unset", "versioning"],
-    ["--unset", "versioning", "--unset", "versioning"],
+    ["--set", "visualCapture=1", "--unset", "visualCapture"],
+    ["--unset", "visualCapture", "--unset", "visualCapture"],
   ]) {
     withRoot((root) => {
-      const target = seed(root, canon({ versioning: true }));
+      const target = seed(root, canon({ visualCapture: true }));
       const before = fs.readFileSync(target);
       const key = flags[1].split("=")[0];
       assertRefused(run(root, "driver", ...flags), new RegExp(key));

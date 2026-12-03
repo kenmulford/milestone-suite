@@ -13,8 +13,9 @@ Needs Claude Code 2.1.299 or later and Node 22 or later.
 | `/milestone-bootstrapper:plan` | you or Claude | Reads the repo, proposes every entry, asks what the repo does not show and the six answers below, and writes the plan file. |
 | `/milestone-bootstrapper:apply` | you only (user-only) | Writes the plan into the repo in nine steps and ends with one report. |
 | `/milestone-bootstrapper:update` | you only (user-only) | Compares the same nine steps with the plan, prints the diff, and writes only after a yes. |
+| `/milestone-bootstrapper:check` | you or Claude | Reports where the runtime versions and `domainSkills` no longer match the repo, and writes nothing. |
 
-Each skill takes one optional plan path. The default is `.milestone-config/bootstrap-plan.md`, and a path outside the repo is refused.
+`plan`, `apply` and `update` each take one optional plan path, and `check` takes none. The default is `.milestone-config/bootstrap-plan.md`, and a path outside the repo is refused.
 
 ## The plan
 
@@ -30,7 +31,7 @@ With no plan, `apply` prints one line, `No plan at <path>. Run /milestone-bootst
 
 1. docs: seeds `.project/`, fills `[TBD]` blocks and keeps every filled block, which only `update` changes, after a yes.
 2. configs: sets the planned keys in `.milestone-config/` and keeps every other key.
-3. labels: creates the missing labels of the nine and edits none.
+3. labels: creates the missing labels of the ten and edits none.
 4. branches: creates the missing branches and leaves the default branch as it is.
 5. CI: writes `.github/workflows/ci.yml` when it is absent and never overwrites one.
 6. protection: applies the floor to a branch whose answer is `floor`, and nothing to one whose answer is `none` or `external`.

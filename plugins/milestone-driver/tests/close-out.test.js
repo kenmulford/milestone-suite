@@ -15,21 +15,21 @@ const ROOT = path.resolve(PLUGIN, "..", "..");
 const DIR = path.join(PLUGIN, "skills", "solve-milestone");
 const read = (rel) => readText(path.join(DIR, rel));
 const contract = (name) => JSON.parse(fs.readFileSync(path.join(ROOT, "contracts", name), "utf8"));
-const CLOSE = read("close-out.md");
-const TRELLO = read("trello.md");
+const CLOSE = read("references/close-out.md");
+const TRELLO = read("references/trello.md");
 const newRepo = repoPool();
 const MILESTONE_LIST = 'gh api "repos/{owner}/{repo}/issues?milestone=<number>&state=all&per_page=100" --paginate --jq \'.[] | select(has("pull_request") | not) | {number, state: (.state | ascii_upcase)}\'';
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so each file is pinned whole.
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = {
-  "close-out.md": "7b0953df00dddd61d172c2142b514d4c30c7447ed0017699a08e6140e8ae35ac",
-  "trello.md": "80d9afa70ab2d4c083c3351dfb5a8e1e503e8ea954a7a57e92f524c556bb977b",
+  "close-out.md": "b0f386d54d35703be30082a80cd01700be889da05985da4ffbae828749d47cb4",
+  "trello.md": "808dc3851b774a50eef827b6efd49f4525cdc96aa84506f68e092c19f0298d59",
 };
 
 for (const [rel, want] of Object.entries(DIGESTS)) {
   test(`${rel} is the text whose digest is recorded`, () => {
-    const got = crypto.createHash("sha256").update(read(rel)).digest("hex");
+    const got = crypto.createHash("sha256").update(read(`references/${rel}`)).digest("hex");
     assert.equal(got, want, `${rel} changed. Read the diff, decide that each changed sentence is meant, then record ${got}`);
   });
 }
@@ -278,6 +278,28 @@ test("the Trello reference is read only with a boardId, takes the back-link only
   assert.match(stepText("Trello"), /`trello\.md`/);
 });
 
+test("trello.md keeps its four numbered steps and adds a start section that moves the card to <inProgress> once, ticks nothing and posts no comment", () => {
+  assert.deepEqual([...TRELLO.matchAll(/^(\d+)\. \*\*(.+?)\.\*\*/gm)].map((m) => `${m[1]} ${m[2]}`), ["1 Card", "2 Board", "3 Ticks", "4 Move"]);
+  assert.match(TRELLO, /`<inProgress>` is `integrations\.trello\.lists\.inProgress`, `In Progress` when unset/);
+  const at = TRELLO.indexOf("\n## Start\n");
+  assert.ok(at > TRELLO.indexOf("4. **Move.**"), "the start section follows step 4");
+  const start = TRELLO.slice(at);
+  for (const s of [
+    "Step 5 of `solve-milestone` follows this section and close-out step 9 follows steps 1 to 4",
+    "finds the card by steps 1 and 2",
+    "ticks nothing and posts no comment",
+    "Trello: move skipped - list <inProgress> missing",
+    "`Trello: move skipped - <error>`",
+    "the `build` launch follows",
+  ]) assert.ok(start.includes(s), s);
+  const rows = start.split("\n").filter((l) => l.startsWith("| ") && !l.startsWith("| The card is in"));
+  assert.equal(rows.length, 3);
+  assert.match(rows[0], /^\| `<inProgress>` \| makes no call, because a rerun finds the card where the first run put it \|$/);
+  assert.match(rows[1], /^\| `<inReview>` \| calls `mcp__trello__move_card` to `<inProgress>`/);
+  assert.match(rows[2], /^\| the queue list or any other list \| calls `mcp__trello__move_card` to `<inProgress>`/);
+  assert.deepEqual([...start.matchAll(/mcp__trello__[a-z_]+/g)].map((m) => m[0]), ["mcp__trello__move_card", "mcp__trello__move_card"]);
+});
+
 test("driver.schema.json says the driver never creates the in-review list", () => {
   const schema = contract("driver.schema.json");
   const key = schema.keys["integrations.trello.lists.inReview"];
@@ -322,17 +344,26 @@ test("every sentence that names a close-out step number or the order of the step
   assert.ok(!CLOSE.includes("Steps 2, 5 and 7 post"));
   assert.ok(!CLOSE.includes("Steps 2 and 5 post"));
   assert.match(stepText("Trello"), /follow `trello\.md` with the list of step 8, the shipped issues and `<pr>`/);
-  assert.match(TRELLO, /^Close-out step 9 reads this file only when/m);
+  assert.match(TRELLO, /^Close-out step 9 and step 5 of `solve-milestone` read this file only when the profile's `integrations\.trello\.boardId` is set; with it unset nothing about Trello is read or printed\./m);
   assert.match(TRELLO, /the milestone list of step 8, `<number>` and `<pr>`/);
   assert.match(TRELLO, /Only when the list of step 8 holds at least one issue and none is `OPEN`/);
   assert.ok(!/Close-out step 8|list of step 7/.test(TRELLO));
   assert.ok(!/list of step 7/.test(CLOSE));
 });
 
-test("the Close step is unchanged, so a hand-check-only issue with its trailer closes with the others, and the milestone closes when none is open", () => {
-  assert.ok(stepText("Close").startsWith("7. **Close.** For each shipped issue of the run that is still open in the state read in Source:"));
-  assert.deepEqual(spansOf(stepText("Close")), ['gh issue close "<n>" --reason completed']);
-  assert.match(stepText("Close"), /Rerun: Source reads the state again, so a closed issue is skipped and an open one is closed\./);
+const LABEL_LIST = 'gh issue list --label "in progress" --state all --limit 1000 --json number --jq \'.[].number\'';
+const LABEL_REMOVE = 'gh issue edit "<n>" --remove-label "in progress"';
+
+test("the Close step lists the in progress issues once, removes the label of each shipped issue of the run and then closes, so a hand-check-only issue with its trailer closes with the others, and the milestone closes when none is open", () => {
+  const close = stepText("Close");
+  assert.ok(close.startsWith("7. **Close.** Read the issues that carry the label `in progress` once, which prints nothing on a repo without it:"));
+  assert.deepEqual(spansOf(close), [LABEL_LIST, LABEL_REMOVE, 'gh issue close "<n>" --reason completed']);
+  assert.match(close, /For each shipped issue of the run in that output, take the label off before its close, because the merge is the one proof that its work landed and no other step removes it:/);
+  assert.match(close, /Then, for each shipped issue of the run that is still open in the state read in Source:/);
+  assert.match(close, /A failed list or remove call follows the failed-call rule above, and the close line still runs, because a label gates nothing\./);
+  assert.match(close, /Rerun: Source reads the state again, so a closed issue is skipped and an open one is closed\./);
+  assert.deepEqual(spansOf(CLOSE).filter((s) => s.includes("--remove-label")), [LABEL_REMOVE]);
+  assert.ok(!CLOSE.replace(close, "").includes("in progress"), "the label is named in step 7 only");
   assert.match(stepText("Milestone"), /Close the milestone only when the list holds at least one issue and none has state `OPEN`:/);
   assert.match(CLOSE, /\^Issue: #\(\[1-9\]\[0-9\]\*\)\$/);
 });

@@ -4,7 +4,7 @@
 
 Labels and branches are create-only, so no call passes `--force` or `--default-branch`, and the default branch is never touched, because an owner may set it to the integration branch on purpose.
 
-A branch name from `driver.json` or the plan with a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) lists under Allowed characters goes into no command, and its preview line names it as not read.
+A branch name from `driver.json` or the plan with a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) lists under Allowed characters goes into no command, and its preview line names it as not read.
 
 In a `gh api` path of the branches and protection previews a branch name is percent-encoded, so `/` is `%2F`, `+` is `%2B`, `#` is `%23` and `@` is `%40`, except in `git/ref/heads/<branch>`, where `/` stays and the other three are encoded, because that endpoint takes the name as path segments and the others take it as one segment. Every `gh api` call ends with `--hostname "<host>"`, the host of the `url` that `gh repo view` prints without its port, because `gh` refuses a port there and a repo on another host is not on github.com.
 
@@ -41,7 +41,7 @@ The skill writes `CLAUDE.md` and `.worktreeinclude` itself, and reads each with 
 ## labels
 
 - Gate: gh.
-- Target: the nine labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` in the repo.
+- Target: the ten labels of `${CLAUDE_PLUGIN_ROOT}/contracts/labels.json` in the repo.
 - Command: `node "${CLAUDE_PLUGIN_ROOT}/scripts/provision-labels.js" --repo "<root>"`
 - Stdout: one `created label <name>` line per label made, then `labels: <n> created, <m> present`.
 - Exit 0: written when `<n>` is above 0, unchanged when it is 0, and skipped on a `🔴 labels skipped` line, which means the script found `gh` unusable.

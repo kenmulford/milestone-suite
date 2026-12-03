@@ -61,7 +61,10 @@ test("all three files present print the nine keys as the files set them", () => 
       nonNegotiables: ["Node 22"],
       domainSkills: ["a:b"],
       integrations: {
-        trello: { boardId: "b1", lists: { inReview: "Review", queue: "Todo" } },
+        trello: {
+          boardId: "b1",
+          lists: { inProgress: "Doing", inReview: "Review", queue: "Todo" },
+        },
       },
     },
   });
@@ -79,7 +82,10 @@ test("all three files present print the nine keys as the files set them", () => 
     nonNegotiables: ["Node 22"],
     domainSkills: ["a:b"],
     integrations: {
-      trello: { boardId: "b1", lists: { inReview: "Review", queue: "Todo" } },
+      trello: {
+        boardId: "b1",
+        lists: { inProgress: "Doing", inReview: "Review", queue: "Todo" },
+      },
     },
   });
 });
@@ -104,11 +110,16 @@ test("an absent feeder.json and designer.json print the schema defaults and crea
     trello: {
       boardId: null,
       lists: {
+        inProgress: trello["integrations.trello.lists.inProgress"].default,
         inReview: trello["integrations.trello.lists.inReview"].default,
         queue: trello["integrations.trello.lists.queue"].default,
       },
     },
   });
+  assert.match(
+    res.stdout,
+    /"lists":\{"inProgress":"In Progress","inReview":"In Review","queue":"Queue"\}/,
+  );
   assert.deepEqual(fs.readdirSync(path.join(repo, ".milestone-config")), [
     "driver.json",
   ]);
@@ -215,11 +226,11 @@ test("a trello block holds the keys the file sets and the default of each list n
   };
   assert.deepEqual(set({ boardId: "b" }).trello, {
     boardId: "b",
-    lists: { inReview: "In Review", queue: "Queue" },
+    lists: { inProgress: "In Progress", inReview: "In Review", queue: "Queue" },
   });
   assert.deepEqual(set({ lists: { queue: "Q", inProgress: "x" } }).trello, {
     boardId: null,
-    lists: { inReview: "In Review", queue: "Q" },
+    lists: { inProgress: "x", inReview: "In Review", queue: "Q" },
   });
 });
 

@@ -22,7 +22,9 @@ const writeLock = (w, pid, branch = "milestone-6-x") => fs.writeFileSync(lockFil
 const clean = (w, env = { CLAUDE_PID: String(MINE) }, opts = {}) => S.exec(w, ["clean", "--repo", w.root], { ...opts, env });
 const line = (r) => S.parsed(r);
 const real = (p) => fs.realpathSync(p).replaceAll("\\", "/");
-const EMPTY = '{"left":{"worktrees":[],"stashes":[],"savedRefs":[]},"lock":"none","failed":[]}\n';
+const EMPTY = '{"left":{"worktrees":[],"stashes":[],"savedRefs":[]},"unmerged":[],"lock":"none","failed":[]}\n';
+const RUN = "milestone-1-x";
+const cleanRun = (w, rest, env = { CLAUDE_PID: String(MINE) }, opts = {}) => S.exec(w, ["clean", "--repo", w.root, ...rest], { ...opts, env });
 
 // A repo that holds each kind of leftover: the linked worktree of the scratch repo, one stash and one saved ref on the tip.
 function leftovers() {
@@ -47,7 +49,7 @@ test("lists every linked worktree, stash and saved ref with its sha, also the on
   const w = leftovers();
   const r = clean(w);
   const out = line(r);
-  assert.deepEqual(Object.keys(out), ["left", "lock", "failed"]);
+  assert.deepEqual(Object.keys(out), ["left", "unmerged", "lock", "failed"]);
   assert.deepEqual(Object.keys(out.left), ["worktrees", "stashes", "savedRefs"]);
   assert.equal(out.left.worktrees.length, 1);
   assert.deepEqual(Object.keys(out.left.worktrees[0]), ["name", "sha"]);
@@ -205,6 +207,113 @@ for (const [sub, key] of [["worktree", "worktrees"], ["stash", "stashes"], ["for
     assert.ok(!fs.existsSync(lockFile(w)));
   });
 }
+
+test("--run prints the issues of the trailers above origin/main, ascending as numbers and without duplicates, between left and lock", T, () => {
+  const w = S.world();
+  S.plantLocal(w, RUN, ["first\n\nIssue: #7", "second\n\nIssue: #3", "third\n\nIssue: #7"]);
+  const r = cleanRun(w, ["--run", RUN]);
+  assert.match(r.stdout, /"unmerged":\[3,7\],"lock":"none","failed":\[\]/);
+  const out = line(r);
+  assert.deepEqual(Object.keys(out), ["left", "unmerged", "lock", "failed"]);
+  assert.deepEqual(out.unmerged, [3, 7]);
+});
+
+test("--run sorts the issue numbers as numbers, not as text", T, () => {
+  const w = S.world();
+  S.plantLocal(w, RUN, ["one\n\nIssue: #10", "two\n\nIssue: #9", "three\n\nIssue: #2"]);
+  assert.deepEqual(line(cleanRun(w, ["--run", RUN])).unmerged, [2, 9, 10]);
+});
+
+test("--run on a branch with no commit above origin/main, or with commits that carry no trailer line, prints an empty list and no failure", T, () => {
+  for (const messages of [[], ["plain"], ["body mentions Issue: #4 in the middle\n\nIssue: #5 and more", "Issue: 6"]]) {
+    const w = S.world();
+    S.plantLocal(w, RUN, messages);
+    const out = line(cleanRun(w, ["--run", RUN]));
+    assert.deepEqual(out.unmerged, [], JSON.stringify(messages));
+    assert.deepEqual(out.failed, [], JSON.stringify(messages));
+  }
+});
+
+test("a call with no --run prints an empty unmerged list, reads no profile and never names unmerged in failed", T, () => {
+  const w = S.world({ profile: null });
+  const out = line(clean(w));
+  assert.deepEqual(out.unmerged, []);
+  assert.deepEqual(out.failed, []);
+  const bare = S.world();
+  bare.git("worktree", "remove", "--force", bare.repo.worktree);
+  S.plantLocal(bare, RUN, ["x\n\nIssue: #7"]);
+  assert.equal(clean(bare).stdout, EMPTY);
+});
+
+test("a --run that names no local branch prints an empty list and no failure, and a remote-tracking branch alone is no branch", T, () => {
+  const w = S.world();
+  const none = line(cleanRun(w, ["--run", RUN]));
+  assert.deepEqual(none.unmerged, []);
+  assert.deepEqual(none.failed, []);
+  S.plantRemote(w, RUN, ["x\n\nIssue: #7"]);
+  const remote = line(cleanRun(w, ["--run", RUN]));
+  assert.deepEqual(remote.unmerged, []);
+  assert.deepEqual(remote.failed, []);
+});
+
+test("a profile that is missing, invalid or lacks integrationBranch prints an empty list, names unmerged, prints left and removes this session's lock", T, () => {
+  for (const profile of [null, "not json", { protectedBranch: "production", sourceGlobs: ["src/**"] }]) {
+    const w = S.world({ profile: typeof profile === "string" ? null : profile });
+    if (typeof profile === "string") S.writeFile(w.file(".milestone-config/driver.json"), profile);
+    S.plantLocal(w, RUN, ["x\n\nIssue: #7"]);
+    writeLock(w, MINE);
+    const r = cleanRun(w, ["--run", RUN]);
+    assert.equal(r.status, 0);
+    const out = line(r);
+    assert.deepEqual(out.unmerged, [], JSON.stringify(profile));
+    assert.deepEqual(out.failed, ["unmerged"], JSON.stringify(profile));
+    assert.deepEqual(Object.keys(out.left), ["worktrees", "stashes", "savedRefs"]);
+    assert.equal(out.lock, "removed");
+    assert.ok(!fs.existsSync(lockFile(w)));
+  }
+});
+
+test("a failing git log prints an empty list, names unmerged and still handles the other lists and the lock", POSIX, () => {
+  const w = leftovers();
+  S.plantLocal(w, RUN, ["x\n\nIssue: #7"]);
+  writeLock(w, MINE);
+  const shim = S.shimGit("fail", "log", { before: "echo boom >&2; exit 3" });
+  const r = cleanRun(w, ["--run", RUN], { CLAUDE_PID: String(MINE) }, { shim });
+  assert.equal(r.status, 0);
+  const out = line(r);
+  assert.deepEqual(out.unmerged, []);
+  assert.deepEqual(out.failed, ["unmerged"]);
+  assert.equal(out.left.stashes.length, 1);
+  assert.equal(out.lock, "removed");
+  assert.ok(!fs.existsSync(lockFile(w)));
+});
+
+test("a --run with no value or a value that is no run branch prints one error line, exits 2 and leaves the lock file", T, () => {
+  const w = S.world();
+  writeLock(w, MINE);
+  const env = { CLAUDE_PID: String(MINE) };
+  S.usage(S.exec(w, ["clean", "--repo", w.root, "--run"], { env }), /--run needs a run branch/);
+  for (const value of ["main", "milestone-x", "milestone-0", "feature/1", "issue/0", "issue/", "milestone-1-X", ""]) {
+    S.usage(S.exec(w, ["clean", "--repo", w.root, "--run", value], { env }), /--run needs a run branch: milestone-<number>\[-slug\] or issue\/<n>\[-slug\]/);
+  }
+  assert.ok(fs.existsSync(lockFile(w)));
+  const { run } = require(CLEAN);
+  assert.match(run({ _: [], repo: w.root, run: true }).error, /--run needs a run branch/);
+});
+
+test("a --run removes no worktree, stash, saved ref or branch, and only the lock file leaves the common git folder", T, () => {
+  const w = leftovers();
+  S.plantLocal(w, RUN, ["x\n\nIssue: #7"]);
+  writeLock(w, MINE);
+  const before = snapshot(w);
+  const out = line(cleanRun(w, ["--run", RUN]));
+  assert.deepEqual(out.unmerged, [7]);
+  assert.equal(out.lock, "removed");
+  const after = snapshot(w);
+  assert.deepEqual({ ...after, common: [] }, { ...before, common: [] });
+  assert.deepEqual(after.common, before.common.filter((n) => n !== "milestone-driver.lock"));
+  assert.ok(fs.existsSync(w.repo.worktree));
+});
 
 test("a missing --repo prints one error line and exits 2, and an unknown flag or argument does the same without touching the lock", T, () => {
   const w = S.world();

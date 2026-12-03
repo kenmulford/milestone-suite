@@ -12,9 +12,9 @@ const APPLY = path.join(PLUGIN, "skills", "apply");
 const SCRIPTS = path.join(PLUGIN, "scripts");
 
 const SKILL = read(path.join(APPLY, "SKILL.md"));
-const STEPS = read(path.join(APPLY, "steps.md"));
+const STEPS = read(path.join(APPLY, "references", "steps.md"));
 const PLAN_TEMPLATE = read(
-  path.join(PLUGIN, "skills", "plan", "plan-template.md"),
+  path.join(PLUGIN, "skills", "plan", "references", "plan-template.md"),
 );
 
 const STEP_NAMES = [
@@ -62,7 +62,7 @@ const EXITS = Object.fromEntries(
 const CONTEXT = {
   exits: EXITS,
   scripts: new Set(fs.readdirSync(SCRIPTS)),
-  templates: new Set(fs.readdirSync(path.join(APPLY, "templates"))),
+  assets: new Set(fs.readdirSync(path.join(APPLY, "assets"))),
 };
 
 // ---- text helpers ----
@@ -142,7 +142,7 @@ const LOOP_RULES = [
       "any other exit ends the run with its stderr line",
       'every command runs from the root (`git -C "<root>"`',
       "every path is relative to it",
-      "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) first, a read that runs no command",
+      "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) first, a read that runs no command",
       "refuse the path by the stop rule when the first is not inside the second",
     ],
   ],
@@ -193,6 +193,22 @@ const LOOP_RULES = [
 const itemTitled = (items, title) =>
   items.find((l) => l.includes(`**${title}.**`)) || "";
 
+// The description is third person with both slash commands and the nine step names, as plugin skills are written; apply stays user-invoked only.
+const DESCRIPTION_OPENING = "This skill should be used when the user asks to";
+const DESCRIPTION_NEEDLES = [
+  "/milestone-bootstrapper:apply",
+  "/milestone-bootstrapper:plan",
+  "standing docs",
+  "config files",
+  "labels",
+  "branches",
+  "CI workflow",
+  "branch protection",
+  "CLAUDE.md pointer",
+  "permission rules",
+  ".worktreeinclude",
+];
+
 // Returns the list of problems; an empty list means SKILL.md meets the issue.
 function checkSkill(text) {
   const problems = [];
@@ -205,8 +221,17 @@ function checkSkill(text) {
   if (front === null) add("SKILL.md has no frontmatter");
   else {
     if (!/^name: apply$/m.test(front)) add("frontmatter lacks name: apply");
-    if (!/^description: .+/m.test(front))
-      add("frontmatter lacks a description");
+    const description = /^description: (.+)$/m.exec(front);
+    if (description === null) add("frontmatter lacks a description");
+    else {
+      if (!description[1].startsWith(DESCRIPTION_OPENING))
+        add(`the description does not open with ${DESCRIPTION_OPENING}`);
+      for (const needle of DESCRIPTION_NEEDLES)
+        if (!description[1].includes(needle))
+          add(`the description lacks "${needle}"`);
+      if (description[1].includes(": "))
+        add("the description holds a colon followed by a space");
+    }
     if (!/^argument-hint: "\[plan path\]"$/m.test(front))
       add('frontmatter lacks argument-hint: "[plan path]"');
     if (!/^disable-model-invocation: true$/m.test(front))
@@ -231,7 +256,7 @@ function checkSkill(text) {
   const items = loopItems(text);
   const first = items[0] || "";
   const readAt = first.indexOf(
-    "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) first",
+    "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) first",
   );
   if (readAt === -1 || readAt > first.indexOf("git rev-parse"))
     add("loop step 1 does not read plan-template.md before the name check");
@@ -266,8 +291,9 @@ function checkSkill(text) {
   if (!quoting || !quoting.includes("`mktemp -d`"))
     add("the mktemp map rule is missing");
 
-  if (!text.includes("](steps.md)")) add("SKILL.md does not link steps.md");
-  if (!text.includes(`](${ROOT}/skills/plan/plan-template.md)`))
+  if (!text.includes(`](${ROOT}/skills/apply/references/steps.md)`))
+    add("SKILL.md does not link skills/apply/references/steps.md");
+  if (!text.includes(`](${ROOT}/skills/plan/references/plan-template.md)`))
     add("SKILL.md does not link plan-template.md");
   if (
     /^State: /m.test(text) ||
@@ -283,7 +309,7 @@ function checkSkill(text) {
   const needs = [
     ["refused: <path> is outside the repo", "the refusal line"],
     [
-      "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) lists under Allowed characters",
+      "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) lists under Allowed characters",
       "the pointer at the allowed characters of plan-template.md",
     ],
     ["a `..` part", "the `..` part"],
@@ -572,7 +598,7 @@ function checkSteps(text, ctx) {
     for (const l of docLines) {
       const m = /^- `\.project\/([^`]+)`: \S/.exec(l);
       if (!m) add(`a Standing docs line has no path and purpose: ${l}`);
-      else if (!ctx.templates.has(m[1]))
+      else if (!ctx.assets.has(m[1]))
         add(`the Standing docs block names ${m[1]}, which has no template`);
     }
     if ((text.match(/^## Standing docs$/gm) || []).length !== 1)
@@ -636,7 +662,7 @@ function checkSteps(text, ctx) {
   if (
     !branchRule ||
     !branchRule.includes(
-      "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) lists under Allowed characters",
+      "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) lists under Allowed characters",
     ) ||
     !branchRule.includes("A branch name from `driver.json` or the plan with") ||
     !branchRule.includes("not read")
@@ -720,6 +746,27 @@ test("steps.md meets the issue", () => {
   assert.deepEqual(checkSteps(STEPS, CONTEXT), []);
 });
 
+// A reader left on an old path would fail only at run time, so each folder is pinned by its content.
+test("apply holds no steps.md and no templates folder, references holds steps.md only and assets holds the six docs and tokens.json only", () => {
+  const names = fs.readdirSync(APPLY).sort();
+  assert.ok(!names.includes("steps.md"), "steps.md stands beside SKILL.md");
+  assert.ok(!names.includes("templates"), "the templates folder is still there");
+  assert.deepEqual(names, ["SKILL.md", "assets", "references"]);
+  assert.deepEqual(fs.readdirSync(path.join(APPLY, "references")), ["steps.md"]);
+  assert.deepEqual(
+    fs.readdirSync(path.join(APPLY, "assets")).sort(),
+    [
+      "config-catalog.md",
+      "conventions.md",
+      "design-philosophy.md",
+      "design-system.md",
+      "environment.md",
+      "library-manifest.md",
+      "tokens.json",
+    ],
+  );
+});
+
 test("the nine step headings of steps.md are the plan sections in order, with CI before protection", () => {
   assert.deepEqual(headings(STEPS), STEP_NAMES);
   for (const name of STEP_NAMES) {
@@ -792,7 +839,7 @@ test("the Standing docs block has the exact heading, no @ line, and names only d
   const named = block
     .filter((l) => l.startsWith("- "))
     .map((l) => /`\.project\/([^`]+)`/.exec(l)[1]);
-  assert.deepEqual(named.sort(), [...CONTEXT.templates].sort());
+  assert.deepEqual(named.sort(), [...CONTEXT.assets].sort());
 });
 
 // ---- the checks fail on a broken file ----
@@ -832,6 +879,10 @@ const addFlag = (needle, flag) => (text) => {
   return lines.join("\n");
 };
 
+// Puts every link to a moved plan file back at the folder it left.
+const toOldPath = (text) =>
+  text.replaceAll("skills/plan/references/", "skills/plan/");
+
 const SKILL_MUTATIONS = [
   [
     "drops the JSON parse rule",
@@ -850,6 +901,36 @@ const SKILL_MUTATIONS = [
       "disable-model-invocation: false",
     ),
     "disable-model-invocation",
+  ],
+  [
+    "opens the description in the second person",
+    (t) => t.replace(/^description: .*$/m, "description: Writes the plan"),
+    "the description does not open with",
+  ],
+  [
+    "drops the apply trigger phrase",
+    replaceText("/milestone-bootstrapper:apply", "the apply command"),
+    'the description lacks "/milestone-bootstrapper:apply"',
+  ],
+  [
+    "drops the plan trigger phrase",
+    replaceText("after /milestone-bootstrapper:plan wrote", "after plan wrote"),
+    'the description lacks "/milestone-bootstrapper:plan"',
+  ],
+  [
+    "drops a step name from the description",
+    replaceText("permission rules and .worktreeinclude", ".worktreeinclude"),
+    'the description lacks "permission rules"',
+  ],
+  [
+    "puts a colon and a space in the description",
+    replaceText("in nine fixed steps, which are", "in nine fixed steps: which are"),
+    "colon followed by a space",
+  ],
+  [
+    "links steps.md by a relative path",
+    (t) => t.replace(`](${ROOT}/skills/apply/references/steps.md)`, "](steps.md)"),
+    "does not link skills/apply/references/steps.md",
   ],
   [
     "adds a version to the frontmatter",
@@ -891,10 +972,35 @@ const SKILL_MUTATIONS = [
   [
     "drops the read of plan-template.md from loop step 1",
     replaceText(
-      "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) first",
+      "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) first",
       "Skip plan-template.md",
     ),
     "does not read plan-template.md before the name check",
+  ],
+  [
+    "links plan-template.md at its old path",
+    toOldPath,
+    "does not link plan-template.md",
+  ],
+  [
+    "reads plan-template.md at its old path in loop step 1",
+    replaceText(
+      "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) first",
+      toOldPath(
+        "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) first",
+      ),
+    ),
+    "does not read plan-template.md before the name check",
+  ],
+  [
+    "points the allowed characters rule at the old path",
+    replaceText(
+      "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md)",
+      toOldPath(
+        "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md)",
+      ),
+    ),
+    "the stop rules lack the pointer at the allowed characters of plan-template.md",
   ],
   [
     "restates the allowed characters",
@@ -999,6 +1105,11 @@ const STEPS_MUTATIONS = [
     "drops the branch name rule",
     removeLine("goes into no command"),
     "branch name rule",
+  ],
+  [
+    "links plan-template.md at its old path in the branch name rule",
+    toOldPath,
+    "the intro lacks the branch name rule",
   ],
   [
     "restates the allowed characters",
@@ -1271,7 +1382,7 @@ for (const [section, needles] of STEP_RULES) {
 }
 
 test("both files are UTF-8 with no BOM and LF line ends", () => {
-  for (const file of ["SKILL.md", "steps.md"]) {
+  for (const file of ["SKILL.md", path.join("references", "steps.md")]) {
     const raw = fs.readFileSync(path.join(APPLY, file), "utf8");
     assert.ok(!raw.startsWith("\uFEFF"), `${file} starts with a BOM`);
     assert.ok(!raw.includes("\r"), `${file} holds a CR`);

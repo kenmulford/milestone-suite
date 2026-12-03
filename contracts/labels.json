@@ -25,6 +25,11 @@
     "description": "Borderline autonomous call - audit post-run"
   },
   {
+    "name": "in progress",
+    "color": "1D76DB",
+    "description": "Branch open with partial or parked work; not yet done"
+  },
+  {
     "name": "ui",
     "color": "5319E7",
     "description": "UI-surface issue (design review applies)"
