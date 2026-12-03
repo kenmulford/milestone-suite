@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0
+
+- The card of the milestone moves to `integrations.trello.lists.inProgress`, `In Progress` when unset, when a build starts, and an open issue with unmerged work gets the label `in progress`, which the close-out removes when the issue ships, because nothing on the board or on GitHub showed work that was started and not done.
+- `versioning` sets the version of the root `.claude-plugin/plugin.json` from the milestone title in step 8 as one commit after the CHANGELOG commit, and every run writes a cost record to its run folder and prints its cost line, because a run's version and price were otherwise recorded nowhere.
+- The detail files of `solve-milestone` moved to a `references/` folder, and the descriptions of `solve-milestone` and `solve-issue` are in the third person, because the plugin skill layout keeps detail files there and names a skill's use in the third person.
+- Existing users: a Trello board needs a list named `In Progress` or a `lists.inProgress` value, because the driver creates no list and skips the move when the list is missing, and a profile with `versioning` set to a non-boolean now exits 3, because the key is a boolean.
+
 ## 2.0.4
 
 - The implementer builds the code a criterion that needs the app run on a device or simulator requires and never launches the app to check it, because only the run is beyond the gate commands and a person makes it after the merge. The reviewer returns such a criterion as `important` when the range lacks its code and as `hand-check` when the range holds it, and its criteria array holds each `hand-check` criterion, because a criterion whose code is unbuilt is still build work. The triage reviewer treats the run alone as neither a blocker nor an advisory.
