@@ -44,11 +44,13 @@ The run is the 17 steps of `solve-milestone`. Each step names what happens when 
 12. The branch's open pull request is reused, else `gh pr create --base <integrationBranch>` opens one.
 13. `engine.js ci` reads only the checks of the commit `ready` passed. Green continues. A different head ends with one red line, and red gets one more `fix`. With no check after 90 seconds, a local gate that passed on the same tree makes it green, and one red line ends the run when none did or when `preflightCmd` is `github-ci`.
 14. `gh pr merge <pr> --squash --delete-branch --match-head-commit <sha>`.
-15. `engine.js save`, a switch to the integration branch, `git pull --ff-only`, then the close-out: the Decision Log comments, the `## Hand checks` comments gathered into `.milestone-config/.runtime/hand-checks/<run branch>.md` with each `/` written `-`, each shipped issue closed, the milestone closed when it has issues and none is open, and the Trello card when `integrations.trello.boardId` is set.
-16. `engine.js clean` lists what is left and releases this session's run lock.
+15. `engine.js save`, a switch to the integration branch, `git pull --ff-only`, then the close-out: the Decision Log comments, the `## Hand checks` comments gathered into `.milestone-config/.runtime/hand-checks/<run branch>.md` with each `/` written `-`, each shipped issue closed after it loses `in progress`, the milestone closed when it has issues and none is open, and the Trello card when `integrations.trello.boardId` is set.
+16. `engine.js clean` lists what is left and releases this session's run lock, then `skills/solve-milestone/references/run-end.md` labels each open issue with unmerged work.
 17. One PushNotification, then the board: every issue with its state, every parked question with its default, every open worktree, stash and saved ref, and the notices.
 
 Step 5 removes `needs decision`, `needs design` and `blocked` from an issue that triage finds clean, because a labeled issue is triaged again on each run. `triage` applies and removes no label.
+
+Step 16 adds the label `in progress` to an open issue with unmerged work, and the close-out removes it when the issue ships. Unmerged work is an `Issue: #<n>` trailer on the run branch above the integration branch, or the last commit of a failed `build`. The label is no park label, so a labeled issue builds on the next run. A repo that kept the 1.x label gets no create call, because its name matches ignoring case, and a repo without it gets the label at the first issue that needs it.
 
 Only the main session runs `git push`, `gh pr create`, `gh pr merge` and `gh issue close`. An agent never does.
 

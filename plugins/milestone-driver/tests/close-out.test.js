@@ -23,7 +23,7 @@ const MILESTONE_LIST = 'gh api "repos/{owner}/{repo}/issues?milestone=<number>&s
 // A sentence-by-sentence test leaves most single-sentence edits green, so each file is pinned whole.
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = {
-  "close-out.md": "7b0953df00dddd61d172c2142b514d4c30c7447ed0017699a08e6140e8ae35ac",
+  "close-out.md": "b0f386d54d35703be30082a80cd01700be889da05985da4ffbae828749d47cb4",
   "trello.md": "80d9afa70ab2d4c083c3351dfb5a8e1e503e8ea954a7a57e92f524c556bb977b",
 };
 
@@ -329,10 +329,19 @@ test("every sentence that names a close-out step number or the order of the step
   assert.ok(!/list of step 7/.test(CLOSE));
 });
 
-test("the Close step is unchanged, so a hand-check-only issue with its trailer closes with the others, and the milestone closes when none is open", () => {
-  assert.ok(stepText("Close").startsWith("7. **Close.** For each shipped issue of the run that is still open in the state read in Source:"));
-  assert.deepEqual(spansOf(stepText("Close")), ['gh issue close "<n>" --reason completed']);
-  assert.match(stepText("Close"), /Rerun: Source reads the state again, so a closed issue is skipped and an open one is closed\./);
+const LABEL_LIST = 'gh issue list --label "in progress" --state all --limit 1000 --json number --jq \'.[].number\'';
+const LABEL_REMOVE = 'gh issue edit "<n>" --remove-label "in progress"';
+
+test("the Close step lists the in progress issues once, removes the label of each shipped issue of the run and then closes, so a hand-check-only issue with its trailer closes with the others, and the milestone closes when none is open", () => {
+  const close = stepText("Close");
+  assert.ok(close.startsWith("7. **Close.** Read the issues that carry the label `in progress` once, which prints nothing on a repo without it:"));
+  assert.deepEqual(spansOf(close), [LABEL_LIST, LABEL_REMOVE, 'gh issue close "<n>" --reason completed']);
+  assert.match(close, /For each shipped issue of the run in that output, take the label off before its close, because the merge is the one proof that its work landed and no other step removes it:/);
+  assert.match(close, /Then, for each shipped issue of the run that is still open in the state read in Source:/);
+  assert.match(close, /A failed list or remove call follows the failed-call rule above, and the close line still runs, because a label gates nothing\./);
+  assert.match(close, /Rerun: Source reads the state again, so a closed issue is skipped and an open one is closed\./);
+  assert.deepEqual(spansOf(CLOSE).filter((s) => s.includes("--remove-label")), [LABEL_REMOVE]);
+  assert.ok(!CLOSE.replace(close, "").includes("in progress"), "the label is named in step 7 only");
   assert.match(stepText("Milestone"), /Close the milestone only when the list holds at least one issue and none has state `OPEN`:/);
   assert.match(CLOSE, /\^Issue: #\(\[1-9\]\[0-9\]\*\)\$/);
 });

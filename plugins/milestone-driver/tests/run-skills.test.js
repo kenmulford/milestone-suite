@@ -165,7 +165,7 @@ const ROW_PINS = {
   ],
   14: [["`gh pr merge <pr> --squash --delete-branch --match-head-commit <sha>`", "`<sha>` is the local commit `ready` passed"], ["A non-zero exit: the view line of step 14"]],
   15: [["`engine.js save`", "`git switch <integrationBranch>`", "`git pull --ff-only`", "close-out", "Trello"], ["Tracked changes left: no switch and no pull"]],
-  16: [["`engine.js clean`"], ["one line"]],
+  16: [["`engine.js clean`", "`${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-end.md`"], ["A failure is one line, and step 17 runs"]],
   17: [["final board", "PushNotification"], []],
 };
 
@@ -265,7 +265,7 @@ test("the merge line fits the allow rule of the permission rules and no deny rul
     }
   }
   assert.match(stepOf(M.body, 14), /The main session runs it, as the end rules say/);
-  assert.match(sectionOf(M.body, "End and stop rules"), /The main session runs every `gh` write and every `git push` of steps 5 to 15 itself, because an agent's merge is denied and a write inside a script cannot be seen\. No agent is asked to push, merge, open a pull request or write to GitHub/);
+  assert.match(sectionOf(M.body, "End and stop rules"), /The main session runs every `gh` write and every `git push` of steps 5 to 16 itself, because an agent's merge is denied and a write inside a script cannot be seen\. No agent is asked to push, merge, open a pull request or write to GitHub/);
 });
 
 const WORKFLOWS = { build: "build", review: "review", fix: "fix" };
@@ -585,6 +585,22 @@ test("departures.md is written by each of steps 14, 15 and 16 over what is there
   assert.ok(!stop.includes("a file that exists is not written again"));
   for (const n of [14, 15, 16]) contains(stepOf(M.body, n), ["Write `departures.md` by the end rule first."]);
   assert.ok(!stepOf(M.body, 16).includes("skips a file that exists"));
+});
+
+test("step 7 writes the unmerged work line into its task item, and step 16 passes the run branch to clean and reads the reference file after it", () => {
+  contains(stepOf(M.body, 7), [
+    "Write `unmerged work: #<n>, #<m>` into the text of the task item of this step for each entry of `failed` with a non-null `commit`, because step 16 runs after compaction and the text of a task item survives it",
+  ]);
+  const sixteen = stepOf(M.body, 16);
+  const clean = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" clean --run "<run branch>" --repo "<root>"';
+  assert.deepEqual(spansOf(sixteen), [clean]);
+  contains(sixteen, [
+    "The line below prints `left`, `unmerged`, `lock` and `failed`.",
+    "Leave out `--run \"<run branch>\"` when `state` printed no run branch.",
+    "Then read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-end.md` with the Read tool and follow it with `unmerged` and the `unmerged work:` text of the task item of step 7, after the lock line and before step 17.",
+    "An exit other than 0 is the line `Clean failed: <line>`, and step 17 runs.",
+  ]);
+  assert.ok(!M.body.includes("clean --repo"), "no clean line without --run");
 });
 
 test("the final board reads the issues by the milestone number, so an all-digit title is no issue number, and drops pull requests", { skip: spawnSync("jq", ["--version"]).status !== 0 && "jq is not installed" }, () => {

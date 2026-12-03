@@ -110,9 +110,19 @@ When one kept comment has an author whose permission prints `admin` or `write`, 
    This step files no issue and creates and edits no label, and the comment of its first part is its only GitHub write. A call or a Write of this step that fails is run once more and then listed by the failed-call rule above, and the later steps still run.
 
    Rerun: the dedupe finds the posted comment and skips it, and the Write replaces the file with the same text.
-7. **Close.** For each shipped issue of the run that is still open in the state read in Source:
+7. **Close.** Read the issues that carry the label `in progress` once, which prints nothing on a repo without it:
+
+   `gh issue list --label "in progress" --state all --limit 1000 --json number --jq '.[].number'`
+
+   For each shipped issue of the run in that output, take the label off before its close, because the merge is the one proof that its work landed and no other step removes it:
+
+   `gh issue edit "<n>" --remove-label "in progress"`
+
+   Then, for each shipped issue of the run that is still open in the state read in Source:
 
    `gh issue close "<n>" --reason completed`
+
+   A failed list or remove call follows the failed-call rule above, and the close line still runs, because a label gates nothing.
 
    Rerun: Source reads the state again, so a closed issue is skipped and an open one is closed.
 8. **Milestone.** Only for a milestone run. Read the list again with the first line of Source. Close the milestone only when the list holds at least one issue and none has state `OPEN`:
