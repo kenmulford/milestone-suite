@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.1
+
+- The guards judge every call by the profile of the repo the session was started from (`CLAUDE_PROJECT_DIR`), and read the payload `cwd` only when it is unset. A checkout under `.claude/worktrees/` and a linked worktree outside the repo folder are judged by that same profile.
+
 ## 2.0.0
 
 - The driver is rewritten: workflow scripts hold the loops, git and GitHub hold the state, five guards and a session hook replace 11 hooks, and the same command resumes a run.

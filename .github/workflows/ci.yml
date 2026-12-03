@@ -13,6 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        shard: [1, 2, 3, 4]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -21,7 +22,7 @@ jobs:
           node-version: 22
       - name: Run the unit tests
         shell: bash
-        run: node --test "plugins/*/tests/**/*.test.js" "tests/**/*.test.js"
+        run: node --test --test-shard=${{ matrix.shard }}/4 "plugins/*/tests/**/*.test.js" "tests/**/*.test.js"
 
   # A matrix job reports one check name per leg, so branch protection requires this one name.
   # A failed `needs` job only skips its dependents, so the step compares the result itself.
