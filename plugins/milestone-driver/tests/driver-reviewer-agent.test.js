@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "753850e4daee94c0ec6fafa1562103926a02643efd50158ce4e0297e5bdb17b7";
+const DIGEST = "a2cc4dcf66baac264ebeb5c997e323c8968d08bedf4d0c77f87285018ea3ba0a";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -102,6 +102,17 @@ test("reviewer: a criterion that needs the app run on a device or simulator beyo
   for (const clause of [
     "A criterion that needs the app launched or run on a device or simulator, beyond the commands the gates run, is returned with severity `hand-check`, because no build or fix step launches the app.",
     "A criterion the gate commands meet, such as a UI test inside the `e2e` command, is judged as usual, so one the branch does not meet is still returned as `important`.",
+  ]) {
+    assert.ok(section.includes(clause), clause);
+  }
+});
+
+test("reviewer: reads the gate commands from driver.json and the ui label from the issue file, and counts e2e only when it ran", () => {
+  const text = read();
+  const section = text.slice(text.indexOf("## The criteria check"), text.indexOf("## Verify mode"));
+  for (const clause of [
+    "The gates are `unitTestCmd`, `preflightCmd` and `e2eTestCmd` in `.milestone-config/driver.json`, and `e2eTestCmd` runs only for an issue whose `Labels:` line in its issue file holds `ui`, because the brief does not carry them.",
+    "A UI-test criterion counts as met by `e2e` only when that key is set and the issue has the label, and otherwise it is judged on the tests the range wrote and returned as `important` when there are none, because a gate that never ran proves nothing.",
   ]) {
     assert.ok(section.includes(clause), clause);
   }
