@@ -285,6 +285,22 @@ test("a finding that is open but not must-fix does not stop the call, and a fixe
   assert.ok(!read(bodyPath(w)).includes("review-2"));
 });
 
+test("an open hand-check entry does not return step9, and pr-body.md is the one the same finish.json gives without it", () => {
+  const hand = finding(2, { source: "criteria", severity: "hand-check", mustFix: false });
+  const w = setup();
+  writeFinish(w, { findings: [finding(1), hand] });
+  writeGates(w);
+  const r = go(w);
+  assert.equal(r.commit, sha(w), JSON.stringify(r));
+  const body = read(bodyPath(w));
+  assert.ok(body.includes("review-1") && !body.includes("review-2") && !body.includes("hand-check"));
+  const v = setup();
+  writeFinish(v, { findings: [finding(1)] });
+  writeGates(v);
+  assert.equal(go(v).commit, sha(v));
+  assert.equal(read(bodyPath(v)), body);
+});
+
 test("a link at finish.json or gates.json is no file of the run", POSIX, () => {
   const w = setup();
   settled(w);

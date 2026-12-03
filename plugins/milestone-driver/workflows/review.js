@@ -21,7 +21,7 @@
 // The reviewer reply holds three fenced JSON arrays, or one in criteria-only mode, with no schema because /code-review runs inside the agent.
 // Fences are found at the line start, a fence of more backticks is read as one, and the prose around them is ignored. A missing array, one that
 // does not parse, an extra array, a non-object entry, an entry without its text fields and an unknown severity each fail the reply, because a dropped finding is a lost finding.
-// Entries are {severity, where, text} for the findings, {where, text} for the helpers and {severity: "important", where, text} for the criteria.
+// Entries are {severity, where, text} for the findings, {where, text} for the helpers and {severity: "important" or "hand-check", where, text} for the criteria.
 export const meta = {
   name: 'review',
   description: 'Run the bundled code review and the coherence review over the run branch range at once, and check the acceptance criteria of every folded issue',
@@ -33,6 +33,7 @@ const REF = /^[A-Za-z0-9._\/-]+$/;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const KINDS = ['source', 'documents', 'empty'];
 const SEVERITIES = ['important', 'pre_existing', 'nit'];
+const CRITERIA_SEVERITIES = ['important', 'hand-check'];
 const SIZES = ['drift-trivial', 'drift-small', 'drift-medium', 'drift-large'];
 const ATTEMPTS = 2;
 
@@ -95,8 +96,8 @@ function entries(list, k, kind) {
       if (!SEVERITIES.includes(e.severity)) return { cause: `${at} has an unknown severity` };
       out.push({ severity: e.severity, where: e.where, text: e.text });
     } else if (kind === 'criteria') {
-      if (e.severity !== 'important') return { cause: `${at} has a severity other than important` };
-      out.push({ severity: 'important', where: e.where, text: e.text });
+      if (!CRITERIA_SEVERITIES.includes(e.severity)) return { cause: `${at} has a severity other than important or hand-check` };
+      out.push({ severity: e.severity, where: e.where, text: e.text });
     } else {
       out.push({ where: e.where, text: e.text });
     }

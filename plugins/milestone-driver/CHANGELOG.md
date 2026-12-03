@@ -3,6 +3,7 @@
 ## 2.0.2
 
 - The `gh` shim skips every file that carries its marker line and stops a call that re-enters it at depth 1, and the session env line drops stale shim directories from `PATH` before it prepends its own, because after `/reload-plugins` from 1.35.0 two shim copies on `PATH` took each other for the real `gh` and called each other without end.
+- A criterion that only a person can meet (a hand or device check, a purchase, a result a person records) is returned by the reviewer with severity `hand-check` and recorded in `finish.json` with `mustFix` false, so it never enters the fix list, parks an issue or halts the milestone, and the pull request body leaves it out, because a person runs it after the merge.
 
 ## 2.0.1
 

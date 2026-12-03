@@ -64,13 +64,13 @@ function span(value) {
   return `${fence}${pad}${clean}${pad}${fence}`;
 }
 
-// The issue lines, the gate lines and the notices are never cut. The open findings are listed in finish.json order until the next would pass the limit; a fixed part that is over the limit by itself is still written whole.
+// The issue lines, the gate lines and the notices are never cut. The open findings are listed in finish.json order until the next would pass the limit; a fixed part that is over the limit by itself is still written whole. A hand-check entry is a person's follow-up after the merge, so no part of the body lists it.
 function prBody(trailers, gates, finish) {
   const issues = [...new Set(trailers)].sort((a, b) => a - b).map((n) => `Issue: #${n}\n`);
   const gateLines = GATE_NAMES.map((name) => gates.gates.find((g) => g.name === name)).map((g) => `- ${g.name}: ${g.status}${typeof g.command === "string" ? ` ${span(g.command)}` : ""}\n`);
   const head = `${issues.length > 0 ? `${issues.join("")}\n` : ""}## Gates\n\n${gateLines.join("")}\n## Code Review\n\nRound: ${finish.round}\n`;
   const tail = finish.notices.length > 0 ? `\n## Notices\n\n${finish.notices.map((n) => `- ${span(n)}\n`).join("")}` : "";
-  const items = finish.findings.filter((f) => f.state === "open").map((f) => `- ${f.mustFix ? "must-fix " : ""}${span(`${f.id} (${f.severity}) ${f.where}: ${f.text}`)}\n`);
+  const items = finish.findings.filter((f) => f.state === "open" && f.severity !== "hand-check").map((f) => `- ${f.mustFix ? "must-fix " : ""}${span(`${f.id} (${f.severity}) ${f.where}: ${f.text}`)}\n`);
   const prefix = [0];
   for (const item of items) prefix.push(prefix[prefix.length - 1] + cpLength(item));
   const note = (k) => `${k} more open items are in finish.json.\n`;

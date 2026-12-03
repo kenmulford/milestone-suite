@@ -595,7 +595,10 @@ test("the ci fix file follows a fold that was not refused, the ci entry stays un
     "The `ci-<pr>` entry stays in the list that item 5 rebuilds until a verify answer of `fix` is `fixed` for its id, so a fix that returned null is not followed by a push of the same content",
   ]);
   const five = itemOf(stepOf(M.body, 9), 5);
-  contains(five, ["every `open` finding of `<run folder>/finish.json` whose severity is neither `nit` nor `drift-large`"]);
+  contains(five, [
+    "every `open` finding of `<run folder>/finish.json` whose severity is none of `nit`, `drift-large` or `hand-check`",
+    "A `hand-check` entry is no open item for item 8, item 9 and the step 9 row of the table, so `fold --halt` never lists it and an empty range with only `hand-check` entries goes to step 15",
+  ]);
 });
 
 test("the merged pull request is read with isCrossRepository and a limit of 100, and <number> is the key that state prints", () => {
