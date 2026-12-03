@@ -10,13 +10,7 @@ function fenceMask(lines) {
     const m = FENCE.exec(line);
     if (open !== null) {
       mask.push(true);
-      if (
-        m !== null &&
-        m[1][0] === open.ch &&
-        m[1].length >= open.len &&
-        /^[ \t]*$/.test(m[2])
-      )
-        open = null;
+      if (m !== null && m[1][0] === open.ch && m[1].length >= open.len && /^[ \t]*$/.test(m[2])) open = null;
     } else if (m !== null && !(m[1][0] === "`" && m[2].includes("`"))) {
       mask.push(true);
       open = { ch: m[1][0], len: m[1].length };
@@ -50,15 +44,10 @@ function cutSection(text, heading) {
   if (inside) {
     while (kept.length > 0 && blank(kept[kept.length - 1])) kept.pop();
   }
-  const body =
-    kept.join("\n") +
-    (inside && kept.length > 0 && text.endsWith("\n") ? "\n" : "");
+  const body = kept.join("\n") + (inside && kept.length > 0 && text.endsWith("\n") ? "\n" : "");
   while (cut.length > 0 && blank(cut[0])) cut.shift();
   while (cut.length > 0 && blank(cut[cut.length - 1])) cut.pop();
-  return {
-    body,
-    section: cut.map((line) => line.replace(/\r$/, "")).join("\n"),
-  };
+  return { body, section: cut.map((line) => line.replace(/\r$/, "")).join("\n") };
 }
 
 module.exports = { fenceMask, cutSection };

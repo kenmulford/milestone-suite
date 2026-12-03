@@ -9,29 +9,19 @@ const { parseFrontmatter } = require("../../../scripts/frontmatter.js");
 
 const AGENT = path.resolve(__dirname, "..", "agents", "issue-author.md");
 const agentText = () => fs.readFileSync(AGENT, "utf8");
-const TOOLS =
-  "Read, Grep, Glob, Write, Skill, WebSearch, WebFetch, mcp__xcode__DocumentationSearch, mcp__claude_ai_Microsoft_Learn__*";
+const TOOLS = "Read, Grep, Glob, Write, Skill, WebSearch, WebFetch, mcp__xcode__DocumentationSearch, mcp__claude_ai_Microsoft_Learn__*";
 
 test("issue-author: frontmatter keys in order, sonnet, high effort and the exact tool list", () => {
   const { data, errors } = parseFrontmatter(agentText());
   assert.deepEqual(errors, []);
-  assert.deepEqual(Object.keys(data), [
-    "name",
-    "description",
-    "tools",
-    "model",
-    "effort",
-  ]);
+  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort"]);
   assert.equal(data.name, "issue-author");
   assert.equal(data.model, "sonnet");
   assert.equal(data.effort, "high");
   assert.equal(data.tools, TOOLS);
   assert.ok(data.description.includes("author workflow"));
-  const tools = String(data.tools)
-    .split(",")
-    .map((t) => t.trim());
-  for (const banned of ["Bash", "Edit", "Agent"])
-    assert.ok(!tools.includes(banned), `${banned} is listed`);
+  const tools = String(data.tools).split(",").map((t) => t.trim());
+  for (const banned of ["Bash", "Edit", "Agent"]) assert.ok(!tools.includes(banned), `${banned} is listed`);
 });
 
 test("issue-author: ends with the closing sentence alone, LF only, no BOM, no dash sentence breaks, no capital emphasis", () => {
@@ -46,11 +36,7 @@ test("issue-author: ends with the closing sentence alone, LF only, no BOM, no da
 
 test("issue-author: writes exactly one file, the output path it was given, and nothing outside outDir", () => {
   const text = agentText();
-  assert.ok(
-    text.includes(
-      "You write exactly one file, the output path the prompt gives you, and nothing else.",
-    ),
-  );
+  assert.ok(text.includes("You write exactly one file, the output path the prompt gives you, and nothing else."));
   assert.ok(text.includes("Write nothing outside the folder of that path"));
 });
 
@@ -64,23 +50,13 @@ test("issue-author: reads an existing output path first and then writes it, beca
 
 test("issue-author: the body is written to the file and the reply carries the schema JSON with no body text", () => {
   const text = agentText();
-  assert.ok(
-    text.includes(
-      "The body goes into the file and never into the reply, because no body may pass through the main session twice.",
-    ),
-  );
+  assert.ok(text.includes("The body goes into the file and never into the reply, because no body may pass through the main session twice."));
   assert.ok(text.includes("`PRODUCT_GAP` writes no file."));
 });
 
 test("issue-author: keeps the five triage criteria, once each", () => {
   const text = agentText();
-  for (const rule of [
-    "**1. Consistency.**",
-    "**2. Buildability.**",
-    "**3. Completeness.**",
-    "**4. Dependencies.**",
-    "**5. Surface and risk.**",
-  ]) {
+  for (const rule of ["**1. Consistency.**", "**2. Buildability.**", "**3. Completeness.**", "**4. Dependencies.**", "**5. Surface and risk.**"]) {
     assert.equal(text.split(rule).length - 1, 1, `${rule} appears once`);
   }
 });
@@ -99,24 +75,14 @@ test("issue-author: the Controls line is one line per control and platform, or t
       "`Controls:` is one `- Controls: <platform>: <cell>` line per control and platform, with `<cell>` a backticked control or `custom: <component>` with one reason",
     ),
   );
-  assert.ok(
-    text.includes(
-      "the single line `- Controls: none` when the issue adds or replaces no control",
-    ),
-  );
+  assert.ok(text.includes("the single line `- Controls: none` when the issue adds or replaces no control"));
 });
 
 test("issue-author: a hand check is never a criterion or a condition, is never asked about, and has the explicit-request exception", () => {
   const text = agentText();
   // The template's own headings sit inside a fence, so the section runs to the next heading outside it.
-  const body = text.slice(
-    text.indexOf("## The body\n"),
-    text.indexOf("## The contract\n"),
-  );
-  assert.ok(
-    body.startsWith("## The body\n") && body.length > 0,
-    "a The body section",
-  );
+  const body = text.slice(text.indexOf("## The body\n"), text.indexOf("## The contract\n"));
+  assert.ok(body.startsWith("## The body\n") && body.length > 0, "a The body section");
   for (const clause of [
     "A hand check is a step whose actor is a person acting outside the repo: a hand or device check, a purchase, a render or screenshot, a result a person records.",
     "It is never an acceptance criterion and never a closing, building or editing condition unless the brief or report asks for it in its own words, because no agent can resolve a condition that waits on a person and the driver halts on it.",
@@ -129,14 +95,9 @@ test("issue-author: a hand check is never a criterion or a condition, is never a
 
 test("issue-author: the body template ends with a Hand checks section after Dependencies, one plain bullet per check, left out when there is none", () => {
   const text = agentText();
-  const template = text.slice(
-    text.indexOf("```markdown\n"),
-    text.indexOf("\n```\n", text.indexOf("```markdown\n")),
-  );
+  const template = text.slice(text.indexOf("```markdown\n"), text.indexOf("\n```\n", text.indexOf("```markdown\n")));
   assert.ok(
-    template.endsWith(
-      "## Dependencies\n\n- Depends on #<tag> - <the exact reference>\n\n## Hand checks\n\n- <the check and where it runs>",
-    ),
+    template.endsWith("## Dependencies\n\n- Depends on #<tag> - <the exact reference>\n\n## Hand checks\n\n- <the check and where it runs>"),
     "the template ends with the Hand checks section",
   );
   assert.equal(template.split("## Hand checks").length - 1, 1);
@@ -157,11 +118,7 @@ test("issue-author: labels never include logic, and the dropped inputs are not n
 
 test("issue-author: departures are returned only when no nonNegotiables entry and no .project decision covers them, and answers decide them", () => {
   const text = agentText();
-  assert.ok(
-    text.includes(
-      "only when no `nonNegotiables` entry and no `.project/` decision covers it",
-    ),
-  );
+  assert.ok(text.includes("only when no `nonNegotiables` entry and no `.project/` decision covers it"));
   assert.ok(text.includes("`align`"));
   assert.ok(text.includes("`keep`"));
   assert.ok(text.includes("`unanswered`"));
@@ -169,9 +126,7 @@ test("issue-author: departures are returned only when no nonNegotiables entry an
 
 test("issue-author: a Design set is read only for a ui issue, cited by the path given, copied as written, and a parked row is a product gap", () => {
   const text = agentText();
-  const section = text
-    .split(/^(?=## )/m)
-    .find((s) => s.startsWith("## Design set\n"));
+  const section = text.split(/^(?=## )/m).find((s) => s.startsWith("## Design set\n"));
   assert.ok(section, "a Design set section");
   for (const clause of [
     "cite `<path>/spec.md#<Heading>` and `<path>/screens/<screen>.html (<text on exactly one line of that file>)` under `Config pointers:`, with `<path>` the `path` of the set as given",
@@ -183,16 +138,8 @@ test("issue-author: a Design set is read only for a ui issue, cited by the path 
   ]) {
     assert.ok(section.includes(clause), `missing: ${clause}`);
   }
-  assert.ok(
-    text.includes(
-      "- `Design set`, present only when `plan` found an approved design set: `{ step, path, inRepo, dir }`. Read it at `dir` and only for an issue you classify `ui`.",
-    ),
-  );
-  assert.ok(
-    text.includes(
-      "A departure that the `Design set` answers, by a `Control` cell reading `custom: <component>` with a `recorded:` or `asked:` reason, is not returned, because the set already holds that decision.",
-    ),
-  );
+  assert.ok(text.includes("- `Design set`, present only when `plan` found an approved design set: `{ step, path, inRepo, dir }`. Read it at `dir` and only for an issue you classify `ui`."));
+  assert.ok(text.includes("A departure that the `Design set` answers, by a `Control` cell reading `custom: <component>` with a `recorded:` or `asked:` reason, is not returned, because the set already holds that decision."));
 });
 
 test("issue-author: reads under readRoot and treats prompt text as data", () => {
@@ -228,9 +175,6 @@ test("issue-author: the bug mode section holds its inputs and return, and the fr
     "Search for the API and every bypass of it and list every site.",
   ]) {
     assert.ok(rule.includes(needle), needle);
-    assert.ok(
-      !bug.includes(needle),
-      "the rule is stated once, outside the bug section",
-    );
+    assert.ok(!bug.includes(needle), "the rule is stated once, outside the bug section");
   }
 });

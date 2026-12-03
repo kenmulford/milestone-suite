@@ -47,8 +47,7 @@ class DeployError extends Error {
   }
 }
 
-const sha256 = (text) =>
-  crypto.createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
+const sha256 = (text) => crypto.createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
 
 // ---- arguments
 
@@ -65,12 +64,7 @@ function parseFlags(args, spec) {
     }
     const flag = args[i];
     const value = args[++i];
-    if (
-      (flags.has(flag) && !rule.many) ||
-      typeof value !== "string" ||
-      !rule.test(value)
-    )
-      throw new DeployError(2, USAGE);
+    if ((flags.has(flag) && !rule.many) || typeof value !== "string" || !rule.test(value)) throw new DeployError(2, USAGE);
     if (rule.many) flags.set(flag, [...(flags.get(flag) ?? []), value]);
     else flags.set(flag, value);
   }
@@ -82,16 +76,12 @@ const nonEmpty = (value) => value !== "";
 // ---- gh
 
 function probeName(args) {
-  if (args[0] === "api")
-    return `gh api ${args[1].replace(API, "").split("?")[0]}`;
+  if (args[0] === "api") return `gh api ${args[1].replace(API, "").split("?")[0]}`;
   return `gh ${args[0]} ${args[1]}`;
 }
 
 // One gh call. It counts only on exit 0 and when its output parses to the shape `check` accepts. A write gives `input`, and its output is read only for what `check` asks of it, so output that does not parse is a failed check. With `notFound`, a 404 answers null.
-function gh(
-  args,
-  { input, check = () => true, what = probeName(args), notFound = false } = {},
-) {
+function gh(args, { input, check = () => true, what = probeName(args), notFound = false } = {}) {
   const r = spawnTool("gh", args, { input: input ?? "" });
   if (!r.ok) {
     if (notFound && /\bHTTP 404\b/.test(r.problem)) return null;
@@ -101,28 +91,20 @@ function gh(
   try {
     value = JSON.parse(stripBom(r.stdout));
   } catch {
-    if (input === undefined)
-      throw new DeployError(4, `deploy: ${what}: the output is not JSON`);
+    if (input === undefined) throw new DeployError(4, `deploy: ${what}: the output is not JSON`);
     value = null;
   }
-  if (!check(value))
-    throw new DeployError(
-      4,
-      `deploy: ${what}: the output is not the expected shape`,
-    );
+  if (!check(value)) throw new DeployError(4, `deploy: ${what}: the output is not the expected shape`);
   return value;
 }
 
-const ghWrite = (args, payload, label, check) =>
-  gh(args, { input: JSON.stringify(payload), what: label, check });
+const ghWrite = (args, payload, label, check) => gh(args, { input: JSON.stringify(payload), what: label, check });
 
 // --paginate --slurp prints one array holding each page. `endpoint` is relative to API and gets the page size last.
 function ghPages(endpoint, checkItem, what) {
   const url = `${API}${endpoint}${endpoint.includes("?") ? "&" : "?"}per_page=100`;
   const all = gh(["api", url, "--paginate", "--slurp"], {
-    check: (v) =>
-      Array.isArray(v) &&
-      v.every((p) => Array.isArray(p) && p.every(checkItem)),
+    check: (v) => Array.isArray(v) && v.every((p) => Array.isArray(p) && p.every(checkItem)),
     what,
   });
   return all.flat();
@@ -133,26 +115,14 @@ function atIssue(n, fn) {
   try {
     return fn();
   } catch (err) {
-    if (
-      err instanceof DeployError &&
-      err.code === 4 &&
-      !err.message.includes(`#${n}`)
-    )
+    if (err instanceof DeployError && err.code === 4 && !err.message.includes(`#${n}`))
       throw new DeployError(4, `${err.message} (issue #${n})`);
     throw err;
   }
 }
 
-const writeArgs = (endpoint, method) => [
-  "api",
-  API + endpoint,
-  "--method",
-  method,
-  "--input",
-  "-",
-];
-const hasNumber = (v) =>
-  isObject(v) && Number.isSafeInteger(v.number) && v.number > 0;
+const writeArgs = (endpoint, method) => ["api", API + endpoint, "--method", method, "--input", "-"];
+const hasNumber = (v) => isObject(v) && Number.isSafeInteger(v.number) && v.number > 0;
 
 // ---- reads
 
@@ -161,9 +131,7 @@ const validMilestone = (m) =>
   Number.isSafeInteger(m.number) &&
   typeof m.title === "string" &&
   (m.state === "open" || m.state === "closed") &&
-  (m.description === null ||
-    m.description === undefined ||
-    typeof m.description === "string");
+  (m.description === null || m.description === undefined || typeof m.description === "string");
 
 const validIssue = (i) =>
   isObject(i) &&
@@ -174,61 +142,40 @@ const validIssue = (i) =>
   (i.user === null || (isObject(i.user) && typeof i.user.login === "string"));
 
 const validEdit = (v) => {
-  const issue =
-    isObject(v) && isObject(v.data) && isObject(v.data.repository)
-      ? v.data.repository.issue
-      : undefined;
+  const issue = isObject(v) && isObject(v.data) && isObject(v.data.repository) ? v.data.repository.issue : undefined;
   return (
     isObject(issue) &&
     typeof issue.title === "string" &&
     typeof issue.body === "string" &&
     (issue.lastEditedAt === null || typeof issue.lastEditedAt === "string") &&
     (issue.editor === null ||
-      (isObject(issue.editor) &&
-        typeof issue.editor.__typename === "string" &&
-        typeof issue.editor.login === "string"))
+      (isObject(issue.editor) && typeof issue.editor.__typename === "string" && typeof issue.editor.login === "string"))
   );
 };
 
-const readMilestones = () =>
-  ghPages("milestones?state=all", validMilestone, "gh api milestones");
+const readMilestones = () => ghPages("milestones?state=all", validMilestone, "gh api milestones");
 
 const isTally = (v) => Number.isSafeInteger(v) && v >= 0;
-const validCounts = (m) =>
-  isObject(m) && isTally(m.open_issues) && isTally(m.closed_issues);
+const validCounts = (m) => isObject(m) && isTally(m.open_issues) && isTally(m.closed_issues);
 
 // Every page in every state, with pull requests dropped, so no page limit hides a match. The milestone's count holds its pull requests, so it is compared with the list before they are dropped: a list GitHub cut short would file a duplicate of the issue it left out. A shorter list is read against the count once more, because an item can leave the milestone between the two reads; a longer one holds an item added after the count was read.
 function readIssues(milestone) {
   const readCount = () => {
-    const m = gh(["api", `${API}milestones/${milestone}`], {
-      check: validCounts,
-    });
+    const m = gh(["api", `${API}milestones/${milestone}`], { check: validCounts });
     return m.open_issues + m.closed_issues;
   };
   const first = readCount();
-  const listed = ghPages(
-    `issues?milestone=${milestone}&state=all`,
-    validIssue,
-    "gh api issues",
-  );
+  const listed = ghPages(`issues?milestone=${milestone}&state=all`, validIssue, "gh api issues");
   const count = listed.length < first ? readCount() : first;
   if (listed.length < count)
-    throw new DeployError(
-      4,
-      `deploy: gh api issues: milestone #${milestone} counts ${count} issues and pull requests, but the list returned ${listed.length}`,
-    );
+    throw new DeployError(4, `deploy: gh api issues: milestone #${milestone} counts ${count} issues and pull requests, but the list returned ${listed.length}`);
   return listed.filter((i) => i.pull_request === undefined);
 }
 
 const readLabels = () =>
-  ghPages(
-    "labels",
-    (l) => isObject(l) && typeof l.name === "string",
-    "gh api labels",
-  ).map((l) => l.name);
+  ghPages("labels", (l) => isObject(l) && typeof l.name === "string", "gh api labels").map((l) => l.name);
 
-const readIssue = (n, notFound = false) =>
-  gh(["api", `${API}issues/${n}`], { check: validIssue, notFound });
+const readIssue = (n, notFound = false) => gh(["api", `${API}issues/${n}`], { check: validIssue, notFound });
 
 // A User is its login, a Bot is its login with [bot], any other editor is null: a bot's GraphQL login can be a person's.
 function editorLogin(editor) {
@@ -238,49 +185,26 @@ function editorLogin(editor) {
   return null;
 }
 
-const loginOf = (u) =>
-  isObject(u) && typeof u.login === "string" ? u.login : null;
+const loginOf = (u) => (isObject(u) && typeof u.login === "string" ? u.login : null);
 
 // The title, body and edit facts come from one GraphQL read, and it runs first: a rename or an edit after it can only make the issue outside, never unseen.
 function loadFacts(item) {
   const n = item.number;
-  const edit = gh(
-    [
-      "api",
-      "graphql",
-      "-f",
-      `query=${QUERY}`,
-      "-F",
-      "owner={owner}",
-      "-F",
-      "repo={repo}",
-      "-F",
-      `number=${n}`,
-    ],
-    {
-      check: validEdit,
-      what: "gh api graphql",
-    },
-  ).data.repository.issue;
+  const edit = gh(["api", "graphql", "-f", `query=${QUERY}`, "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${n}`], {
+    check: validEdit,
+    what: "gh api graphql",
+  }).data.repository.issue;
   const validComment = (c) =>
     isObject(c) &&
     typeof c.created_at === "string" &&
     (c.body === null || c.body === undefined || typeof c.body === "string") &&
     (c.user === null || (isObject(c.user) && typeof c.user.login === "string"));
   const comments = ghPages(`issues/${n}/comments`, validComment);
-  const events = ghPages(
-    `issues/${n}/events`,
-    (e) => isObject(e) && typeof e.event === "string",
-    `gh api issues/${n}/events`,
-  );
+  const events = ghPages(`issues/${n}/events`, (e) => isObject(e) && typeof e.event === "string", `gh api issues/${n}/events`);
   return {
     author: loginOf(item.user),
     createdAt: item.created_at,
-    comments: comments.map((c) => ({
-      author: loginOf(c.user),
-      createdAt: c.created_at,
-      body: c.body ?? "",
-    })),
+    comments: comments.map((c) => ({ author: loginOf(c.user), createdAt: c.created_at, body: c.body ?? "" })),
     renames: events
       .filter((e) => e.event === "renamed")
       .map((e) => ({ actor: loginOf(e.actor), createdAt: e.created_at })),
@@ -297,12 +221,9 @@ function examine(item, permissions = Object.create(null)) {
     if (login === null || !LOGIN.test(login)) return false;
     if (!(login in permissions)) {
       try {
-        permissions[login] = gh(
-          ["api", `${API}collaborators/${login}/permission`],
-          {
-            check: (v) => isObject(v) && typeof v.permission === "string",
-          },
-        ).permission;
+        permissions[login] = gh(["api", `${API}collaborators/${login}/permission`], {
+          check: (v) => isObject(v) && typeof v.permission === "string",
+        }).permission;
       } catch (err) {
         if (!(err instanceof DeployError)) throw err;
         permissions[login] = "none";
@@ -311,12 +232,7 @@ function examine(item, permissions = Object.create(null)) {
     return hasWriteAccess(permissions[login]);
   };
   const facts = loadFacts(item);
-  for (const login of [
-    facts.author,
-    facts.editor,
-    ...facts.renames.map((r) => r.actor),
-    ...facts.comments.map((c) => c.author),
-  ])
+  for (const login of [facts.author, facts.editor, ...facts.renames.map((r) => r.actor), ...facts.comments.map((c) => c.author)])
     writes(login);
   const asked = {
     author: facts.author,
@@ -333,8 +249,7 @@ function examine(item, permissions = Object.create(null)) {
 function examiner(permissions) {
   const seen = new Map();
   return (candidate) => {
-    if (!seen.has(candidate.number))
-      seen.set(candidate.number, examine(candidate, permissions));
+    if (!seen.has(candidate.number)) seen.set(candidate.number, examine(candidate, permissions));
     return seen.get(candidate.number);
   };
 }
@@ -342,8 +257,7 @@ function examiner(permissions) {
 // The issue read, its one pull-request refusal, and its facts.
 function readExamined(n, permissions) {
   const item = readIssue(n);
-  if (item.pull_request !== undefined)
-    throw new DeployError(4, `deploy: #${n} is a pull request`);
+  if (item.pull_request !== undefined) throw new DeployError(4, `deploy: #${n} is a pull request`);
   return { item, ...examine(item, permissions) };
 }
 
@@ -352,8 +266,7 @@ function readExamined(n, permissions) {
 // The record entry that names a row's work. Tags are re-lettered on every re-plan, so the tag's own entry counts only when its recorded title is the row's, or when it has none (a record written before titles were recorded); else the one entry whose recorded title is the row's, and none when two have it. `recorded` is the record's `issues`.
 function priorEntryFor(row, recorded) {
   const own = Object.hasOwn(recorded, row.tag) ? recorded[row.tag] : undefined;
-  if (own !== undefined && (own.title === undefined || own.title === row.title))
-    return own;
+  if (own !== undefined && (own.title === undefined || own.title === row.title)) return own;
   const same = Object.values(recorded).filter((e) => e.title === row.title);
   return same.length === 1 ? same[0] : undefined;
 }
@@ -375,13 +288,7 @@ function matchRows(rows, recorded, candidates, inspect) {
     const number = entry?.number;
     const candidate = byNumber.get(number);
     // A receipt is a number the feeder wrote for one parent, not a re-lettered tag, so it names its issue under any title. The recorded title keeps a renamed issue matched; an entry written before titles were recorded has none.
-    if (
-      candidate !== undefined &&
-      (entry.receipt === true ||
-        candidate.title === row.title ||
-        entry.title === row.title) &&
-      !held.has(number)
-    )
+    if (candidate !== undefined && (entry.receipt === true || candidate.title === row.title || entry.title === row.title) && !held.has(number))
       take(row, candidate);
   }
   const rank = (c) => (c.state === "open" ? 0 : 1);
@@ -420,10 +327,7 @@ function scan(text, tags, numbers) {
         continue;
       }
       if (!tags.has(m[0])) continue;
-      found.push({
-        tag: m[0],
-        line: firstLine + chunk.slice(0, m.index).split("\n").length,
-      });
+      found.push({ tag: m[0], line: firstLine + chunk.slice(0, m.index).split("\n").length });
       if (numbers.has(m[0])) {
         result += chunk.slice(last, m.index) + `#${numbers.get(m[0])}`;
         last = token.lastIndex;
@@ -458,26 +362,19 @@ function scan(text, tags, numbers) {
 }
 
 // A hash at the start of the text or after a character that is not a letter or a digit, followed by the longest run of letters and digits, is rewritten when that run makes exactly a plan tag, so a hex color code, a longer word, a URL fragment or `owner/repo#2` is left as written.
-const rewriteTags = (text, numbers) =>
-  scan(text, new Set(numbers.keys()), numbers).text;
+const rewriteTags = (text, numbers) => scan(text, new Set(numbers.keys()), numbers).text;
 const findTags = (text, tags) => scan(text, tags, new Map()).found;
 
 // A closed issue is never written, so no rerun can clear a tag it holds: the tag is warned about once and left out of the clean check.
 function closedWarning(n, text, tags) {
   const left = findTags(text, tags)[0];
-  return left === undefined
-    ? ""
-    : `deploy: issue #${n} is closed and still holds plan tag ${left.tag}\n`;
+  return left === undefined ? "" : `deploy: issue #${n} is closed and still holds plan tag ${left.tag}\n`;
 }
 
 // The contracts are read once per run.
 const contracts = new Map();
 function contract(name) {
-  if (!contracts.has(name))
-    contracts.set(
-      name,
-      readJson(path.join(__dirname, "..", "..", "contracts", name)),
-    );
+  if (!contracts.has(name)) contracts.set(name, readJson(path.join(__dirname, "..", "..", "contracts", name)));
   return contracts.get(name);
 }
 
@@ -514,43 +411,23 @@ const HAND_CHECKS = "## Hand checks";
 // The body without its hand-check section and the comment text that carries it, which is "" when the section is absent or blank. The section is cut so the issue body, the compare with the live body and the record never hold it, because no agent can resolve a check that waits on a person.
 function cutHandChecks(body) {
   const { body: cut, section } = cutSection(body, HAND_CHECKS);
-  return {
-    body: cut,
-    handChecks: section === "" ? "" : `${HAND_CHECKS}\n\n${section}`,
-  };
+  return { body: cut, handChecks: section === "" ? "" : `${HAND_CHECKS}\n\n${section}` };
 }
 
 // The comment goes on an open issue and is skipped when a comment of an account with write access already holds the text, so a rerun writes nothing. `permissions` holds an answer for every commenter, because the issue was examined first; a comment of an account without write access can be anyone's text and never counts.
 function postHandChecks(number, text, comments, permissions) {
   const posted = comments.some(
-    (c) =>
-      c.author !== null &&
-      hasWriteAccess(permissions[c.author]) &&
-      norm(c.body) === norm(text),
+    (c) => c.author !== null && hasWriteAccess(permissions[c.author]) && norm(c.body) === norm(text),
   );
-  if (!posted)
-    ghWrite(
-      writeArgs(`issues/${number}/comments`, "POST"),
-      { body: text },
-      `hand checks comment on #${number}`,
-    );
+  if (!posted) ghWrite(writeArgs(`issues/${number}/comments`, "POST"), { body: text }, `hand checks comment on #${number}`);
 }
 
 // Parked rows, then every row dropped in the plan or whose dependency lines reach a parked or skipped row, to a fixed point. `rows` are the ones to create.
 function sortRows(plan) {
   const all = new Set(plan.issues.map((i) => i.tag));
-  const parked = new Set(
-    plan.issues.filter((i) => i.marker === "parked").map((i) => i.tag),
-  );
-  const skipped = new Set(
-    plan.issues.filter((i) => i.marker.startsWith("dropped")).map((i) => i.tag),
-  );
-  const needs = new Map(
-    plan.issues.map((i) => [
-      i.tag,
-      findTags(dependencyText(i.body), all).map((f) => f.tag),
-    ]),
-  );
+  const parked = new Set(plan.issues.filter((i) => i.marker === "parked").map((i) => i.tag));
+  const skipped = new Set(plan.issues.filter((i) => i.marker.startsWith("dropped")).map((i) => i.tag));
+  const needs = new Map(plan.issues.map((i) => [i.tag, findTags(dependencyText(i.body), all).map((f) => f.tag)]));
   let grew = true;
   while (grew) {
     grew = false;
@@ -562,11 +439,7 @@ function sortRows(plan) {
       }
     }
   }
-  return {
-    parked,
-    skipped,
-    rows: plan.issues.filter((i) => !parked.has(i.tag) && !skipped.has(i.tag)),
-  };
+  return { parked, skipped, rows: plan.issues.filter((i) => !parked.has(i.tag) && !skipped.has(i.tag)) };
 }
 
 // ---- record
@@ -574,8 +447,7 @@ function sortRows(plan) {
 function validRecord(r) {
   return (
     isObject(r) &&
-    (r.milestone === null ||
-      (Number.isSafeInteger(r.milestone) && r.milestone > 0)) &&
+    (r.milestone === null || (Number.isSafeInteger(r.milestone) && r.milestone > 0)) &&
     typeof r.clean === "boolean" &&
     isObject(r.issues) &&
     Object.values(r.issues).every(
@@ -603,8 +475,7 @@ function readRecord(file) {
   } catch {
     record = undefined;
   }
-  if (!validRecord(record))
-    throw new DeployError(2, `deploy: ${fold(file)} is not a deploy record`);
+  if (!validRecord(record)) throw new DeployError(2, `deploy: ${fold(file)} is not a deploy record`);
   return record;
 }
 
@@ -618,11 +489,9 @@ function writeText(file, text, { mkdir = false } = {}) {
   }
 }
 
-const writeRecord = (file, record) =>
-  writeText(file, `${JSON.stringify(record, null, 2)}\n`, { mkdir: true });
+const writeRecord = (file, record) => writeText(file, `${JSON.stringify(record, null, 2)}\n`, { mkdir: true });
 
-const recordPath = (slug) =>
-  path.join(process.cwd(), FEEDER_DIR, `deploy-${slug}.json`);
+const recordPath = (slug) => path.join(process.cwd(), FEEDER_DIR, `deploy-${slug}.json`);
 
 // ---- create
 
@@ -634,36 +503,16 @@ function createIssue(fields, label) {
 }
 
 function createMilestone(plan) {
-  return ghWrite(
-    writeArgs("milestones", "POST"),
-    { title: plan.milestoneTitle, description: plan.waves },
-    "milestone create",
-    hasNumber,
-  ).number;
+  return ghWrite(writeArgs("milestones", "POST"), { title: plan.milestoneTitle, description: plan.waves }, "milestone create", hasNumber)
+    .number;
 }
 
 // GitHub's own default for `bug`, because contracts/labels.json holds no `bug` entry.
-const BUG_LABEL = {
-  name: "bug",
-  color: "d73a4a",
-  description: "Something isn't working",
-};
+const BUG_LABEL = { name: "bug", color: "d73a4a", description: "Something isn't working" };
 
 function createLabel(entry) {
-  const r = spawnTool("gh", [
-    "label",
-    "create",
-    entry.name,
-    "--color",
-    entry.color,
-    "--description",
-    entry.description,
-  ]);
-  if (!r.ok)
-    throw new DeployError(
-      4,
-      `deploy: label create ${entry.name}: ${oneLine(r.problem)}`,
-    );
+  const r = spawnTool("gh", ["label", "create", entry.name, "--color", entry.color, "--description", entry.description]);
+  if (!r.ok) throw new DeployError(4, `deploy: label create ${entry.name}: ${oneLine(r.problem)}`);
 }
 
 // The names of `names` that no label of the repo has, read before the first write; no read when there is nothing to ask.
@@ -674,17 +523,10 @@ function missingLabels(names) {
 }
 
 const ensureLabels = (names) =>
-  names.forEach((name) =>
-    createLabel(
-      name === BUG_LABEL.name
-        ? BUG_LABEL
-        : contract("labels.json").find((l) => l.name === name),
-    ),
-  );
+  names.forEach((name) => createLabel(name === BUG_LABEL.name ? BUG_LABEL : contract("labels.json").find((l) => l.name === name)));
 
 // The applied labels some row of `rows` carries.
-const labelsOf = (rows) =>
-  APPLIED.filter((name) => rows.some((r) => appliedLabels(r).includes(name)));
+const labelsOf = (rows) => APPLIED.filter((name) => rows.some((r) => appliedLabels(r).includes(name)));
 
 // ---- plan opening
 
@@ -699,22 +541,14 @@ function parsePlanFile(file) {
   try {
     return parsePlan(source);
   } catch (err) {
-    if (err instanceof PlanFileError)
-      throw new DeployError(
-        2,
-        err.raw ? err.message : `plan-file: ${err.message}`,
-      );
+    if (err instanceof PlanFileError) throw new DeployError(2, err.raw ? err.message : `plan-file: ${err.message}`);
     throw err;
   }
 }
 
 function planSlug(file) {
   const named = PLAN_NAME.exec(path.basename(file));
-  if (named === null)
-    throw new DeployError(
-      2,
-      `deploy: the plan file must be named plan-<slug>.md: ${fold(file)}`,
-    );
+  if (named === null) throw new DeployError(2, `deploy: the plan file must be named plan-<slug>.md: ${fold(file)}`);
   return named[1];
 }
 
@@ -722,8 +556,7 @@ function checkConfig() {
   try {
     readConfig(process.cwd());
   } catch (err) {
-    if (err && err.name === "ConfigError")
-      throw new DeployError(2, err.message);
+    if (err && err.name === "ConfigError") throw new DeployError(2, err.message);
     throw err;
   }
 }
@@ -734,11 +567,7 @@ function loadPlan(file, context = {}) {
   const plan = parsePlanFile(file);
   // The rewrite replaces only a hash followed by letters and digits, so any other tag could be neither rewritten nor found left over.
   const odd = plan.issues.find((i) => !DEPLOY_TAG.test(i.tag));
-  if (odd !== undefined)
-    throw new DeployError(
-      2,
-      `deploy: plan tag ${oneLine(odd.tag)} must match #[A-Za-z0-9]+`,
-    );
+  if (odd !== undefined) throw new DeployError(2, `deploy: plan tag ${oneLine(odd.tag)} must match #[A-Za-z0-9]+`);
   if (context.checked !== true) {
     checkConfig();
     context.checked = true;
@@ -754,39 +583,20 @@ function loadPlan(file, context = {}) {
     return { ...row, body, handChecks };
   });
   const planTags = new Set(rows.map((r) => r.tag));
-  const priorEntry = (tag) =>
-    prior !== null && Object.hasOwn(prior.issues, tag)
-      ? prior.issues[tag]
-      : undefined;
+  const priorEntry = (tag) => (prior !== null && Object.hasOwn(prior.issues, tag) ? prior.issues[tag] : undefined);
   // A re-plan re-letters tags and an issue keeps its number, so the base body is the one the record holds for the number, whatever tag held it.
   const priorBody = (tag, number) => {
     if (prior === null) return null;
     const own = priorEntry(tag);
-    const entry =
-      own?.number === number
-        ? own
-        : Object.values(prior.issues).find((e) => e.number === number);
+    const entry = own?.number === number ? own : Object.values(prior.issues).find((e) => e.number === number);
     return entry === undefined ? null : entry.body;
   };
-  return {
-    slug,
-    plan,
-    recordFile,
-    prior,
-    priorBody,
-    parked,
-    skipped,
-    rows,
-    planTags,
-  };
+  return { slug, plan, recordFile, prior, priorBody, parked, skipped, rows, planTags };
 }
 
 // The recorded number, then the number the plan reports, then the exact title over every milestone in every state; a number that names no milestone falls through.
 function resolveMilestone(plan, record, milestones, adopt) {
-  const byNumber = (n) =>
-    n === null || n === undefined
-      ? undefined
-      : milestones.find((m) => m.number === n);
+  const byNumber = (n) => (n === null || n === undefined ? undefined : milestones.find((m) => m.number === n));
   const known = byNumber(record?.milestone) ?? byNumber(plan.milestoneNumber);
   // The record stays the authority for the title, so a flag naming another milestone is refused without a title comparison.
   if (known !== undefined && adopt !== undefined && adopt !== known.number)
@@ -796,14 +606,8 @@ function resolveMilestone(plan, record, milestones, adopt) {
     );
   // The flag names the known milestone, so it adopts nothing and the title is not compared: the record is the authority for it.
   if (known !== undefined) return { milestone: known, issues: null };
-  const adoptee =
-    adopt === undefined
-      ? undefined
-      : milestones.find((m) => m.number === adopt);
-  if (
-    adopt !== undefined &&
-    (adoptee === undefined || adoptee.title !== plan.milestoneTitle)
-  )
+  const adoptee = adopt === undefined ? undefined : milestones.find((m) => m.number === adopt);
+  if (adopt !== undefined && (adoptee === undefined || adoptee.title !== plan.milestoneTitle))
     throw new DeployError(
       2,
       adoptee === undefined
@@ -816,21 +620,12 @@ function resolveMilestone(plan, record, milestones, adopt) {
   // A kill between the milestone create and its record leaves exactly this milestone: empty, and still described as the plan wrote it.
   if (record !== null && record.milestone === null && same.length === 1) {
     const issues = readIssues(same[0].number);
-    if (
-      issues.length === 0 &&
-      norm(same[0].description ?? "") === norm(plan.waves)
-    )
-      return { milestone: same[0], issues };
+    if (issues.length === 0 && norm(same[0].description ?? "") === norm(plan.waves)) return { milestone: same[0], issues };
   }
   throw new DeployError(
     3,
     "",
-    same
-      .map(
-        (m) =>
-          `milestone #${m.number} (${m.state}) has the plan's exact title; rerun with --adopt-milestone ${m.number} to adopt it\n`,
-      )
-      .join(""),
+    same.map((m) => `milestone #${m.number} (${m.state}) has the plan's exact title; rerun with --adopt-milestone ${m.number} to adopt it\n`).join(""),
     same.map((m) => ({ number: m.number, state: m.state })),
   );
 }
@@ -851,11 +646,7 @@ function isUndeployed(dir, name, slug) {
     if (err instanceof DeployError) return true;
     throw err;
   }
-  return (
-    record === null ||
-    record.clean !== true ||
-    sortRows(plan).rows.some((r) => !Object.hasOwn(record.issues, r.tag))
-  );
+  return record === null || record.clean !== true || sortRows(plan).rows.some((r) => !Object.hasOwn(record.issues, r.tag));
 }
 
 module.exports = {

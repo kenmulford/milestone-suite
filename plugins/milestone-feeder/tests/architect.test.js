@@ -17,27 +17,15 @@ test("architect: frontmatter keys in order, opus, medium effort, Read Grep Glob 
   const text = agentText();
   const { data, errors } = parseFrontmatter(text);
   assert.deepEqual(errors, []);
-  assert.deepEqual(Object.keys(data), [
-    "name",
-    "description",
-    "tools",
-    "model",
-    "effort",
-  ]);
+  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort"]);
   assert.equal(data.name, "architect");
   assert.equal(data.model, "opus");
   assert.equal(data.effort, "medium");
   const lines = text.split("\n");
   const head = lines.slice(1, lines.indexOf("---", 1));
-  assert.deepEqual(
-    head.filter((l) => l.startsWith("tools")),
-    ["tools: Read, Grep, Glob, Skill"],
-  );
-  const tools = String(data.tools)
-    .split(",")
-    .map((t) => t.trim());
-  for (const banned of ["Bash", "Edit", "Write"])
-    assert.ok(!tools.includes(banned), `${banned} is listed`);
+  assert.deepEqual(head.filter((l) => l.startsWith("tools")), ["tools: Read, Grep, Glob, Skill"]);
+  const tools = String(data.tools).split(",").map((t) => t.trim());
+  for (const banned of ["Bash", "Edit", "Write"]) assert.ok(!tools.includes(banned), `${banned} is listed`);
   assert.ok(data.description.includes("breakdown workflow"));
 });
 
@@ -70,11 +58,7 @@ test("architect: keeps the nine carried rules, once each", () => {
 
 test("architect: the Hand checks rule holds once, with its carrier, its reasons and the explicit-request exception", () => {
   const text = agentText();
-  assert.equal(
-    text.split("**Hand checks.**").length - 1,
-    1,
-    "**Hand checks.** appears once",
-  );
+  assert.equal(text.split("**Hand checks.**").length - 1, 1, "**Hand checks.** appears once");
   const rules = text.split(/^(?=## )/m).find((s) => s.startsWith("## Rules\n"));
   assert.ok(rules, "a Rules section");
   for (const clause of [
@@ -112,11 +96,7 @@ test("architect: nonNegotiables are quoted word for word and a departure is one 
 
 test("architect: carries none of the inputs and modes the rewrite drops", () => {
   const text = agentText();
-  assert.ok(
-    !/incremental|issueSize|SCOPE_SPANS|file map|grounding digest|issue template|PRODUCT_GAPS/i.test(
-      text,
-    ),
-  );
+  assert.ok(!/incremental|issueSize|SCOPE_SPANS|file map|grounding digest|issue template|PRODUCT_GAPS/i.test(text));
 });
 
 test("implied-surfaces reference: exactly the five section headings, in order", () => {

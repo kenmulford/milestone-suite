@@ -52,18 +52,11 @@ function fileLines(file) {
   return lines.map((l) => l.replace(/\r/g, ""));
 }
 
-const expand = (lines, dir) =>
-  lines
-    .map((l) => `${dir === null ? l : l.split("{dir}").join(dir)}\n`)
-    .join("");
+const expand = (lines, dir) => lines.map((l) => `${dir === null ? l : l.split("{dir}").join(dir)}\n`).join("");
 
 function runFixture(dir) {
-  const args = fileLines(path.join(dir, "args")).map((l) =>
-    l.split("{dir}").join(dir),
-  );
-  const run = spawnSync(process.execPath, [SCRIPT, ...args], {
-    encoding: "utf8",
-  });
+  const args = fileLines(path.join(dir, "args")).map((l) => l.split("{dir}").join(dir));
+  const run = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" });
   return {
     run,
     want: {
@@ -107,15 +100,7 @@ test("a ui body whose Platform source and Controls lines use a * bullet fails bo
   fs.writeFileSync(path.join(dir, "sections.txt"), "");
   const run = spawnSync(
     process.execPath,
-    [
-      SCRIPT,
-      path.join(dir, "body.md"),
-      dir,
-      "--sections",
-      path.join(dir, "sections.txt"),
-      "--surface",
-      "ui",
-    ],
+    [SCRIPT, path.join(dir, "body.md"), dir, "--sections", path.join(dir, "sections.txt"), "--surface", "ui"],
     { encoding: "utf8" },
   );
   assert.equal(run.status, 1, run.stdout + run.stderr);
@@ -129,54 +114,24 @@ test("a ui body whose Platform source and Controls lines use a * bullet fails bo
 
 test("a * bullet in front of an Edits line is a finding, not a skipped check", () => {
   const dir = tmp("cib-star-edits-");
-  fs.writeFileSync(
-    path.join(dir, "body.md"),
-    "## Acceptance criteria\n\n- [ ] Rows load.\n\n## Design\n\n* Edits: none\n",
-  );
+  fs.writeFileSync(path.join(dir, "body.md"), "## Acceptance criteria\n\n- [ ] Rows load.\n\n## Design\n\n* Edits: none\n");
   fs.writeFileSync(path.join(dir, "sections.txt"), "");
-  const run = spawnSync(
-    process.execPath,
-    [
-      SCRIPT,
-      path.join(dir, "body.md"),
-      dir,
-      "--sections",
-      path.join(dir, "sections.txt"),
-    ],
-    {
-      encoding: "utf8",
-    },
-  );
+  const run = spawnSync(process.execPath, [SCRIPT, path.join(dir, "body.md"), dir, "--sections", path.join(dir, "sections.txt")], {
+    encoding: "utf8",
+  });
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.deepEqual(run.stdout.split("\n").filter(Boolean), [
-    'Edits: expected a "- " bullet, found "* " on line 7',
-  ]);
+  assert.deepEqual(run.stdout.split("\n").filter(Boolean), ['Edits: expected a "- " bullet, found "* " on line 7']);
 });
 
 test("a * bullet in front of a Depends on line is a finding with its line", () => {
   const dir = tmp("cib-star-depends-");
-  fs.writeFileSync(
-    path.join(dir, "body.md"),
-    "## Acceptance criteria\n\n- [ ] Rows load.\n\n## Dependencies\n\n* Depends on #3\n",
-  );
+  fs.writeFileSync(path.join(dir, "body.md"), "## Acceptance criteria\n\n- [ ] Rows load.\n\n## Dependencies\n\n* Depends on #3\n");
   fs.writeFileSync(path.join(dir, "sections.txt"), "");
-  const run = spawnSync(
-    process.execPath,
-    [
-      SCRIPT,
-      path.join(dir, "body.md"),
-      dir,
-      "--sections",
-      path.join(dir, "sections.txt"),
-    ],
-    {
-      encoding: "utf8",
-    },
-  );
+  const run = spawnSync(process.execPath, [SCRIPT, path.join(dir, "body.md"), dir, "--sections", path.join(dir, "sections.txt")], {
+    encoding: "utf8",
+  });
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.deepEqual(run.stdout.split("\n").filter(Boolean), [
-    'edges: expected a "- " bullet, found "* " on line 7',
-  ]);
+  assert.deepEqual(run.stdout.split("\n").filter(Boolean), ['edges: expected a "- " bullet, found "* " on line 7']);
 });
 
 test("the added folder holds every named fixture", () => {
@@ -188,43 +143,20 @@ test("the added folder holds every named fixture", () => {
 });
 
 test("the default sections file is the four headings of contracts/issue-body.json", () => {
-  const { headings } = JSON.parse(
-    fs.readFileSync(path.join(PLUGIN, "contracts", "issue-body.json"), "utf8"),
-  );
-  assert.equal(
-    fs.readFileSync(
-      path.join(PLUGIN, "scripts", "issue-body-sections.txt"),
-      "utf8",
-    ),
-    `${headings.join("\n")}\n`,
-  );
+  const { headings } = JSON.parse(fs.readFileSync(path.join(PLUGIN, "contracts", "issue-body.json"), "utf8"));
+  assert.equal(fs.readFileSync(path.join(PLUGIN, "scripts", "issue-body-sections.txt"), "utf8"), `${headings.join("\n")}\n`);
 });
 
 function runIn(root, body, extra = []) {
   const bodyFile = path.join(root, "body.md");
   fs.writeFileSync(bodyFile, body);
-  const run = spawnSync(
-    process.execPath,
-    [
-      SCRIPT,
-      bodyFile,
-      root,
-      "--sections",
-      path.join(root, "none.txt"),
-      ...extra,
-    ],
-    {
-      encoding: "utf8",
-    },
-  );
+  const run = spawnSync(process.execPath, [SCRIPT, bodyFile, root, "--sections", path.join(root, "none.txt"), ...extra], {
+    encoding: "utf8",
+  });
   return { status: run.status, out: run.stdout, err: run.stderr };
 }
 
-const NO_LINK = {
-  skip:
-    process.platform === "win32" &&
-    "creating a symlink needs a privilege on Windows",
-};
+const NO_LINK = { skip: process.platform === "win32" && "creating a symlink needs a privilege on Windows" };
 
 test("a cited file reached through a link is never read", NO_LINK, () => {
   const root = tmp("cib-link-");
@@ -245,29 +177,22 @@ test("a cited file reached through a link is never read", NO_LINK, () => {
   });
 });
 
-test(
-  "the sites stage skips a link and finds a file in a nested folder by its relative path",
-  NO_LINK,
-  () => {
-    const root = tmp("cib-sites-");
-    fs.writeFileSync(path.join(root, "none.txt"), "");
-    const outside = tmp("cib-outside-");
-    fs.writeFileSync(path.join(outside, "x.txt"), "needle\n");
-    fs.mkdirSync(path.join(root, "src", "deep"), { recursive: true });
-    fs.writeFileSync(path.join(root, "src", "deep", "n.txt"), "a needle\n");
-    fs.symlinkSync(
-      path.join(outside, "x.txt"),
-      path.join(root, "src", "link.txt"),
-    );
-    fs.symlinkSync(outside, path.join(root, "src", "linkdir"));
-    const got = runIn(root, "- Sites searched: `grep -rnE 'needle' src`\n");
-    assert.deepEqual(got, {
-      status: 1,
-      out: 'sites searched: expected "src/deep/n.txt" in the body, found none\n',
-      err: "",
-    });
-  },
-);
+test("the sites stage skips a link and finds a file in a nested folder by its relative path", NO_LINK, () => {
+  const root = tmp("cib-sites-");
+  fs.writeFileSync(path.join(root, "none.txt"), "");
+  const outside = tmp("cib-outside-");
+  fs.writeFileSync(path.join(outside, "x.txt"), "needle\n");
+  fs.mkdirSync(path.join(root, "src", "deep"), { recursive: true });
+  fs.writeFileSync(path.join(root, "src", "deep", "n.txt"), "a needle\n");
+  fs.symlinkSync(path.join(outside, "x.txt"), path.join(root, "src", "link.txt"));
+  fs.symlinkSync(outside, path.join(root, "src", "linkdir"));
+  const got = runIn(root, "- Sites searched: `grep -rnE 'needle' src`\n");
+  assert.deepEqual(got, {
+    status: 1,
+    out: 'sites searched: expected "src/deep/n.txt" in the body, found none\n',
+    err: "",
+  });
+});
 
 test("a bracket expression opening with a closing bracket reads it as a member", () => {
   const root = tmp("cib-bracket-");
@@ -275,10 +200,7 @@ test("a bracket expression opening with a closing bracket reads it as a member",
   fs.mkdirSync(path.join(root, "src"));
   fs.writeFileSync(path.join(root, "src", "m.txt"), "a]b\n");
   const got = runIn(root, "- Sites searched: `grep -rnE 'a[]]b' src`\n");
-  assert.equal(
-    got.out,
-    'sites searched: expected "src/m.txt" in the body, found none\n',
-  );
+  assert.equal(got.out, 'sites searched: expected "src/m.txt" in the body, found none\n');
 });
 
 test("a /documentation/ head is skipped in the heading and the anchor form and no other absolute head is", () => {
@@ -287,33 +209,14 @@ test("a /documentation/ head is skipped in the heading and the anchor form and n
   const heading = "`/documentation/swiftui/view#Overview`";
   const anchor = "`/documentation/swiftui/view (Overview)`";
   const invariants = path.join(root, "invariants.json");
-  fs.writeFileSync(
-    invariants,
-    JSON.stringify([
-      { key: "k", value: heading, citation: "c", applies_to: [] },
-    ]),
-  );
+  fs.writeFileSync(invariants, JSON.stringify([{ key: "k", value: heading, citation: "c", applies_to: [] }]));
   const body = (line) => `## Acceptance criteria\n\n- [ ] ${line}\n`;
-  assert.deepEqual(
-    runIn(root, body(`Cite ${heading} here.`), ["--invariants", invariants]),
-    { status: 0, out: "", err: "" },
-  );
-  assert.deepEqual(runIn(root, body(`Cite ${anchor} here.`)), {
-    status: 0,
-    out: "",
-    err: "",
-  });
+  assert.deepEqual(runIn(root, body(`Cite ${heading} here.`), ["--invariants", invariants]), { status: 0, out: "", err: "" });
+  assert.deepEqual(runIn(root, body(`Cite ${anchor} here.`)), { status: 0, out: "", err: "" });
   const found = (line) => runIn(root, body(`Cite ${line} here.`)).out;
-  const outside = (head) =>
-    `citation: expected a path inside the repo root, found "${head}"\n`;
-  assert.equal(
-    found("`/documentationx/a.md#Heading`"),
-    outside("/documentationx/a.md"),
-  );
-  assert.equal(
-    found("`/documentation/../a.md#Heading`"),
-    outside("/documentation/../a.md"),
-  );
+  const outside = (head) => `citation: expected a path inside the repo root, found "${head}"\n`;
+  assert.equal(found("`/documentationx/a.md#Heading`"), outside("/documentationx/a.md"));
+  assert.equal(found("`/documentation/../a.md#Heading`"), outside("/documentation/../a.md"));
   assert.equal(found("`/other/a.md (Heading)`"), outside("/other/a.md"));
   assert.equal(
     found("`documentation/a.md#Heading`"),
@@ -323,20 +226,14 @@ test("a /documentation/ head is skipped in the heading and the anchor form and n
 
 test("a Hand checks section after Dependencies passes with the edges stage, and the body without it passes the same", () => {
   const root = tmp("cib-hand-checks-");
-  const without =
-    "## Summary\n\nx\n\n## Acceptance criteria\n\n- [ ] x\n\n## Design (recorded, consistent)\n\n- Convention followed: the sibling export\n\n## Dependencies\n\n- Depends on #A - the shared file\n";
-  const section =
-    "\n## Hand checks\n\n- Open the export on a phone (staging)\n- Depends on #B - not an edge, and not a finding\n";
+  const without = "## Summary\n\nx\n\n## Acceptance criteria\n\n- [ ] x\n\n## Design (recorded, consistent)\n\n- Convention followed: the sibling export\n\n## Dependencies\n\n- Depends on #A - the shared file\n";
+  const section = "\n## Hand checks\n\n- Open the export on a phone (staging)\n- Depends on #B - not an edge, and not a finding\n";
   const edges = path.join(root, "edges.txt");
   fs.writeFileSync(edges, "#A\n");
   const pass = { status: 0, out: "", err: "" };
   const defaults = (body) => {
     fs.writeFileSync(path.join(root, "body.md"), body);
-    const run = spawnSync(
-      process.execPath,
-      [SCRIPT, path.join(root, "body.md"), root, "--edges", edges],
-      { encoding: "utf8" },
-    );
+    const run = spawnSync(process.execPath, [SCRIPT, path.join(root, "body.md"), root, "--edges", edges], { encoding: "utf8" });
     return { status: run.status, out: run.stdout, err: run.stderr };
   };
   assert.deepEqual(defaults(without), pass);
@@ -347,14 +244,8 @@ test("an unreadable body, a bad --mode and a missing flag value exit 2 with one 
   const root = tmp("cib-usage-");
   const bodyFile = path.join(root, "body.md");
   fs.writeFileSync(bodyFile, "x\n");
-  for (const argv of [
-    [bodyFile, root, "--surface"],
-    [bodyFile, root, "--mode", "ui"],
-    [path.join(root, "absent.md"), root],
-  ]) {
-    const run = spawnSync(process.execPath, [SCRIPT, ...argv], {
-      encoding: "utf8",
-    });
+  for (const argv of [[bodyFile, root, "--surface"], [bodyFile, root, "--mode", "ui"], [path.join(root, "absent.md"), root]]) {
+    const run = spawnSync(process.execPath, [SCRIPT, ...argv], { encoding: "utf8" });
     assert.equal(run.status, 2);
     assert.equal(run.stdout, "");
     assert.match(run.stderr, /^check-issue-body: [^\n]+\n$/);
