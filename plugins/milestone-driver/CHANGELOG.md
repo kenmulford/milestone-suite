@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.4
+
+- The implementer builds the code a criterion that needs the app run on a device or simulator requires and never launches the app to check it, because only the run is beyond the gate commands and a person makes it after the merge. The reviewer returns such a criterion as `important` when the range lacks its code and as `hand-check` when the range holds it, and its criteria array holds each `hand-check` criterion, because a criterion whose code is unbuilt is still build work. The triage reviewer treats the run alone as neither a blocker nor an advisory.
+
 ## 2.0.3
 
 - A criterion that needs the app launched or run on a device or simulator, beyond the commands the gates run, is returned by the reviewer with severity `hand-check` and recorded in `finish.json` with `mustFix` false, because no build or fix step launches the app and an `important` entry would stay open through ready and the fix bound. A criterion the gate commands meet, such as a UI test inside the `e2e` command, is judged as usual.

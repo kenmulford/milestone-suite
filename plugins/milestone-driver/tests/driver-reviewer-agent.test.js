@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "a2cc4dcf66baac264ebeb5c997e323c8968d08bedf4d0c77f87285018ea3ba0a";
+const DIGEST = "269895490b0b93758d7a7284e6896cc32ad0a8c256ab3c026f94923a22b9948c";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -100,11 +100,21 @@ test("reviewer: a criterion that needs the app run on a device or simulator beyo
   const text = read();
   const section = text.slice(text.indexOf("## The criteria check"), text.indexOf("## Verify mode"));
   for (const clause of [
-    "A criterion that needs the app launched or run on a device or simulator, beyond the commands the gates run, is returned with severity `hand-check`, because no build or fix step launches the app.",
+    "A criterion that needs the app launched or run on a device or simulator, beyond the commands the gates run, is judged on the code it needs: one whose code the range does not hold is returned as `important`, naming the code the branch lacks, and one whose code the range holds is returned with severity `hand-check`, because only the run is left for a person and no build or fix step launches the app.",
     "A criterion the gate commands meet, such as a UI test inside the `e2e` command, is judged as usual, so one the branch does not meet is still returned as `important`.",
   ]) {
     assert.ok(section.includes(clause), clause);
   }
+});
+
+test("reviewer: the criteria array also holds each criterion the criteria check returns as hand-check", () => {
+  const text = read();
+  const clause = "The array also holds each criterion the criteria check returns as `hand-check`.";
+  assert.equal(text.split(clause).length - 1, 1);
+  const section = text.slice(text.indexOf("## What you return"), text.indexOf("## The criteria check"));
+  assert.ok(section.includes(clause));
+  const third = section.slice(section.indexOf("3. One entry"), section.indexOf("`where` is"));
+  assert.ok(third.includes(clause));
 });
 
 test("reviewer: reads the gate commands from driver.json and the ui label from the issue file, and counts e2e only when it ran", () => {

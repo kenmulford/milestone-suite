@@ -23,6 +23,13 @@ test("a hand-check criterion, one whose actor is a person and not the build, is 
   );
 });
 
+test("an app-run criterion is buildable for its code, and its run alone is neither a blocker nor an advisory", () => {
+  const check = section(read(), "What you check");
+  assert.ok(
+    check.includes("A criterion that needs the app launched or run on a device or simulator, beyond the commands the gates run, is buildable for the code it needs and a hand check for its run, so the run alone is neither a blocker nor an advisory, because only the run is left for a person."),
+  );
+});
+
 test("a comment whose first line is ## Hand checks is not judged, because it gates nothing", () => {
   const text = read();
   const clause = "A comment whose first line is `## Hand checks` is not judged, because it gates nothing.";
