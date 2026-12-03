@@ -1,11 +1,34 @@
 {
   "integrationBranch": "develop",
   "protectedBranch": "main",
-  "sourceGlobs": [".claude-plugin/**", ".github/**", "README.md", "CHANGELOG.md", "LICENSE", "plugins/**", "contracts/**", "scripts/**", "tests/**"],
+  "sourceGlobs": [
+    ".claude-plugin/**",
+    ".github/**",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "plugins/**",
+    "contracts/**",
+    "scripts/**",
+    "tests/**"
+  ],
   "unitTestCmd": "node --test \"plugins/*/tests/**/*.test.js\" \"tests/**/*.test.js\"",
   "preflightCmd": "node scripts/preflight.js",
   "parallel": true,
   "maxParallelWorkers": 8,
   "integrationGranularity": "milestone",
-  "versioning": false
+  "versioning": false,
+  "domainSkills": [
+    "plugin-dev:plugin-structure",
+    "plugin-dev:skill-development",
+    "plugin-dev:hook-development",
+    "plugin-dev:agent-development"
+  ],
+  "nonNegotiables": [
+    "Every hook and script runs on Node 22 built-ins only, with no package to install (CLAUDE.md)",
+    "plugin.json has no engines key, because older clients reject the manifest (CLAUDE.md)"
+  ],
+  "stack": "plugin",
+  "protectedBranchProtection": "external",
+  "integrationBranchProtection": "external"
 }

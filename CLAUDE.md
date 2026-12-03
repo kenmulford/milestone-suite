@@ -40,3 +40,15 @@ The last issue of a milestone that changes a plugin sets that plugin's `version`
 - Hooks: https://code.claude.com/docs/en/hooks
 - Workflows: https://code.claude.com/docs/en/workflows
 - Plugin manifest: https://code.claude.com/docs/en/plugins/manifest-reference
+
+## Standing docs
+
+Read the doc that matches the task before you change code.
+
+- `.project/conventions.md`: naming, layout, test patterns, commit format and versioning
+- `.project/design-philosophy.md`: what the system optimizes for, its layers, its one-way doors and its failure rules
+- `.project/design-system.md`: color, type, spacing and component rules for UI work
+- `.project/environment.md`: environments, data stores, services and deployment targets
+- `.project/library-manifest.md`: the pinned runtime, the approved libraries and the rule for adding one
+- `.project/config-catalog.md`: configuration keys and their shapes, never their values
+- `.project/tokens.json`: the design tokens of design-system.md as data
