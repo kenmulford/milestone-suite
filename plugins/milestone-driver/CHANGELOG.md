@@ -2,7 +2,7 @@
 
 ## 2.0.4
 
-- The implementer and the reviewer share one definition of a hand check: a criterion that needs the app launched or run on a device or simulator, beyond the commands the gates run, is a hand check for the implementer's empty-commit rule as well as `hand-check` for the reviewer, the implementer never launches the app for it, and the reviewer's criteria array holds each `hand-check` criterion, because the implementer still defined a hand check as a person acting outside the repo, so an app-run issue took no empty-commit path and an agent could launch the app for a criterion only a person can meet after the merge. A UI test the e2e gate runs stays build work.
+- The implementer builds the code a criterion that needs the app run on a device or simulator requires and never launches the app to check it, because only the run is beyond the gate commands and a person makes it after the merge. The reviewer returns such a criterion as `important` when the range lacks its code and as `hand-check` when the range holds it, and its criteria array holds each `hand-check` criterion, because a criterion whose code is unbuilt is still build work. The triage reviewer treats the run alone as neither a blocker nor an advisory.
 
 ## 2.0.3
 

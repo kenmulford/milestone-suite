@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "ca33246732b202e7691c5c4446c31d5e96f7d67b9cb4c555ba7dca2ddc4503d3";
+const DIGEST = "23c21da6415f9021a32528d9797182821d39955c20c67c113a76748fa0c6fa89";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -102,10 +102,9 @@ test("an issue whose every criterion is a hand check gets one empty commit with 
   const text = read();
   const build = text.slice(text.indexOf("## The build"), text.indexOf("## The git sequence"));
   const clauses = [
-    "A criterion that needs the app launched or run on a device or simulator, beyond the commands the gates run (`unitTestCmd`, `preflightCmd` and `e2eTestCmd` of `.milestone-config/driver.json`), is a hand check for the empty-commit rule, as is one whose actor is a person acting outside the repo, so an issue whose every acceptance criterion is a hand check gets one empty commit by the empty-commit line of step 6.",
+    "An issue whose every acceptance criterion is a hand check, meaning its actor is a person acting outside the repo, gets one empty commit by the empty-commit line of step 6.",
     "The body holds one `Hand check: <criterion>` line per criterion, quoting it on one line, and no `Issue:` line, because `fold` writes the trailer.",
     "Such an issue is never a failure or a question, even when the issue's text says no agent builds or closes it, because the issue closes with the milestone and its checks reach the person after the merge.",
-    "Never launch the app to meet a criterion that needs it, because the reviewer returns it as `hand-check` and a person runs it after the merge, and an issue that also holds a criterion an agent can meet is built for that criterion as before.",
   ];
   let at = build.indexOf("An issue that needs no change gets one empty commit");
   assert.ok(at >= 0);
@@ -117,23 +116,22 @@ test("an issue whose every criterion is a hand check gets one empty commit with 
   }
 });
 
-test("a criterion that needs the app run beyond the gate commands is a hand check the implementer never launches the app for, and a UI test the e2e gate runs stays build work", () => {
+test("a criterion that needs the app run beyond the gate commands is build work for its code and a hand check for its run, the implementer never launches the app, and a UI test the e2e gate runs stays build work", () => {
   const text = read();
   const build = text.slice(text.indexOf("## The build"), text.indexOf("## The git sequence"));
   const clauses = [
-    "A criterion that needs the app launched or run on a device or simulator, beyond the commands the gates run (`unitTestCmd`, `preflightCmd` and `e2eTestCmd` of `.milestone-config/driver.json`), is a hand check for the empty-commit rule, as is one whose actor is a person acting outside the repo, so an issue whose every acceptance criterion is a hand check gets one empty commit by the empty-commit line of step 6.",
-    "Never launch the app to meet a criterion that needs it, because the reviewer returns it as `hand-check` and a person runs it after the merge, and an issue that also holds a criterion an agent can meet is built for that criterion as before.",
-    "A UI test the e2e gate runs stays build work, so a criterion that test meets is not a hand check.",
+    "A criterion that needs the app launched or run on a device or simulator, beyond the commands the gates run (`unitTestCmd`, `preflightCmd` and `e2eTestCmd` of `.milestone-config/driver.json`), is build work for the code it needs and a hand check for its run, so build that code and never launch the app to check it, because only the run is beyond the gates and the reviewer returns it as `hand-check` for a person after the merge.",
+    "A UI test the e2e gate runs stays build work, so a criterion that test meets is not a hand check, and the gate counts only when `e2eTestCmd` is set and the `Labels:` line of the issue file holds `ui`.",
   ];
-  let at = build.indexOf("Such an issue is never a failure or a question");
+  const at = build.indexOf("Such an issue is never a failure or a question");
   assert.ok(at >= 0);
   for (const clause of clauses) {
     assert.equal(text.split(clause).length - 1, 1, clause);
     assert.ok(build.includes(clause), `${clause} stands in The build`);
   }
   const order = clauses.map((clause) => build.indexOf(clause));
-  assert.deepEqual([...order].sort((a, b) => a - b), order);
-  assert.ok(order[1] > at && order[2] > order[1]);
+  assert.ok(order[0] > at && order[1] > order[0]);
+  assert.ok(!text.includes("is a hand check for the empty-commit rule, as is one"));
 });
 
 test("a comment whose first line is ## Hand checks is not judged and is no work, as the reviewers are told, because the issue file carries every write-access comment", () => {
