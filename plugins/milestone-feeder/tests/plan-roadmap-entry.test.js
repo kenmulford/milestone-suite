@@ -156,7 +156,7 @@ test("a roadmap title reads a versioning declaration before any GitHub read, and
     "- Explicit is",
     "Declared is a `versioning` value of `none`",
     "- Inferred is",
-    "Read every milestone title and every tag once, with the two lines of the `Resolve the title` step of `plan`, only here",
+    "Read every milestone title, the `closed_at` of every closed milestone and every tag once, with the three lines of the `Resolve the title` step of `plan`, only here",
   ]);
   assert.ok(titles.includes("because an explicit or declared title needs no GitHub read"));
 });
@@ -166,10 +166,12 @@ test("a roadmap title applies the base, patch, shape and collision rules of plan
   for (const needle of [
     "`<name> v<X.Y.Z>`, or `v<X.Y.Z> - <name>` when the most recent closed milestone that holds a version is titled `vX.Y.Z - <name>`",
     "The base is the highest version among closed milestones and `v*` tags and never an open milestone, and every title resolved earlier in the run counts as the most recent closed milestone",
-    "The version is `X.Y.(Z+1)` of the base when the two most recent closed milestones that hold a version, ordered by `closed_at` with a tie going to the higher version, both carry the base's X.Y and differ only in patch, and `X.(Y+1).0` of the base in every other case",
+    "The version is `X.Y.(Z+1)` of the base when the two most recent closed milestones that hold a version, ordered by `closed_at` with a tie going to the higher version, both carry the base's X.Y and differ only in patch, whether the base is held by a closed milestone or only by a `v*` tag, and `X.(Y+1).0` of the base in every other case",
+    "The patch condition is checked first and the next minor applies when it fails",
     "The same component is bumped again while the composed title exists as the title of any milestone in any state, the patch for a patch proposal and the minor for a minor proposal",
     "With `v0.53.9` and `v0.53.10` closed, three milestones get `0.53.11`, `0.53.12` and `0.53.13` in build order, and with `v1.2.0` closed, `1.3.0`, `1.4.0` and `1.5.0`",
-    "A failed read of either ends the run by the stop rule of `plan` for a failed `git` or `gh` call",
+    "With a `v0.53.11` tag also present beside the first case, the first milestone gets `0.53.12`, and a `v0.53.11` tag with no closed milestone on `0.53` gives the first milestone `0.54.0`",
+    "A failed read of any of the three ends the run by the stop rule of `plan` for a failed `git` or `gh` call",
     "`semver` resolves by inference and an absent or unknown value falls through to inference",
   ]) {
     assert.ok(titles.includes(needle), needle);
@@ -181,6 +183,7 @@ test("a roadmap title applies the base, patch, shape and collision rules of plan
     assert.ok(!titles.includes(old), old);
   }
 });
+
 test("the split steps: the single-entry route, the mapping, the checked render, the one question and the first write", () => {
   const splitStep = step("Split");
   assert.ok(splitStep.includes("`milestone-feeder:breakdown`"));

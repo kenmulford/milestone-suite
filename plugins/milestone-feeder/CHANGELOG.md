@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.1
+
+- `check-issue-body.js` skips a citation head that starts with `/documentation/`, as it skips a URL head, because the repo root cannot resolve an external documentation path. The `architect` and `issue-author` cite external documentation as a full `https://` URL.
+- `plan` step 3 and `file` step 3 read milestones with `--jq` and print titles only (`file` also the number) instead of every full milestone object, because a repo with 101 milestones returned 275 KB of JSON to read one field. `plan` runs the milestone and tag reads only when it infers the title.
+- `plan` infers the milestone version from closed milestones and `v*` tags and never from an open milestone. It bumps the patch when the two most recent closed milestones sit on the base's X.Y and differ only in patch, and the minor otherwise. It copies the `vX.Y.Z - <name>` title shape of the most recent closed milestone and treats a `versioning` value of `semver` as inference. A repo whose last shipped milestone is `v0.53.10`, with `v1.0.0` and `v1.1.0` open, is now proposed `0.53.11`, where it was proposed the next minor above its open milestones. The plan file carries the title for the review to adjust.
+- The `author` workflow takes `candidates`, `edges` and `invariants` once with a `tags` list instead of one `rows` entry per candidate that repeated every sibling, because the args grew with rows times candidates.
+
 ## 2.0.0
 
 - The feeder is rewritten: `deploy.js` is the only writer to GitHub, `plan-file.js` and `roadmap.js` are the only writers and readers of plan files and manifests, and two workflows, `breakdown` and `author`, hold the agent loops with scripts between them.

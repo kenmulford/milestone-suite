@@ -19,7 +19,7 @@ isolateGit();
 // Loaded on first use, so a missing gh.js fails the tests that need it and not the whole file.
 const gh = () => require("../../hooks/guard/gh.js");
 
-const { PLUGIN, HOOKS, PROFILE } = support;
+const { PLUGIN, HOOKS, PROFILE, PATH_LINE } = support;
 const ROWS = path.join(PLUGIN, "tests", "data", "protected-branch.cases.tsv");
 const POSIX = { skip: process.platform === "win32" && "needs the POSIX sh shim and a POSIX stub gh" };
 const UB = "unknown base";
@@ -1083,9 +1083,6 @@ test("hooks/shim/gh is sh, holds no policy, and is mode 100755 in the git index"
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^100755 /, "hooks/shim/gh must be mode 100755 in the index, or no gate runs on macOS and Linux (issue 136)");
 });
-
-const PATH_LINE = (data) =>
-  `export PATH='${data}/shim'"$(r=$PATH:; o=; while [ -n "$r" ]; do d=\${r%%:*}; r=\${r#*:}; case $d in (*/milestone-driver/*/shims|*/milestone-driver-*/shim) ;; (*) o=$o:$d ;; esac; done; printf %s "$o")"`;
 
 test("session writes the PATH export, the unalias and the gh function once, in that order, and nothing without a profile", POSIX, () => {
   const plugin = temp("gh-session-plugin-");

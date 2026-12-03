@@ -13,7 +13,7 @@ const support = require("./support.js");
 
 isolateGit();
 
-const { PLUGIN, HOOKS } = support;
+const { PLUGIN, HOOKS, slashed, PATH_LINE } = support;
 const POSIX = { skip: process.platform === "win32" && "needs a POSIX shell, a link or a mode bit" };
 
 const temp = tempPool();
@@ -194,10 +194,6 @@ test("on git older than 2.54, a repo reached through a link still sees its track
   ]);
 });
 
-// install writes the data path with forward slashes on Windows, because the sh of Windows git takes them.
-const slashed = (data) => (process.platform === "win32" ? data.replace(/\\/g, "/") : data);
-const PATH_LINE = (data) =>
-  `export PATH='${slashed(data)}/shim'"$(r=$PATH:; o=; while [ -n "$r" ]; do d=\${r%%:*}; r=\${r#*:}; case $d in (*/milestone-driver/*/shims|*/milestone-driver-*/shim) ;; (*) o=$o:$d ;; esac; done; printf %s "$o")"`;
 const GH_LINES = (data) => `unalias gh 2>/dev/null || true\nfunction gh { "${slashed(data)}/shim/gh" "$@"; }\n`;
 
 test("install appends the three env lines once per file, only when shim/gh exists", () => {

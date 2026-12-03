@@ -289,7 +289,7 @@ test("the title rungs run in order, with the 1.3.0 case, the milestone read and 
   const milestones = spanOf("milestones?state=all");
   assert.equal(
     milestones,
-    `gh api "repos/{owner}/{repo}/milestones?state=all&per_page=100" --paginate --jq '.[] | {title, state, closed_at}'`,
+    `gh api "repos/{owner}/{repo}/milestones?state=all&per_page=100" --paginate --jq '.[] | .title'`,
   );
   assert.deepEqual(skill.argvOf(milestones, {}), [
     "gh",
@@ -297,9 +297,25 @@ test("the title rungs run in order, with the 1.3.0 case, the milestone read and 
     "repos/{owner}/{repo}/milestones?state=all&per_page=100",
     "--paginate",
     "--jq",
-    ".[] | {title, state, closed_at}",
+    ".[] | .title",
   ]);
-  assert.ok(!milestones.includes("--slurp"), "the milestone read carries no --slurp");
+  const closed = spanOf("milestones?state=closed");
+  assert.equal(
+    closed,
+    `gh api "repos/{owner}/{repo}/milestones?state=closed&per_page=100" --paginate --jq '.[] | {title, closed_at}'`,
+  );
+  assert.deepEqual(skill.argvOf(closed, {}), [
+    "gh",
+    "api",
+    "repos/{owner}/{repo}/milestones?state=closed&per_page=100",
+    "--paginate",
+    "--jq",
+    ".[] | {title, closed_at}",
+  ]);
+  for (const read of [milestones, closed]) {
+    assert.ok(!read.includes("--slurp"), "a milestone read carries no --slurp");
+  }
+  assert.ok(step.includes("with the three lines below"));
   assert.ok(
     step.includes("and read them only on this rung, because an explicit title and a `versioning` value of `none` need no GitHub read"),
   );
@@ -326,7 +342,7 @@ test("the inferred version takes its base from closed milestones and tags, bumps
     "`<goal name> v<X.Y.Z>`, or `v<X.Y.Z> - <goal name>` when the most recent closed milestone that holds a version is titled `vX.Y.Z - <name>`",
     "The same component is bumped again while the composed title exists as the title of any milestone in any state, the patch for a patch proposal and the minor for a minor proposal",
     "The provenance names the tag or the closed milestone title that held the base",
-    "A failed read of either ends the run by the stop rule for a failed `git` or `gh` call",
+    "A failed read of any of the three ends the run by the stop rule for a failed `git` or `gh` call",
   ]) {
     assert.ok(inferred.includes(needle), needle);
   }
@@ -353,6 +369,7 @@ test("the inferred version takes its base from closed milestones and tags, bumps
     ),
   );
 });
+
 test("a brief opened as an issue is read only when its author has write access", () => {
   const step = skill.stepText("Read the brief");
   assert.deepEqual(
@@ -544,7 +561,7 @@ test("the checker line, its edges file, its root and its exit codes", () => {
   for (const needle of [
     "`<root>` is `<repo root>` for a `ui` body that cites a design set inside the repo, because a dirty checkout's `<readRoot>` is an export that lacks the set, and `<readRoot>` otherwise",
     "`<tag>` has no leading `#`",
-    "the edges file holds one `#<tag>` per line for the second tag of each `depends_on` string of `breakdown` and each `after` line of `build-order.js` whose first tag is the row's tag, and is empty when it has none",
+    "the edges file holds one `#<tag>` per line for the second tag of each edge string of step 8 (the `depends_on` strings of `breakdown`, step 6 and step 7) whose first tag is the row's tag, and is empty when it has none",
     "`author` receives the same strings as the row's `edges`",
     '`--invariants "<outDir>/invariants-<tag>.json"` when the row has invariants',
     "`--surface ui` when its labels hold `ui`",

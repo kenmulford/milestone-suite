@@ -12,7 +12,7 @@ const { gitEntry, supportsConfigHooks } = require("../../hooks/guard/install.js"
 
 const support = require("./support.js");
 
-const { PLUGIN, HOOKS, PROFILE, writeProfile } = support;
+const { PLUGIN, HOOKS, PROFILE, slashed, PATH_LINE, writeProfile } = support;
 const PREFIX = "milestone-driver: ";
 const RULES = [
   `${PREFIX}Source files are written only by the milestone-driver:implementer agent.`,
@@ -24,10 +24,6 @@ const temp = tempPool();
 const newRepo = repoPool();
 const gitVersion = spawnSync("git", ["--version"], { encoding: "utf8" }).stdout;
 const CONFIG_HOOKS = supportsConfigHooks(gitVersion);
-// The hook writes the data path with forward slashes on Windows, because the sh of Windows git takes them.
-const slashed = (data) => (process.platform === "win32" ? data.replace(/\\/g, "/") : data);
-const PATH_LINE = (data) =>
-  `export PATH='${slashed(data)}/shim'"$(r=$PATH:; o=; while [ -n "$r" ]; do d=\${r%%:*}; r=\${r#*:}; case $d in (*/milestone-driver/*/shims|*/milestone-driver-*/shim) ;; (*) o=$o:$d ;; esac; done; printf %s "$o")"`;
 
 // The SessionStart entry exactly as hooks.json holds it, with the one variable Claude Code fills in.
 const sessionCommand = (pluginRoot = PLUGIN) => support.hookCommand("SessionStart", undefined, pluginRoot);
