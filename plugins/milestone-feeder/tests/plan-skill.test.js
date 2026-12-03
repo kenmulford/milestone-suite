@@ -268,11 +268,8 @@ test("the title rungs run in order, with the 1.3.0 case, the milestone read and 
     "a `Milestone: <name> vX.Y.Z` line or an inline statement of the brief, or the title a caller hands in",
     "Inferred is `<goal name> v<X.Y.Z>`",
     TITLE_QUESTION,
-    "With a `v1.2.0` milestone closed, the title holds `1.3.0`",
     "never proposes a title that exists in any milestone state",
-    "the minor is bumped again while the composed title exists",
     "A decline at the question gives the goal-derived name with `Version provenance: declaration`",
-    "`versioning` value of `none` gives the goal-derived name with no version, and an absent or unknown value falls through to inference",
     "`Version provenance:` is `explicit`, `declaration`, `inferred from <tag or milestone title>` or `prompted`",
     "`AskUserQuestion`",
   ]) {
@@ -281,7 +278,7 @@ test("the title rungs run in order, with the 1.3.0 case, the milestone read and 
   const milestones = spanOf("milestones?state=all");
   assert.equal(
     milestones,
-    `gh api "repos/{owner}/{repo}/milestones?state=all&per_page=100" --paginate --jq '.[] | .title'`,
+    `gh api "repos/{owner}/{repo}/milestones?state=all&per_page=100" --paginate --jq '.[] | {title, state, closed_at}'`,
   );
   assert.deepEqual(skill.argvOf(milestones, {}), [
     "gh",
@@ -289,7 +286,7 @@ test("the title rungs run in order, with the 1.3.0 case, the milestone read and 
     "repos/{owner}/{repo}/milestones?state=all&per_page=100",
     "--paginate",
     "--jq",
-    ".[] | .title",
+    ".[] | {title, state, closed_at}",
   ]);
   assert.ok(!milestones.includes("--slurp"), "the milestone read carries no --slurp");
   assert.ok(
@@ -303,6 +300,48 @@ test("the title rungs run in order, with the 1.3.0 case, the milestone read and 
   assert.equal(tags.stdout.trim(), "v1.2.0");
 });
 
+test("the inferred version takes its base from closed milestones and tags, bumps the patch on a patch line and copies the closed title shape", () => {
+  const step = skill.stepText("Resolve the title");
+  const inferred = step.slice(
+    step.indexOf("**Inferred.**"),
+    step.indexOf("**Asked.**"),
+  );
+  for (const needle of [
+    "The base is the highest version among closed milestones and `v*` tags and never an open milestone",
+    "The inferred version is `X.Y.(Z+1)` of the base when the two most recent closed milestones that hold a version, ordered by `closed_at` with a tie going to the higher version, both carry the base's X.Y and differ only in patch, whether the base is held by a closed milestone or only by a `v*` tag, and `X.(Y+1).0` of the base in every other case",
+    "The patch condition is checked first and the next minor applies when it fails",
+    "With `v0.53.9` and `v0.53.10` closed, the title holds `0.53.11`, and `0.53.12` with a `v0.53.11` tag also present",
+    "With a `v1.2.0` milestone closed alone, the title holds `1.3.0`, and a `v0.53.11` tag with no closed milestone on `0.53` gives `0.54.0`",
+    "`<goal name> v<X.Y.Z>`, or `v<X.Y.Z> - <goal name>` when the most recent closed milestone that holds a version is titled `vX.Y.Z - <name>`",
+    "The same component is bumped again while the composed title exists as the title of any milestone in any state, the patch for a patch proposal and the minor for a minor proposal",
+    "The provenance names the tag or the closed milestone title that held the base",
+    "A failed read of either ends the run by the stop rule for a failed `git` or `gh` call",
+  ]) {
+    assert.ok(inferred.includes(needle), needle);
+  }
+  ascending(inferred, [
+    "The base is the highest",
+    "The inferred version is `X.Y.(Z+1)`",
+    "The patch condition is checked first",
+  ]);
+  for (const old of [
+    "next minor above the highest",
+    "the minor is bumped again while",
+  ]) {
+    assert.ok(!raw().includes(old), old);
+  }
+  const asked = step.slice(step.indexOf("**Asked.**"));
+  assert.ok(
+    asked.includes(
+      "When no closed milestone title and no `v*` tag holds a version, which includes a repo with only open versioned milestones, ask with `AskUserQuestion`",
+    ),
+  );
+  assert.ok(
+    step.includes(
+      "`versioning` value of `none` gives the goal-derived name with no version and the provenance `declaration`, a value of `semver` resolves by inference, and an absent or unknown value falls through to inference",
+    ),
+  );
+});
 test("a brief opened as an issue is read only when its author has write access", () => {
   const step = skill.stepText("Read the brief");
   assert.deepEqual(

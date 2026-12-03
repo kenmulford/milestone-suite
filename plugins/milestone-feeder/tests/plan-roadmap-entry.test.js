@@ -161,6 +161,26 @@ test("a roadmap title reads a versioning declaration before any GitHub read, and
   assert.ok(titles.includes("because an explicit or declared title needs no GitHub read"));
 });
 
+test("a roadmap title applies the base, patch, shape and collision rules of plan, counting each resolved title as the most recent closed milestone", () => {
+  const titles = step("Resolve the titles");
+  for (const needle of [
+    "`<name> v<X.Y.Z>`, or `v<X.Y.Z> - <name>` when the most recent closed milestone that holds a version is titled `vX.Y.Z - <name>`",
+    "The base is the highest version among closed milestones and `v*` tags and never an open milestone, and every title resolved earlier in the run counts as the most recent closed milestone",
+    "The version is `X.Y.(Z+1)` of the base when the two most recent closed milestones that hold a version, ordered by `closed_at` with a tie going to the higher version, both carry the base's X.Y and differ only in patch, and `X.(Y+1).0` of the base in every other case",
+    "The same component is bumped again while the composed title exists as the title of any milestone in any state, the patch for a patch proposal and the minor for a minor proposal",
+    "With `v0.53.9` and `v0.53.10` closed, three milestones get `0.53.11`, `0.53.12` and `0.53.13` in build order, and with `v1.2.0` closed, `1.3.0`, `1.4.0` and `1.5.0`",
+    "A failed read of either ends the run by the stop rule of `plan` for a failed `git` or `gh` call",
+    "`semver` resolves by inference and an absent or unknown value falls through to inference",
+  ]) {
+    assert.ok(titles.includes(needle), needle);
+  }
+  for (const old of [
+    "next minor above the highest",
+    "above the titles resolved before it",
+  ]) {
+    assert.ok(!titles.includes(old), old);
+  }
+});
 test("the split steps: the single-entry route, the mapping, the checked render, the one question and the first write", () => {
   const splitStep = step("Split");
   assert.ok(splitStep.includes("`milestone-feeder:breakdown`"));
@@ -180,7 +200,6 @@ test("the split steps: the single-entry route, the mapping, the checked render, 
 test("the later steps: titles in build order before the breakdown, every departure asked once before author, and one author call per milestone", () => {
   const titles = step("Resolve the titles");
   assert.ok(titles.includes("counting every title resolved earlier in the run as existing"));
-  assert.ok(titles.includes("the next minor above the highest version and above the titles resolved before it"));
   assert.ok(titles.includes("explicit, then declared, then inferred, then asked"));
   assert.ok(titles.includes("before any `breakdown` over a slice runs"));
   const slices = step("Break down the slices");
