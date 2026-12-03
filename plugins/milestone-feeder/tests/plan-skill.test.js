@@ -212,8 +212,19 @@ test("both workflows are named as the allow rules name them, and each launch lis
     for (const key of keys) assert.ok(step.includes(`\`${key}\``), `${name}: ${key}`);
   }
   const author = skill.stepText("Author");
-  for (const key of ["candidate", "siblings", "edges", "invariants"]) {
+  for (const key of ["candidates", "edges", "invariants", "tags"]) {
     assert.ok(author.includes(`\`${key}\``), key);
+  }
+  for (const stale of ["`rows`", "`siblings`", "`candidate`"]) {
+    assert.ok(!author.includes(stale), `step 8 has no per-row ${stale}`);
+  }
+  assert.ok(author.includes("`candidates` holds every candidate once, parked ones included and the candidates that steps 6 and 10 add included"));
+  assert.ok(author.includes("`edges` holds every edge string once (the `depends_on` strings of `breakdown`, step 6 and step 7)"));
+  assert.ok(author.includes("`invariants` holds the `breakdown` list once"));
+  assert.ok(author.includes("`tags` holds the candidates that are not parked"));
+  const retry = skill.stepText("Retry the failures");
+  for (const needle of ["the same `candidates`, `edges` and `invariants` as step 8", "`tags` limited to the rows whose check failed"]) {
+    assert.ok(retry.includes(needle), needle);
   }
   const breakdown = skill.stepText("Break down");
   assert.ok(
