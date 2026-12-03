@@ -17,7 +17,7 @@ const read = (file) => fs.readFileSync(file, "utf8");
 // A sentence-by-sentence test leaves most single-sentence edits green, so each file is pinned whole.
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = new Map([
-  [TRIAGE, "becded5f75d58d25fa2bff5753e5de4e554977ef9d197276375f49f259d29abd"],
+  [TRIAGE, "a87a64a10e229076b1b5551caffd9f0b807a9919f60057cd4c32dd5a194281a3"],
   [RESOLVER, "fa1360dcdaeb369ecd3a419297818d87be161d72d7bafdab14961507cf9b0189"],
 ]);
 

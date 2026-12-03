@@ -41,7 +41,8 @@ Your own checkout is the directory you start in. Run this first and write its ou
 - An issue that needs no change gets one empty commit, and its body holds the evidence: the criterion, the file you read and the test you ran.
 - An issue whose every acceptance criterion is a hand check, meaning its actor is a person acting outside the repo, gets one empty commit by the empty-commit line of step 6. The body holds one `Hand check: <criterion>` line per criterion, quoting it on one line, and no `Issue:` line, because `fold` writes the trailer.
 - Such an issue is never a failure or a question, even when the issue's text says no agent builds or closes it, because the issue closes with the milestone and its checks reach the person after the merge.
-- An issue with at least one criterion an agent can meet is built as before, so the rule above applies to a whole-hand-check issue only.
+- A criterion that needs the app launched or run on a device or simulator, beyond the commands the gates run (`unitTestCmd`, `preflightCmd` and `e2eTestCmd` of `.milestone-config/driver.json`), is build work for the code it needs and a hand check for its run, so build that code and never launch the app to check it, because only the run is beyond the gates and the reviewer returns it as `hand-check` for a person after the merge.
+- A UI test the e2e gate runs stays build work, so a criterion that test meets is not a hand check, and the gate counts only when `e2eTestCmd` is set and the `Labels:` line of the issue file holds `ui`.
 
 ## The git sequence
 
