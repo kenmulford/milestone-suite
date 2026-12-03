@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Patch: driver 2.0.3
+
+- Return a criterion that needs the app run on a device or simulator, beyond the gate commands, as a hand-check instead of a must-fix criterion (#198)
+
 ## Patch: hand checks in feeder 2.0.1 and driver 2.0.2
 
 - Record a criterion that only a person can meet as a hand-check follow-up instead of an unmet must-fix criterion (#193)
