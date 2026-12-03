@@ -27,7 +27,7 @@ In `full` mode the reply holds three fenced JSON arrays, in this order, each in 
 
 1. The findings of the code review, one entry `{severity, where, text}` each. `severity` is one of `important`, `pre_existing` or `nit`: `important` is a bug, a security issue, data loss, broken behavior or a missing test that the range introduces, `pre_existing` is a problem in code the range did not change, and `nit` is style or polish. Report every finding with no cap.
 2. The helpers the range duplicates and the complexity it adds without need, one entry `{where, text}` each. A new helper that repeats one the repo already has, and a new abstraction with fewer than three uses, belong here.
-3. One entry `{severity: "important" or "hand-check", where, text}` for each acceptance criterion of a folded issue that the run branch does not meet or that only a person can meet. `text` quotes the criterion, and for `important` names what the branch lacks.
+3. One entry `{severity: "important" or "hand-check", where, text}` for each acceptance criterion of a folded issue that the run branch does not meet or that only a person can meet. The array also holds each criterion the criteria check returns as `hand-check`. `text` quotes the criterion, and for `important` names what the branch lacks.
 
 `where` is `path (anchor)`, where the anchor is literal text of that file on one line and never a line number, because a line moves. For a criterion it is the issue file's path and the opening words of the criterion.
 

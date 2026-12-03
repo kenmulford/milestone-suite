@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.4
+
+- The implementer and the reviewer share one definition of a hand check: a criterion that needs the app launched or run on a device or simulator, beyond the commands the gates run, is a hand check for the implementer's empty-commit rule as well as `hand-check` for the reviewer, the implementer never launches the app for it, and the reviewer's criteria array holds each `hand-check` criterion, because the implementer still defined a hand check as a person acting outside the repo, so an app-run issue took no empty-commit path and an agent could launch the app for a criterion only a person can meet after the merge. A UI test the e2e gate runs stays build work.
+
 ## 2.0.3
 
 - A criterion that needs the app launched or run on a device or simulator, beyond the commands the gates run, is returned by the reviewer with severity `hand-check` and recorded in `finish.json` with `mustFix` false, because no build or fix step launches the app and an `important` entry would stay open through ready and the fix bound. A criterion the gate commands meet, such as a UI test inside the `e2e` command, is judged as usual.

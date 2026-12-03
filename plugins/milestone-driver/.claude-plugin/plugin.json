@@ -1,6 +1,6 @@
 {
   "name": "milestone-driver",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "drives a GitHub milestone to completion, one issue at a time",
   "author": { "name": "Ken Mulford" },
   "license": "MIT",

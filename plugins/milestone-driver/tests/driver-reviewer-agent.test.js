@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "a2cc4dcf66baac264ebeb5c997e323c8968d08bedf4d0c77f87285018ea3ba0a";
+const DIGEST = "2da9a153cf1f1ed2d220dd3d892e2166fffd28d1d6d95f177606a13797b4ede0";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -105,6 +105,16 @@ test("reviewer: a criterion that needs the app run on a device or simulator beyo
   ]) {
     assert.ok(section.includes(clause), clause);
   }
+});
+
+test("reviewer: the criteria array also holds each criterion the criteria check returns as hand-check", () => {
+  const text = read();
+  const clause = "The array also holds each criterion the criteria check returns as `hand-check`.";
+  assert.equal(text.split(clause).length - 1, 1);
+  const section = text.slice(text.indexOf("## What you return"), text.indexOf("## The criteria check"));
+  assert.ok(section.includes(clause));
+  const third = section.slice(section.indexOf("3. One entry"), section.indexOf("`where` is"));
+  assert.ok(third.includes(clause));
 });
 
 test("reviewer: reads the gate commands from driver.json and the ui label from the issue file, and counts e2e only when it ran", () => {
