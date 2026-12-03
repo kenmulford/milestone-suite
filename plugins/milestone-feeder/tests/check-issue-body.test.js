@@ -202,6 +202,27 @@ test("a bracket expression opening with a closing bracket reads it as a member",
   assert.equal(got.out, 'sites searched: expected "src/m.txt" in the body, found none\n');
 });
 
+test("a /documentation/ head is skipped in the heading and the anchor form and no other absolute head is", () => {
+  const root = tmp("cib-docpath-");
+  fs.writeFileSync(path.join(root, "none.txt"), "");
+  const heading = "`/documentation/swiftui/view#Overview`";
+  const anchor = "`/documentation/swiftui/view (Overview)`";
+  const invariants = path.join(root, "invariants.json");
+  fs.writeFileSync(invariants, JSON.stringify([{ key: "k", value: heading, citation: "c", applies_to: [] }]));
+  const body = (line) => `## Acceptance criteria\n\n- [ ] ${line}\n`;
+  assert.deepEqual(runIn(root, body(`Cite ${heading} here.`), ["--invariants", invariants]), { status: 0, out: "", err: "" });
+  assert.deepEqual(runIn(root, body(`Cite ${anchor} here.`)), { status: 0, out: "", err: "" });
+  const found = (line) => runIn(root, body(`Cite ${line} here.`)).out;
+  const outside = (head) => `citation: expected a path inside the repo root, found "${head}"\n`;
+  assert.equal(found("`/documentationx/a.md#Heading`"), outside("/documentationx/a.md"));
+  assert.equal(found("`/documentation/../a.md#Heading`"), outside("/documentation/../a.md"));
+  assert.equal(found("`/other/a.md (Heading)`"), outside("/other/a.md"));
+  assert.equal(
+    found("`documentation/a.md#Heading`"),
+    'citation: expected a heading "Heading" in documentation/a.md, found 0 (no readable file)\n',
+  );
+});
+
 test("an unreadable body, a bad --mode and a missing flag value exit 2 with one stderr line", () => {
   const root = tmp("cib-usage-");
   const bodyFile = path.join(root, "body.md");

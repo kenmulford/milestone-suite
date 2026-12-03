@@ -31,6 +31,7 @@ const DEPENDENCIES_HEADING = "## Dependencies";
 const PLATFORM_LABEL = "Platform source:";
 const QUOTED_SPAN = /"[^"]*"|“[^”]*”/g;
 const PATH_GUARD = /^[/~]|\.\.|\\|:/;
+const DOC_HEAD = "/documentation/";
 
 class InputError extends Error {}
 
@@ -265,6 +266,11 @@ function checkInvariants(ctx) {
   }
 }
 
+// A head starting with "/documentation/" is the path form of an external documentation page, which the repo root cannot resolve, so it is skipped like a URL head. A ".." in it still reaches the path guard.
+function isExternalHead(head) {
+  return head.includes("://") || (head.startsWith(DOC_HEAD) && !head.includes(".."));
+}
+
 // A heading span is `path#Heading`: a head with no whitespace holding "/" or ".", text after the first "#". It is read as that form only, never as `path (anchor)`, and not on a "Platform source:" line.
 // An anchor span is `path (anchor)`: it ends with ")" and holds " (". A head with no "/" or ".", an empty anchor, "new" and a "§" head are skipped, and so is a URL head.
 function classify(span, platformLine) {
@@ -274,14 +280,14 @@ function classify(span, platformLine) {
     if (platformLine) return null;
     const head = span.slice(0, hash);
     const heading = span.slice(hash + 1);
-    if (heading === "" || /\s/.test(head) || !/[/.]/.test(head) || head.includes("://")) return null;
+    if (heading === "" || /\s/.test(head) || !/[/.]/.test(head) || isExternalHead(head)) return null;
     return { kind: "heading", head, heading };
   }
   if (!span.endsWith(")") || paren < 0) return null;
   const head = span.slice(0, paren);
   const anchor = span.slice(paren + 2, -1);
   if (head === "" || head.includes("§") || !/[/.]/.test(head)) return null;
-  if (anchor === "" || anchor === "new" || head.includes("://")) return null;
+  if (anchor === "" || anchor === "new" || isExternalHead(head)) return null;
   return { kind: "anchor", head, anchor };
 }
 
