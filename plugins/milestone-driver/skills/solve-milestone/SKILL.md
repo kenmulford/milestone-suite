@@ -11,7 +11,7 @@ description: This skill should be used when the user types /milestone-driver:sol
 | 2 | `engine.js begin` | Tracked changes: the `stop` text names the files, and the run ends. Any other `stop`, `error` or stderr text is one red line, and the run ends. |
 | 3 | `engine.js brief`, then `triage-issues`, with the process audit beside it when due | A null triage and a failed process check: step 3. |
 | 4 | Post the Triage and Resolved comments. Run `/milestone-feeder:remediate <n>` once per blocked issue, then `brief` and triage for those once more | `milestone-feeder` absent: one line, and the issue parks. |
-| 5 | Raise each parked issue: `needs decision`, one `🔴 Parked - ` comment, one red line with the question and a default, one PushNotification. Run `brief` and launch `build` in the same turn | All parked and nothing folded: end. |
+| 5 | Raise each parked issue: `needs decision`, one `🔴 Parked - ` comment, one red line with the question and a default, one PushNotification. Run `brief`, follow the start section of `trello.md` and launch `build` in the same turn | All parked and nothing folded: end. |
 | 6 | `build` | A `halted` build, an `error` and a `build` that does not run: step 6. An issue that fails three tries: step 7. |
 | 7 | Raise each issue that parked in `build` as in step 5. `🔴 Blocked - ` comment and `needs decision` on each issue that failed three tries | Nothing folded: end, no push. |
 | 8 | `engine.js save`, `git switch <run branch>`, then the CHANGELOG commit | Tracked changes left after `save`: name them in one red line and stop before the switch, because they are a person's. Failed switch: one red line, stop. Failed commit: restore `CHANGELOG.md`, one line, go on. |
@@ -143,6 +143,8 @@ An issue is parked when triage parks it or outside-parks it, or `build` returns 
    `gh issue edit "<n>" --remove-label "needs design"`
 
    `gh issue edit "<n>" --remove-label "blocked"`
+
+When `integrations.trello.boardId` is set in the profile and the launch below has at least one issue, read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/trello.md` with the Read tool and follow its start section here, after the brief line of item 5 and before the `build` launch, in the same turn. A run that launches no `build` moves no card, and with the key unset nothing about Trello is read or printed. A failed call there prints one line and the launch follows, because Trello is never a gate.
 
 Then launch `build` in the same turn, with the `issues` of that brief that triage marks clean or advisory only, less each number its `folded` lists, each in its `changed`, which is held, and each in its `outside`, because a run builds only what was triaged as written. An issue of `changed` gets the board notice `Notice: #<n> changed after its triage, so it was not built in this run.` and an issue the brief no longer lists is dropped. With no such issue and nothing folded the run ends. With no such issue and an issue folded, steps 6 and 7 are marked skipped and the run goes on at step 8.
 
@@ -324,6 +326,7 @@ A run continued at step 8, 10, 13 or 15 lacks the values below, each with the on
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" state --milestone "<milestone>" --repo "<root>"`
 
 - An entry at 8, 10, 13 or 15 first runs the read-config line, the `domainSkills` expansion and the `.project/` Glob of step 3, because the launch tables read their results and an entry skips steps 3 to 7.
+- An entry at 8, 10 or 15 moves no card at the start, because those entries skip steps 3 to 7.
 - An entry at 10 first runs the save line, the status line and the switch line of step 8, with the tracked-changes stop of that step, because the three lines are what puts the run branch under the working tree without carrying a person's changes, then the brief line of step 9 item 1, because the folded titles and the `issue-<n>.md` files come from it, then step 10. `<sha>` is the `commit` of `ready`, which the line below prints again, because it is safe to run twice.
 
   `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" ready --run "<run branch>" --repo "<root>"`

@@ -52,6 +52,8 @@ Step 5 removes `needs decision`, `needs design` and `blocked` from an issue that
 
 Step 16 adds the label `in progress` to an open issue with unmerged work, and the close-out removes it when the issue ships. Unmerged work is an `Issue: #<n>` trailer on the run branch above the integration branch, or the last commit of a failed `build`. The label is no park label, so a labeled issue builds on the next run. A repo that kept the 1.x label gets no create call, because its name matches ignoring case, and a repo without it gets the label at the first issue that needs it.
 
+With `integrations.trello.boardId` set, the card of the milestone moves between three lists of the board: `Queue`, `In Progress` and `In Review`. It moves to `In Progress` when a build starts, at step 5 before the `build` launch, and to `In Review` at the close-out. The driver creates no list, so a board without the in-progress list prints `Trello: move skipped - list <inProgress> missing` once per run until its owner adds that list or names another in `integrations.trello.lists.inProgress`.
+
 Only the main session runs `git push`, `gh pr create`, `gh pr merge` and `gh issue close`. An agent never does.
 
 `solve-issue` runs the same 17 steps for a list of one issue at width 1. It writes no CHANGELOG entry at step 8 and closes no milestone. Its halt line prints the issue number where a milestone run prints the milestone number. A milestone run prints `🔴 Milestone <number> halted before the PR (cap spent): <items>`.

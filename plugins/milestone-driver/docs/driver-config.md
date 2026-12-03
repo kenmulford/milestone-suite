@@ -31,7 +31,7 @@ A default of `none` means the key has no default: leave it out and the feature i
 | `integrationBranchProtection` | `string` | `none` | The answer recorded for the integration branch: `floor`, `none` or `external`. The bootstrapper reads it and the driver does not. |
 | `stack` | `string` | `none` | The detected stack, one of `node \| python \| dotnet \| maui \| rust \| plugin \| none`. The bootstrapper reads it for the setup step of the CI workflow and the driver does not. |
 | `stackVersionFile` | `string` | `none` | The path of the version file of the stack, such as `.nvmrc`. The bootstrapper reads it and the driver does not. |
-| `integrations.trello.boardId` | `string` | `none` | The Trello board. Set, the close-out reads the Trello reference and ticks, moves and comments on the card of the milestone. Unset, nothing about Trello is read or printed. |
+| `integrations.trello.boardId` | `string` | `none` | The Trello board. Set, the start of a build and the close-out read the Trello reference, which moves the card of the milestone at the start and ticks, moves and comments on it at the close-out. Unset, nothing about Trello is read or printed. |
 | `integrations.trello.lists.inProgress` | `string` | `In Progress` | The list that the card moves to when a build starts. It is matched case-sensitively and never created. |
 | `integrations.trello.lists.inReview` | `string` | `In Review` | The list that the card moves to once every issue is closed. It is matched case-sensitively and never created. |
 | `integrations.trello.lists.queue` | `string` | `Queue` | The queue list of the Trello board. `milestone-feeder` reads it and never creates the list. The driver does not read it. |

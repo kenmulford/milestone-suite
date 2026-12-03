@@ -145,7 +145,7 @@ const ROW_PINS = {
   2: [["engine.js begin"], ["Tracked changes", "names the files"]],
   3: [["`engine.js brief`, then `triage-issues`", "with the process audit beside it when due"], ["A null triage and a failed process check: step 3"]],
   4: [["Triage and Resolved comments", "/milestone-feeder:remediate <n>"], ["`milestone-feeder` absent: one line, and the issue parks"]],
-  5: [["`needs decision`", "`\u{1F534} Parked - `", "PushNotification", "launch `build` in the same turn"], ["All parked and nothing folded: end"]],
+  5: [["`needs decision`", "`\u{1F534} Parked - `", "PushNotification", "the start section of `trello.md`", "launch `build` in the same turn"], ["All parked and nothing folded: end"]],
   6: [["`build`"], ["A `halted` build, an `error` and a `build` that does not run: step 6", "An issue that fails three tries: step 7"]],
   7: [["`\u{1F534} Blocked - `", "`needs decision`"], ["Nothing folded: end, no push"]],
   8: [
@@ -357,6 +357,35 @@ test("the entries at 10, 13 and 15 name the values the run lacks and the one com
     "`<round>` is the `round` of `<run folder>/finish.json`",
     "run branch and `<run folder>`",
   ]) assert.ok(entries.includes(s), s);
+});
+
+test("step 5 follows the start section of trello.md after the brief line and before the build launch, and an entry at 8, 10 or 15 moves no card", () => {
+  const five = stepOf(M.body, 5);
+  const trello = "${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/trello.md";
+  const at = five.indexOf(trello);
+  assert.ok(at > five.indexOf("\n5. Run the brief line of step 3."), "after the brief line");
+  assert.ok(at < five.indexOf("launch `build` in the same turn"), "before the build launch");
+  contains(five, [
+    "When `integrations.trello.boardId` is set in the profile and the launch below has at least one issue",
+    "follow its start section here, after the brief line of item 5 and before the `build` launch, in the same turn",
+    "A run that launches no `build` moves no card, and with the key unset nothing about Trello is read or printed",
+    "A failed call there prints one line and the launch follows, because Trello is never a gate",
+  ]);
+  contains(sectionOf(M.body, "Entries"), ["An entry at 8, 10 or 15 moves no card at the start, because those entries skip steps 3 to 7."]);
+  assert.ok(fs.existsSync(path.join(PLUGIN, "skills", "solve-milestone", "references", "trello.md")));
+});
+
+test("solve-issue runs no start section, and the README and the config page name the start move, the three lists and the one line a board without the list prints", () => {
+  contains(sectionOf(I.body, "Differences"), ["No start section of `trello.md` runs at step 5 and nothing is printed for it, because the close-out already prints `Trello: card skipped - no milestone`."]);
+  contains(read(path.join(PLUGIN, "README.md")), [
+    "the card of the milestone moves between three lists of the board: `Queue`, `In Progress` and `In Review`",
+    "It moves to `In Progress` when a build starts, at step 5 before the `build` launch, and to `In Review` at the close-out",
+    "a board without the in-progress list prints `Trello: move skipped - list <inProgress> missing` once per run until its owner adds that list or names another in `integrations.trello.lists.inProgress`",
+  ]);
+  const row = read(path.join(PLUGIN, "docs", "driver-config.md")).split("\n").find((l) => l.startsWith("| `integrations.trello.boardId` |"));
+  assert.ok(row);
+  assert.ok(row.includes("Set, the start of a build and the close-out read the Trello reference"), row);
+  assert.ok(row.includes("Unset, nothing about Trello is read or printed"), row);
 });
 
 test("the values name the argument, quote the title in single quotes with each quote written '\\'' and fold nothing into a command", () => {
