@@ -1,0 +1,9 @@
+{
+  "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+  "asOf": "2026-12-03",
+  "models": {
+    "claude-fable-5-2": { "input": 8, "cacheWrite5m": 10, "cacheWrite1h": 16, "cacheRead": 0.2, "output": 40 },
+    "claude-opus-5-5": { "input": 4, "cacheWrite5m": 5, "cacheWrite1h": 8, "cacheRead": 0.2, "output": 20 },
+    "claude-sonnet-5-5": { "input": 2, "cacheWrite5m": 2.5, "cacheWrite1h": 4, "cacheRead": 0.1, "output": 10 }
+  }
+}
