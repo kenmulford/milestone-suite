@@ -836,7 +836,7 @@ test("the allowed character set stands once, in plan-template.md", () => {
     path.join(PLAN_DIR, "SKILL.md"),
     path.join(PLAN_DIR, "entries.md"),
     path.join(PLUGIN, "skills", "apply", "SKILL.md"),
-    path.join(PLUGIN, "skills", "apply", "steps.md"),
+    path.join(PLUGIN, "skills", "apply", "references", "steps.md"),
     path.join(PLUGIN, "skills", "update", "SKILL.md"),
   ])
     assert.ok(!read(file).includes(set), `${file} restates the set`);
@@ -917,7 +917,9 @@ test("a docs block holds no ## line, in a fence or comment too, and closes every
 });
 
 test("plan-template.md and apply's steps.md agree on a none docs block", () => {
-  const steps = read(path.join(PLUGIN, "skills", "apply", "steps.md"));
+  const steps = read(
+    path.join(PLUGIN, "skills", "apply", "references", "steps.md"),
+  );
   assert.ok(steps.includes("A `none` block with no text is not written"));
   assert.ok(steps.includes("a `none` block that holds text is written"));
 });

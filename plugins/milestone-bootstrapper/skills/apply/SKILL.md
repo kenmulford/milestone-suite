@@ -1,13 +1,13 @@
 ---
 name: apply
-description: Writes the confirmed bootstrap plan into the repo in nine fixed steps, which are the standing docs, the config files, labels, branches, the CI workflow, branch protection, the CLAUDE.md pointer, permission rules and .worktreeinclude. Starts only when the user types /milestone-bootstrapper:apply, after /milestone-bootstrapper:plan wrote the plan.
+description: This skill should be used when the user asks to run "/milestone-bootstrapper:apply", after /milestone-bootstrapper:plan wrote the plan. It writes the confirmed bootstrap plan into the repo in nine fixed steps, which are the standing docs, the config files, labels, branches, the CI workflow, branch protection, the CLAUDE.md pointer, permission rules and .worktreeinclude, and it starts only when the user types that command.
 argument-hint: "[plan path]"
 disable-model-invocation: true
 ---
 
 # apply
 
-`apply` writes the plan file that `plan` wrote and the user confirmed. It runs the nine steps of [steps.md](steps.md) in the order that file lists, each owned by one script or one rule of that file, and ends with one report. It re-detects, re-asks and re-plans nothing, because the plan holds every decision. The plan's format is defined once, in [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md).
+`apply` writes the plan file that `plan` wrote and the user confirmed. It runs the nine steps of [steps.md](${CLAUDE_PLUGIN_ROOT}/skills/apply/references/steps.md) in the order that file lists, each owned by one script or one rule of that file, and ends with one report. It re-detects, re-asks and re-plans nothing, because the plan holds every decision. The plan's format is defined once, in [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md).
 
 The plugin root is `${CLAUDE_PLUGIN_ROOT}`. The files this skill reads name it as the variable CLAUDE_PLUGIN_ROOT, which the shell does not hold, because only a SKILL.md is substituted, so put this path in its place in every command and every read.
 

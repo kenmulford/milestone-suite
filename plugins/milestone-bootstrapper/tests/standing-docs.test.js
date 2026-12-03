@@ -8,7 +8,7 @@ const { readText: read } = require("../scripts/consumer.js");
 const { scan } = require("../scripts/write-project-docs.js");
 
 const PLUGIN = path.join(__dirname, "..");
-const TEMPLATES = path.join(PLUGIN, "skills", "apply", "templates");
+const ASSETS = path.join(PLUGIN, "skills", "apply", "assets");
 const CONTRACT = JSON.parse(
   fs.readFileSync(path.join(PLUGIN, "contracts", "standing-docs.json"), "utf8"),
 );
@@ -16,7 +16,7 @@ const CONTRACT = JSON.parse(
 function templateHeadings() {
   const out = {};
   for (const doc of Object.keys(CONTRACT)) {
-    const lines = read(path.join(TEMPLATES, doc)).split("\n");
+    const lines = read(path.join(ASSETS, doc)).split("\n");
     out[doc] = scan(lines).headings.map((h) => h.text);
   }
   return out;
@@ -48,9 +48,9 @@ test("the six templates hold the 36 pinned headings in order", () => {
   assert.deepEqual(pinProblems(templateHeadings(), CONTRACT), []);
 });
 
-test("the templates folder holds the six docs and tokens.json only", () => {
+test("the assets folder holds the six docs and tokens.json only", () => {
   assert.deepEqual(
-    fs.readdirSync(TEMPLATES).sort(),
+    fs.readdirSync(ASSETS).sort(),
     [...Object.keys(CONTRACT), "tokens.json"].sort(),
   );
 });
@@ -94,7 +94,7 @@ test("the pin check fails on a rename, a reorder, an addition and a removal", ()
 
 test("each template is a title, a short comment, then a lead-in and a [TBD] block per heading", () => {
   for (const doc of Object.keys(CONTRACT)) {
-    const lines = read(path.join(TEMPLATES, doc)).split("\n");
+    const lines = read(path.join(ASSETS, doc)).split("\n");
     const { headings } = scan(lines);
     assert.match(lines[0], /^# \S/, `${doc} starts with a title`);
     assert.equal(lines[lines.length - 1], "", `${doc} ends with a newline`);
@@ -118,7 +118,7 @@ test("each template is a title, a short comment, then a lead-in and a [TBD] bloc
 
 test("a template names no slash command, no plugin path and no em dash", () => {
   for (const doc of [...Object.keys(CONTRACT), "tokens.json"]) {
-    const text = read(path.join(TEMPLATES, doc));
+    const text = read(path.join(ASSETS, doc));
     assert.ok(
       !text.includes(String.fromCharCode(0x2014)),
       `${doc} has an em dash`,
@@ -129,7 +129,7 @@ test("a template names no slash command, no plugin path and no em dash", () => {
 });
 
 test("tokens.json parses and keeps the old keys", () => {
-  const tokens = JSON.parse(read(path.join(TEMPLATES, "tokens.json")));
+  const tokens = JSON.parse(read(path.join(ASSETS, "tokens.json")));
   assert.deepEqual(Object.keys(tokens), [
     "$comment",
     "color",

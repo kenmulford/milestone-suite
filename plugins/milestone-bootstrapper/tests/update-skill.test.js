@@ -11,7 +11,9 @@ const PLUGIN = path.join(__dirname, "..");
 const UPDATE_DIR = path.join(PLUGIN, "skills", "update");
 
 const SKILL = read(path.join(UPDATE_DIR, "SKILL.md"));
-const STEPS = read(path.join(PLUGIN, "skills", "apply", "steps.md"));
+const STEPS = read(
+  path.join(PLUGIN, "skills", "apply", "references", "steps.md"),
+);
 const APPLY = read(path.join(PLUGIN, "skills", "apply", "SKILL.md"));
 const ROOT = "${CLAUDE_PLUGIN_ROOT}";
 
@@ -191,8 +193,8 @@ function checkSkill(text, steps) {
   const items = loopItems(text);
 
   // One place per rule: the skill links the step list and the plan format.
-  if (!text.includes(`](${ROOT}/skills/apply/steps.md)`))
-    add("SKILL.md does not link skills/apply/steps.md");
+  if (!text.includes(`](${ROOT}/skills/apply/references/steps.md)`))
+    add("SKILL.md does not link skills/apply/references/steps.md");
   if (!text.includes(`](${ROOT}/skills/plan/plan-template.md)`))
     add("SKILL.md does not link plan-template.md");
   if (
@@ -243,7 +245,7 @@ function checkSkill(text, steps) {
       "the read of plan-template.md first",
     ],
     [
-      `then apply's SKILL.md and [steps.md](${ROOT}/skills/apply/steps.md)`,
+      `then apply's SKILL.md and [steps.md](${ROOT}/skills/apply/references/steps.md)`,
       "the read of apply's SKILL.md and steps.md",
     ],
     [`${ROOT}/skills/apply/SKILL.md)`, "the link to apply/SKILL.md"],
@@ -455,7 +457,9 @@ test("every script and contract file the skill names exists", () => {
       fs.existsSync(path.join(PLUGIN, "scripts", m[1])),
       `${m[1]} is missing`,
     );
-  for (const m of SKILL.matchAll(/skills\/([\w-]+)\/([\w-]+\.md)/g))
+  for (const m of SKILL.matchAll(
+    /skills\/([\w-]+)\/((?:[\w-]+\/)?[\w-]+\.md)/g,
+  ))
     assert.ok(
       fs.existsSync(path.join(PLUGIN, "skills", m[1], m[2])),
       `${m[1]}/${m[2]} is missing`,
@@ -611,8 +615,8 @@ const MUTATIONS = [
   ["uses a ../ link", (t) => `${t}\nSee ../apply/steps.md.\n`, "../ path"],
   [
     "links steps.md by a relative path",
-    (t) => t.replaceAll(`](${ROOT}/skills/apply/steps.md)`, "](steps.md)"),
-    "does not link skills/apply/steps.md",
+    (t) => t.replaceAll(`](${ROOT}/skills/apply/references/steps.md)`, "](steps.md)"),
+    "does not link skills/apply/references/steps.md",
   ],
   [
     "drops the plan-template link",
