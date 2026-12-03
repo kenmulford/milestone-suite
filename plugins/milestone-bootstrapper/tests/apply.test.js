@@ -14,7 +14,7 @@ const SCRIPTS = path.join(PLUGIN, "scripts");
 const SKILL = read(path.join(APPLY, "SKILL.md"));
 const STEPS = read(path.join(APPLY, "references", "steps.md"));
 const PLAN_TEMPLATE = read(
-  path.join(PLUGIN, "skills", "plan", "plan-template.md"),
+  path.join(PLUGIN, "skills", "plan", "references", "plan-template.md"),
 );
 
 const STEP_NAMES = [
@@ -142,7 +142,7 @@ const LOOP_RULES = [
       "any other exit ends the run with its stderr line",
       'every command runs from the root (`git -C "<root>"`',
       "every path is relative to it",
-      "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) first, a read that runs no command",
+      "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) first, a read that runs no command",
       "refuse the path by the stop rule when the first is not inside the second",
     ],
   ],
@@ -256,7 +256,7 @@ function checkSkill(text) {
   const items = loopItems(text);
   const first = items[0] || "";
   const readAt = first.indexOf(
-    "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) first",
+    "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) first",
   );
   if (readAt === -1 || readAt > first.indexOf("git rev-parse"))
     add("loop step 1 does not read plan-template.md before the name check");
@@ -293,7 +293,7 @@ function checkSkill(text) {
 
   if (!text.includes(`](${ROOT}/skills/apply/references/steps.md)`))
     add("SKILL.md does not link skills/apply/references/steps.md");
-  if (!text.includes(`](${ROOT}/skills/plan/plan-template.md)`))
+  if (!text.includes(`](${ROOT}/skills/plan/references/plan-template.md)`))
     add("SKILL.md does not link plan-template.md");
   if (
     /^State: /m.test(text) ||
@@ -309,7 +309,7 @@ function checkSkill(text) {
   const needs = [
     ["refused: <path> is outside the repo", "the refusal line"],
     [
-      "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) lists under Allowed characters",
+      "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) lists under Allowed characters",
       "the pointer at the allowed characters of plan-template.md",
     ],
     ["a `..` part", "the `..` part"],
@@ -662,7 +662,7 @@ function checkSteps(text, ctx) {
   if (
     !branchRule ||
     !branchRule.includes(
-      "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) lists under Allowed characters",
+      "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) lists under Allowed characters",
     ) ||
     !branchRule.includes("A branch name from `driver.json` or the plan with") ||
     !branchRule.includes("not read")
@@ -879,6 +879,10 @@ const addFlag = (needle, flag) => (text) => {
   return lines.join("\n");
 };
 
+// Puts every link to a moved plan file back at the folder it left.
+const toOldPath = (text) =>
+  text.replaceAll("skills/plan/references/", "skills/plan/");
+
 const SKILL_MUTATIONS = [
   [
     "drops the JSON parse rule",
@@ -968,10 +972,35 @@ const SKILL_MUTATIONS = [
   [
     "drops the read of plan-template.md from loop step 1",
     replaceText(
-      "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/plan-template.md) first",
+      "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) first",
       "Skip plan-template.md",
     ),
     "does not read plan-template.md before the name check",
+  ],
+  [
+    "links plan-template.md at its old path",
+    toOldPath,
+    "does not link plan-template.md",
+  ],
+  [
+    "reads plan-template.md at its old path in loop step 1",
+    replaceText(
+      "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) first",
+      toOldPath(
+        "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) first",
+      ),
+    ),
+    "does not read plan-template.md before the name check",
+  ],
+  [
+    "points the allowed characters rule at the old path",
+    replaceText(
+      "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md)",
+      toOldPath(
+        "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md)",
+      ),
+    ),
+    "the stop rules lack the pointer at the allowed characters of plan-template.md",
   ],
   [
     "restates the allowed characters",
@@ -1076,6 +1105,11 @@ const STEPS_MUTATIONS = [
     "drops the branch name rule",
     removeLine("goes into no command"),
     "branch name rule",
+  ],
+  [
+    "links plan-template.md at its old path in the branch name rule",
+    toOldPath,
+    "the intro lacks the branch name rule",
   ],
   [
     "restates the allowed characters",

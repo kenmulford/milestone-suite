@@ -195,7 +195,7 @@ function checkSkill(text, steps) {
   // One place per rule: the skill links the step list and the plan format.
   if (!text.includes(`](${ROOT}/skills/apply/references/steps.md)`))
     add("SKILL.md does not link skills/apply/references/steps.md");
-  if (!text.includes(`](${ROOT}/skills/plan/plan-template.md)`))
+  if (!text.includes(`](${ROOT}/skills/plan/references/plan-template.md)`))
     add("SKILL.md does not link plan-template.md");
   if (
     /^State: /m.test(text) ||
@@ -241,7 +241,7 @@ function checkSkill(text, steps) {
       "the pointer at apply's loop steps",
     ],
     [
-      `Read [plan-template.md](${ROOT}/skills/plan/plan-template.md) first, because the allowed character set of the path check lives there`,
+      `Read [plan-template.md](${ROOT}/skills/plan/references/plan-template.md) first, because the allowed character set of the path check lives there`,
       "the read of plan-template.md first",
     ],
     [
@@ -451,19 +451,44 @@ test("apply's SKILL.md holds the no-plan line, the malformed-plan line and the h
   assert.deepEqual(checkApplyTexts(APPLY), []);
 });
 
-test("every script and contract file the skill names exists", () => {
-  for (const m of SKILL.matchAll(/scripts\/([\w-]+\.js)/g))
-    assert.ok(
-      fs.existsSync(path.join(PLUGIN, "scripts", m[1])),
-      `${m[1]} is missing`,
-    );
-  for (const m of SKILL.matchAll(
-    /skills\/([\w-]+)\/((?:[\w-]+\/)?[\w-]+\.md)/g,
+// A skill file path is skills/<skill>/<file>.md or skills/<skill>/references/<file>.md.
+function missingFiles(text, exists) {
+  const missing = [];
+  for (const m of text.matchAll(/scripts\/([\w-]+\.js)/g))
+    if (!exists(path.join(PLUGIN, "scripts", m[1])))
+      missing.push(`${m[1]} is missing`);
+  for (const m of text.matchAll(
+    /skills\/([\w-]+)\/((?:references\/)?[\w-]+\.md)/g,
   ))
-    assert.ok(
-      fs.existsSync(path.join(PLUGIN, "skills", m[1], m[2])),
-      `${m[1]}/${m[2]} is missing`,
-    );
+    if (!exists(path.join(PLUGIN, "skills", m[1], m[2])))
+      missing.push(`${m[1]}/${m[2]} is missing`);
+  return missing;
+}
+
+test("every script and contract file the skill names exists", () => {
+  assert.deepEqual(missingFiles(SKILL, fs.existsSync), []);
+});
+
+test("the existence check resolves a references/ path and fails when that file is missing", () => {
+  const template = path.join(
+    PLUGIN,
+    "skills",
+    "plan",
+    "references",
+    "plan-template.md",
+  );
+  assert.ok(SKILL.includes(`${ROOT}/skills/plan/references/plan-template.md`));
+  assert.deepEqual(
+    [...new Set(missingFiles(SKILL, (file) => file !== template))],
+    ["plan/references/plan-template.md is missing"],
+  );
+  assert.deepEqual(
+    missingFiles(
+      `See ${ROOT}/skills/plan/references/no-such-file.md.`,
+      fs.existsSync,
+    ),
+    ["plan/references/no-such-file.md is missing"],
+  );
 });
 
 // ---- the check fails on a broken file ----
@@ -484,6 +509,10 @@ const replaceText = (from, to) => (text) => {
   assert.ok(text.includes(from), `text lacks ${from}`);
   return text.replace(from, to);
 };
+
+// Puts every link to a moved plan file back at the folder it left.
+const toOldPath = (text) =>
+  text.replaceAll("skills/plan/references/", "skills/plan/");
 
 // Swaps two whole numbered items of the loop.
 const swapItems = (a, b) => (text) => {
@@ -622,10 +651,25 @@ const MUTATIONS = [
     "drops the plan-template link",
     (t) =>
       t.replaceAll(
-        `](${ROOT}/skills/plan/plan-template.md)`,
+        `](${ROOT}/skills/plan/references/plan-template.md)`,
         "](plan-template.md)",
       ),
     "does not link plan-template.md",
+  ],
+  [
+    "links plan-template.md at its old path",
+    toOldPath,
+    "does not link plan-template.md",
+  ],
+  [
+    "reads plan-template.md at its old path in the first stop rule",
+    replaceText(
+      `Read [plan-template.md](${ROOT}/skills/plan/references/plan-template.md) first`,
+      toOldPath(
+        `Read [plan-template.md](${ROOT}/skills/plan/references/plan-template.md) first`,
+      ),
+    ),
+    "the read of plan-template.md first",
   ],
   [
     "restates the plan format",

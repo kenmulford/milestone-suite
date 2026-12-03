@@ -9,6 +9,7 @@ const { scan } = require("../scripts/write-project-docs.js");
 
 const PLUGIN = path.join(__dirname, "..");
 const PLAN_DIR = path.join(PLUGIN, "skills", "plan");
+const PLAN_REFS = path.join(PLAN_DIR, "references");
 const FIXTURES = path.join(__dirname, "fixtures", "live-check");
 
 function readJson(name) {
@@ -134,7 +135,7 @@ function checkEntries(text, contract) {
   return problems;
 }
 
-const ENTRIES = read(path.join(PLAN_DIR, "entries.md"));
+const ENTRIES = read(path.join(PLAN_REFS, "entries.md"));
 
 test("every heading of the six standing docs is unique across the docs", () => {
   const all = Object.values(DOCS).flat();
@@ -251,8 +252,43 @@ const SKILL = read(path.join(PLAN_DIR, "SKILL.md"));
 
 test("SKILL.md is under 500 lines and links both files one level deep", () => {
   assert.ok(SKILL.split("\n").length < 500);
-  assert.match(SKILL, /\]\(entries\.md\)/);
-  assert.match(SKILL, /\]\(plan-template\.md\)/);
+  assert.ok(
+    SKILL.includes(
+      "[entries.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/entries.md)",
+    ),
+  );
+  assert.ok(
+    SKILL.includes(
+      "[plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md)",
+    ),
+  );
+});
+
+test("plan holds only SKILL.md and references/, and no file names the old paths", () => {
+  assert.deepEqual(fs.readdirSync(PLAN_DIR).sort(), [
+    "SKILL.md",
+    "references",
+  ]);
+  assert.deepEqual(fs.readdirSync(PLAN_REFS).sort(), [
+    "entries.md",
+    "plan-template.md",
+  ]);
+  const old = [
+    ["skills/plan", "entries.md"].join("/"),
+    ["skills/plan", "plan-template.md"].join("/"),
+  ];
+  const walk = (dir) =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const file = path.join(dir, e.name);
+      if (e.isDirectory()) return e.name === "tests" ? [] : walk(file);
+      return [file];
+    });
+  for (const file of walk(PLUGIN)) {
+    if (!/\.(md|js|json)$/.test(file)) continue;
+    const text = read(file);
+    for (const needle of old)
+      assert.ok(!text.includes(needle), `${file} names ${needle}`);
+  }
 });
 
 test("SKILL.md frontmatter names the skill, stays model-invocable and carries the trigger phrases", () => {
@@ -261,15 +297,30 @@ test("SKILL.md frontmatter names the skill, stays model-invocable and carries th
   const front = match[1];
   assert.match(front, /^name: plan$/m);
   assert.ok(!SKILL.includes("disable-model-invocation"));
-  assert.match(front, /^description: .+/m);
+  assert.match(front, /^argument-hint: "\[plan path\]"$/m);
+  const description = /^description: (.+)$/m.exec(front);
+  assert.ok(description, "no description");
+  assert.ok(
+    description[1].startsWith(
+      "This skill should be used when the user asks to",
+    ),
+    "description is not in the third person",
+  );
   for (const phrase of [
     "set this repo up for the milestone suite",
     "bootstrap this repo",
     "plan the bootstrap",
     "create the bootstrap plan",
   ]) {
-    assert.ok(front.includes(phrase), `description lacks "${phrase}"`);
+    assert.ok(
+      description[1].includes(`"${phrase}"`),
+      `description lacks "${phrase}"`,
+    );
   }
+  assert.ok(
+    description[1].includes("when .milestone-config/driver.json is missing"),
+    "description lacks the missing-driver.json trigger",
+  );
   assert.ok(!/milestone-bootstrapper:(?:apply|update)/.test(front));
 });
 
@@ -577,7 +628,7 @@ function checkTable(section, columns, complete, problems) {
   }
 }
 
-const TEMPLATE = read(path.join(PLAN_DIR, "plan-template.md"));
+const TEMPLATE = read(path.join(PLAN_REFS, "plan-template.md"));
 
 function templateSample() {
   const fence = /```markdown\n([\s\S]*?)\n```/.exec(TEMPLATE);
@@ -728,9 +779,9 @@ const PLAN_SKILL_RULES = [
   "in every command and every read",
   "Exit 128 with `fatal: not a git repository` on stderr means the working directory is the root",
   "Any other exit ends the run with its stderr line",
-  "Read [plan-template.md](plan-template.md) before step 1, because the allowed character set and every line of the plan are defined there",
-  "and [entries.md](entries.md) before step 2, because it lists every entry with the evidence to look for",
-  "a character outside the set that [plan-template.md](plan-template.md) lists under Allowed characters",
+  "Read [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) before step 1, because the allowed character set and every line of the plan are defined there",
+  "and [entries.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/entries.md) before step 2, because it lists every entry with the evidence to look for",
+  "a character outside the set that [plan-template.md](${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-template.md) lists under Allowed characters",
   "A plan path under `.git/` ends the run with `refused: <path> is under .git/`",
   "Before anything is created or any question is asked, read the file at the plan path when it exists",
   "its first line (a BOM stripped) is not `# Bootstrap plan` and it holds no `## A. Project docs` heading",
@@ -762,6 +813,10 @@ const PLAN_SKILL_FORBIDDEN = [
   "the remote has no default set",
   "so `branches` is `[TBD]`",
   "A setup row that is `none` with the evidence `declined` counts as an answer too",
+  "](entries.md)",
+  "](plan-template.md)",
+  "${CLAUDE_PLUGIN_ROOT}/" + ["skills/plan", "entries.md"].join("/"),
+  "${CLAUDE_PLUGIN_ROOT}/" + ["skills/plan", "plan-template.md"].join("/"),
 ];
 const ENTRIES_RULES = [
   "- Ask `always`: the human answers it; the stop rules",
@@ -834,7 +889,7 @@ test("the allowed character set stands once, in plan-template.md", () => {
   assert.ok(TEMPLATE.includes(set));
   for (const file of [
     path.join(PLAN_DIR, "SKILL.md"),
-    path.join(PLAN_DIR, "entries.md"),
+    path.join(PLAN_REFS, "entries.md"),
     path.join(PLUGIN, "skills", "apply", "SKILL.md"),
     path.join(PLUGIN, "skills", "apply", "references", "steps.md"),
     path.join(PLUGIN, "skills", "update", "SKILL.md"),
