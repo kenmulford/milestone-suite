@@ -111,7 +111,7 @@ test("solve-milestone states its description in the third person and keeps its t
   const description = M.front.split("\n").find((l) => l.startsWith("description: "));
   assert.equal(
     description,
-    "description: This skill should be used when the user types /milestone-driver:solve-milestone <number or exact title>, or asks to solve, drive or work a milestone autonomously. It drives one GitHub milestone from triage to a merged pull request with nobody present, by the 17-step table in this skill. Needs auto mode.",
+    "description: This skill should be used when the user types \"/milestone-driver:solve-milestone <number or exact title>\" or asks to \"solve, drive or work a milestone autonomously\". It drives one GitHub milestone from triage to a merged pull request with nobody present, by the 17-step table in this skill. Needs auto mode.",
   );
   const dir = path.join(PLUGIN, "skills", "solve-milestone");
   for (const name of ["close-out.md", "trello.md", "process-contract.md"]) {
@@ -730,7 +730,7 @@ test("step 7 writes the unmerged work line into its task item, and step 16 passe
     "The line below prints `left`, `unmerged`, `lock` and `failed`.",
     "Leave out `--run \"<run branch>\"` when `state` printed no run branch.",
     "Then read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-end.md` with the Read tool and follow it with `unmerged` and the `unmerged work:` text of the task item of step 7, after the lock line and before step 17.",
-    "An exit other than 0 is the line `Clean failed: <line>`, and step 17 runs.",
+    "An exit other than 0 is the line `Clean failed: <line>` in place of the lock line, and `run-end.md` still runs with the `unmerged work:` text alone, because a failed `clean` loses only `unmerged`, which the task item names as well. Step 17 runs after it.",
   ]);
   assert.ok(!M.body.includes("clean --repo"), "no clean line without --run");
 });

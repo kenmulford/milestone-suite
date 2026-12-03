@@ -22,3 +22,10 @@ leading-zero	1.02.3	none
 letters-after	1.2.3abc	none
 v-letters-after	v1.2.3abc	none
 letters-glued-to-prerelease	1.2.3rc1	none
+prerelease-hyphen-inside	v1.2.3-rc-1	1.2.3-rc-1
+prerelease-trailing-hyphen	Ship v2.0.0-rc-	2.0.0-rc
+build-trailing-hyphen	Ship v1.2.3+build-	1.2.3+build
+prerelease-trailing-dot	Release 1.2.3-beta.	none
+build-trailing-dot	Release 1.2.3+build.	none
+prerelease-empty-identifier	Release 1.2.3-rc..1	none
+v-trailing-dot	v2.0.0.	none

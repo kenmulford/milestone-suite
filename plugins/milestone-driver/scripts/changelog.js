@@ -113,7 +113,7 @@ function entryLines(file) {
   return lines.map(latin1);
 }
 
-function writeAtomic(file, data, mode) {
+function writeAtomic(file, data, mode, label = "CHANGELOG.md") {
   const tmp = `${file}.${process.pid}.tmp`;
   try {
     const fd = fs.openSync(tmp, "wx", mode);
@@ -129,7 +129,7 @@ function writeAtomic(file, data, mode) {
     } catch {
       // never created, or already renamed
     }
-    throw new StopError(`CHANGELOG.md could not be written: ${err.code ?? oneLine(err.message)}`);
+    throw new StopError(`${label} could not be written: ${err.code ?? oneLine(err.message)}`);
   }
 }
 
@@ -204,6 +204,6 @@ function main(argv) {
   process.exitCode = status;
 }
 
-module.exports = { main, execute, place, rangeHoldsChange };
+module.exports = { main, execute, place, rangeHoldsChange, writeAtomic };
 
 if (require.main === module) main(process.argv.slice(2));

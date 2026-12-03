@@ -1,6 +1,6 @@
 ---
 name: solve-milestone
-description: This skill should be used when the user types /milestone-driver:solve-milestone <number or exact title>, or asks to solve, drive or work a milestone autonomously. It drives one GitHub milestone from triage to a merged pull request with nobody present, by the 17-step table in this skill. Needs auto mode.
+description: This skill should be used when the user types "/milestone-driver:solve-milestone <number or exact title>" or asks to "solve, drive or work a milestone autonomously". It drives one GitHub milestone from triage to a merged pull request with nobody present, by the 17-step table in this skill. Needs auto mode.
 ---
 
 # solve-milestone
@@ -328,7 +328,7 @@ Write `departures.md` by the end rule first. Run the save line and the status li
 
 ### Step 16
 
-Write `departures.md` by the end rule first. The line below prints `left`, `unmerged`, `lock` and `failed`. Leave out `--run "<run branch>"` when `state` printed no run branch. Print one line with the lock outcome and the names in `failed`, and keep `left` for the board. Then read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-end.md` with the Read tool and follow it with `unmerged` and the `unmerged work:` text of the task item of step 7, after the lock line and before step 17. An exit other than 0 is the line `Clean failed: <line>`, and step 17 runs.
+Write `departures.md` by the end rule first. The line below prints `left`, `unmerged`, `lock` and `failed`. Leave out `--run "<run branch>"` when `state` printed no run branch. Print one line with the lock outcome and the names in `failed`, and keep `left` for the board. Then read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-end.md` with the Read tool and follow it with `unmerged` and the `unmerged work:` text of the task item of step 7, after the lock line and before step 17. An exit other than 0 is the line `Clean failed: <line>` in place of the lock line, and `run-end.md` still runs with the `unmerged work:` text alone, because a failed `clean` loses only `unmerged`, which the task item names as well. Step 17 runs after it.
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" clean --run "<run branch>" --repo "<root>"`
 

@@ -103,8 +103,8 @@ test("a BOM, an escaped key and a repeated key are handled: the last version of 
 
 // ---- the title cases
 
-test("the cases file holds the 22 titles", () => {
-  assert.equal(readRows(CASES).length, 22);
+test("the cases file holds the 29 titles", () => {
+  assert.equal(readRows(CASES).length, 29);
   assert.ok(fs.readFileSync(CASES, "utf8").startsWith("# name\ttitle\texpected"));
 });
 

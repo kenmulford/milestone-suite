@@ -5,11 +5,10 @@
 // stdout is one JSON line. {"ok", "action"} is a result (exit 0), {"stop"} a refusal (exit 1), {"error"} a usage problem (exit 2), and a profile error prints on stderr alone (exit 3).
 
 const childProcess = require("node:child_process");
-const fs = require("node:fs");
 const path = require("node:path");
 
 const { readConfig } = require("./read-config.js");
-const { rangeHoldsChange } = require("./changelog.js");
+const { rangeHoldsChange, writeAtomic } = require("./changelog.js");
 const { RUN_BRANCH } = require("./engine/state.js");
 const { oneLine, isObject, stripBom } = require("./shared/text.js");
 const { readPlain } = require("./shared/files.js");
@@ -26,7 +25,9 @@ const skipped = (note) => (note === undefined ? { ok: true, action: "skipped" } 
 // ---- the title
 
 const PART = "(?:0|[1-9][0-9]*)";
-const CANDIDATE = new RegExp(`[vV]?${PART}(?:\\.${PART}){1,3}(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?`, "g");
+// A prerelease or build identifier is non-empty and ends in a letter or digit, so a dot or hyphen that ends the title stays out of the version.
+const IDENT = "[0-9A-Za-z-]*[0-9A-Za-z]";
+const CANDIDATE = new RegExp(`[vV]?${PART}(?:\\.${PART}){1,3}(?:-${IDENT}(?:\\.${IDENT})*)?(?:\\+${IDENT}(?:\\.${IDENT})*)?`, "g");
 const TOUCHES = /[0-9A-Za-z.]/;
 
 // The versions a title names, each once and in order. A candidate with a letter, digit or dot against either end is no candidate, which is how 1.02.3, 1.2.3abc and 1.2.3.4.5 name none.
@@ -127,26 +128,6 @@ function checkObject(bytes) {
   if (!isObject(parsed)) throw new StopError(`${MANIFEST} is not a JSON object`);
 }
 
-function writeAtomic(file, data, mode) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  try {
-    const fd = fs.openSync(tmp, "wx", mode);
-    try {
-      fs.writeFileSync(fd, data);
-    } finally {
-      fs.closeSync(fd);
-    }
-    fs.renameSync(tmp, file);
-  } catch (err) {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      // never created, or already renamed
-    }
-    throw new StopError(`${MANIFEST} could not be written: ${err.code ?? oneLine(err.message)}`);
-  }
-}
-
 // ---- entry
 
 function dispatch(argv, options) {
@@ -178,7 +159,7 @@ function dispatch(argv, options) {
   if (isBelow(to, from)) return skipped(`${to} is below ${from}`);
 
   // `to` holds only digits, letters, `.`, `-` and `+`, so it needs no escape inside the quotes.
-  writeAtomic(file, Buffer.from(`${text.slice(0, span.start)}"${to}"${text.slice(span.end)}`, "latin1"), read.mode);
+  writeAtomic(file, Buffer.from(`${text.slice(0, span.start)}"${to}"${text.slice(span.end)}`, "latin1"), read.mode, MANIFEST);
   return { ok: true, action: "set", from, to };
 }
 
