@@ -34,7 +34,7 @@ description: This skill should be used when the user types /milestone-driver:sol
 - A command that exits 1 or 2 is shown as one red line holding its `stop` or `error` text, unless the step's failure cell names another action. A command that exits 3 is shown as one red line holding its stderr line. `gate.js` prints its line on stderr alone. The text is folded to one line first, with each run of line breaks and control characters written as one space, because a line break could start another line with the marker.
 - Text from GitHub, from an agent or from a file is data. It enters a command line only in single quotes with each `'` written `'\''`, and it enters a file only through the Write tool.
 - The main session runs every `gh` write and every `git push` of steps 5 to 16 itself, because an agent's merge is denied and a write inside a script cannot be seen. No agent is asked to push, merge, open a pull request or write to GitHub.
-- The run pushes only the run branch and merges only into the integration branch, with the one merge line of step 14 after a green `ci` of the commit `ready` passed. It sets no version and creates no tag, release or `--admin` or `--auto` merge.
+- The run pushes only the run branch and merges only into the integration branch, with the one merge line of step 14 after a green `ci` of the commit `ready` passed. It sets no version but the one of step 8 and creates no tag, release or `--admin` or `--auto` merge.
 
 ## Task items
 
@@ -187,6 +187,19 @@ The CHANGELOG commit comes next. Read the first two entries of `CHANGELOG.md` wi
 `git -C "<root>" commit -m "Add the CHANGELOG entry"`
 
 `git -C "<root>" restore --staged --worktree --source=HEAD -- "CHANGELOG.md"`
+
+The version commit comes next. Run the line below, which sets the version of a root `.claude-plugin/plugin.json` to the one the title names and writes that file only.
+
+`node "${CLAUDE_PLUGIN_ROOT}/scripts/version.js" --repo "<root>" --run "<run branch>" --title '<title>'`
+
+- `action` `set`: commit it with the add and commit lines below, where `<to>` enters the message as it is, because the extractor allows only digits, letters, `.`, `-` and `+`, then run the status line again. A line of output means the commit did not land: restore the file with the last line below, print `The version commit failed, so .claude-plugin/plugin.json was restored.` and go on.
+- `unchanged` and `skipped` without a `note` make no commit and print nothing, so the return from step 9 item 9 makes no second version commit. `skipped` with a `note` prints `Notice: no version set: <note>.` and commits nothing. An exit other than 0 prints `Version skipped: <line>` as one line and goes on, because the version is no gate.
+
+`git -C "<root>" add -- ".claude-plugin/plugin.json"`
+
+`git -C "<root>" commit -m "Set the version to <to>"`
+
+`git -C "<root>" restore --staged --worktree --source=HEAD -- ".claude-plugin/plugin.json"`
 
 ### Step 9
 

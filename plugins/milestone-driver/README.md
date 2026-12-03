@@ -37,7 +37,7 @@ The run is the 17 steps of `solve-milestone`. Each step names what happens when 
 5. A parked issue gets `needs decision`, one `🔴 Parked - ` comment and one red line with its question and default. Then `build` starts.
 6. `build` runs one implementer agent per clean issue, at the width the profile gives, and an issue gets three tries. Each commit folds onto the run branch with one `Issue: #<n>` line.
 7. An issue that parked in `build` gets a `🔴 Parked - ` comment, one that failed three tries gets a `🔴 Blocked - ` comment, and each gets `needs decision`.
-8. `engine.js save`, a switch to the run branch, then one CHANGELOG entry under `## <milestone title>`.
+8. `engine.js save`, a switch to the run branch, then one CHANGELOG entry under `## <milestone title>`, then the version commit `Set the version to <to>`.
 9. `gate.js` runs the unit, preflight and E2E commands once over the run branch, in the background, while `review` reviews the whole range. Every must-fix finding and every red gate goes to one `fix`, then a verify review, then the gates again. At 3 implementer dispatches and 1 planner dispatch the run halts with one red line, pushes nothing and opens no pull request. An empty range skips steps 10 to 14.
 10. `engine.js ready` merges the run branch and the integration branch where either holds a commit the other lacks, and exits 0 only when `gates.json` and `finish.json` match the tree and nothing is open.
 11. `git push -u origin <run branch>`.
@@ -54,9 +54,11 @@ Step 16 adds the label `in progress` to an open issue with unmerged work, and th
 
 With `integrations.trello.boardId` set, the card of the milestone moves between three lists of the board: `Queue`, `In Progress` and `In Review`. It moves to `In Progress` when a build starts, at step 5 before the `build` launch, and to `In Review` at the close-out. The driver creates no list, so a board without the in-progress list prints `Trello: move skipped - list <inProgress> missing` once per run until its owner adds that list or names another in `integrations.trello.lists.inProgress`.
 
+The `versioning` key of `driver.json` governs the version commit of step 8. `false` never sets the version, absent sets the version of a root `.claude-plugin/plugin.json` when the milestone title names one version, and `true` also prints `Notice: no version set: <note>.` when it does not. A set version is one commit, `Set the version to <to>`, after the CHANGELOG commit, and a rerun of step 8 makes no second one.
+
 Only the main session runs `git push`, `gh pr create`, `gh pr merge` and `gh issue close`. An agent never does.
 
-`solve-issue` runs the same 17 steps for a list of one issue at width 1. It writes no CHANGELOG entry at step 8 and closes no milestone. Its halt line prints the issue number where a milestone run prints the milestone number. A milestone run prints `🔴 Milestone <number> halted before the PR (cap spent): <items>`.
+`solve-issue` runs the same 17 steps for a list of one issue at width 1. It writes no CHANGELOG entry at step 8 and closes no milestone. It sets no version, because an issue run has no milestone title. Its halt line prints the issue number where a milestone run prints the milestone number. A milestone run prints `🔴 Milestone <number> halted before the PR (cap spent): <items>`.
 
 ## Resume
 

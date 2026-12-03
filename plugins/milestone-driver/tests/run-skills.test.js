@@ -341,7 +341,37 @@ test("steps 8, 11, 12, 14 and 15 run their commands in the brief's order and wit
   assert.ok(fifteen.indexOf("close-out.md") > fifteen.indexOf("pull --ff-only") && fifteen.indexOf("trello.md") > fifteen.indexOf("close-out.md"));
   assert.ok(fifteen.includes("${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/close-out.md") && fifteen.includes("${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/trello.md"));
   assert.ok(fifteen.includes("`integrations.trello.boardId` is set"));
-  assert.ok(sectionOf(M.body, "End and stop rules").includes("It sets no version and creates no tag, release or `--admin` or `--auto` merge"));
+  assert.ok(sectionOf(M.body, "End and stop rules").includes("It sets no version but the one of step 8 and creates no tag, release or `--admin` or `--auto` merge"));
+});
+
+test("step 8 runs version.js after the CHANGELOG commit lines, commits a set version with the status check and restore, and reports each other result as one board line", () => {
+  const eight = stepOf(M.body, 8);
+  const spans = spansOf(eight);
+  const STATUS = 'git -C "<root>" status --porcelain --untracked-files=no';
+  const VERSION = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/version.js" --repo "<root>" --run "<run branch>" --title \'<title>\'';
+  const CHANGELOG_RESTORE = 'git -C "<root>" restore --staged --worktree --source=HEAD -- "CHANGELOG.md"';
+  assert.ok(spans.every((s) => /^(node|git) /.test(s)), "every step 8 line is a node or git line");
+  assert.deepEqual(spans.slice(spans.indexOf(CHANGELOG_RESTORE)), [
+    CHANGELOG_RESTORE,
+    VERSION,
+    'git -C "<root>" add -- ".claude-plugin/plugin.json"',
+    'git -C "<root>" commit -m "Set the version to <to>"',
+    'git -C "<root>" restore --staged --worktree --source=HEAD -- ".claude-plugin/plugin.json"',
+  ]);
+  assert.equal(spans.filter((s) => s === STATUS).length, 1, "the status line is reused, not repeated");
+  const after = eight.slice(eight.indexOf("scripts/version.js"));
+  contains(after, [
+    "`action` `set`",
+    "`<to>` enters the message as it is, because the extractor allows only digits, letters, `.`, `-` and `+`",
+    "then run the status line again",
+    "A line of output means the commit did not land",
+    "print `The version commit failed, so .claude-plugin/plugin.json was restored.` and go on",
+    "`unchanged` and `skipped` without a `note` make no commit and print nothing",
+    "`skipped` with a `note` prints `Notice: no version set: <note>.` and commits nothing",
+    "An exit other than 0 prints `Version skipped: <line>` as one line and goes on",
+  ]);
+  assert.ok(eight.indexOf("scripts/changelog.js") < eight.indexOf("scripts/version.js"));
+  assert.ok(!sectionOf(M.body, "Steps").replace(eight, "").includes("version.js"), "only step 8 runs version.js");
 });
 
 test("the entries at 10, 13 and 15 name the values the run lacks and the one command that gives each", () => {
@@ -522,6 +552,7 @@ test("solve-issue states its differences, reads the table of solve-milestone and
   const outsideEpic = shellLines(I.body.replace(sectionOf(I.body, "Epic parents"), ""));
   assert.ok(!outsideEpic.some((l) => l.includes("--milestone") && !l.includes("--milestone-guard")), "a milestone flag in solve-issue");
   assert.ok(!lines.some((l) => l.includes("changelog.js")));
+  assert.ok(!lines.some((l) => l.includes("version.js")), "an issue run has no milestone title, so it sets no version");
 });
 
 const itemOf = (text, n) => {
@@ -581,7 +612,7 @@ test("each line named by its place is the right one: the rev-parse and log lines
 
 test("solve-issue step 8 drops the CHANGELOG part only and keeps the tracked-changes check between save and switch", () => {
   const diff = sectionOf(I.body, "Differences");
-  assert.ok(diff.includes("Step 8 writes no CHANGELOG entry and runs no `changelog.js`: it runs the `save` line, the status line with its tracked-changes red line, then the switch line, and nothing after them"));
+  assert.ok(diff.includes("Step 8 writes no CHANGELOG entry and sets no version, and runs no `changelog.js` or `version.js`: it runs the `save` line, the status line with its tracked-changes red line, then the switch line, and nothing after them"));
   assert.ok(!diff.includes("`engine.js save`, `git switch <run branch>` and nothing after them"));
 });
 

@@ -31,7 +31,7 @@ This repo holds the five milestone-suite plugins and their marketplace. The rewr
 
 ## Release rule
 
-The last issue of a milestone that changes a plugin sets that plugin's `version` in `plugin.json` and adds its `CHANGELOG.md` entry, because an installed plugin only updates when the version changes and the driver edits no version.
+The last issue of a milestone that changes a plugin sets that plugin's `version` in `plugin.json` and adds its `CHANGELOG.md` entry, because an installed plugin only updates when the version changes, and the driver sets only a root `.claude-plugin/plugin.json`, which this repo does not have.
 
 ## Read before writing
 
