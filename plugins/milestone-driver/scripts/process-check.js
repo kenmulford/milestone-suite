@@ -17,7 +17,7 @@ const EXIT_USAGE = 2;
 // The auditor reads only the contract, so the contract's `## Scanned files` section names this same list.
 const SCANNED = ["CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md", ".project/*.md"];
 const COMMAND_KEYS = ["unitTestCmd", "e2eTestCmd", "preflightCmd"];
-const CONTRACT = path.join(__dirname, "..", "skills", "solve-milestone", "process-contract.md");
+const CONTRACT = path.join(__dirname, "..", "skills", "solve-milestone", "references", "process-contract.md");
 const MARKER = "process-check.json";
 const ROW_FIELDS = ["file", "quote", "row", "change", "replacement"];
 const MODES = ["status", "verify"];

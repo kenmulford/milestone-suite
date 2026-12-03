@@ -107,6 +107,19 @@ test("each frontmatter holds name and description only, so no disable-model-invo
   assert.match(issueDescription, /Needs auto mode/);
 });
 
+test("solve-milestone states its description in the third person and keeps its three detail files in references/, none beside SKILL.md", () => {
+  const description = M.front.split("\n").find((l) => l.startsWith("description: "));
+  assert.equal(
+    description,
+    "description: This skill should be used when the user types /milestone-driver:solve-milestone <number or exact title>, or asks to solve, drive or work a milestone autonomously. It drives one GitHub milestone from triage to a merged pull request with nobody present, by the 17-step table in this skill. Needs auto mode.",
+  );
+  const dir = path.join(PLUGIN, "skills", "solve-milestone");
+  for (const name of ["close-out.md", "trello.md", "process-contract.md"]) {
+    assert.ok(fs.existsSync(path.join(dir, "references", name)), `references/${name} exists`);
+    assert.ok(!fs.existsSync(path.join(dir, name)), `${name} is not beside SKILL.md`);
+  }
+});
+
 test("the step table is the first thing after the frontmatter, with 17 rows in step order and a failure cell on each", () => {
   assert.ok(M.body.startsWith("\n# solve-milestone\n\n| # | Step | On failure |\n|---|---|---|\n"), M.body.slice(0, 80));
   assert.deepEqual(TABLE.header, ["#", "Step", "On failure"]);
@@ -323,7 +336,7 @@ test("steps 8, 11, 12, 14 and 15 run their commands in the brief's order and wit
   ]);
   const fifteen = stepOf(M.body, 15);
   assert.ok(fifteen.indexOf("close-out.md") > fifteen.indexOf("pull --ff-only") && fifteen.indexOf("trello.md") > fifteen.indexOf("close-out.md"));
-  assert.ok(fifteen.includes("${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/close-out.md") && fifteen.includes("${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/trello.md"));
+  assert.ok(fifteen.includes("${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/close-out.md") && fifteen.includes("${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/trello.md"));
   assert.ok(fifteen.includes("`integrations.trello.boardId` is set"));
   assert.ok(sectionOf(M.body, "End and stop rules").includes("It sets no version and creates no tag, release or `--admin` or `--auto` merge"));
 });
@@ -541,7 +554,7 @@ const contains = (text, strings) => {
   for (const s of strings) assert.ok(text.includes(s), s);
 };
 const TRIAGE = read(path.join(PLUGIN, "skills", "triage", "SKILL.md"));
-const CLOSE = read(path.join(PLUGIN, "skills", "solve-milestone", "close-out.md"));
+const CLOSE = read(path.join(PLUGIN, "skills", "solve-milestone", "references", "close-out.md"));
 
 test("triage, remediation, parking, label removal and build leave out the folded issues, because build refuses one", () => {
   contains(stepOf(M.body, 3), ["`issues` in that file and in steps 4 and 5 means the `issues` of the brief without each number its `folded` lists, because a folded issue is built already and `build` refuses it"]);

@@ -1,6 +1,6 @@
 ---
 name: solve-milestone
-description: Drives one GitHub milestone from triage to a merged pull request with nobody present, by the 17-step table in this skill. Starts when the user types /milestone-driver:solve-milestone <number or exact title>, or asks to solve, drive or work a milestone autonomously. Needs auto mode.
+description: This skill should be used when the user types /milestone-driver:solve-milestone <number or exact title>, or asks to solve, drive or work a milestone autonomously. It drives one GitHub milestone from triage to a merged pull request with nobody present, by the 17-step table in this skill. Needs auto mode.
 ---
 
 # solve-milestone
@@ -104,7 +104,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/triage/SKILL.md` with the Read tool and follo
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" brief --run "<run branch>" --repo "<root>"`
 
-The process audit runs beside the triage and never in front of it, and an entry at 8, 10 or 15 does not run it, because those entries skip steps 3 to 7. Run the status line before the first `triage-issues` launch. On `due`, launch `milestone-driver:process-auditor` in the background with the Agent tool, in the same turn as that launch, with a brief of two lines and nothing else, because the auditor is read-only and a wider brief widens what it reads: `Repo root:` with `<root>`, and `Contract:` with the absolute path of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/process-contract.md`. On `current` launch nothing. Both lines pass `--pin`, because the main checkout can change branch while the auditor reads, and a verify line that finds another state exits 1.
+The process audit runs beside the triage and never in front of it, and an entry at 8, 10 or 15 does not run it, because those entries skip steps 3 to 7. Run the status line before the first `triage-issues` launch. On `due`, launch `milestone-driver:process-auditor` in the background with the Agent tool, in the same turn as that launch, with a brief of two lines and nothing else, because the auditor is read-only and a wider brief widens what it reads: `Repo root:` with `<root>`, and `Contract:` with the absolute path of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/process-contract.md`. On `current` launch nothing. Both lines pass `--pin`, because the main checkout can change branch while the auditor reads, and a verify line that finds another state exits 1.
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/process-check.js" --status --repo "<root>" --pin "<run folder>/process-pin.txt"`
 
@@ -297,7 +297,7 @@ Write `departures.md` by the end rule first. `<sha>` is the local commit `ready`
 
 ### Step 15
 
-Write `departures.md` by the end rule first. Run the save line and the status line of step 8. Any line of the status output means tracked changes are left: print `Tracked changes remain, so no switch and no pull: <files>.` and skip to the close-out. Otherwise run the switch and pull lines. A failed pull is one line, `git pull --ff-only failed: <first line of its error>`, and the run goes on. Then read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/close-out.md` with the Read tool and follow it with the values of this run. Its Trello step reads `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/trello.md` only when `integrations.trello.boardId` is set in the profile.
+Write `departures.md` by the end rule first. Run the save line and the status line of step 8. Any line of the status output means tracked changes are left: print `Tracked changes remain, so no switch and no pull: <files>.` and skip to the close-out. Otherwise run the switch and pull lines. A failed pull is one line, `git pull --ff-only failed: <first line of its error>`, and the run goes on. Then read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/close-out.md` with the Read tool and follow it with the values of this run. Its Trello step reads `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/trello.md` only when `integrations.trello.boardId` is set in the profile.
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" save --run "<run branch>" --repo "<root>"`
 

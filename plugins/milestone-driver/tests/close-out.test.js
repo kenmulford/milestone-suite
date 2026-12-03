@@ -15,8 +15,8 @@ const ROOT = path.resolve(PLUGIN, "..", "..");
 const DIR = path.join(PLUGIN, "skills", "solve-milestone");
 const read = (rel) => readText(path.join(DIR, rel));
 const contract = (name) => JSON.parse(fs.readFileSync(path.join(ROOT, "contracts", name), "utf8"));
-const CLOSE = read("close-out.md");
-const TRELLO = read("trello.md");
+const CLOSE = read("references/close-out.md");
+const TRELLO = read("references/trello.md");
 const newRepo = repoPool();
 const MILESTONE_LIST = 'gh api "repos/{owner}/{repo}/issues?milestone=<number>&state=all&per_page=100" --paginate --jq \'.[] | select(has("pull_request") | not) | {number, state: (.state | ascii_upcase)}\'';
 
@@ -29,7 +29,7 @@ const DIGESTS = {
 
 for (const [rel, want] of Object.entries(DIGESTS)) {
   test(`${rel} is the text whose digest is recorded`, () => {
-    const got = crypto.createHash("sha256").update(read(rel)).digest("hex");
+    const got = crypto.createHash("sha256").update(read(`references/${rel}`)).digest("hex");
     assert.equal(got, want, `${rel} changed. Read the diff, decide that each changed sentence is meant, then record ${got}`);
   });
 }
