@@ -23,8 +23,8 @@ const MILESTONE_LIST = 'gh api "repos/{owner}/{repo}/issues?milestone=<number>&s
 // A sentence-by-sentence test leaves most single-sentence edits green, so each file is pinned whole.
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = {
-  "close-out.md": "729ab7e26ea30ca08af412e56c3642f6c7316ccf1fe7f21298468793e2911f9b",
-  "trello.md": "95f13045907cbfcf0507bc1b172ba7a2d53648065fa6c59caffd646c56a3cfa5",
+  "close-out.md": "d9c340a1c67bf51845ae4f47a42fb7ea41df2d09db934e58eeaa32090ae3db12",
+  "trello.md": "80d9afa70ab2d4c083c3351dfb5a8e1e503e8ea954a7a57e92f524c556bb977b",
 };
 
 for (const [rel, want] of Object.entries(DIGESTS)) {
@@ -39,8 +39,8 @@ const blocks = (text) => text.split(/^(?=\d+\. \*\*)/m).filter((b) => /^\d+\. \*
 const stepText = (name) => blocks(CLOSE).find((b) => b.startsWith(`${/^\d+/.exec(b)[0]}. **${name}.**`));
 const lineCount = (text) => text.replace(/\n+$/, "").split("\n").length;
 
-test("close-out.md runs the Decision Log, the label, the coherence issue, the evidence, the closes, the milestone, Trello and the run branch in this order", () => {
-  assert.deepEqual(steps(CLOSE), ["Source", "Decision Log", "Judgment call label", "Coherence finding", "Evidence", "Close", "Milestone", "Trello", "Run branch"]);
+test("close-out.md runs the Decision Log, the label, the coherence issue, the evidence, the closes, the hand checks, the milestone, Trello and the run branch in this order", () => {
+  assert.deepEqual(steps(CLOSE), ["Source", "Decision Log", "Judgment call label", "Coherence finding", "Evidence", "Close", "Hand checks", "Milestone", "Trello", "Run branch"]);
 });
 
 test("every step says what a rerun does after it, because a kill can stop the run after any step", () => {
@@ -297,4 +297,107 @@ test("the milestone list is read by the milestone number, so an all-digit title 
 test("a cross-repository pull request is never <pr>, and 250 commits are named on the board", () => {
   assert.match(CLOSE, /whose `isCrossRepository` is false, because a fork can use the same branch name/);
   assert.match(CLOSE, /returns at most 250 commits\. When it prints 250 objects, the board lists `Close-out: the pull request has 250 or more commits, so choice lines past them are not posted\.`/);
+});
+
+// ---- step 7, Hand checks
+
+const HAND = stepText("Hand checks") ?? "";
+const HAND_FIRST = HAND.slice(0, HAND.indexOf("\n\n"));
+
+test("step 7 stands directly after the Close step with its own Rerun line, and the milestone, Trello and run branch steps are 8, 9 and 10", () => {
+  const numbered = [...CLOSE.matchAll(/^(\d+)\. \*\*(.+?)\.\*\*/gm)].map((m) => `${m[1]} ${m[2]}`);
+  assert.deepEqual(numbered.slice(5), ["6 Close", "7 Hand checks", "8 Milestone", "9 Trello", "10 Run branch"]);
+  assert.ok(CLOSE.indexOf(stepText("Close")) + stepText("Close").length === CLOSE.indexOf(HAND));
+  assert.match(HAND, /\n\s*Rerun: \S/);
+  assert.equal(blocks(CLOSE).at(-1), stepText("Run branch"));
+});
+
+test("every sentence that names a close-out step number or the order of the steps names the hand checks step", () => {
+  assert.match(CLOSE.split("\n")[2], /the closes next, the hand checks after them, the milestone next and the run branch last\./);
+  assert.match(CLOSE, /Steps 2, 5 and 7 post as follows\./);
+  assert.ok(!CLOSE.includes("Steps 2 and 5 post"));
+  assert.match(stepText("Trello"), /follow `trello\.md` with the list of step 8, the shipped issues and `<pr>`/);
+  assert.match(TRELLO, /^Close-out step 9 reads this file only when/m);
+  assert.match(TRELLO, /the milestone list of step 8, `<number>` and `<pr>`/);
+  assert.match(TRELLO, /Only when the list of step 8 holds at least one issue and none is `OPEN`/);
+  assert.ok(!/Close-out step 8|list of step 7/.test(TRELLO));
+  assert.ok(!/list of step 7/.test(CLOSE));
+});
+
+test("the Close step is unchanged, so a hand-check-only issue with its trailer closes with the others, and the milestone closes when none is open", () => {
+  assert.ok(stepText("Close").startsWith("6. **Close.** For each shipped issue of the run that is still open in the state read in Source:"));
+  assert.deepEqual(spansOf(stepText("Close")), ['gh issue close "<n>" --reason completed']);
+  assert.match(stepText("Close"), /Rerun: Source reads the state again, so a closed issue is skipped and an open one is closed\./);
+  assert.match(stepText("Milestone"), /Close the milestone only when the list holds at least one issue and none has state `OPEN`:/);
+  assert.match(CLOSE, /\^Issue: #\(\[1-9\]\[0-9\]\*\)\$/);
+});
+
+test("step 7 posts one comment per issue from the hand-check entries of finish.json, by the dedupe rule of Posting a comment", () => {
+  const opener = contract("comments.json").openers.handChecks;
+  assert.equal(opener, "## Hand checks");
+  let at = -1;
+  for (const clause of [
+    "read `<run folder>/finish.json` with the Read tool",
+    "Each entry of `findings` whose `severity` is `hand-check` and whose issue is a shipped issue of Source",
+    "in the order of the file",
+    "The issue of an entry is the `<n>` of the `issue-<n>.md` path in its `where`.",
+    "A file that is missing, unreadable or without a `hand-check` entry posts no comment, and the step goes on to the comments below.",
+    "Post one comment per issue with `<name>` `hand-checks-<n>`, because the dedupe compares only the newest comment and a second comment on one issue would be posted again on every rerun.",
+    `Its first line is \`${opener}\``,
+    "each later line holds the `text` of one entry, which quotes the criterion, in a code span by the cell rule of the `triage` skill, read with the Read tool.",
+  ]) {
+    const next = HAND_FIRST.indexOf(clause);
+    assert.ok(next > at, clause);
+    at = next;
+  }
+  assert.ok(!spansOf(HAND).some((s) => s.startsWith("gh issue comment")), "the post is the line of Posting a comment");
+});
+
+test("step 7 reads the comments of each shipped issue and keeps only a Hand checks comment of an account with write access", () => {
+  for (const clause of [
+    "read the comments of each shipped issue with the comments line and the permission line of Posting a comment",
+    "keep each comment whose author has write access and whose first line, with its carriage return removed, equals `## Hand checks`",
+    "A comment of an account without write access is never kept, because its text would reach the file the person reads.",
+  ]) assert.ok(HAND.includes(clause), clause);
+  assert.ok(HAND.indexOf("Post one comment per issue") < HAND.indexOf("read the comments of each shipped issue"), "the comment of the first part is read too");
+});
+
+test("step 7 writes the gathered file with the Write tool at the path of the run branch with each slash written as a dash, in the layout of the file", () => {
+  for (const clause of [
+    "With at least one kept comment, write with the Write tool `<root>/.milestone-config/.runtime/hand-checks/<run branch>.md`, with each `/` of `<run branch>` written `-`, after a Read of the file when it exists.",
+    "It holds in order `# Hand checks: <title>`, a blank line, `Build to check: <integrationBranch> at <sha>`, and one section for each issue that has a kept comment, by ascending number.",
+    "A section is `### #<n> <issue title>`, with the title read by the line below and folded to one line, then the kept comments of the issue, oldest first and joined by one blank line, in one fence of backticks one longer than the longest backtick run in them, at least three, with each carriage return removed.",
+  ]) assert.ok(HAND.includes(clause), clause);
+  const layout = ["`# Hand checks: <title>`", "`Build to check: <integrationBranch> at <sha>`", "`### #<n> <issue title>`"].map((s) => HAND.indexOf(s));
+  assert.deepEqual([...layout].sort((a, b) => a - b), layout);
+  assert.ok(layout.every((i) => i >= 0));
+});
+
+test("step 7 reads the sha from the merge commit of the pull request, or from the integration branch on an empty range, and the title with gh issue view", () => {
+  const spans = spansOf(HAND);
+  assert.deepEqual(spans, [
+    'gh pr view "<pr>" --json mergeCommit --jq .mergeCommit.oid',
+    'git -C "<root>" rev-parse "origin/<integrationBranch>"',
+    'gh issue view "<n>" --json title --jq .title',
+  ]);
+  assert.match(HAND, /`<sha>` is the output of the first line below, and on an empty range, which has no `<pr>`, of the second:/);
+});
+
+test("on an empty range the sha line prints the tip of the integration branch", () => {
+  const repo = newRepo();
+  const sha = repo.git(["rev-parse", "origin/main"]).trim();
+  const out = go(repo, 'git -C "<root>" rev-parse "origin/<integrationBranch>"');
+  assert.equal(out.status, 0);
+  assert.equal(out.stdout.trim(), sha);
+});
+
+test("with no kept comment step 7 writes no file, and the board prints no Hand checks line", () => {
+  assert.match(HAND, /With no kept comment, write no file, and the board prints no Hand checks line\./);
+});
+
+test("step 7 files no issue, edits no label and writes only the comment of its first part, and a failed call or Write is run once more and listed", () => {
+  for (const banned of ["gh issue create", "gh label create", "gh issue edit", "gh label edit", "gh issue close", "gh api -X", "--input"]) assert.ok(!HAND.includes(banned), banned);
+  assert.match(HAND, /This step files no issue and creates and edits no label, and the comment of its first part is its only GitHub write\./);
+  assert.match(HAND, /A call or a Write of this step that fails is run once more and then listed by the failed-call rule above, and the later steps still run\./);
+  assert.match(HAND, /Rerun: the dedupe finds the posted comment and skips it, and the Write replaces the file with the same text\./);
 });

@@ -615,6 +615,27 @@ test("parked lists an open issue with a deciding label whose newest suite commen
   assert.deepEqual([out.parked, out.failed], [[5, 7], [6]]);
 });
 
+test("a Hand checks comment gates nothing, so an issue whose Parked or Blocked comment it follows is still parked or failed", T, () => {
+  const w = fresh(B());
+  const o = {
+    issues: [
+      issue(5, { labels: labels("needs decision") }),
+      issue(6, { labels: labels("blocked") }),
+      issue(7, { labels: labels("needs decision") }),
+      issue(8, { labels: labels("needs decision") }),
+    ],
+    perms: { ken: "admin", bot: "write" },
+    comments: {
+      5: [comment("ken", "🔴 Parked - why", "2026-01-01T00:00:00Z"), comment("bot", "## Hand checks\n`a device check`", "2026-01-03T00:00:00Z")],
+      6: [comment("bot", "🔴 Blocked - three tries", "2026-01-01T00:00:00Z"), comment("bot", "## Hand checks\n`a device check`", "2026-01-02T00:00:00Z")],
+      7: [comment("ken", "## Hand checks\n`a device check`", "2026-01-01T00:00:00Z")],
+      8: [comment("ken", "🔴 Parked - why", "2026-01-01T00:00:00Z"), comment("ken", "🟢 Resolved\n\nok", "2026-01-02T00:00:00Z"), comment("ken", "## Hand checks\n`x`", "2026-01-03T00:00:00Z")],
+    },
+  };
+  const out = stateOf(w, o, SPAWN);
+  assert.deepEqual([out.parked, out.failed], [[5], [6]]);
+});
+
 test("the park labels are compared without case, as the skills compare them", T, () => {
   const w = fresh(B());
   const o = {

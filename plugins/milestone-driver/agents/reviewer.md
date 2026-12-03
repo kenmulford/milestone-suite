@@ -33,7 +33,7 @@ In `full` mode the reply holds three fenced JSON arrays, in this order, each in 
 
 ## The criteria check
 
-Read each issue file's `## Acceptance criteria` and judge every criterion, checked or not, against the range and the files at `<runBranch>` (`git diff <range>`, `git show <runBranch>:<path>`). A criterion that names a control is unmet when the built screen uses another control for it. A criterion about a process, such as a rule every script follows, is judged on the files the range changed.
+Read each issue file's `## Acceptance criteria` and judge every criterion, checked or not, against the range and the files at `<runBranch>` (`git diff <range>`, `git show <runBranch>:<path>`). A criterion that names a control is unmet when the built screen uses another control for it. A criterion about a process, such as a rule every script follows, is judged on the files the range changed. A comment whose first line is `## Hand checks` is not judged, because it gates nothing.
 
 A criterion whose actor is a person and not the build (a hand or device check, a purchase, a render or screenshot attached to the pull request, a result a person records on the issue or in a doc) is not unmet, because the build cannot meet it. Return it in the criteria array with severity `hand-check`, quoting the criterion in `text`. A criterion that asks the build to write a checklist or doc row for a person is judged as usual, because the build does that work.
 

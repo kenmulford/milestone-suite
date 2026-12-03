@@ -402,7 +402,7 @@ function filesSettle(repo, folder, ref) {
 function openers() {
   const file = path.join(__dirname, "..", "..", "contracts", "comments.json");
   const parsed = JSON.parse(fs.readFileSync(file, "utf8")).openers;
-  return { all: Object.values(parsed), parked: parsed.parked, blocked: parsed.blocked };
+  return { all: Object.values(parsed), parked: parsed.parked, blocked: parsed.blocked, handChecks: parsed.handChecks };
 }
 
 function parkedAndFailed(repo, open) {
@@ -433,7 +433,8 @@ function parkedAndFailed(repo, open) {
       const body = typeof c.body === "string" ? c.body.trimStart() : "";
       const opener = suite.all.find((o) => body.startsWith(o));
       const login = isObject(c.user) && typeof c.user.login === "string" ? c.user.login : null;
-      if (opener === undefined || login === null || !canWrite(login)) continue;
+      // A Hand checks comment gates nothing, so it never hides the Parked or Blocked comment before it.
+      if (opener === undefined || opener === suite.handChecks || login === null || !canWrite(login)) continue;
       const at = Date.parse(c.created_at);
       if (Number.isNaN(at)) throw new ProbeError(`gh api issues/${issue.number}/comments`, "a suite comment has a date that does not parse");
       if (newest === null || at >= newest.at) newest = { at, opener };

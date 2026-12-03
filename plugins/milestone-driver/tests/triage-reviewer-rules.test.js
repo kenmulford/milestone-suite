@@ -23,6 +23,13 @@ test("a hand-check criterion, one whose actor is a person and not the build, is 
   );
 });
 
+test("a comment whose first line is ## Hand checks is not judged, because it gates nothing", () => {
+  const text = read();
+  const clause = "A comment whose first line is `## Hand checks` is not judged, because it gates nothing.";
+  assert.equal(text.split(clause).length - 1, 1);
+  assert.ok(section(text, "The brief").includes(`- ${clause}`));
+});
+
 test("a ui or bug issue with no Platform source line is a not-buildable blocker", () => {
   const text = section(read(), "Platform source");
   for (const clause of [

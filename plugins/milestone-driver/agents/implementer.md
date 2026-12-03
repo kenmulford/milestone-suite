@@ -38,6 +38,9 @@ Your own checkout is the directory you start in. Run this first and write its ou
 - A finding in the brief is the whole job of that try. Change only what the finding names, leave a test that already fails on it as it is, and add no file. Grep the repo for the faulty pattern before you edit, because a finding names one site and the same defect often sits in others, and fix each copy.
 - A finding that a criterion is not met is work even when the code is already built. Make the code meet the criterion and leave its test unchanged when the test already holds the criterion. Report it fixed, never out of scope.
 - An issue that needs no change gets one empty commit, and its body holds the evidence: the criterion, the file you read and the test you ran.
+- An issue whose every acceptance criterion is a hand check, meaning its actor is a person acting outside the repo, gets one empty commit by the empty-commit line of step 6. The body holds one `Hand check: <criterion>` line per criterion, quoting it on one line, and no `Issue:` line, because `fold` writes the trailer.
+- Such an issue is never a failure or a question, even when the issue's text says no agent builds or closes it, because the issue closes with the milestone and its checks reach the person after the merge.
+- An issue with at least one criterion an agent can meet is built as before, so the rule above applies to a whole-hand-check issue only.
 
 ## The git sequence
 

@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "d7b6da03b2a3cdb8391fc0ad723ae1bb34e82bdf0a7d2498356e2ed107413382";
+const DIGEST = "b3d8c6a1e4a0fd0695c73eee1f31c9661cda84e36ddb97177c47ef697a4e8846";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -94,6 +94,14 @@ test("reviewer: a criterion that only a person can meet is returned as hand-chec
     assert.ok(section.includes(clause), clause);
   }
   assert.ok(text.includes("`important`, `pre_existing` or `nit`: `important` is a bug"));
+});
+
+test("reviewer: a comment whose first line is ## Hand checks is not judged, because it gates nothing", () => {
+  const text = read();
+  const clause = "A comment whose first line is `## Hand checks` is not judged, because it gates nothing.";
+  assert.equal(text.split(clause).length - 1, 1);
+  const section = text.slice(text.indexOf("## The criteria check"), text.indexOf("## Verify mode"));
+  assert.ok(section.includes(clause));
 });
 
 test("reviewer: states each reply shape once, in the order of the arrays", () => {

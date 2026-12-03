@@ -363,6 +363,20 @@ test("the final board names every issue, parked question, departure, open worktr
   for (const s of ["every issue with its state", "every parked question with its default", "every departure with its question", "every open worktree, stash and saved ref", "each close-out or Trello call that failed after its retry", "Process: <file>, <row>, <change>", "the notices", "the last message asks each question after a red marker"]) assert.ok(board.includes(s), s);
 });
 
+test("the final board prints the hand-checks file after the Process bullet, only when step 7 wrote it, with no red marker, and solve-issue reads that board as written", () => {
+  const board = sectionOf(M.body, "Final board");
+  const bullets = board.split("\n").filter((l) => l.startsWith("- "));
+  const hand = bullets.filter((l) => l.includes("`Hand checks: <absolute path of the file>`"));
+  assert.equal(hand.length, 1);
+  for (const s of ["Only when step 7 of `close-out.md` wrote the file", "on one line", "with no red marker", "because it asks the person for nothing before the next run"]) assert.ok(hand[0].includes(s), s);
+  assert.ok(!hand[0].includes(RED));
+  const at = (l) => bullets.findIndex((b) => b.includes(l));
+  assert.equal(bullets.indexOf(hand[0]), at("`Process: <file>, <row>, <change>`") + 1);
+  assert.equal(bullets.indexOf(hand[0]) + 1, at("One red line for every parked question"));
+  assert.ok(!I.body.includes("Hand checks"));
+  assert.match(I.text, /red lines and final board/);
+});
+
 test("the labels the skill creates carry the bytes of labels.json", () => {
   const labels = JSON.parse(read(path.join(ROOT, "contracts", "labels.json")));
   const created = shellLines(M.body).filter((l) => l.startsWith("gh label create"));
