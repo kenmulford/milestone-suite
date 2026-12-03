@@ -1,6 +1,6 @@
 ---
 name: update
-description: Compares the nine bootstrap steps with the plan and prints what each would create or change before writing anything, proposes changes to filled docs one heading at a time, lists live items the plan does not name, and deletes nothing. Starts only when the user types /milestone-bootstrapper:update, after /milestone-bootstrapper:plan wrote the plan.
+description: This skill should be used when the user asks to run "/milestone-bootstrapper:update", after /milestone-bootstrapper:plan wrote the plan. It compares the nine bootstrap steps with the plan, prints what each would create or change before writing anything, proposes changes to filled docs one heading at a time, lists live items the plan does not name, and deletes nothing.
 argument-hint: "[plan path]"
 disable-model-invocation: true
 ---

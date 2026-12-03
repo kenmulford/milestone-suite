@@ -104,6 +104,15 @@ const LOOP_RULES = [
   ],
 ];
 
+// The description is third person with the quoted trigger phrase, as plugin skills are written; update stays user-invoked only.
+const DESCRIPTION_OPENING = "This skill should be used when the user asks to";
+const DESCRIPTION_NEEDLES = [
+  '"/milestone-bootstrapper:update"',
+  "after /milestone-bootstrapper:plan wrote the plan",
+  "before writing anything",
+  "deletes nothing",
+];
+
 const hasNode = (line) => /(^|[\s`])node\s/.test(line);
 const headings = (text) => scan(text.split("\n")).headings.map((h) => h.text);
 
@@ -152,8 +161,15 @@ function checkSkill(text, steps) {
   if (front === null) add("SKILL.md has no frontmatter");
   else {
     if (!/^name: update$/m.test(front)) add("frontmatter lacks name: update");
-    if (!/^description: .+/m.test(front))
-      add("frontmatter lacks a description");
+    const description = /^description: (.+)$/m.exec(front);
+    if (description === null) add("frontmatter lacks a description");
+    else {
+      if (!description[1].startsWith(DESCRIPTION_OPENING))
+        add(`the description does not open with ${DESCRIPTION_OPENING}`);
+      for (const needle of DESCRIPTION_NEEDLES)
+        if (!description[1].includes(needle))
+          add(`the description lacks "${needle}"`);
+    }
     if (!/^argument-hint: "\[plan path\]"$/m.test(front))
       add('frontmatter lacks argument-hint: "[plan path]"');
     if (!/^disable-model-invocation: true$/m.test(front))
@@ -515,6 +531,50 @@ const MUTATIONS = [
     "renames the skill",
     replaceText("name: update\n", "name: refresh\n"),
     "name: update",
+  ],
+  [
+    "drops the description",
+    removeLine("description:"),
+    "frontmatter lacks a description",
+  ],
+  [
+    "empties the description",
+    (t) => t.replace(/^description: .+$/m, "description:"),
+    "frontmatter lacks a description",
+  ],
+  [
+    "opens the description in the second person",
+    replaceText(
+      "description: This skill should be used when the user asks to",
+      "description: Use this skill when the user asks to",
+    ),
+    "the description does not open with",
+  ],
+  [
+    "drops the quotes of the trigger phrase",
+    replaceText(
+      '"/milestone-bootstrapper:update"',
+      "/milestone-bootstrapper:update",
+    ),
+    'the description lacks ""/milestone-bootstrapper:update""',
+  ],
+  [
+    "drops the plan precondition from the description",
+    replaceText(
+      "after /milestone-bootstrapper:plan wrote the plan",
+      "at any time",
+    ),
+    'the description lacks "after /milestone-bootstrapper:plan wrote the plan"',
+  ],
+  [
+    "drops the preview promise from the description",
+    replaceText("before writing anything", "first"),
+    'the description lacks "before writing anything"',
+  ],
+  [
+    "drops the no-delete promise from the description",
+    replaceText("deletes nothing", "deletes little"),
+    'the description lacks "deletes nothing"',
   ],
   ["drops the argument hint", removeLine("argument-hint:"), "argument-hint"],
   [
