@@ -1,0 +1,24 @@
+# name	title	expected
+# expected: the version, none, or ambiguous:<a>,<b>. A bare 2-part version is the whole title and becomes X.Y.0.
+bare-three-part	0.3.1	0.3.1
+v-after-words	milestone-feeder v0.3.1	0.3.1
+v-whole-title	v1.2.3	1.2.3
+bare-four-part	1.2.3.4	1.2.3.4
+prerelease	1.2.3-rc.1	1.2.3-rc.1
+build-metadata	1.2.3+build7	1.2.3+build7
+bare-at-end	Release 1.2.3	1.2.3
+bare-at-start	0.3.1 hardening	0.3.1
+two-part-whole-title	1.9	1.9.0
+calendar-version	2024.6.19 retro	2024.6.19
+same-version-twice	feeder v1.2.3 and v1.2.3	1.2.3
+two-versions	v1.4.0 / v1.5.0 combo	ambiguous:1.4.0,1.5.0
+bare-in-middle	section 1.2.3 rewrite	none
+calendar-leading-zero	2024.06.19 planning	none
+two-part-with-words	2024.6 planning	none
+two-part-at-start	1.9 planning	none
+v-one-part	v1	none
+five-parts	1.2.3.4.5	none
+leading-zero	1.02.3	none
+letters-after	1.2.3abc	none
+v-letters-after	v1.2.3abc	none
+letters-glued-to-prerelease	1.2.3rc1	none

@@ -204,6 +204,6 @@ function main(argv) {
   process.exitCode = status;
 }
 
-module.exports = { main, execute, place };
+module.exports = { main, execute, place, rangeHoldsChange };
 
 if (require.main === module) main(process.argv.slice(2));
