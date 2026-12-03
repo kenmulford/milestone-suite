@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Patch: driver 2.0.4
+
+- Align the implementer and reviewer hand-check definitions for app-run criteria (#201)
+
 ## Patch: driver 2.0.3
 
 - Return a criterion that needs the app run on a device or simulator, beyond the gate commands, as a hand-check instead of a must-fix criterion (#198)
