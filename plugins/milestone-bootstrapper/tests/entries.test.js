@@ -176,8 +176,8 @@ test("the labels and permission rules rows point at the plugin contract files", 
 });
 
 test("a retired key has no row, and a key live in one schema is retired in another", () => {
-  assert.ok(SCHEMAS["driver.json"].retired.includes("versioning"));
-  assert.ok(SCHEMAS["feeder.json"].keys.includes("versioning"));
+  assert.ok(SCHEMAS["driver.json"].keys.includes("sourceGlobs"));
+  assert.ok(SCHEMAS["feeder.json"].retired.includes("sourceGlobs"));
   assert.ok(!/^\| `integrationProtection` \|/m.test(ENTRIES));
   const withRetired = `${ENTRIES}\n## driver.json\n\n| Entry | Ask | Evidence | Proposal |\n| --- | --- | --- | --- |\n| \`integrationProtection\` | always | x | y |\n`;
   assert.ok(
@@ -229,7 +229,7 @@ test("a key shared by two schemas needs a row in each", () => {
   assert.ok(at > 0);
   const removed = lines.filter((_, i) => i !== at).join("\n");
   assert.deepEqual(checkEntries(removed, CONTRACT), [
-    "no row for feeder.json:versioning",
+    "no row for driver.json:versioning",
   ]);
 });
 

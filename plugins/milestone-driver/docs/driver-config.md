@@ -26,6 +26,7 @@ A default of `none` means the key has no default: leave it out and the feature i
 | `domainSkills` | `string[]` | `none` | Skill names that every agent invokes before it reads a file. The main session expands a `<plugin>:*` entry from its own skill list, so agents get exact names. |
 | `nonNegotiables` | `string[]` | `none` | Constraints, such as framework versions, that the triage and build prompts carry to every agent. |
 | `testsAtEnd` | `boolean` | `false` | `true` means implementers write tests and run none, and the tests run at the finish gate. |
+| `versioning` | `boolean` | `none` | Whether a run sets the version of the root `.claude-plugin/plugin.json` from the milestone title. `false` never sets it, absent sets it when the title names one version, and `true` also prints a notice when it does not. |
 | `permissionRules` | `string` | `none` | Only `declined`. It records that you refused the permission rules the bootstrapper proposes, so `state --start` stops checking for them. |
 | `protectedBranchProtection` | `string` | `none` | The answer recorded for the protected branch: `floor`, `none` or `external`. The bootstrapper reads it and the driver does not. |
 | `integrationBranchProtection` | `string` | `none` | The answer recorded for the integration branch: `floor`, `none` or `external`. The bootstrapper reads it and the driver does not. |
@@ -44,7 +45,6 @@ An existing `driver.json` that holds one of these keys keeps working, because th
 | --- | --- |
 | `integrationProtection` | 2.7. `plan` proposes its value for `integrationBranchProtection` |
 | `integrationGranularity` | no reader |
-| `versioning` | no reader |
 | `visualCapture` | no reader |
 | `ciWorkflow` | no reader |
 | `projectDocs` | no reader |

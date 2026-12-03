@@ -79,6 +79,7 @@ test("a valid profile exits 0 and prints one JSON line of the keys read", () => 
       },
     },
     testsAtEnd: false,
+    versioning: true,
     permissionRules: "declined",
   };
   const res = read(repoWithProfile(profile));
@@ -140,7 +141,7 @@ test("a folder at driver.json exits 3 and names driver.json", () => {
 
 const STRING_KEYS = ["integrationBranch", "protectedBranch", "unitTestCmd", "e2eTestCmd", "preflightCmd"];
 const ARRAY_KEYS = ["protectedBranches", "sourceGlobs", "uiSurfaceGlobs", "domainSkills", "nonNegotiables"];
-const BOOLEAN_KEYS = ["parallel", "testsAtEnd"];
+const BOOLEAN_KEYS = ["parallel", "testsAtEnd", "versioning"];
 
 test("a string key of the wrong type exits 3 and names the key", () => {
   for (const key of STRING_KEYS) {
@@ -219,6 +220,40 @@ test("a boolean key of the wrong type exits 3 and names the key", () => {
   }
 });
 
+test("versioning true and false are kept and print after testsAtEnd", () => {
+  for (const value of [true, false]) {
+    const res = read(
+      repoWithProfile({
+        ...REQUIRED,
+        versioning: value,
+        permissionRules: "declined",
+        testsAtEnd: true,
+      }),
+    );
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stderr, "");
+    const out = JSON.parse(res.stdout);
+    assert.equal(out.versioning, value);
+    const keys = Object.keys(out);
+    assert.equal(keys.indexOf("versioning"), keys.indexOf("testsAtEnd") + 1);
+    assert.ok(res.stdout.includes(`"versioning":${value}`), res.stdout);
+  }
+});
+
+test("a profile without versioning prints no versioning key", () => {
+  const res = read(repoWithProfile({ ...REQUIRED, testsAtEnd: false }));
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(!("versioning" in JSON.parse(res.stdout)));
+});
+
+test("versioning that is not a boolean exits 3 with the one line naming the key and the type", () => {
+  for (const bad of ["semver", 1, { file: "package.json" }, ["a"], null]) {
+    const res = read(repoWithProfile({ ...REQUIRED, versioning: bad }));
+    assertRejected(res, "driver.json: versioning must be a boolean");
+    assert.equal(stderrLine(res), "driver.json: versioning must be a boolean");
+  }
+});
+
 test("maxParallelWorkers that is not an integer exits 3 and names the key", () => {
   for (const bad of ["4", 2.5, true, null, [4]]) {
     assertRejected(
@@ -278,7 +313,6 @@ test("an old-driver profile exits 0 and prints none of its dropped keys", () => 
     repoWithProfile({
       ...REQUIRED,
       integrationGranularity: "milestone",
-      versioning: { file: "package.json" },
       visualCapture: { enabled: true },
       ciWorkflow: ".github/workflows/ci.yml",
       projectDocs: [".project/a.md"],

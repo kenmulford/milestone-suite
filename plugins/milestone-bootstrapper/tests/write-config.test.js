@@ -217,7 +217,8 @@ const BAD = [
   ["null", "unitTestCmd=null", /unitTestCmd/],
   ["a flag with no =", "unitTestCmd", /unitTestCmd/],
   ["a value outside the enum", 'stack="cobol"', /stack/],
-  ["a retired key", 'versioning="semver"', /versioning/],
+  ["a retired key", "visualCapture=true", /visualCapture/],
+  ["versioning given a string", 'versioning="semver"', /versioning/],
 ];
 
 test("an unknown key, wrong type, non-JSON value, out-of-enum value or retired key exits 1 naming the key and leaves the file unchanged or uncreated", () => {
@@ -383,13 +384,13 @@ test("--unset removes a retired key and keeps every other key", () => {
     seed(
       root,
       canon({
-        versioning: false,
+        visualCapture: false,
         integrationGranularity: "milestone",
         parallel: true,
         extra: 1,
       }),
     );
-    const r = run(root, "driver", "--unset", "versioning");
+    const r = run(root, "driver", "--unset", "visualCapture");
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(readJson(file(root)), {
       integrationGranularity: "milestone",
@@ -403,7 +404,7 @@ test("--unset removes a retired key and keeps every other key", () => {
 });
 
 test("--unset of a key not on the retired list exits 1 with the file unchanged, and of an absent retired key exits 0 with no write", () => {
-  for (const key of ["parallel", "notAKey"]) {
+  for (const key of ["parallel", "notAKey", "versioning"]) {
     withRoot((root) => {
       const target = seed(root, '{"parallel":true}');
       const before = fs.readFileSync(target);
@@ -414,7 +415,7 @@ test("--unset of a key not on the retired list exits 1 with the file unchanged, 
   withRoot((root) => {
     const target = seed(root, '{ "parallel": true }');
     const before = fs.readFileSync(target);
-    const r = run(root, "driver", "--unset", "versioning");
+    const r = run(root, "driver", "--unset", "visualCapture");
     assert.equal(r.status, 0, r.stderr);
     assertSameBytes(target, before);
   });
@@ -422,10 +423,29 @@ test("--unset of a key not on the retired list exits 1 with the file unchanged, 
 
 test("an --unset that reduces an existing file to {} writes {}", () => {
   withRoot((root) => {
-    seed(root, canon({ versioning: true }));
-    const r = run(root, "driver", "--unset", "versioning");
+    seed(root, canon({ visualCapture: true }));
+    const r = run(root, "driver", "--unset", "visualCapture");
     assert.equal(r.status, 0, r.stderr);
     assert.equal(fs.readFileSync(file(root), "utf8"), "{}\n");
+  });
+});
+
+test("--unset versioning exits 1 naming it as not retired, and --set versioning=true keeps every other key", () => {
+  withRoot((root) => {
+    const target = seed(root, canon({ versioning: true, parallel: true }));
+    const before = fs.readFileSync(target);
+    assertRefused(run(root, "driver", "--unset", "versioning"), /versioning/);
+    assertSameBytes(target, before);
+  });
+  withRoot((root) => {
+    seed(root, canon({ parallel: true, extra: 1 }));
+    const r = run(root, "driver", "--set", "versioning=true");
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readJson(file(root)), {
+      parallel: true,
+      extra: 1,
+      versioning: true,
+    });
   });
 });
 
@@ -516,7 +536,7 @@ test("an unknown argument, a flag with no value and a missing kind each print on
     ["driver", "--set"],
     ["driver", "--unset"],
     ["driver", "--repo"],
-    ["driver", "--set", "--unset", "versioning"],
+    ["driver", "--set", "--unset", "visualCapture"],
     ["driver", "--repo", "a", "--repo", "b"],
     ["driver", "--repo", ""],
     ["driver", "--repo", "--x"],
@@ -539,11 +559,11 @@ test("a key named by two flags is a refusal and nothing is written", () => {
   for (const flags of [
     ["--set", "parallel=true", "--set", "parallel=false"],
     ["--set", "parallel=true", "--set", "parallel=true"],
-    ["--set", "versioning=1", "--unset", "versioning"],
-    ["--unset", "versioning", "--unset", "versioning"],
+    ["--set", "visualCapture=1", "--unset", "visualCapture"],
+    ["--unset", "visualCapture", "--unset", "visualCapture"],
   ]) {
     withRoot((root) => {
-      const target = seed(root, canon({ versioning: true }));
+      const target = seed(root, canon({ visualCapture: true }));
       const before = fs.readFileSync(target);
       const key = flags[1].split("=")[0];
       assertRefused(run(root, "driver", ...flags), new RegExp(key));

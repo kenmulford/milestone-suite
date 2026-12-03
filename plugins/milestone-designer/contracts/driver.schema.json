@@ -75,6 +75,11 @@
       "default": false,
       "meaning": "true means implementers write tests and run none, and the tests run once at milestone end."
     },
+    "versioning": {
+      "type": "boolean",
+      "default": null,
+      "meaning": "Whether a run sets the version of the root `.claude-plugin/plugin.json` from the milestone title. `false` never sets it, absent sets it when the title names one version, and `true` also prints a notice when it does not."
+    },
     "permissionRules": {
       "type": "string",
       "default": null,
@@ -146,7 +151,6 @@
   "retired": {
     "integrationProtection": "2.7. `plan` proposes its value for `integrationBranchProtection`",
     "integrationGranularity": "no reader",
-    "versioning": "no reader",
     "visualCapture": "no reader",
     "ciWorkflow": "no reader",
     "projectDocs": "no reader",

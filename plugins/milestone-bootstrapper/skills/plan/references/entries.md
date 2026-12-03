@@ -27,6 +27,7 @@ A Repo setup row the owner answered holds the evidence `answered`. An existing v
 | `domainSkills` | when shown | The session's skill list: exact `plugin:skill` names whose description names the repo's stack; an existing driver.json value | Those names; absent when no skill fits. |
 | `nonNegotiables` | when shown | An existing driver.json value; framework versions and platform targets pinned in manifests, such as `engines`, `<TargetFramework>`, deployment target | One line per pin the repo states. |
 | `testsAtEnd` | when shown | An existing driver.json value only | The existing value only. |
+| `versioning` | when shown | An existing driver.json value only | The existing value only. |
 | `permissionRules` | never | `.claude/settings.local.json` already holds every rule of `${CLAUDE_PLUGIN_ROOT}/contracts/permission-rules.json`; an existing driver.json value `declined` | State `none` when the rules are present or driver.json holds `declined`, otherwise `captured` with an empty Value. `plan` does not ask, because `apply` shows the rules and asks once. |
 | `protectedBranchProtection` | always | The probe line for the protected branch; a protection or ruleset the repo already has | One of `floor`, `none`, `external`. |
 | `integrationBranchProtection` | always | The probe line for the integration branch; a retired `integrationProtection` key in an existing driver.json | The retired key's value when it holds one, else none. |

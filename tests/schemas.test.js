@@ -81,6 +81,7 @@ test("driver keys are exactly the listed keys", () => {
       "domainSkills",
       "nonNegotiables",
       "testsAtEnd",
+      "versioning",
       "permissionRules",
       "protectedBranchProtection",
       "integrationBranchProtection",
@@ -174,7 +175,6 @@ test("retired keys are exactly the listed keys, each with a string reason", () =
     [
       "integrationProtection",
       "integrationGranularity",
-      "versioning",
       "visualCapture",
       "ciWorkflow",
       "projectDocs",

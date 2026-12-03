@@ -40,6 +40,7 @@ const KEYS = [
   ["domainSkills", "strings"],
   ["nonNegotiables", "strings"],
   ["testsAtEnd", "boolean"],
+  ["versioning", "boolean"],
   ["permissionRules", "declined"],
 ];
 
