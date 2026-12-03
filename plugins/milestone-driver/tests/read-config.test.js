@@ -73,7 +73,10 @@ test("a valid profile exits 0 and prints one JSON line of the keys read", () => 
     domainSkills: ["plug:*", "plug:one"],
     nonNegotiables: ["Node 22"],
     integrations: {
-      trello: { boardId: "b1", lists: { inReview: "l1" } },
+      trello: {
+        boardId: "b1",
+        lists: { inProgress: "l0", inReview: "l1" },
+      },
     },
     testsAtEnd: false,
     permissionRules: "declined",
@@ -160,6 +163,46 @@ test("a string key of the wrong type exits 3 and names the key", () => {
   );
 });
 
+test("a number at lists.inProgress exits 3 with the one line naming the key and no stdout", () => {
+  const res = read(
+    repoWithProfile({
+      ...REQUIRED,
+      integrations: { trello: { lists: { inProgress: 5 } } },
+    }),
+  );
+  assertRejected(
+    res,
+    "driver.json: integrations.trello.lists.inProgress must be a string",
+  );
+  assert.equal(
+    stderrLine(res),
+    "driver.json: integrations.trello.lists.inProgress must be a string",
+  );
+});
+
+test("lists.inProgress alone is kept, and a profile that does not set it prints no inProgress and no lists", () => {
+  const set = read(
+    repoWithProfile({
+      ...REQUIRED,
+      integrations: { trello: { lists: { inProgress: "l0" } } },
+    }),
+  );
+  assert.equal(set.status, 0, set.stderr);
+  assert.deepEqual(JSON.parse(set.stdout).integrations, {
+    trello: { lists: { inProgress: "l0" } },
+  });
+  const unset = read(
+    repoWithProfile({
+      ...REQUIRED,
+      integrations: { trello: { boardId: "b1", lists: { queue: "Queue" } } },
+    }),
+  );
+  assert.equal(unset.status, 0, unset.stderr);
+  assert.deepEqual(JSON.parse(unset.stdout).integrations, {
+    trello: { boardId: "b1" },
+  });
+});
+
 test("an array-of-strings key of the wrong type exits 3 and names the key", () => {
   for (const key of ARRAY_KEYS) {
     for (const bad of ["x", 5, { a: 1 }, [1], ["a", null], null]) {
@@ -244,10 +287,13 @@ test("an old-driver profile exits 0 and prints none of its dropped keys", () => 
     }),
   );
   assert.equal(res.status, 0, res.stderr);
-  assert.deepEqual(JSON.parse(res.stdout), REQUIRED);
+  assert.deepEqual(JSON.parse(res.stdout), {
+    ...REQUIRED,
+    integrations: { trello: { lists: { inProgress: "l0" } } },
+  });
 });
 
-test("only the two trello leaves are kept next to dropped ones", () => {
+test("only the three trello leaves are kept next to dropped ones", () => {
   const res = read(
     repoWithProfile({
       ...REQUIRED,
@@ -263,7 +309,7 @@ test("only the two trello leaves are kept next to dropped ones", () => {
   );
   assert.equal(res.status, 0, res.stderr);
   assert.deepEqual(JSON.parse(res.stdout).integrations, {
-    trello: { boardId: "b1", lists: { inReview: "l1" } },
+    trello: { boardId: "b1", lists: { inProgress: "l0", inReview: "l1" } },
   });
 });
 

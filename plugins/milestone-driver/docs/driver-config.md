@@ -32,6 +32,7 @@ A default of `none` means the key has no default: leave it out and the feature i
 | `stack` | `string` | `none` | The detected stack, one of `node \| python \| dotnet \| maui \| rust \| plugin \| none`. The bootstrapper reads it for the setup step of the CI workflow and the driver does not. |
 | `stackVersionFile` | `string` | `none` | The path of the version file of the stack, such as `.nvmrc`. The bootstrapper reads it and the driver does not. |
 | `integrations.trello.boardId` | `string` | `none` | The Trello board. Set, the close-out reads the Trello reference and ticks, moves and comments on the card of the milestone. Unset, nothing about Trello is read or printed. |
+| `integrations.trello.lists.inProgress` | `string` | `In Progress` | The list that the card moves to when a build starts. It is matched case-sensitively and never created. |
 | `integrations.trello.lists.inReview` | `string` | `In Review` | The list that the card moves to once every issue is closed. It is matched case-sensitively and never created. |
 | `integrations.trello.lists.queue` | `string` | `Queue` | The queue list of the Trello board. `milestone-feeder` reads it and never creates the list. The driver does not read it. |
 
@@ -48,7 +49,6 @@ An existing `driver.json` that holds one of these keys keeps working, because th
 | `ciWorkflow` | no reader |
 | `projectDocs` | no reader |
 | `standingDocs` | no reader |
-| `integrations.trello.lists.inProgress` | no reader |
 | `implementerAgent` | no reader |
 | `triageAgent` | no reader |
 | `designReviewAgent` | no reader |

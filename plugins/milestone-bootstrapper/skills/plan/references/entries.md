@@ -33,6 +33,7 @@ A Repo setup row the owner answered holds the evidence `answered`. An existing v
 | `stack` | if not shown | Manifests: `package.json` is `node`, `pyproject.toml` or `requirements.txt` is `python`, a `*.csproj` is `dotnet` (`maui` when it names `UseMaui` or `Microsoft.Maui`), `Cargo.toml` is `rust`, `.claude-plugin/plugin.json` is `plugin` | The matching value. A Swift repo, or one whose only manifest is a tooling `Gemfile` such as fastlane's, is `none`, because the Gemfile is tooling and not the app. Two app roots with different stacks are `[TBD]` naming both. No manifest and no source is `[TBD]`. |
 | `stackVersionFile` | when shown | `.nvmrc`, `.node-version`, `.python-version`, `global.json`, `rust-toolchain.toml` | The path of the file found, never a resolved version. |
 | `integrations.trello.boardId` | when shown | An existing driver.json value only | The existing value only. |
+| `integrations.trello.lists.inProgress` | when shown | An existing driver.json value only | The existing value only. |
 | `integrations.trello.lists.inReview` | when shown | An existing driver.json value only | The existing value only. |
 | `integrations.trello.lists.queue` | when shown | An existing driver.json value only | The existing value only. |
 

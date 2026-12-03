@@ -136,7 +136,7 @@ test("config page holds one row per retired key with the reason of the schema", 
   const rows = tableOf(section, ["Key", "Reason"]);
   const byKey = new Map(rows.map((r) => [plain(r[0]), r]));
   const retired = Object.entries(schema().retired);
-  assert.ok(retired.length >= 13, "wrong: the schema copy holds fewer than 13 retired keys");
+  assert.ok(retired.length >= 12, "wrong: the schema copy holds fewer than 12 retired keys");
   for (const [key, reason] of retired) {
     const row = byKey.get(key);
     assert.ok(row, `missing: ${key}`);

@@ -306,21 +306,49 @@ test("a dotted --set creates absent parents, keeps siblings, and exits 1 naming 
   }
 });
 
-test("a dotted --unset removes the leaf and keeps its parents, and exits 0 with no write when a parent is missing or not an object", () => {
+test("a dotted --set of lists.inProgress writes the key and keeps boardId", () => {
   withRoot((root) => {
-    seed(
-      root,
-      canon({
-        integrations: {
-          trello: { lists: { inProgress: "Doing", queue: "Queue" } },
-        },
-      }),
-    );
+    seed(root, canon({ integrations: { trello: { boardId: "b1" } } }));
     const r = run(
       root,
       "driver",
-      "--unset",
-      "integrations.trello.lists.inProgress",
+      "--set",
+      'integrations.trello.lists.inProgress="Doing"',
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readJson(file(root)), {
+      integrations: {
+        trello: { boardId: "b1", lists: { inProgress: "Doing" } },
+      },
+    });
+  });
+});
+
+// The real schema retires no dotted key, so the dotted --unset cases run a copy of the script beside a fixture schema that does.
+const DOTTED_KEY = "integrations.trello.lists.sample";
+
+function runDottedUnset(root, content) {
+  const copy = copyPlugin(path.join(root, "plugin"), "write-config.js", {
+    "driver.schema.json": JSON.stringify({
+      keys: {},
+      retired: { [DOTTED_KEY]: "sample" },
+    }),
+  });
+  const target = seed(root, content);
+  const r = spawnSync(process.execPath, [copy, "driver", "--unset", DOTTED_KEY], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  return { r, target };
+}
+
+test("a dotted --unset removes the leaf and keeps its parents, and exits 0 with no write when a parent is missing or not an object", () => {
+  withRoot((root) => {
+    const { r } = runDottedUnset(
+      root,
+      canon({
+        integrations: { trello: { lists: { sample: "Doing", queue: "Queue" } } },
+      }),
     );
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(readJson(file(root)), {
@@ -328,20 +356,14 @@ test("a dotted --unset removes the leaf and keeps its parents, and exits 0 with 
     });
   });
   withRoot((root) => {
-    seed(
+    const { r } = runDottedUnset(
       root,
-      canon({ integrations: { trello: { lists: { inProgress: "x" } } } }),
-    );
-    const r = run(
-      root,
-      "driver",
-      "--unset",
-      "integrations.trello.lists.inProgress",
+      canon({ integrations: { trello: { lists: { sample: "x" } } } }),
     );
     assert.deepEqual(readJson(file(root)), {
       integrations: { trello: { lists: {} } },
     });
-    assert.equal(r.status, 0);
+    assert.equal(r.status, 0, r.stderr);
   });
   for (const content of [
     '{ "parallel": true }',
@@ -349,16 +371,9 @@ test("a dotted --unset removes the leaf and keeps its parents, and exits 0 with 
     '{ "integrations": { "trello": [] } }',
   ]) {
     withRoot((root) => {
-      const target = seed(root, content);
-      const before = fs.readFileSync(target);
-      const r = run(
-        root,
-        "driver",
-        "--unset",
-        "integrations.trello.lists.inProgress",
-      );
+      const { r, target } = runDottedUnset(root, content);
       assert.equal(r.status, 0, r.stderr);
-      assertSameBytes(target, before);
+      assert.equal(fs.readFileSync(target, "utf8"), content);
     });
   }
 });

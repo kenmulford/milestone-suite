@@ -127,6 +127,11 @@
       "default": null,
       "meaning": "Trello board to track work on; absent turns the Trello integration off."
     },
+    "integrations.trello.lists.inProgress": {
+      "type": "string",
+      "default": "In Progress",
+      "meaning": "Name of the in-progress list on the board, matched case-sensitively and never created. The driver moves the card to it when a build starts."
+    },
     "integrations.trello.lists.inReview": {
       "type": "string",
       "default": "In Review",
@@ -146,7 +151,6 @@
     "ciWorkflow": "no reader",
     "projectDocs": "no reader",
     "standingDocs": "no reader",
-    "integrations.trello.lists.inProgress": "no reader",
     "implementerAgent": "no reader",
     "triageAgent": "no reader",
     "designReviewAgent": "no reader",
