@@ -84,6 +84,18 @@ function mergeOf(dir) {
   return r.status === 0 ? r.stdout : null;
 }
 
+// loadPlan cuts the hand checks out of every row and update posts no comment, so a row's checks reach no issue here, and a created row would otherwise lose them with no word. A matched row warns too, because update does not read the comments and cannot tell whether create posted them.
+function handChecksWarning(row, number) {
+  if (row.handChecks === "") return "";
+  const checks = row.handChecks
+    .split("\n")
+    .slice(1)
+    .map((line) => oneLine(line))
+    .filter((line) => line !== "")
+    .join(" ");
+  return `reconcile: update posts no hand-check comment, so the hand checks of issue #${number} are not posted by this run: ${checks}\n`;
+}
+
 function runReconcile(args) {
   const { positionals } = parseFlags(args, {});
   if (positionals.length !== 1 || positionals[0] === "") throw new DeployError(2, USAGE);
@@ -175,6 +187,7 @@ function runReconcile(args) {
       wrote = true;
     };
     if (createdTags.has(row.tag)) {
+      warnings.push(handChecksWarning(row, entry.number));
       if (!sameBody(row.body, target)) patch(target);
       entry.body = target;
       midRun();
@@ -188,6 +201,7 @@ function runReconcile(args) {
       warnings.push(closedWarning(entry.number, live, planTags));
       continue;
     }
+    warnings.push(handChecksWarning(row, entry.number));
     const planPatch = () => {
       const diff = diffOf(bodies({ "live.md": live, "plan.md": target }));
       patch(target);

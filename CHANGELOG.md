@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Patch: hand checks in feeder 2.0.1 and driver 2.0.2
+
+- Record a criterion that only a person can meet as a hand-check follow-up instead of an unmet must-fix criterion (#193)
+- Post hand checks as an issue comment, never as an issue or an acceptance criterion (#194)
+- Gather hand checks into a post-merge file and ship whole-hand-check issues as empty commits (#195)
+
 ## Patch: feeder 2.0.1 and driver 2.0.2
 
 - Skip a /documentation/ citation head in check-issue-body and cite external docs as full URLs (#186)

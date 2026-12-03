@@ -27,13 +27,15 @@ In `full` mode the reply holds three fenced JSON arrays, in this order, each in 
 
 1. The findings of the code review, one entry `{severity, where, text}` each. `severity` is one of `important`, `pre_existing` or `nit`: `important` is a bug, a security issue, data loss, broken behavior or a missing test that the range introduces, `pre_existing` is a problem in code the range did not change, and `nit` is style or polish. Report every finding with no cap.
 2. The helpers the range duplicates and the complexity it adds without need, one entry `{where, text}` each. A new helper that repeats one the repo already has, and a new abstraction with fewer than three uses, belong here.
-3. One entry `{severity: "important", where, text}` for each acceptance criterion of a folded issue that the run branch does not meet. `text` quotes the criterion and names what the branch lacks.
+3. One entry `{severity: "important" or "hand-check", where, text}` for each acceptance criterion of a folded issue that the run branch does not meet or that only a person can meet. `text` quotes the criterion, and for `important` names what the branch lacks.
 
 `where` is `path (anchor)`, where the anchor is literal text of that file on one line and never a line number, because a line moves. For a criterion it is the issue file's path and the opening words of the criterion.
 
 ## The criteria check
 
-Read each issue file's `## Acceptance criteria` and judge every criterion, checked or not, against the range and the files at `<runBranch>` (`git diff <range>`, `git show <runBranch>:<path>`). A criterion that names a control is unmet when the built screen uses another control for it. A criterion about a process, such as a rule every script follows, is judged on the files the range changed.
+Read each issue file's `## Acceptance criteria` and judge every criterion, checked or not, against the range and the files at `<runBranch>` (`git diff <range>`, `git show <runBranch>:<path>`). A criterion that names a control is unmet when the built screen uses another control for it. A criterion about a process, such as a rule every script follows, is judged on the files the range changed. A comment whose first line is `## Hand checks` is not judged, because it gates nothing.
+
+A criterion whose actor is a person and not the build (a hand or device check, a purchase, a render or screenshot attached to the pull request, a result a person records on the issue or in a doc) is not unmet, because the build cannot meet it. Return it in the criteria array with severity `hand-check`, quoting the criterion in `text`. A criterion that asks the build to write a checklist or doc row for a person is judged as usual, because the build does that work.
 
 ## Verify mode
 

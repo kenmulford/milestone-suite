@@ -4,7 +4,8 @@
     "blocked": "🔴 Blocked - ",
     "triage": "🔴 Triage",
     "resolved": "🟢 Resolved",
-    "decisionLog": "📋 Decision Log"
+    "decisionLog": "📋 Decision Log",
+    "handChecks": "## Hand checks"
   },
   "tableHeaders": {
     "triage": [

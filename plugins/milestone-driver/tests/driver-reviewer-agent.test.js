@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "381027b093b1a221e345f01891396aaaba09e0bc7f9a0d19b7ff06c88e765c33";
+const DIGEST = "b3d8c6a1e4a0fd0695c73eee1f31c9661cda84e36ddb97177c47ef697a4e8846";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -83,9 +83,30 @@ test("reviewer: one verify-mode paragraph covers the brief, the answers, introdu
   }
 });
 
+test("reviewer: a criterion that only a person can meet is returned as hand-check and not as unmet, and one that asks for a person's checklist is judged as usual", () => {
+  const text = read();
+  const section = text.slice(text.indexOf("## The criteria check"), text.indexOf("## Verify mode"));
+  for (const clause of [
+    "A criterion whose actor is a person and not the build (a hand or device check, a purchase, a render or screenshot attached to the pull request, a result a person records on the issue or in a doc) is not unmet",
+    "Return it in the criteria array with severity `hand-check`, quoting the criterion in `text`.",
+    "A criterion that asks the build to write a checklist or doc row for a person is judged as usual",
+  ]) {
+    assert.ok(section.includes(clause), clause);
+  }
+  assert.ok(text.includes("`important`, `pre_existing` or `nit`: `important` is a bug"));
+});
+
+test("reviewer: a comment whose first line is ## Hand checks is not judged, because it gates nothing", () => {
+  const text = read();
+  const clause = "A comment whose first line is `## Hand checks` is not judged, because it gates nothing.";
+  assert.equal(text.split(clause).length - 1, 1);
+  const section = text.slice(text.indexOf("## The criteria check"), text.indexOf("## Verify mode"));
+  assert.ok(section.includes(clause));
+});
+
 test("reviewer: states each reply shape once, in the order of the arrays", () => {
   const text = read();
-  const shapes = ['{severity, where, text}', '{where, text}', '{severity: "important", where, text}'];
+  const shapes = ['{severity, where, text}', '{where, text}', '{severity: "important" or "hand-check", where, text}'];
   for (const shape of shapes) assert.equal(text.split(shape).length - 1, 1, shape);
   const at = shapes.map((s) => text.indexOf(s));
   assert.deepEqual([...at].sort((a, b) => a - b), at);

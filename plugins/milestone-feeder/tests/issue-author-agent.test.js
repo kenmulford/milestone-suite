@@ -78,6 +78,38 @@ test("issue-author: the Controls line is one line per control and platform, or t
   assert.ok(text.includes("the single line `- Controls: none` when the issue adds or replaces no control"));
 });
 
+test("issue-author: a hand check is never a criterion or a condition, is never asked about, and has the explicit-request exception", () => {
+  const text = agentText();
+  // The template's own headings sit inside a fence, so the section runs to the next heading outside it.
+  const body = text.slice(text.indexOf("## The body\n"), text.indexOf("## The contract\n"));
+  assert.ok(body.startsWith("## The body\n") && body.length > 0, "a The body section");
+  for (const clause of [
+    "A hand check is a step whose actor is a person acting outside the repo: a hand or device check, a purchase, a render or screenshot, a result a person records.",
+    "It is never an acceptance criterion and never a closing, building or editing condition unless the brief or report asks for it in its own words, because no agent can resolve a condition that waits on a person and the driver halts on it.",
+    "Never ask or suggest whether a hand check should be an issue.",
+    "When the user's own brief or report asks in its words for an issue that is a hand check, with no suggestion or question from the feeder leading to it, write that issue as asked and block nothing, because the user's explicit request outranks this rule.",
+  ]) {
+    assert.equal(body.split(clause).length - 1, 1, `once: ${clause}`);
+  }
+});
+
+test("issue-author: the body template ends with a Hand checks section after Dependencies, one plain bullet per check, left out when there is none", () => {
+  const text = agentText();
+  const template = text.slice(text.indexOf("```markdown\n"), text.indexOf("\n```\n", text.indexOf("```markdown\n")));
+  assert.ok(
+    template.endsWith("## Dependencies\n\n- Depends on #<tag> - <the exact reference>\n\n## Hand checks\n\n- <the check and where it runs>"),
+    "the template ends with the Hand checks section",
+  );
+  assert.equal(template.split("## Hand checks").length - 1, 1);
+  for (const clause of [
+    "`## Hand checks` is the last section, after `## Dependencies`, with one `- ` line per hand check that names the check and where it runs and carries no checkbox",
+    "is left out together with its heading when the issue has no hand check, because `deploy.js` cuts the section out of the body and posts it as one comment",
+    "Take each line from the hand checks that the candidate's `sketch` holds.",
+  ]) {
+    assert.ok(text.includes(clause), `missing: ${clause}`);
+  }
+});
+
 test("issue-author: labels never include logic, and the dropped inputs are not named as inputs", () => {
   const text = agentText();
   assert.ok(text.includes("Never return `logic`"));

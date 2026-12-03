@@ -387,6 +387,24 @@ test("write: a review of nits only leaves every mustFix false, and no write-up f
   assert.equal(write(s, { ...value, review: { findings: [], helpers: [], criteria: [] } }).json.findings, 0);
 });
 
+test("write: a hand-check criteria entry is recorded open with mustFix false, and an important one keeps mustFix true", () => {
+  const s = scenario();
+  const hand = { severity: "hand-check", where: "/x/issue-1.md (a device check)", text: "A person checks it on a device" };
+  const unmet = { severity: "important", where: "/x/issue-1.md (a toggle)", text: "unmet" };
+  const value = { review: { findings: [], helpers: [], criteria: [hand, unmet] }, coherence: null, notices: [] };
+  const r = write(s, value);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const out = JSON.parse(fs.readFileSync(path.join(s.folder, "finish.json"), "utf8"));
+  assert.deepEqual(out.findings, [
+    finding("criteria-1", "criteria", "hand-check", hand.where, hand.text, false),
+    finding("criteria-2", "criteria", "important", unmet.where, unmet.text, true),
+  ]);
+  assert.equal(r.json.mustFix, 1);
+  const only = write(s, { ...value, review: { findings: [], helpers: [], criteria: [hand] } });
+  assert.equal(only.status, 0, only.stdout + only.stderr);
+  assert.deepEqual([only.json.findings, only.json.mustFix], [1, 0]);
+});
+
 test("write: a null coherence leaves an earlier write-up as it was", () => {
   const s = scenario();
   fs.mkdirSync(COHERENCE_DIR, { recursive: true });
@@ -557,6 +575,9 @@ const SHAPES = (() => {
     "a missing severity": mut((v) => delete v.review.findings[0].severity),
     "a minor review severity": mut((v) => (v.review.findings[0].severity = "minor")),
     "a nit criteria entry": mut((v) => (v.review.criteria[0].severity = "nit")),
+    "a pre_existing criteria entry": mut((v) => (v.review.criteria[0].severity = "pre_existing")),
+    "a criteria entry with no severity": mut((v) => delete v.review.criteria[0].severity),
+    "a hand-check findings entry": mut((v) => (v.review.findings[0].severity = "hand-check")),
     "an empty where": mut((v) => (v.review.helpers[0].where = " ")),
     "a missing text": mut((v) => delete v.review.helpers[0].text),
     "a string coherence": mut((v) => (v.coherence = "x")),

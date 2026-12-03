@@ -37,6 +37,8 @@ const {
   backLinkTemplate,
   backLinkPattern,
   dependencyText,
+  cutHandChecks,
+  postHandChecks,
   readRecord,
   writeRecord,
   recordPath,
@@ -230,6 +232,15 @@ function deployRun(file, adopt, context, warnings) {
     ghWrite(writeArgs(`milestones/${milestoneNumber}`, "PATCH"), { description }, "description patch");
   holds.push({ where: "the milestone description", text: description });
   if (comment !== null) ghWrite(writeArgs(`issues/${comment.n}/comments`, "POST"), { body: comment.body }, `comment on #${comment.n}`);
+  // A matched issue's comments were read with its facts before the first write, and a created one has none. A closed issue is never written. The text is rewritten like a body and held for the clean check, because a plan tag left in it links nothing or links an unrelated issue.
+  for (const row of rows) {
+    if (row.handChecks === "" || status.get(row.tag) === "closed") continue;
+    const comments = createdTags.has(row.tag) ? [] : matched.get(row.tag).facts.comments;
+    const number = entries.get(row.tag).number;
+    const text = rewriteTags(row.handChecks, numbers);
+    postHandChecks(number, text, comments, permissions);
+    holds.push({ where: `the hand checks comment of issue #${number}`, text });
+  }
 
   const remaining = holds.flatMap((h) => findTags(h.text, planTags).map((f) => `deploy: plan tag ${f.tag} is left in ${h.where}, line ${f.line}\n`));
   persist(remaining.length === 0);
@@ -415,18 +426,21 @@ function runFile(args) {
   const text = readTextFile(body);
   if (text.trim() === "") throw new DeployError(2, `deploy: the body file ${fold(body)} is empty`);
   const title = readTitle(titleFile);
+  const { body: issueBody, handChecks } = cutHandChecks(text);
 
   const candidates = readIssues(milestone);
   const permissions = Object.create(null);
   const found = matchRows([{ tag: FILE_ISSUE, title }], {}, candidates, examiner(permissions));
   if (found.has(FILE_ISSUE)) {
-    const { candidate } = found.get(FILE_ISSUE);
+    const { candidate, facts } = found.get(FILE_ISSUE);
+    if (handChecks !== "" && candidate.state === "open") postHandChecks(candidate.number, handChecks, facts.comments, permissions);
     process.stdout.write(`${candidate.number}\t${candidate.state === "closed" ? "closed" : "matched"}\n`);
     return 0;
   }
   const wanted = [BUG_LABEL.name, ...labels];
   ensureLabels(missingLabels(wanted));
-  const created = createIssue({ title, body: text, labels: wanted, milestone }, "issue create");
+  const created = createIssue({ title, body: issueBody, labels: wanted, milestone }, "issue create");
+  if (handChecks !== "") postHandChecks(created.number, handChecks, [], permissions);
   process.stdout.write(`${created.number}\tcreated\n`);
   return 0;
 }

@@ -46,7 +46,12 @@ function table(w = {}) {
       ),
     ),
   });
-  for (const i of issues.filter((x) => !x.pr)) rows.push(...factsRows(i, { body: "" }));
+  for (const i of issues.filter((x) => !x.pr)) {
+    const comments = (i.comments ?? []).map((c) => ({ created_at: "2026-01-02T00:00:00Z", body: c.body, user: { login: c.author ?? "ken" } }));
+    rows.push(...factsRows(i, { body: "", comments }));
+    rows.push({ match: write(`issues/${i.number}/comments`, "POST"), stdout: "{}" });
+  }
+  rows.push({ match: write(`issues/${w.creates ?? 12}/comments`, "POST"), stdout: "{}" });
   rows.push(...permissionRows(perms));
   rows.push({
     match: ["api", `${API}labels?per_page=100`, "--paginate", "--slurp"],
@@ -186,6 +191,71 @@ test("a list shorter than the milestone's count exits 4 and writes nothing when 
   assert.equal(reads(longer), 1);
   const withPr = newStub(table({ count: 2, pages: [[{ number: 5, title: "Another bug" }, { number: 6, title: TITLE, pr: true }]] }));
   assert.equal(file(flags(dir), { stub: withPr, cwd: dir }).stdout, "12\tcreated\n");
+});
+
+const HAND_BODY = `${BODY}\n## Hand checks\n\n- Open the export on a phone (staging)\n`;
+const HAND_COMMENT = "## Hand checks\n\n- Open the export on a phone (staging)";
+const commentPosts = (stub) => stub.calls().filter((c) => isWrite(c.argv) && /\/issues\/\d+\/comments$/.test(c.argv[1] ?? ""));
+
+test("file cuts the hand checks out of the body before it creates the issue and posts them on the created issue", { skip }, () => {
+  const stub = newStub(table());
+  const dir = scratch({ body: HAND_BODY });
+  const out = file(flags(dir), { stub, cwd: dir });
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(out.stdout, "12\tcreated\n");
+  assert.deepEqual(JSON.parse(issuePosts(stub)[0].stdin).body, BODY);
+  const posts = commentPosts(stub);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].argv[1], `${API}issues/12/comments`);
+  assert.deepEqual(JSON.parse(posts[0].stdin), { body: HAND_COMMENT });
+  const writes = stub.argv().filter(isWrite);
+  assert.ok(
+    writes.findIndex((a) => a[1].endsWith("/issues/12/comments")) > writes.findIndex((a) => a[1].endsWith("/issues")),
+    "the comment follows the create",
+  );
+});
+
+test("file posts the hand checks on an adopted open issue, and skips the post when a comment of an account with write access holds the text", { skip }, () => {
+  const dir = scratch({ body: HAND_BODY });
+  const first = newStub(table({ pages: [[{ number: 5, title: TITLE }]] }));
+  const out = file(flags(dir), { stub: first, cwd: dir });
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(out.stdout, "5\tmatched\n");
+  assert.deepEqual(writesOf(first), [write("issues/5/comments", "POST")]);
+  assert.deepEqual(JSON.parse(commentPosts(first)[0].stdin), { body: HAND_COMMENT });
+
+  const again = newStub(table({ pages: [[{ number: 5, title: TITLE, comments: [{ body: `${HAND_COMMENT}\n` }] }]] }));
+  assert.equal(file(flags(dir), { stub: again, cwd: dir }).stdout, "5\tmatched\n");
+  assert.deepEqual(writesOf(again), []);
+
+  const stranger = newStub(table({ pages: [[{ number: 5, title: TITLE, comments: [{ body: HAND_COMMENT, author: "stranger" }] }]] }));
+  assert.equal(file(flags(dir), { stub: stranger, cwd: dir }).status, 0);
+  assert.equal(commentPosts(stranger).length, 1);
+});
+
+test("file posts no hand-check comment on a closed match, and none for no section, a blank section or a fenced heading", { skip }, () => {
+  const dir = scratch({ body: HAND_BODY });
+  const closed = newStub(table({ pages: [[{ number: 5, title: TITLE, state: "closed" }]] }));
+  assert.equal(file(flags(dir), { stub: closed, cwd: dir }).stdout, "5\tclosed\n");
+  assert.deepEqual(writesOf(closed), []);
+
+  const fenced = `${BODY}\n\`\`\`\n## Hand checks\n\n- inside\n\`\`\`\n`;
+  for (const body of [BODY, `${BODY}\n## Hand checks\n\n`, fenced]) {
+    const stub = newStub(table());
+    const plain = scratch({ body });
+    assert.equal(file(flags(plain), { stub, cwd: plain }).stdout, "12\tcreated\n");
+    assert.deepEqual(commentPosts(stub), []);
+    assert.equal(JSON.parse(issuePosts(stub)[0].stdin).body, body === fenced ? fenced : BODY);
+  }
+});
+
+test("a failed hand-check post exits 4 with gh's error and its label", { skip }, () => {
+  const rows = table();
+  rows.unshift({ match: write("issues/12/comments", "POST"), status: 1, stderr: "HTTP 403: comment refused\n" });
+  const dir = scratch({ body: HAND_BODY });
+  const out = file(flags(dir), { stub: newStub(rows), cwd: dir });
+  assert.equal(out.status, 4);
+  assert.match(out.stderr, /deploy: hand checks comment on #12: HTTP 403: comment refused/);
 });
 
 test("filing the same title twice logs one create", { skip }, () => {

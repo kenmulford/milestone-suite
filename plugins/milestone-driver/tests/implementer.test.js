@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "6c415fc118fb256b057c675daedf7d8a9f7de0f31d9bc8357c7b226f67505741";
+const DIGEST = "e01203c39ad3d884cf83008f32ea2128589af19ac3ecbe2a7a1fba22488faeb0";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -95,6 +95,37 @@ test("the rules are stated in their own words", () => {
     "A double quote does not stop a shell reading `$`, a backtick or a backslash, so `<earlier commit>` is used only when it is hex, a `<path>` or `<start branch>` that holds a double quote, a dollar sign, a backtick or a backslash goes in single quotes, and one that also holds a single quote is not typed into a command: the try returns it as `failure`.",
   ]) {
     assert.ok(text.includes(clause), clause);
+  }
+});
+
+test("an issue whose every criterion is a hand check gets one empty commit with Hand check lines, is never a failure or a question, and leaves a mixed issue to the build", () => {
+  const text = read();
+  const build = text.slice(text.indexOf("## The build"), text.indexOf("## The git sequence"));
+  const clauses = [
+    "An issue whose every acceptance criterion is a hand check, meaning its actor is a person acting outside the repo, gets one empty commit by the empty-commit line of step 6.",
+    "The body holds one `Hand check: <criterion>` line per criterion, quoting it on one line, and no `Issue:` line, because `fold` writes the trailer.",
+    "Such an issue is never a failure or a question, even when the issue's text says no agent builds or closes it, because the issue closes with the milestone and its checks reach the person after the merge.",
+    "An issue with at least one criterion an agent can meet is built as before, so the rule above applies to a whole-hand-check issue only.",
+  ];
+  let at = build.indexOf("An issue that needs no change gets one empty commit");
+  assert.ok(at >= 0);
+  for (const clause of clauses) {
+    assert.equal(text.split(clause).length - 1, 1, clause);
+    const next = build.indexOf(clause);
+    assert.ok(next > at, `${clause} stands in The build, after the line before it`);
+    at = next;
+  }
+});
+
+test("a comment whose first line is ## Hand checks is not judged and is no work, as the reviewers are told, because the issue file carries every write-access comment", () => {
+  const text = read();
+  const clause = "A comment whose first line is `## Hand checks` is not judged, because it gates nothing, and none of its lines is work for you.";
+  assert.equal(text.split(clause).length - 1, 1);
+  const brief = text.slice(text.indexOf("## The brief"), text.indexOf("## Where you work"));
+  assert.ok(brief.includes(`- ${clause}`));
+  for (const agent of ["triage-reviewer.md", "reviewer.md"]) {
+    const other = fs.readFileSync(path.join(PLUGIN, "agents", agent), "utf8");
+    assert.ok(other.includes("A comment whose first line is `## Hand checks` is not judged, because it gates nothing."), agent);
   }
 });
 
@@ -466,4 +497,22 @@ test("an issue that needs no change gets one empty commit that folds with its ev
   assert.equal(w.git("rev-parse", `${RUN}^{tree}`).trim(), before);
   assert.deepEqual(trailers(w), ["Issue: #8"]);
   assert.match(w.git("log", "-1", "--format=%B", RUN), /Verified: every criterion holds/);
+});
+
+test("an issue whose every criterion is a hand check gets one empty commit with Hand check lines that folds with exactly one trailer", POSIX, () => {
+  const w = world();
+  const a = attempt(w, w.root, 9);
+  a.exec(L.save);
+  a.exec(L.detach);
+  const before = w.git("rev-parse", `${RUN}^{tree}`).trim();
+  const checks = ["A person runs the build on a device and the toggle keeps its state", "A person attaches a screenshot of the new screen to the pull request"];
+  a.commitWith(`docs(#9): Record the hand checks of the issue\n\n${checks.map((c) => `Hand check: ${c}`).join("\n")}\n`, L.empty);
+  assert.equal(a.fold().json.status, "folded");
+  a.exec(L.detach);
+  assert.equal(w.git("rev-parse", `${RUN}^{tree}`).trim(), before);
+  assert.deepEqual(trailers(w), ["Issue: #9"]);
+  const message = w.git("log", "-1", "--format=%B", RUN).split("\n");
+  assert.deepEqual(message.filter((l) => l.startsWith("Hand check: ")), checks.map((c) => `Hand check: ${c}`));
+  assert.equal(message.filter((l) => l.startsWith("Issue:")).length, 1);
+  assert.equal(w.git("rev-list", "--count", `origin/main..${RUN}`).trim(), "1");
 });

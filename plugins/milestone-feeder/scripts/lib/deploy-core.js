@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { hasWriteAccess, isOutside } = require("../../contracts/outside.js");
 const { readConfig } = require("../config.js");
-const { fenceMask } = require("./markdown.js");
+const { fenceMask, cutSection } = require("./markdown.js");
 const { parsePlan, PlanFileError } = require("../plan-file.js");
 const { spawnTool } = require("./spawn.js");
 const {
@@ -390,20 +390,22 @@ function backLinkPattern() {
 
 // The text under the `## Dependencies` heading, up to the next level-two heading; the tag scan skips code in it.
 function dependencyText(body) {
-  const out = [];
-  const lines = body.split("\n");
-  const inFence = fenceMask(lines);
-  let inside = false;
-  lines.forEach((line, i) => {
-    if (inFence[i]) {
-      if (inside) out.push(line);
-    } else if (/^## /.test(line)) {
-      inside = line.trimEnd() === "## Dependencies";
-    } else if (inside) {
-      out.push(line);
-    }
-  });
-  return out.join("\n");
+  return cutSection(body, "## Dependencies").section;
+}
+
+// The body without its hand-check section and the comment text that carries it, which is "" when the section is absent or blank. The section is cut so the issue body, the compare with the live body and the record never hold it, because no agent can resolve a check that waits on a person. The heading is the driver's opener, read from the contract so the two cannot drift.
+function cutHandChecks(body) {
+  const heading = contract("comments.json").openers.handChecks;
+  const { body: cut, section } = cutSection(body, heading);
+  return { body: cut, handChecks: section === "" ? "" : `${heading}\n\n${section}` };
+}
+
+// The comment goes on an open issue and is skipped when a comment of an account with write access already holds the text, so a rerun writes nothing. `permissions` holds an answer for every commenter, because the issue was examined first; a comment of an account without write access can be anyone's text and never counts.
+function postHandChecks(number, text, comments, permissions) {
+  const posted = comments.some(
+    (c) => c.author !== null && hasWriteAccess(permissions[c.author]) && norm(c.body) === norm(text),
+  );
+  if (!posted) ghWrite(writeArgs(`issues/${number}/comments`, "POST"), { body: text }, `hand checks comment on #${number}`);
 }
 
 // Parked rows, then every row dropped in the plan or whose dependency lines reach a parked or skipped row, to a fixed point. `rows` are the ones to create.
@@ -559,7 +561,13 @@ function loadPlan(file, context = {}) {
   const recordFile = recordPath(slug);
   const prior = readRecord(recordFile);
   // A parked, dropped or dependent row opens no issue, and its tag is no plan tag for the rewrite or the clean check.
-  const { parked, skipped, rows } = sortRows(plan);
+  const sorted = sortRows(plan);
+  const { parked, skipped } = sorted;
+  // One cut for deploy and reconcile: a row's body is the body without its hand checks, and `handChecks` is the comment text.
+  const rows = sorted.rows.map((row) => {
+    const { body, handChecks } = cutHandChecks(row.body);
+    return { ...row, body, handChecks };
+  });
   const planTags = new Set(rows.map((r) => r.tag));
   const priorEntry = (tag) => (prior !== null && Object.hasOwn(prior.issues, tag) ? prior.issues[tag] : undefined);
   // A re-plan re-letters tags and an issue keeps its number, so the base body is the one the record holds for the number, whatever tag held it.
@@ -663,6 +671,8 @@ module.exports = {
   backLinkTemplate,
   backLinkPattern,
   dependencyText,
+  cutHandChecks,
+  postHandChecks,
   readRecord,
   writeText,
   writeRecord,

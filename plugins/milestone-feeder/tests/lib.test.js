@@ -84,6 +84,54 @@ test("fenceMask: a fence opens after any leading spaces or tabs, and an indented
   assert.deepEqual(fenceMask([FENCE, "x", "  ``", "y"]), [true, true, true, true], "a shorter closer does not");
 });
 
+test("cutSection: cuts the heading through the line before the next level-two heading, or to the end, and gives the section without blank edges", () => {
+  const { cutSection } = require(path.join(SCRIPTS, "lib", "markdown.js"));
+  const H = "## Hand checks";
+  assert.deepEqual(cutSection("A.\n\n## Hand checks\n\n- x\n- y\n", H), { body: "A.\n", section: "- x\n- y" });
+  assert.deepEqual(cutSection("A.\n\n## Hand checks\n- x\n\n## Next\n\nB.\n", H), { body: "A.\n\n## Next\n\nB.\n", section: "- x" });
+  assert.deepEqual(cutSection("## Hand checks\n- x\n", H), { body: "", section: "- x" });
+  assert.deepEqual(cutSection("A.\r\n\r\n## Hand checks\r\n\r\n- x\r\n", H), { body: "A.\r\n", section: "- x" });
+});
+
+test("cutSection: no heading leaves the text as it was, a blank section is cut with no section text, and a fenced heading stays", () => {
+  const { cutSection } = require(path.join(SCRIPTS, "lib", "markdown.js"));
+  const H = "## Hand checks";
+  assert.deepEqual(cutSection("A.\n\n## Next\n\nB.\n", H), { body: "A.\n\n## Next\n\nB.\n", section: "" });
+  assert.deepEqual(cutSection("A.\n\n## Hand checks\n\n\n", H), { body: "A.\n", section: "" });
+  const fenced = "A.\n\n```\n## Hand checks\n\n- x\n```\n";
+  assert.deepEqual(cutSection(fenced, H), { body: fenced, section: "" });
+  assert.deepEqual(cutSection("A.\n\n## Hand checks\n\n```\n## inner\n```\n", H), { body: "A.\n", section: "```\n## inner\n```" });
+});
+
+test("cutSection: only the exact heading is cut, with trailing blanks allowed, and every copy of it is", () => {
+  const { cutSection } = require(path.join(SCRIPTS, "lib", "markdown.js"));
+  const H = "## Hand checks";
+  for (const other of ["## Hand checks and more", "### Hand checks", "## hand checks", "##  Hand checks", " ## Hand checks"]) {
+    const text = `A.\n\n${other}\n\n- x\n`;
+    assert.deepEqual(cutSection(text, H), { body: text, section: "" }, other);
+  }
+  assert.deepEqual(cutSection("A.\n\n## Hand checks  \n- x\n", H), { body: "A.\n", section: "- x" });
+  assert.deepEqual(cutSection("A.\n\n## Hand checks\n- x\n\n## Mid\nM\n\n## Hand checks\n- y\n", H), {
+    body: "A.\n\n## Mid\nM\n",
+    section: "- x\n\n- y",
+  });
+});
+
+test("dependencyText reads the Dependencies section through cutSection, so a fenced heading is no section and the next level-two heading ends it", () => {
+  const { dependencyText } = require(path.join(SCRIPTS, "deploy.js"));
+  assert.equal(dependencyText("A.\n\n## Dependencies\n\n- #B\n- #C\n\n## Hand checks\n\n- #D\n"), "- #B\n- #C");
+  assert.equal(dependencyText("A.\n\n```\n## Dependencies\n- #B\n```\n"), "");
+  assert.equal(dependencyText("A.\n\n## Dependencies\n\n```\n## inner\n- #B\n```\n"), "```\n## inner\n- #B\n```");
+  assert.equal(dependencyText("A.\n"), "");
+});
+
+test("deploy-core.js reads the Hand checks heading from the contract and holds no copy of it", () => {
+  const { cutHandChecks } = require(path.join(SCRIPTS, "lib", "deploy-core.js"));
+  const opener = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "contracts", "comments.json"), "utf8")).openers.handChecks;
+  assert.deepEqual(cutHandChecks(`A.\n\n${opener}\n\n- x\n`), { body: "A.\n", handChecks: `${opener}\n\n- x` });
+  assert.ok(!fs.readFileSync(path.join(SCRIPTS, "lib", "deploy-core.js"), "utf8").includes(`"${opener}"`));
+});
+
 test("a fence indented 4 spaces masks its lines for deploy.js tag scan", () => {
   const { findTags } = require(path.join(SCRIPTS, "deploy.js"));
   assert.deepEqual(
