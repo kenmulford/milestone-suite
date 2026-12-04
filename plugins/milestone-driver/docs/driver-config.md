@@ -36,6 +36,9 @@ A default of `none` means the key has no default: leave it out and the feature i
 | `integrations.trello.lists.inProgress` | `string` | `In Progress` | The list that the card moves to when a build starts. It is matched case-sensitively and never created. |
 | `integrations.trello.lists.inReview` | `string` | `In Review` | The list that the card moves to once every issue is closed. It is matched case-sensitively and never created. |
 | `integrations.trello.lists.queue` | `string` | `Queue` | The queue list of the Trello board. `milestone-feeder` reads it and never creates the list. The driver does not read it. |
+| `integrations.trello.customField.name` | `string` | `none` | The name of the dropdown custom field that marks the cards of this project on a shared board. It is matched case-sensitively and never created. The field counts only when `customField.name` and `customField.value` are both set. The start move and the close-out skip a card that lacks the mark, and the custom field needs Trello server 1.8.1 or later. |
+| `integrations.trello.customField.value` | `string` | `none` | The text of that field's option for this project. It is matched case-sensitively and never created. The field counts only when `customField.name` and `customField.value` are both set. The start move and the close-out skip a card that lacks the mark, and the custom field needs Trello server 1.8.1 or later. |
+| `integrations.trello.labels` | `string[]` | `none` | The names of the labels that every card of this project carries. They are matched case-sensitively and never created. The start move and the close-out skip a card that lacks the mark, and the custom field needs Trello server 1.8.1 or later. |
 
 ## Retired keys
 

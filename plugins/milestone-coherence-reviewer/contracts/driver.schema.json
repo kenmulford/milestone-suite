@@ -146,6 +146,21 @@
       "type": "string",
       "default": "Queue",
       "meaning": "Name of the queue list on the board, matched case-sensitively and never created."
+    },
+    "integrations.trello.customField.name": {
+      "type": "string",
+      "default": null,
+      "meaning": "Name of the dropdown custom field that marks this project's cards on a shared board, matched case-sensitively and never created."
+    },
+    "integrations.trello.customField.value": {
+      "type": "string",
+      "default": null,
+      "meaning": "Text of that field's option for this project, matched case-sensitively and never created."
+    },
+    "integrations.trello.labels": {
+      "type": "string[]",
+      "default": null,
+      "meaning": "Names of the labels every card of this project carries, matched case-sensitively and never created."
     }
   },
   "retired": {

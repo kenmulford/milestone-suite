@@ -64,6 +64,8 @@ test("all three files present print the nine keys as the files set them", () => 
         trello: {
           boardId: "b1",
           lists: { inProgress: "Doing", inReview: "Review", queue: "Todo" },
+          customField: { name: "Project", value: "Storefront" },
+          labels: ["Storefront", "Web"],
         },
       },
     },
@@ -85,6 +87,8 @@ test("all three files present print the nine keys as the files set them", () => 
       trello: {
         boardId: "b1",
         lists: { inProgress: "Doing", inReview: "Review", queue: "Todo" },
+        customField: { name: "Project", value: "Storefront" },
+        labels: ["Storefront", "Web"],
       },
     },
   });
@@ -114,11 +118,13 @@ test("an absent feeder.json and designer.json print the schema defaults and crea
         inReview: trello["integrations.trello.lists.inReview"].default,
         queue: trello["integrations.trello.lists.queue"].default,
       },
+      customField: { name: null, value: null },
+      labels: [],
     },
   });
   assert.match(
     res.stdout,
-    /"lists":\{"inProgress":"In Progress","inReview":"In Review","queue":"Queue"\}/,
+    /"lists":\{"inProgress":"In Progress","inReview":"In Review","queue":"Queue"\},"customField":\{"name":null,"value":null\},"labels":\[\]/,
   );
   assert.deepEqual(fs.readdirSync(path.join(repo, ".milestone-config")), [
     "driver.json",
@@ -180,6 +186,42 @@ test("a value of the wrong type exits 3 and names the file and the key", () => {
       },
       "driver.json: integrations.trello.lists.inReview must be a string",
     ],
+    [
+      {
+        driver: {
+          ...REQUIRED,
+          integrations: { trello: { labels: "Storefront" } },
+        },
+      },
+      "driver.json: integrations.trello.labels must be an array of strings",
+    ],
+    [
+      {
+        driver: {
+          ...REQUIRED,
+          integrations: { trello: { customField: "Project" } },
+        },
+      },
+      "driver.json: integrations.trello.customField must be an object",
+    ],
+    [
+      {
+        driver: {
+          ...REQUIRED,
+          integrations: { trello: { customField: { name: 7 } } },
+        },
+      },
+      "driver.json: integrations.trello.customField.name must be a string",
+    ],
+    [
+      {
+        driver: {
+          ...REQUIRED,
+          integrations: { trello: { customField: { value: ["Storefront"] } } },
+        },
+      },
+      "driver.json: integrations.trello.customField.value must be a string",
+    ],
   ];
   for (const [files, line] of cases) {
     assertRejected(read(repoWith({ driver: REQUIRED, ...files })), line);
@@ -227,10 +269,31 @@ test("a trello block holds the keys the file sets and the default of each list n
   assert.deepEqual(set({ boardId: "b" }).trello, {
     boardId: "b",
     lists: { inProgress: "In Progress", inReview: "In Review", queue: "Queue" },
+    customField: { name: null, value: null },
+    labels: [],
   });
   assert.deepEqual(set({ lists: { queue: "Q", inProgress: "x" } }).trello, {
     boardId: null,
     lists: { inProgress: "x", inReview: "In Review", queue: "Q" },
+    customField: { name: null, value: null },
+    labels: [],
+  });
+  assert.deepEqual(
+    set({
+      boardId: "b1",
+      customField: { name: "Project", value: "Storefront" },
+      labels: ["Storefront", "Web"],
+    }).trello,
+    {
+      boardId: "b1",
+      lists: { inProgress: "In Progress", inReview: "In Review", queue: "Queue" },
+      customField: { name: "Project", value: "Storefront" },
+      labels: ["Storefront", "Web"],
+    },
+  );
+  assert.deepEqual(set({ customField: { name: "Project" } }).trello.customField, {
+    name: "Project",
+    value: null,
   });
 });
 

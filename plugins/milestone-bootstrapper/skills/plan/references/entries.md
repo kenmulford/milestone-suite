@@ -37,6 +37,9 @@ A Repo setup row the owner answered holds the evidence `answered`. An existing v
 | `integrations.trello.lists.inProgress` | when shown | An existing driver.json value only | The existing value only. |
 | `integrations.trello.lists.inReview` | when shown | An existing driver.json value only | The existing value only. |
 | `integrations.trello.lists.queue` | when shown | An existing driver.json value only | The existing value only. |
+| `integrations.trello.customField.name` | when shown | An existing driver.json value only | The existing value only. |
+| `integrations.trello.customField.value` | when shown | An existing driver.json value only | The existing value only. |
+| `integrations.trello.labels` | when shown | An existing driver.json value only | The existing value only. |
 
 ## feeder.json
 

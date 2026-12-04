@@ -91,6 +91,9 @@ test("driver keys are exactly the listed keys", () => {
       "integrations.trello.lists.inProgress",
       "integrations.trello.lists.inReview",
       "integrations.trello.lists.queue",
+      "integrations.trello.customField.name",
+      "integrations.trello.customField.value",
+      "integrations.trello.labels",
     ].sort(),
   );
   assert.deepEqual(Object.keys(feeder.keys).sort(), [
