@@ -27,6 +27,12 @@ function shellData(data, platform = process.platform) {
   return platform === "win32" ? data.replace(/\\/g, "/") : data;
 }
 
+// A PATH entry reads its `:` as the separator, so `C:/x` splits into `C` and `/x` and neither resolves; Git Bash takes `/c/x`. A file argument, as in gitEntry and the gh function line, takes the drive path.
+function pathEntry(data, platform) {
+  const dir = shellData(data, platform);
+  return platform === "win32" ? dir.replace(/^([A-Za-z]):(?=\/|$)/, (_, drive) => `/${drive.toLowerCase()}`) : dir;
+}
+
 function quoteSingle(text) {
   return text.replace(/'/g, "'\\''");
 }
@@ -44,7 +50,7 @@ const DROP_STALE_SHIMS = `r=$PATH:; o=; while [ -n "$r" ]; do d=\${r%%:*}; r=\${
 function envLines(data, platform) {
   const dir = shellData(data, platform);
   return [
-    `export PATH='${quoteSingle(dir)}/shim'"$(${DROP_STALE_SHIMS})"`,
+    `export PATH='${quoteSingle(pathEntry(data, platform))}/shim'"$(${DROP_STALE_SHIMS})"`,
     "unalias gh 2>/dev/null || true",
     `function gh { "${dir}/shim/gh" "$@"; }`,
   ];
