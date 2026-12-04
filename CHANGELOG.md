@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Trello shared boards
+
+- Add the customField and labels Trello keys to the driver schema and every file the schema change forces (#226)
+- Make create use only a card that carries the project's marks and set the marks on every card it makes (#227)
+- Make the driver's read-config.js keep the customField and labels Trello keys (#228)
+- Make the driver's start move and close-out act only on a card that carries the project's marks (#229)
+- Set the five plugin versions and add their CHANGELOG entries for Trello shared boards (#230)
+
 ## Patch: version.js link check in driver 2.1.0
 
 - Stop version.js when .claude-plugin is a link or no folder (#222)
