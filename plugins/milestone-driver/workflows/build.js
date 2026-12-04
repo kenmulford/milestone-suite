@@ -1,4 +1,4 @@
-// build: one implementer per issue over a ready queue, at a fixed width, with three tries per issue and a question path.
+// build: one implementer per issue over a ready queue, at a fixed width, with three tries per issue, a question path and a stop at a hook refusal.
 //
 // args (a field that is missing or mistyped returns {error} naming it, and no agent is called):
 //   repo            absolute path of the main checkout; checked, and never sent to an agent because each call works in its own checkout
@@ -15,7 +15,7 @@
 // Returns { built, parked, failed, held, cuts, halted, error }. Every path out returns all seven keys, after a throw too, so a built issue is never lost.
 //   built   issue numbers, ascending
 //   parked  [{ issue, question, default }]; the default is empty where no agent gave one
-//   failed  [{ issue, commit, failure }]; commit is the last commit any try returned, or null
+//   failed  [{ issue, commit, failure, tries }]; commit is the last commit any try returned, or null; tries is the count of failed tries the issue spent, the refused one included
 //   held    [{ issue, dependsOn }], the direct numbers that hold the issue
 //   cuts    [{ issue, dependsOn, why }], why is "closed" or "cycle"
 //   halted  null, or the red line of the null rule
@@ -32,6 +32,8 @@
 // A result with a commit and folded true is built, whatever else it holds, so a question that comes with a commit is dropped.
 // Failure, question and answer text is cut at 2000 characters, by whole characters.
 // A result with a commit that is not folded, or with no commit and no question, is a failed try. A question needs an empty commit.
+// A result whose refused is not blank and that holds no folded commit ends the issue as failed after that try, whatever the earlier tries and the question hold,
+// because a hook refusal repeats identically on a retry. Its failure is the result's failure, else "a hook refused a command: <refused>".
 export const meta = {
   name: 'build',
   description: 'Build the issues of a run with one implementer each, at a fixed width, with three tries per issue',
@@ -58,8 +60,9 @@ const IMPLEMENTER_SCHEMA = {
     folded: { type: 'boolean' },
     question: { type: 'string' },
     failure: { type: 'string' },
+    refused: { type: 'string' },
   },
-  required: ['issue', 'commit', 'folded', 'question', 'failure'],
+  required: ['issue', 'commit', 'folded', 'question', 'failure', 'refused'],
 };
 const RESOLVER_SCHEMA = {
   type: 'object',
@@ -209,7 +212,8 @@ const implementerShape = (r) =>
   typeof r.commit === 'string' &&
   typeof r.folded === 'boolean' &&
   typeof r.question === 'string' &&
-  typeof r.failure === 'string';
+  typeof r.failure === 'string' &&
+  typeof r.refused === 'string';
 
 const resolverShape = (r) =>
   isObject(r) && typeof r.answered === 'boolean' && typeof r.answer === 'string' && typeof r.question === 'string' && typeof r.default === 'string';
@@ -218,6 +222,12 @@ function judge(r, number) {
   if (!implementerShape(r)) return { kind: 'null' };
   if (r.issue !== number) return { kind: 'failed', commit: '', failure: `the result named issue #${r.issue}, not #${number}` };
   const commit = r.commit.trim();
+  // A hook refusal repeats identically on every try, so it ends the issue unless a folded commit already holds the work.
+  const refused = r.refused.trim();
+  if (refused !== '' && !(SHA.test(commit) && r.folded)) {
+    const reported = r.failure.trim();
+    return { kind: 'failed', refused: true, commit: SHA.test(commit) ? commit : '', failure: cut(reported || `a hook refused a command: ${refused}`) };
+  }
   if (commit !== '' && !SHA.test(commit)) {
     const reported = r.failure.trim();
     return { kind: 'failed', commit: '', failure: cut(`the commit was not a sha${reported === '' ? '' : `: ${reported}`}`) };
@@ -372,9 +382,9 @@ async function run() {
       s.tries++;
       if (verdict.commit !== '') s.commit = verdict.commit;
       s.failure = verdict.failure;
-      if (s.tries >= TRIES) {
+      if (verdict.refused || s.tries >= TRIES) {
         s.end = 'failed';
-        failed.push({ issue: s.number, commit: s.commit, failure: s.failure });
+        failed.push({ issue: s.number, commit: s.commit, failure: s.failure, tries: s.tries });
       } else {
         s.phase = 'retry';
       }

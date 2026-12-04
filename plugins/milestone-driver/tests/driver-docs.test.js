@@ -569,7 +569,8 @@ test("the live check uses the test command that Node 22 runs, finds the pull req
 
 test("the README names who parks in build, and lists every allow and deny rule of permission-rules.json by kind", () => {
   const text = readme();
-  has(text, "An issue that parked in `build` gets a `🔴 Parked - ` comment, one that failed three tries gets a `🔴 Blocked - ` comment, and each gets `needs decision`.");
+  has(text, "An issue that parked in `build` gets a `🔴 Parked - ` comment, an issue that failed gets a `🔴 Blocked - ` comment that names the tries spent of 3, and each parked and failed issue gets `needs decision`.");
+  has(text, "an issue gets three tries, and a hook refusal of a git command ends the issue after that try.");
   const rules = JSON.parse(read(ROOT, "contracts", "permission-rules.json"));
   for (const [list, heading] of [["allow", "Allow"], ["deny", "Deny"]]) {
     const kinds = new Map();

@@ -16,9 +16,11 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 const iss = (number, dependsOn = [], labels = []) => ({ number, dependsOn, labels });
 const sha = (n) => String(n).padStart(7, "0");
-const ok = (n) => ({ issue: n, commit: sha(n), folded: true, question: "", failure: "" });
-const bad = (n, failure = "red", commit = "") => ({ issue: n, commit, folded: false, question: "", failure });
-const ask = (n, question) => ({ issue: n, commit: "", folded: false, question, failure: "" });
+const ok = (n) => ({ issue: n, commit: sha(n), folded: true, question: "", failure: "", refused: "" });
+const bad = (n, failure = "red", commit = "") => ({ issue: n, commit, folded: false, question: "", failure, refused: "" });
+const ask = (n, question) => ({ issue: n, commit: "", folded: false, question, failure: "", refused: "" });
+const HOOK = "[zsh $HOME/.claude/hooks/commit-gate.sh]: approve the commit";
+const refuse = (n, failure = "", refused = HOOK, commit = "") => ({ issue: n, commit, folded: false, question: "", failure, refused });
 const answer = (text) => ({ answered: true, answer: text, question: "", default: "" });
 
 function base(over = {}) {
@@ -159,12 +161,12 @@ test("above width 1 every implementer call passes isolation worktree, retries to
 
 test("a result with no commit is not built, and a commit with folded false is not built", async () => {
   const r = await go(base({ issues: [iss(1), iss(2)], config: width(1) }), (e) =>
-    e.issue === 1 ? { issue: 1, commit: "", folded: true, question: "", failure: "" } : bad(2, "red", "c0c0c02"),
+    e.issue === 1 ? { issue: 1, commit: "", folded: true, question: "", failure: "", refused: "" } : bad(2, "red", "c0c0c02"),
   );
   assert.deepEqual(r.result.built, []);
   assert.deepEqual(r.result.failed, [
-    { issue: 1, commit: null, failure: "the result held no commit" },
-    { issue: 2, commit: "c0c0c02", failure: "red" },
+    { issue: 1, commit: null, failure: "the result held no commit", tries: 3 },
+    { issue: 2, commit: "c0c0c02", failure: "red", tries: 3 },
   ]);
 });
 
@@ -172,13 +174,13 @@ test("a result for another issue number is not built and counts as a failed try"
   const r = await go(base({ issues: [iss(1)], config: width(1) }), () => ok(7));
   assert.deepEqual(r.result.built, []);
   assert.equal(r.seen.length, 3);
-  assert.deepEqual(r.result.failed, [{ issue: 1, commit: null, failure: "the result named issue #7, not #1" }]);
+  assert.deepEqual(r.result.failed, [{ issue: 1, commit: null, failure: "the result named issue #7, not #1", tries: 3 }]);
 });
 
 test("three failed tries return the issue under failed with its last commit, and each try carries the earlier commit and failure", async () => {
   const r = await go(base({ issues: [iss(1)], config: width(1) }), (e) => bad(1, `fail ${e.nth}`, e.nth === 1 ? "aaaaaa1" : ""));
   assert.equal(r.seen.length, 3);
-  assert.deepEqual(r.result.failed, [{ issue: 1, commit: "aaaaaa1", failure: "fail 3" }]);
+  assert.deepEqual(r.result.failed, [{ issue: 1, commit: "aaaaaa1", failure: "fail 3", tries: 3 }]);
   assert.deepEqual(lineOf(r.seen[0].prompt, "Try: "), ["Try: 1 of 3"]);
   assert.deepEqual(lineOf(r.seen[1].prompt, "Try: "), ["Try: 2 of 3"]);
   assert.deepEqual(lineOf(r.seen[2].prompt, "Try: "), ["Try: 3 of 3"]);
@@ -191,6 +193,90 @@ test("a third try that builds returns the issue under built", async () => {
   const r = await go(base({ issues: [iss(1)], config: width(1) }), (e) => (e.nth < 3 ? bad(1) : ok(1)));
   assert.deepEqual(r.result.built, [1]);
   assert.deepEqual(r.result.failed, []);
+});
+
+test("the schema lists refused as a string and requires it", async () => {
+  const r = await go(base({ issues: [iss(1)], config: width(1) }), (e) => ok(e.issue));
+  const schema = r.seen[0].opts.schema;
+  assert.deepEqual(schema.properties.refused, { type: "string" });
+  assert.ok(schema.required.includes("refused"));
+});
+
+test("a refused result ends the issue after one try with one implementer call and tries 1", async () => {
+  const r = await go(base({ issues: [iss(1)], config: width(1) }), (e) => refuse(e.issue));
+  assert.deepEqual(r.seen.map((s) => s.kind), ["impl"]);
+  assert.deepEqual(r.result.failed, [{ issue: 1, commit: null, failure: `a hook refused a command: ${HOOK}`, tries: 1 }]);
+  assert.deepEqual(r.result.built, []);
+  assert.deepEqual(r.result.parked, []);
+  assert.equal(r.result.halted, null);
+});
+
+test("the failure of a refused result is the result's failure, trimmed and cut at 2000 characters", async () => {
+  const given = await go(base({ issues: [iss(1)], config: width(1) }), (e) => refuse(e.issue, `  a hook refused git commit: ${HOOK}  `));
+  assert.equal(given.result.failed[0].failure, `a hook refused git commit: ${HOOK}`);
+  assert.equal(given.seen.length, 1);
+  const long = await go(base({ issues: [iss(1)], config: width(1) }), (e) => refuse(e.issue, "x".repeat(5000)));
+  assert.equal(long.result.failed[0].failure.length, 2000);
+  const blank = await go(base({ issues: [iss(1)], config: width(1) }), (e) => refuse(e.issue, " \n "));
+  assert.equal(blank.result.failed[0].failure, `a hook refused a command: ${HOOK}`);
+});
+
+test("a refused result on try 2 ends the issue with tries 2 and keeps the earlier commit", async () => {
+  const r = await go(base({ issues: [iss(1)], config: width(1) }), (e) => (e.nth === 1 ? bad(1, "red", "aaaaaa1") : refuse(1)));
+  assert.deepEqual(r.seen.map((s) => s.nth), [1, 2]);
+  assert.deepEqual(r.result.failed, [{ issue: 1, commit: "aaaaaa1", failure: `a hook refused a command: ${HOOK}`, tries: 2 }]);
+});
+
+test("a refused result ends the issue whatever the earlier tries held and whatever question it holds", async () => {
+  const asked = await go(base({ issues: [iss(1)], config: width(1) }), (e) => {
+    if (e.kind === "resolve") return answer("a");
+    return e.nth === 1 ? ask(1, "which one?") : { ...refuse(1), question: "may I bypass the hook?" };
+  });
+  assert.deepEqual(asked.seen.map((s) => `${s.kind}${s.nth}`), ["impl1", "resolve1", "impl2"]);
+  assert.deepEqual(asked.result.failed, [{ issue: 1, commit: null, failure: `a hook refused a command: ${HOOK}`, tries: 1 }]);
+  assert.deepEqual(asked.result.parked, []);
+  const second = await go(base({ issues: [iss(1)], config: width(1) }), (e) => (e.kind === "resolve" ? answer("a") : e.nth === 1 ? ask(1, "q") : { ...refuse(1), question: "q2" }));
+  assert.deepEqual(second.result.parked, [], "a refusal that holds a second question fails the issue and parks nothing");
+  assert.equal(second.result.failed.length, 1);
+});
+
+test("a refused result with a folded sha is built, and a refused result with an unfolded sha fails and keeps the sha", async () => {
+  const built = await go(base({ issues: [iss(1)], config: width(1) }), (e) => ({ ...ok(e.issue), refused: HOOK }));
+  assert.deepEqual(built.result.built, [1]);
+  assert.deepEqual(built.result.failed, []);
+  assert.equal(built.seen.length, 1);
+  const unfolded = await go(base({ issues: [iss(1)], config: width(1) }), (e) => refuse(e.issue, "", HOOK, "c0c0c01"));
+  assert.deepEqual(unfolded.result.failed, [{ issue: 1, commit: "c0c0c01", failure: `a hook refused a command: ${HOOK}`, tries: 1 }]);
+  const bogus = await go(base({ issues: [iss(1)], config: width(1) }), (e) => ({ ...refuse(e.issue, "", HOOK, "$(id)"), folded: true }));
+  assert.deepEqual(bogus.result.failed, [{ issue: 1, commit: null, failure: `a hook refused a command: ${HOOK}`, tries: 1 }]);
+});
+
+test("a refusal named for another issue number is not a refusal of the asked issue", async () => {
+  const r = await go(base({ issues: [iss(1)], config: width(1) }), () => refuse(7));
+  assert.equal(r.seen.length, 3);
+  assert.deepEqual(r.result.failed, [{ issue: 1, commit: null, failure: "the result named issue #7, not #1", tries: 3 }]);
+});
+
+test("a blank refused keeps every outcome, and the dependents of a refused issue are held", async () => {
+  const blank = await go(base({ issues: [iss(1)], config: width(1) }), (e) => ({ ...bad(1, `fail ${e.nth}`), refused: " \n" }));
+  assert.equal(blank.seen.length, 3);
+  assert.deepEqual(blank.result.failed, [{ issue: 1, commit: null, failure: "fail 3", tries: 3 }]);
+  const held = await go(base({ issues: [iss(1), iss(2, [1])], config: width(1) }), (e) => refuse(e.issue));
+  assert.deepEqual(order(held), [1]);
+  assert.deepEqual(held.result.held, [{ issue: 2, dependsOn: [1] }]);
+});
+
+test("a reply missing refused is a null return that is dispatched again and spends no try", async () => {
+  const { refused, ...without } = ok(1);
+  assert.equal(refused, "");
+  const r = await go(base({ issues: [iss(1)], config: width(1) }), (e) => (e.nth === 1 ? without : ok(1)));
+  assert.deepEqual(r.seen.map((s) => s.nth), [1, 2]);
+  assert.deepEqual(r.seen.map((s) => lineOf(s.prompt, "Try: ")[0]), ["Try: 1 of 3", "Try: 1 of 3"]);
+  assert.deepEqual(r.result.built, [1]);
+  const typed = await go(base({ issues: [iss(1)], config: width(1) }), (e) => (e.nth < 3 ? { ...ok(1), refused: 5 } : null));
+  assert.equal(typed.seen.length, 3);
+  assert.notEqual(typed.result.halted, null, "a refused that is not a string is a null return");
+  assert.deepEqual(typed.result.failed, []);
 });
 
 test("tries 2 and 3 run alone after every first pass, lowest number first, and a dependent made ready by a retry goes next", async () => {
@@ -238,7 +324,7 @@ test("a throw and a reply that is not of the schema's shape are null returns", a
   assert.deepEqual(two.result.built, [], "the third null stopped the build");
   assert.equal(two.seen.length, 3);
   assert.match(two.result.halted, /^🔴 Build halted: three null returns in a row, last issue #1$/);
-  const wrong = [{ issue: 1, commit: "c", folded: "yes", question: "", failure: "" }, { issue: "1", commit: "c", folded: true, question: "", failure: "" }, null];
+  const wrong = [{ issue: 1, commit: "c", folded: "yes", question: "", failure: "", refused: "" }, { issue: "1", commit: "c", folded: true, question: "", failure: "", refused: "" }, null];
   let j = 0;
   const three = await go(base({ issues: [iss(1)], config: width(1) }), () => wrong[j++]);
   assert.equal(three.seen.length, 3);
@@ -328,10 +414,10 @@ test("a null or a throw of the resolver parks the issue with its own question an
 });
 
 test("a question that comes with a commit is not a question: folded it is built, otherwise it is a failed try", async () => {
-  const built = await go(base({ issues: [iss(1)], config: width(1) }), () => ({ issue: 1, commit: "c0c0c01", folded: true, question: "q?", failure: "" }));
+  const built = await go(base({ issues: [iss(1)], config: width(1) }), () => ({ issue: 1, commit: "c0c0c01", folded: true, question: "q?", failure: "", refused: "" }));
   assert.deepEqual(built.result.built, [1]);
   assert.equal(built.seen.length, 1);
-  const unfolded = await go(base({ issues: [iss(1)], config: width(1) }), () => ({ issue: 1, commit: "c0c0c01", folded: false, question: "q?", failure: "conflict" }));
+  const unfolded = await go(base({ issues: [iss(1)], config: width(1) }), () => ({ issue: 1, commit: "c0c0c01", folded: false, question: "q?", failure: "conflict", refused: "" }));
   assert.deepEqual(unfolded.seen.map((s) => s.kind), ["impl", "impl", "impl"]);
   assert.match(unfolded.result.failed[0].failure, /^conflict The result held a question and a commit, which is not a question: q\?$/);
 });
@@ -535,18 +621,18 @@ test("a commit is accepted only as 7 to 64 lowercase hex characters, and any oth
   for (const commit of bogus) {
     for (const [folded, question] of [[true, ""], [false, "q?"]]) {
       const r = await go(base({ issues: [iss(1)], config: width(1) }), (e) =>
-        e.nth === 1 ? { issue: 1, commit: sha(1), folded: false, question: "", failure: "first" } : { issue: 1, commit, folded, question, failure: "" },
+        e.nth === 1 ? { issue: 1, commit: sha(1), folded: false, question: "", failure: "first", refused: "" } : { issue: 1, commit, folded, question, failure: "", refused: "" },
       );
       const label = JSON.stringify({ commit, folded });
       assert.deepEqual(r.result.built, [], label);
       assert.deepEqual(r.seen.map((s) => s.kind), ["impl", "impl", "impl"], label);
-      assert.deepEqual(r.result.failed, [{ issue: 1, commit: sha(1), failure: "the commit was not a sha" }], label);
+      assert.deepEqual(r.result.failed, [{ issue: 1, commit: sha(1), failure: "the commit was not a sha", tries: 3 }], label);
       assert.deepEqual(lineOf(r.seen[2].prompt, "Earlier commit"), [`Earlier commit: "${sha(1)}"`], label);
       assert.ok(!r.seen[2].prompt.includes(commit), label);
     }
   }
   for (const commit of ["abcdef0", "a".repeat(40), "0123456789abcdef".repeat(4)]) {
-    const r = await go(base({ issues: [iss(1)], config: width(1) }), () => ({ issue: 1, commit, folded: true, question: "", failure: "" }));
+    const r = await go(base({ issues: [iss(1)], config: width(1) }), () => ({ issue: 1, commit, folded: true, question: "", failure: "", refused: "" }));
     assert.deepEqual(r.result.built, [1], commit);
   }
 });

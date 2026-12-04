@@ -5,6 +5,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Patch: hook refusals and the Windows gh shim in driver 2.2.2
+
+- Write the gh shim PATH entry in MSYS form on Windows, so the state canary finds the shim (#236)
+- Stop an issue on a hook refusal instead of retrying it (#237)
+
 ## Patch: triage reads the run branch in driver 2.2.1
 
 - Make triage read the run branch tip, not the integration branch (#233)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.2
+
+- The `PATH` line of the session env file writes the shim folder in MSYS form on Windows (`/c/Users/<user>/...`, not `C:/Users/<user>/...`), because Git Bash reads the drive colon as the `PATH` separator, so the entry split in two and the canary of `engine.js state --start`, which runs `gh` in a child process that inherits `PATH` but not the `gh` function, found the real `gh` and failed every run before the lock was taken.
+- `build` ends an issue after the try in which the implementer returns `refused`, the first line of the message of a Claude Code hook that blocked a command of its git sequence, and each `failed` entry carries `tries`, the count of tries the issue spent, so the Blocked comment and the red line read `failed <tries> of 3 tries` and name the hook, because a hook that asks a person to approve refuses the same command on every retry and three builds were spent on a refusal the board did not name. A git hook that runs and fails is no refusal and the issue keeps its three tries.
+- Existing users: a run whose commit gate asks a person to approve now ends that issue after one try, with a `🔴 Blocked - ` comment that names the hook, because the implementer stops at the hook and never retries the command or goes around it.
+- Existing users: on Windows start a new session after the update, because the env file is sourced once per session and a session that sourced the 2.2.1 line keeps the split entry.
+
 ## 2.2.1
 
 - Triage, the blocker resolver and `/milestone-feeder:remediate` read the run branch tip, the tree build builds on, so an issue that names code an earlier build round of the same run added is no longer blocked as "does not exist", because `begin` leaves the repo's working folder detached at the run branch tip instead of on the integration branch, stops with `git switch: cannot detach at <run branch> (<git's first line>)` when the detach fails and moves no branch other than the run branch.
