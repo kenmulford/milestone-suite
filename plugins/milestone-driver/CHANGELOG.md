@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.1
+
+- Triage, the blocker resolver and `/milestone-feeder:remediate` read the run branch tip, the tree build builds on, so an issue that names code an earlier build round of the same run added is no longer blocked as "does not exist", because `begin` leaves the repo's working folder detached at the run branch tip instead of on the integration branch, stops with `git switch: cannot detach at <run branch> (<git's first line>)` when the detach fails and moves no branch other than the run branch.
+- Existing users: `begin` now leaves the repo's working folder detached at the run branch tip and moves no branch other than the run branch, so a person who runs a command there after `begin` is on no branch until step 8, step 15 or the `engine.js clean` of step 16 switches, and `clean` switches only a working folder that holds no tracked change and sits at the run branch tip, because the next `begin` stashes the edits of a working folder detached there.
+
 ## 2.2.0
 
 - The start move and the close-out skip a card that lacks a mark of `integrations.trello.customField` or `integrations.trello.labels`, and call three more tools: `get_board_labels`, `get_board_custom_fields` and `get_card`, because a card of another project on a shared board was ticked, moved and commented on. The driver creates and changes no label, field, option or mark, and a profile that sets none of the keys calls none of them.

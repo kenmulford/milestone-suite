@@ -153,4 +153,4 @@ function run(args) {
   }
 }
 
-module.exports = { run, saveRun, LIST, BUILDER_HEAD, UNFINISHED, tryGit, trackedChanges, untrackedFiles };
+module.exports = { run, saveRun, LIST, BUILDER_HEAD, UNFINISHED, tryGit, currentBranch, trackedChanges, untrackedFiles };
