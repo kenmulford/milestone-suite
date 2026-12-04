@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Patch: triage reads the run branch in driver 2.2.1
+
+- Detach the main checkout at the run branch tip when begin ends (#233)
+
 ## Trello shared boards
 
 - Add the customField and labels Trello keys to the driver schema and every file the schema change forces (#226)
