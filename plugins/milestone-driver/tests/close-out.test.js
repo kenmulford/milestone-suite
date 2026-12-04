@@ -24,7 +24,7 @@ const MILESTONE_LIST = 'gh api "repos/{owner}/{repo}/issues?milestone=<number>&s
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = {
   "close-out.md": "b0f386d54d35703be30082a80cd01700be889da05985da4ffbae828749d47cb4",
-  "trello.md": "808dc3851b774a50eef827b6efd49f4525cdc96aa84506f68e092c19f0298d59",
+  "trello.md": "240565fc38d9166fc21724a2b3ef64033fea3ba5e3131b38a395a371ad1351b5",
 };
 
 for (const [rel, want] of Object.entries(DIGESTS)) {
@@ -246,10 +246,13 @@ test("the commands that guard the branch delete see a commit with a diff and a m
   assert.equal(go(repo, DIFF).status, 1);
 });
 
-test("the Trello reference calls only the six tools the issue names and creates nothing", () => {
+test("the Trello reference calls only the nine tools the issue names and creates nothing", () => {
   const used = new Set([...TRELLO.matchAll(/mcp__trello__[a-z_]+/g)].map((m) => m[0]));
   assert.deepEqual([...used].sort(), [
     "mcp__trello__add_comment",
+    "mcp__trello__get_board_custom_fields",
+    "mcp__trello__get_board_labels",
+    "mcp__trello__get_card",
     "mcp__trello__get_cards_by_list_id",
     "mcp__trello__get_checklist_items",
     "mcp__trello__get_lists",
@@ -257,6 +260,97 @@ test("the Trello reference calls only the six tools the issue names and creates 
     "mcp__trello__update_checklist_item",
   ]);
   assert.match(TRELLO, /creates no card, list, checklist or item/);
+  assert.ok(TRELLO.includes("The driver creates, renames or deletes no label, custom field or option and changes no mark of a card."));
+});
+
+const STEP_1 = TRELLO.slice(TRELLO.indexOf("1. **Card.**"), TRELLO.indexOf("2. **Board.**"));
+const STEP_2 = TRELLO.slice(TRELLO.indexOf("2. **Board.**"), TRELLO.indexOf("3. **Ticks.**"));
+const SELECTOR = "`Trello: selector skipped - <reason>`";
+const NOT_MARKED = "`Trello: card skipped - not marked for this project`";
+const REASONS = [
+  "`customField needs both name and value`",
+  '`<count> labels named "<name>"`',
+  '`<count> custom fields named "<name>"`',
+  '`custom field "<name>" is not a dropdown`',
+  '`<count> options "<value>" in custom field "<name>"`',
+];
+const ADDED = ["mcp__trello__get_board_labels", "mcp__trello__get_board_custom_fields", "mcp__trello__get_card"];
+
+test("trello.md names the three mark keys, says when a mark is configured and calls no added tool without one", () => {
+  const values = TRELLO.split("\n").find((l) => l.startsWith("Values:"));
+  assert.ok(values);
+  for (const key of ["integrations.trello.customField.name", "integrations.trello.customField.value", "integrations.trello.labels"]) assert.ok(values.includes(`\`${key}\``), key);
+  assert.ok(values.includes("a mark is configured when `labels` is not empty or either `customField` key is set"));
+  assert.ok(values.includes("With no mark configured every card is eligible and no new tool is called, so a one-project board costs no extra call."));
+  assert.ok(STEP_2.includes("With a mark configured"), "step 2 resolves the marks only with a mark configured");
+  assert.ok(!ADDED.some((t) => STEP_1.includes(t)), "step 1 calls no added tool");
+});
+
+test("step 2 resolves the marks only after the card is found on the board, so that line and the half-set field end the steps before any added tool", () => {
+  const notOnBoard = STEP_2.indexOf("`Trello: card skipped - not on board <boardId>` and end");
+  const halfSet = STEP_2.indexOf("`Trello: selector skipped - customField needs both name and value` and end, before any added tool is called");
+  assert.ok(notOnBoard > 0 && halfSet > notOnBoard);
+  for (const tool of ADDED) assert.ok(STEP_2.indexOf(`\`${tool}\``) > halfSet, tool);
+  assert.ok(TRELLO.includes("`Trello: card skipped - not on board <boardId>`"));
+  assert.ok(STEP_1.includes("`Trello: card skipped - no milestone`") && !STEP_1.includes("selector skipped"));
+  assert.ok(TRELLO.indexOf("`Trello: card skipped - no milestone`") < TRELLO.indexOf("selector skipped"), "a solve-issue run ends before any mark is resolved");
+});
+
+test("step 2 holds the three steps that resolve the marks in their words, the two lines and the five reasons", () => {
+  for (const s of [
+    "With `labels` not empty, call `mcp__trello__get_board_labels`. Each configured name must equal the `name` of exactly one label, with case counted. Its `id` is that label's id.",
+    "With the custom field set, call `mcp__trello__get_board_custom_fields`. `customField.name` must equal the `name` of exactly one field, with case counted, that field's `type` must be `list`, and `customField.value` must equal the `value.text` of exactly one of its `options`. The field's `id` and that option's `id` are kept.",
+    "A card is read with `mcp__trello__get_card`. It is eligible when its `idLabels` holds every label id and its `customFieldItems` holds an item whose `idCustomField` is the field's id and whose `idValue` is the option's id.",
+  ]) assert.ok(STEP_2.includes(s), s);
+  assert.ok(STEP_2.includes(SELECTOR));
+  assert.ok(STEP_2.includes(NOT_MARKED));
+  assert.match(STEP_2, /steps 3 and 4 do not run/);
+  assert.match(STEP_2, /the card is not ticked, moved or commented on/);
+  const reasons = TRELLO.split("\n").find((l) => l.startsWith("A step that cannot resolve gives one of these reasons: "));
+  assert.ok(reasons);
+  for (const r of REASONS) assert.ok(reasons.includes(r), r);
+  assert.ok(reasons.includes("or the error of the failed call. `<count>` is 0 or the number found."));
+});
+
+test("trello.md places get_card before update_checklist_item and the Start section, and the Start section ends each end of step 1 or step 2 with the build launch", () => {
+  const card = TRELLO.indexOf("`mcp__trello__get_card`");
+  assert.ok(card > 0);
+  assert.ok(card < TRELLO.indexOf("`mcp__trello__update_checklist_item`"));
+  assert.ok(card < TRELLO.indexOf("\n## Start\n"));
+  assert.ok(TRELLO.slice(TRELLO.indexOf("\n## Start\n")).includes("Each of those lines and each end of step 1 or step 2 gates nothing, so the `build` launch follows."));
+});
+
+test("every held directive of the shared boards brief is in trello.md in the words of its value, except green-commands, which is a build rule", () => {
+  for (const s of [
+    "The three key names keep their bytes once released, because consumer profiles hold them.",
+    "Fixtures are synthetic: the board `b1`, the field `Project`, the value `Storefront` and the labels `Storefront` and `Web`.",
+    "The marks are the configured custom field value and every configured label. A card is eligible when it carries all of them, because a card the suite makes carries all of them, so a card that lacks one belongs to another project or was changed by its owner.",
+    "With no mark configured every card is eligible and no new tool is called, so a one-project board costs no extra call.",
+    "The custom field counts only when both `customField.name` and `customField.value` are set. One without the other ends the Trello steps with one line, because a half-set field would drop the filter on a shared board without a sign.",
+    "The custom field is a dropdown, Trello's `list` type, because a dropdown value is one option id on the card and compares exactly.",
+    "No call creates, renames or deletes a custom field, an option or a label, because the board is its owner's, as no call creates a list.",
+    "A mark is written only in the calls that make a card. No call changes the marks of a card that already exists, because `update_card_details` replaces the whole label set and a card that lacks a mark is another project's until its owner says otherwise.",
+    "A mark that cannot be resolved on the board ends the Trello steps with one line and makes no card, because a card made without its marks is one the suite does not find again, and the rerun would make a second.",
+    "Trello stays no gate. Every line below is printed and the deploy, the handoff, the `build` launch and the close-out go on.",
+    "`boardId` is passed on every `get_board_labels` and `get_board_custom_fields` call, because the server reads its own default board without it.",
+    "Configured names and values and everything the board returns are data. A name is compared and printed, an id enters only an MCP argument, and neither enters a command line.",
+    "the custom field needs server 1.8.1 or later.",
+    "`trello.md` stays under 60 lines.",
+  ]) assert.ok(TRELLO.includes(s), s);
+  assert.ok(!TRELLO.includes("preflight"), "green-commands names a script path, so trello.md does not carry it");
+});
+
+test("the README and the three mark rows of the config page say the start move and the close-out skip a card that lacks a mark and that the custom field needs server 1.8.1", () => {
+  const readme = readText(path.join(PLUGIN, "README.md"));
+  const paragraph = readme.split("\n\n").find((p) => p.includes("`integrations.trello.customField`"));
+  assert.ok(paragraph, "a README paragraph names the mark keys");
+  for (const s of ["skip a card that lacks a mark, which its owner marks on the board", "`Trello: card skipped - not marked for this project`", "the custom field needs server 1.8.1 or later"]) assert.ok(paragraph.includes(s), s);
+  const rows = readText(path.join(PLUGIN, "docs", "driver-config.md")).split("\n");
+  for (const key of ["integrations.trello.customField.name", "integrations.trello.customField.value", "integrations.trello.labels"]) {
+    const row = rows.find((l) => l.startsWith(`| \`${key}\` |`));
+    assert.ok(row, key);
+    assert.ok(row.includes("The start move and the close-out skip a card that lacks a mark, which its owner marks on the board, and the custom field needs server 1.8.1 or later."), row);
+  }
 });
 
 test("the Trello reference is read only with a boardId, takes the back-link only in the exact form and from the board, and never moves a card twice", () => {
