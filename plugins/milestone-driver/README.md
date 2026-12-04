@@ -54,6 +54,8 @@ Step 16 adds the label `in progress` to an open issue with unmerged work, and th
 
 With `integrations.trello.boardId` set, the card of the milestone moves between three lists of the board: `Queue`, `In Progress` and `In Review`. It moves to `In Progress` when a build starts, at step 5 before the `build` launch, and to `In Review` at the close-out. The driver creates no list, so a board without the in-progress list prints `Trello: move skipped - list <inProgress> missing` once per run until its owner adds that list or names another in `integrations.trello.lists.inProgress`.
 
+With `integrations.trello.customField` or `integrations.trello.labels` set, the start move and the close-out skip a card that lacks a mark, which its owner marks on the board, and print `Trello: card skipped - not marked for this project`, so a board shared by several projects keeps every other project's card as it is. The custom field is a dropdown, and the custom field needs server 1.8.1 or later. With none of those keys set, the card is found by its back-link alone, as before.
+
 The `versioning` key of `driver.json` governs the version commit of step 8. `false` never sets the version, absent sets the version of a root `.claude-plugin/plugin.json` when the milestone title names one version, and `true` also prints `Notice: no version set: <note>.` when it does not. A set version is one commit, `Set the version to <to>`, after the CHANGELOG commit, and a rerun of step 8 makes no second one.
 
 Only the main session runs `git push`, `gh pr create`, `gh pr merge` and `gh issue close`. An agent never does.

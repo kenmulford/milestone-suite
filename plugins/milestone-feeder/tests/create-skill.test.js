@@ -4,13 +4,17 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { skillLines, assertSkillFile, readText, sectionOf } = require("../../../tests/helpers/skill-lines.js");
+const { skillLines, assertSkillFile, readText, sectionOf, has } = require("../../../tests/helpers/skill-lines.js");
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { renderPlan } = require("../scripts/plan-file.js");
 
 const PLUGIN = path.join(__dirname, "..");
 const SKILL_FILE = path.join(PLUGIN, "skills", "create", "SKILL.md");
-const TRELLO_FILE = path.join(PLUGIN, "skills", "create", "trello.md");
+const OLD_TRELLO_FILE = path.join(PLUGIN, "skills", "create", "trello.md");
+const TRELLO_FILE = path.join(PLUGIN, "skills", "create", "references", "trello.md");
+const README_FILE = path.join(PLUGIN, "README.md");
+const DESCRIPTION_OPENING = "This skill should be used when the user types /milestone-feeder:create or asks to deploy the approved plan.";
+const MARKS = ["customField.name", "customField.value", "labels"];
 const RED = "🔴";
 const FIRST = 150;
 
@@ -43,6 +47,7 @@ test("SKILL.md and trello.md hold no BOM, no CR, no dash glyph and end in a newl
   assertSkillFile(SKILL_FILE);
   assertSkillFile(TRELLO_FILE, { maxLines: 60 });
   assert.ok(!readText(TRELLO_FILE).includes("${CLAUDE_PLUGIN_ROOT}"), "a supporting file names no variable a shell does not hold");
+  assert.ok(!fs.existsSync(OLD_TRELLO_FILE), "the Trello steps live under references/ only");
 });
 
 test("the frontmatter holds name create, a quoted argument-hint and no disable-model-invocation", () => {
@@ -52,7 +57,9 @@ test("the frontmatter holds name create, a quoted argument-hint and no disable-m
   assert.ok(lines.includes("name: create"));
   assert.ok(lines.includes('argument-hint: "[plan file]"'));
   assert.ok(!m[1].includes("disable-model-invocation"));
-  assert.ok(lines.some((l) => l.startsWith("description: ")));
+  const description = lines.find((l) => l.startsWith("description: "));
+  assert.ok(description, "description");
+  assert.ok(description.startsWith(`description: ${DESCRIPTION_OPENING} `), "the description opens in the third person with the trigger phrases, then says what the skill does");
 });
 
 test("the stop rules and the loop are the first two sections, and the loop has the six steps in order", () => {
@@ -159,7 +166,12 @@ test("the handoff, the Trello step and the autoHandoff rule are written as the c
   assert.ok(handoff.includes("skill `milestone-driver:solve-milestone`"));
   const trello = skill.stepText("Mirror to Trello");
   assert.ok(trello.includes("Skip this step with no output when `boardId` is null"));
-  assert.ok(trello.includes("(${CLAUDE_PLUGIN_ROOT}/skills/create/trello.md)") || trello.includes("`${CLAUDE_PLUGIN_ROOT}/skills/create/trello.md`"));
+  assert.ok(trello.includes("`${CLAUDE_PLUGIN_ROOT}/skills/create/references/trello.md`"));
+  assert.ok(!trello.includes("skills/create/trello.md"));
+  for (const key of MARKS) assert.ok(trello.includes(`\`${key}\``), `step 5 hands ${key} to the Trello steps`);
+  assert.ok(trello.includes("whatever the three marks hold"));
+  const read = skill.stepText("Read the config");
+  for (const key of MARKS) assert.ok(read.includes(`\`${key}\``), `step 1 keeps ${key}`);
   const steps = readText(TRELLO_FILE);
   const order = ["mcp__trello__get_health", "mcp__trello__get_lists", "mcp__trello__get_cards_by_list_id", "mcp__trello__add_card_to_list", "mcp__trello__get_checklist_items", "mcp__trello__add_checklist_item"];
   let at = -1;
@@ -170,6 +182,101 @@ test("the handoff, the Trello step and the autoHandoff rule are written as the c
   }
   assert.ok(steps.includes("no call creates a list"));
   assert.ok(steps.includes("Trello: <step> skipped: <error>"));
+});
+
+test("the Trello steps are numbered in order and resolve the marks between the list and the card", () => {
+  const steps = readText(TRELLO_FILE);
+  const names = [...steps.matchAll(/^(\d+)\. \*\*(.+?)\.\*\*/gm)];
+  assert.deepEqual(
+    names.map((m) => [Number(m[1]), m[2]]),
+    ["Probe", "Find the list", "Resolve the marks", "Find the card", "Fill the checklist", "Write the back-link"].map((n, i) => [i + 1, n]),
+  );
+});
+
+test("the Trello steps read the marks by labels first, the custom field second and the card last, each tool where the criteria place it", () => {
+  const steps = readText(TRELLO_FILE);
+  const first = (s) => {
+    const i = steps.indexOf(s);
+    assert.ok(i >= 0, `missing: ${s}`);
+    return i;
+  };
+  const tool = (name) => `mcp__trello__${name}`;
+  assert.ok(first(tool("get_board_labels")) > first(tool("get_lists")));
+  assert.ok(first(tool("get_board_labels")) < first(tool("add_card_to_list")));
+  assert.ok(first(tool("get_board_custom_fields")) > first(tool("get_lists")));
+  assert.ok(first(tool("get_board_custom_fields")) < first(tool("add_card_to_list")));
+  assert.ok(first(tool("update_card_custom_field")) > first(tool("add_card_to_list")));
+  assert.ok(first(tool("update_card_custom_field")) < first(tool("get_checklist_items")));
+  assert.ok(/mcp__trello__get_card\b/.test(steps), "get_card is called");
+  for (const call of ["get_board_labels", "get_board_custom_fields"])
+    assert.ok(new RegExp(`${tool(call)}\` with \`boardId\``).test(steps), `${call} passes boardId`);
+
+  has(steps, "With `labels` not empty, call `mcp__trello__get_board_labels`");
+  has(steps, "Each configured name must equal the `name` of exactly one label, with case counted. Its `id` is that label's id.");
+  has(steps, "With the custom field set, call `mcp__trello__get_board_custom_fields`");
+  has(steps, "`customField.name` must equal the `name` of exactly one field, with case counted, that field's `type` must be `list`, and `customField.value` must equal the `value.text` of exactly one of its `options`. The field's `id` and that option's `id` are kept.");
+  has(steps, "A card is eligible when its `idLabels` holds every label id and its `customFieldItems` holds an item whose `idCustomField` is the field's id and whose `idValue` is the option's id.");
+});
+
+test("the Trello steps print the three lines and the five reasons word for word", () => {
+  const steps = readText(TRELLO_FILE);
+  for (const line of [
+    "Trello: selector skipped: <reason>",
+    "Trello: selector skipped: customField needs both name and value",
+    "Trello: card skipped: the back-linked card is not marked for this project",
+    "Trello: custom field skipped: <error>",
+    '<count> labels named "<name>"',
+    '<count> custom fields named "<name>"',
+    'custom field "<name>" is not a dropdown',
+    '<count> options "<value>" in custom field "<name>"',
+    "the error of the failed call",
+    "`<count>` as 0 or the number found",
+  ])
+    has(steps, line);
+});
+
+test("the Trello steps pick the card by its marks, make a new one with them and write no mark on a card that exists", () => {
+  const steps = readText(TRELLO_FILE);
+  const find = steps.slice(steps.indexOf("4. **Find the card.**"), steps.indexOf("5. **Fill the checklist.**"));
+  assert.ok(find.length > 0, "step 4");
+  has(find, "read it with `mcp__trello__get_card` and use it only when it is eligible");
+  has(find, "and stop, because the back-link stays in the description and a new card would be made on every rerun");
+  has(find, "read each card named the milestone title in list order with `mcp__trello__get_card` and take the first eligible one");
+  has(find, "the label ids as `labels`");
+  has(find, "call `mcp__trello__update_card_custom_field` with the card's id, the field's id, `type` `list` and the option's id as `value`");
+  has(find, "prints `Trello: custom field skipped: <error>` and steps 5 and 6 run");
+  has(find, 'prints `Trello: set "<customField.name>" to "<customField.value>" on the card by hand`');
+  has(find, "With no mark configured, take the first card whose name equals the milestone title exactly. With a mark configured and no eligible card, this rule finds none and the next rule runs");
+  has(steps, "A mark that is not configured is not checked: with no `labels` every card meets the `idLabels` clause, and with no custom field every card meets the `customFieldItems` clause.");
+  const resolve = steps.slice(steps.indexOf("3. **Resolve the marks.**"), steps.indexOf("4. **Find the card.**"));
+  has(resolve, "With no mark configured, skip this step");
+  has(resolve, "and no card is made, because a card made without its marks is one the suite does not find again and the rerun would make a second");
+
+  for (const tool of ["update_card_details", "create_label", "update_label", "delete_label"])
+    assert.ok(!steps.includes(tool), `no ${tool}`);
+
+  const failure = sectionOf(steps, "Failure");
+  has(failure, "no call creates a list, and no call creates a label, a custom field or an option");
+  has(failure, "`Trello: custom field skipped: <error>`");
+  has(failure, "the one failure that does not end the remaining steps");
+  has(failure, "because the back-link is what stops a second card");
+  has(steps, "With no mark configured every card is eligible and none of `get_board_labels`, `get_board_custom_fields`, `get_card` and `update_card_custom_field` is called");
+  has(steps, "`customField.name`, `customField.value`, `labels`");
+  assert.ok(!/[–—]/.test(steps));
+});
+
+test("the README Trello paragraph and key row state the three keys, the every-mark rule and the server version", () => {
+  const readme = readText(README_FILE);
+  const para = readme.split("\n").find((l) => l.startsWith("With `integrations.trello.boardId` set, `create`"));
+  assert.ok(para, "the Trello paragraph");
+  for (const key of MARKS) assert.ok(para.includes(`\`integrations.trello.${key}\``), key);
+  has(para, "A card must carry every mark to be used");
+  has(para, "A missing field, option or label is never created");
+  has(para, "A card that already exists is marked by its owner on the board before the keys are set");
+  has(para, "the custom field needs server 1.8.1 or later");
+  const row = readme.split("\n").find((l) => l.startsWith("| `integrations.trello` |"));
+  assert.ok(row, "the key row");
+  for (const name of ["`boardId`", "`lists.queue`", "`customField`", "`labels`"]) assert.ok(row.includes(name), name);
 });
 
 test("the plugin root is stated as CLAUDE_PLUGIN_ROOT for the printed adopt command and for trello.md", () => {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0
+
+- The start move and the close-out skip a card that lacks a mark of `integrations.trello.customField` or `integrations.trello.labels`, and call three more tools: `get_board_labels`, `get_board_custom_fields` and `get_card`, because a card of another project on a shared board was ticked, moved and commented on. The driver creates and changes no label, field, option or mark, and a profile that sets none of the keys calls none of them.
+- `read-config.js` keeps the three keys, `integrations.trello.customField.name`, `integrations.trello.customField.value` and `integrations.trello.labels`, because the Trello steps read them from its output.
+- Existing users: a profile that sets the mark keys needs feeder 2.1.0 and driver 2.2.0, because earlier versions ignore the keys and act on the board unfiltered, so update both before you set them.
+
 ## 2.1.0
 
 - The card of the milestone moves to `integrations.trello.lists.inProgress`, `In Progress` when unset, when a build starts, and an open issue with unmerged work gets the label `in progress`, which the close-out removes when the issue ships, because nothing on the board or on GitHub showed work that was started and not done.
