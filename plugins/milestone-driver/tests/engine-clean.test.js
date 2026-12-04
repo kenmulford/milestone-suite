@@ -315,6 +315,66 @@ test("a --run removes no worktree, stash, saved ref or branch, and only the lock
   assert.ok(fs.existsSync(w.repo.worktree));
 });
 
+const onBranch = (w) => w.git("symbolic-ref", "-q", "HEAD").trim();
+
+test("a checkout detached at the run branch tip goes back to the integration branch, with the run branch ref and the untracked files as they were", T, () => {
+  const w = S.world();
+  const tip = S.plantLocal(w, RUN, ["x\n\nIssue: #7"]);
+  w.git("switch", "--detach", RUN);
+  fs.writeFileSync(w.file("notes.txt"), "mine\n");
+  const out = line(cleanRun(w, ["--run", RUN]));
+  assert.deepEqual(out.failed, []);
+  assert.deepEqual(out.unmerged, [7]);
+  assert.equal(onBranch(w), "refs/heads/main");
+  assert.equal(S.sha(w, `refs/heads/${RUN}`), tip);
+  assert.equal(fs.readFileSync(w.file("notes.txt"), "utf8"), "mine\n");
+});
+
+test("a checkout detached at the run branch tip with a tracked change stays detached with the change, because the edit is a person's", T, () => {
+  const w = S.world();
+  const tip = S.plantLocal(w, RUN, ["x"]);
+  w.git("switch", "--detach", RUN);
+  fs.writeFileSync(w.file("README.md"), "edited\n");
+  const out = line(cleanRun(w, ["--run", RUN]));
+  assert.deepEqual(out.failed, []);
+  assert.equal(S.sha(w, "HEAD"), tip);
+  assert.throws(() => onBranch(w));
+  assert.equal(fs.readFileSync(w.file("README.md"), "utf8"), "edited\n");
+});
+
+test("a checkout detached anywhere but at the run branch tip, or on a branch, or called with no --run, is left where it is", T, () => {
+  const w = S.world();
+  const first = S.plantLocal(w, RUN, ["a"]);
+  S.plantLocal(w, RUN, ["b"], first);
+  w.git("switch", "--detach", first);
+  assert.deepEqual(line(cleanRun(w, ["--run", RUN])).failed, []);
+  assert.equal(S.sha(w, "HEAD"), first);
+  assert.throws(() => onBranch(w));
+  w.git("switch", "--detach", RUN);
+  assert.deepEqual(line(clean(w)).failed, []);
+  assert.throws(() => onBranch(w));
+  w.git("switch", "main");
+  w.git("branch", "-f", "milestone-2-y", RUN);
+  w.git("switch", "milestone-2-y");
+  assert.deepEqual(line(cleanRun(w, ["--run", RUN])).failed, []);
+  assert.equal(onBranch(w), "refs/heads/milestone-2-y");
+});
+
+test("a switch that fails names checkout in failed, leaves the checkout detached and still releases the lock", T, () => {
+  const w = S.world();
+  const tip = S.plantLocal(w, RUN, ["x"]);
+  w.git("switch", "--detach", RUN);
+  w.git("worktree", "add", path.join(w.home, "holds-main"), "main");
+  writeLock(w, MINE);
+  const r = cleanRun(w, ["--run", RUN]);
+  assert.equal(r.status, 0);
+  const out = line(r);
+  assert.deepEqual(out.failed, ["checkout"]);
+  assert.equal(out.lock, "removed");
+  assert.equal(S.sha(w, "HEAD"), tip);
+  assert.throws(() => onBranch(w));
+});
+
 test("a missing --repo prints one error line and exits 2, and an unknown flag or argument does the same without touching the lock", T, () => {
   const w = S.world();
   writeLock(w, MINE);

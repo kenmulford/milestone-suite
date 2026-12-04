@@ -8,7 +8,7 @@ const { oneLine, isObject } = require("../shared/text.js");
 const { lstatOrNull } = require("../shared/files.js");
 const { folderName, ensureRunFolder } = require("../shared/run-folder.js");
 const { ProbeError, PR_LIMIT, linkedWorktreeStop, git, verifyRef, resolveTarget, loadIssues, runBranchName, hasOpenPullRequest, ghJson, commitMessages, trailerIssues, issuesOf, readRunLog, runFolderOf } = require("./state.js");
-const { saveRun, LIST, BUILDER_HEAD, UNFINISHED, tryGit, trackedChanges, untrackedFiles } = require("./save.js");
+const { saveRun, LIST, BUILDER_HEAD, UNFINISHED, tryGit, currentBranch, trackedChanges, untrackedFiles } = require("./save.js");
 
 const EXCLUDE_LINE = ".claude/worktrees/";
 const ISSUE_HEAD = /^issue\/([1-9]\d*)(?:-.*)?$/;
@@ -167,8 +167,7 @@ function switchTo(repo, integ) {
 // Triage reads this checkout with agents that cannot run `git show`, so it must hold the tree that build detaches onto. Judged by the state after the switch, as switchTo is.
 function detachAt(repo, runBranch) {
   const r = tryGit(repo, ["switch", "--detach", runBranch]);
-  const attached = tryGit(repo, ["symbolic-ref", "-q", "HEAD"]);
-  if (attached.status !== 1 || verifyRef(repo, "HEAD") !== verifyRef(repo, `refs/heads/${runBranch}`)) {
+  if (currentBranch(repo) !== null || verifyRef(repo, "HEAD") !== verifyRef(repo, `refs/heads/${runBranch}`)) {
     throw new ProbeError("git switch", `cannot detach at ${oneLine(runBranch)} (${firstLine(r)})`);
   }
 }

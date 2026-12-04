@@ -3,7 +3,7 @@
 ## 2.2.1
 
 - `begin` ends with the main checkout detached at the tip of the run branch instead of on the integration branch, and stops with `git switch: cannot detach at <run branch> (<git's first line>)` when the detach fails, because triage in steps 3 and 4 of `solve-milestone` read the integration branch and blocked an issue that names a symbol an earlier commit of the run branch added, with a false "symbol does not exist", while build builds on the run branch tip and the triage agents are read-only and cannot read the run branch with `git show`.
-- Existing users: `begin` now leaves the checkout detached at the run branch tip, so a person who runs a command in the main checkout after `begin` is on no branch until step 8 or step 15 switches.
+- Existing users: `begin` now leaves the checkout detached at the run branch tip, so a person who runs a command in the main checkout after `begin` is on no branch until step 8, step 15 or the `engine.js clean` of step 16 switches, and `clean` switches only a checkout that holds no tracked change and sits at the run branch tip, because the next `begin` stashes the edits of a checkout detached there.
 
 ## 2.2.0
 

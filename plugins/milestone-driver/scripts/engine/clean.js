@@ -1,11 +1,12 @@
 "use strict";
 
-// engine.js clean --repo <dir> [--run <branch>]: lists what a run left behind, lists as unmerged the issues whose trailer sits on the local run branch above origin/<integrationBranch>, and releases this session's run lock. It removes no worktree, stash, ref or branch.
+// engine.js clean --repo <dir> [--run <branch>]: lists what a run left behind, lists as unmerged the issues whose trailer sits on the local run branch above origin/<integrationBranch>, puts a checkout that is detached at the run branch tip back on the integration branch, and releases this session's run lock. It removes no worktree, stash, ref or branch.
 
 const fs = require("node:fs");
 
 const { oneLine } = require("../shared/text.js");
 const { readConfig } = require("../read-config.js");
+const { tryGit, currentBranch, trackedChanges } = require("./save.js");
 const { git, verifyRef, readRunLog, issuesOf, readLock, lockPath, lockGuardPath, ownPid, byName, worktreeBlocks, listStashes, listSavedRefs, RUN_BRANCH } = require("./state.js");
 
 const BOOLEAN = [];
@@ -76,6 +77,16 @@ function release(repo, pid, hooks = {}) {
   }
 }
 
+// begin leaves HEAD detached at the run branch tip and save acts on such a checkout, so an end that skips steps 8 and 15 would let the next begin stash a person's edits made there. A tracked change, or a HEAD anywhere else, is left alone. The state after the switch decides, as begin's switchTo does, because a post-checkout hook can fail after git switched.
+function reattach(repo, run) {
+  const tip = verifyRef(repo, `refs/heads/${run}`);
+  if (tip === null || verifyRef(repo, "HEAD") !== tip) return;
+  if (currentBranch(repo) !== null || trackedChanges(repo).length > 0) return;
+  const integ = readConfig(repo).integrationBranch;
+  tryGit(repo, ["checkout", integ, "--"]);
+  if (currentBranch(repo) !== `refs/heads/${integ}`) throw new Error(`cannot switch to ${oneLine(integ)}`);
+}
+
 function usageProblem(args) {
   for (const key of Object.keys(args)) if (!["_", "repo", "run"].includes(key)) return `unknown flag --${key}`;
   if (Array.isArray(args._) && args._.length > 0) return `unexpected argument ${oneLine(args._[0])}`;
@@ -110,6 +121,7 @@ function run(args) {
   };
   // A call without --run reads no profile, as before.
   const unmerged = args.run === undefined ? [] : probe("unmerged", () => unmergedIssues(repo, args.run));
+  if (args.run !== undefined) probe("checkout", () => reattach(repo, args.run));
   let outcome;
   try {
     outcome = release(repo, ownPid());

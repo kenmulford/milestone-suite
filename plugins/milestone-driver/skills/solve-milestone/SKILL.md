@@ -22,7 +22,7 @@ description: This skill should be used when the user types "/milestone-driver:so
 | 13 | `engine.js ci <pr>` as a background command | `ci` reads only the checks of the commit `ready` passed, so a different head is `moved`. Every result: the `result` table and the text after it in step 13. |
 | 14 | `gh pr merge <pr> --squash --delete-branch --match-head-commit <sha>`, where `<sha>` is the local commit `ready` passed | A non-zero exit: the view line of step 14. |
 | 15 | `engine.js save`, `git switch <integrationBranch>`, `git pull --ff-only`, then the close-out, then Trello | Tracked changes left: no switch and no pull. One line each. |
-| 16 | `engine.js clean`, which lists what is left and removes only this session's run lock, then the labels of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-end.md` | A failure is one line, and step 17 runs. |
+| 16 | `engine.js clean`, which lists what is left, puts a checkout detached at the run branch tip back on the integration branch, because the next `begin` would stash a person's edits made there, and removes only this session's run lock, then the labels of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-end.md` | A failure is one line, and step 17 runs. |
 | 17 | One PushNotification, then the final board as the last message | A failed PushNotification is one line before the board, and the run ends. |
 
 ## End and stop rules
