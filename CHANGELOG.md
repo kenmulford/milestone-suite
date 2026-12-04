@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Patch: triage reads the run branch in driver 2.2.1
 
-- Detach the main checkout at the run branch tip when begin ends (#233)
+- Make triage read the run branch tip, not the integration branch (#233)
 
 ## Trello shared boards
 
