@@ -41,10 +41,12 @@ function gitEntry(data, platform) {
 const DROP_STALE_SHIMS = `r=$PATH:; o=; while [ -n "$r" ]; do d=\${r%%:*}; r=\${r#*:}; case $d in (*/milestone-driver/*/shims|*/milestone-driver-*/shim) ;; (*) o=$o:$d ;; esac; done; printf %s "$o"`;
 
 // The gh function line keeps the Design's double-quoted form, so a double quote, dollar sign or backtick in the data path breaks it.
-function envLines(data, platform) {
+function envLines(data, platform = process.platform) {
   const dir = shellData(data, platform);
+  // A PATH entry reads its `:` as the separator, so `C:/x` splits into `C` and `/x` and neither resolves; Git Bash takes `/c/x`. A file argument, as in gitEntry and the gh function line, takes the drive path.
+  const pathDir = platform === "win32" ? dir.replace(/^([A-Za-z]):(?=\/|$)/, (_, drive) => `/${drive.toLowerCase()}`) : dir;
   return [
-    `export PATH='${quoteSingle(dir)}/shim'"$(${DROP_STALE_SHIMS})"`,
+    `export PATH='${quoteSingle(pathDir)}/shim'"$(${DROP_STALE_SHIMS})"`,
     "unalias gh 2>/dev/null || true",
     `function gh { "${dir}/shim/gh" "$@"; }`,
   ];

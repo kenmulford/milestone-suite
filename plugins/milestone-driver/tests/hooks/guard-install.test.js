@@ -291,6 +291,26 @@ test("the env lines work in a real shell for a data path with a space or a quote
   }
 });
 
+test("on win32 the PATH line holds the shim folder in MSYS form, and the gh function line keeps the drive path", () => {
+  const lines = envLines("C:\\Users\\u\\data", "win32");
+  assert.ok(lines[0].startsWith("export PATH='/c/Users/u/data/shim'"), lines[0]);
+  assert.ok(!lines[0].includes("C:"), lines[0]);
+  assert.equal(lines[2], 'function gh { "C:/Users/u/data/shim/gh" "$@"; }');
+  assert.ok(envLines("D:\\a b\\it's", "win32")[0].startsWith("export PATH='/d/a b/it'\\''s/shim'"));
+});
+
+test("a session install passes no platform, so the PATH line takes the MSYS form from process.platform on win32", () => {
+  const real = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "win32" });
+  try {
+    const lines = envLines("C:\\Users\\u\\data");
+    assert.ok(lines[0].startsWith("export PATH='/c/Users/u/data/shim'"), lines[0]);
+    assert.equal(lines[2], 'function gh { "C:/Users/u/data/shim/gh" "$@"; }');
+  } finally {
+    Object.defineProperty(process, "platform", real);
+  }
+});
+
 test("sourcing the env file drops both stale shim directories from PATH, keeps every other entry in order, and leaves no variable but PATH changed", QUIRKS, () => {
   const { hooks } = fakePlugin();
   const stale = ["/x/milestone-driver/1.35.0/shims", "/y/milestone-driver-other/shim"];

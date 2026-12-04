@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "23c21da6415f9021a32528d9797182821d39955c20c67c113a76748fa0c6fa89";
+const DIGEST = "7c7cc9a35c570e25de6340da7227a99875dc567a586c4ad3d6a06404b5c0b699";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -73,6 +73,11 @@ test("the rules are stated in their own words", () => {
     "An issue that needs no change gets one empty commit, and its body holds the evidence",
     "Commit with the message in a file, never with `-m`, because text from the issue on a command line is text a shell reads.",
     "`--no-verify` is never passed",
+    "A git hook (pre-commit, commit-msg) that runs and fails is not `refused`, because its failure is about the code and the try fixes it.",
+    "When a Claude Code hook or a permission decision blocks a command of The git sequence before it ran, which shows as `PreToolUse:Bash hook error: [<hook command>]: <text>` or as a permission denial, and its message asks for an approval or states a policy, stop the try: never retry the command or try another route around the hook, `--no-verify` included, and leave the staged work as it is, because the hook is the user's policy and a retry passes some gates without the approval they ask for.",
+    "A block whose message names an allowed form of the command, such as `git -C` in place of `cd`, is no refusal, because the form guard is answered by the form: rewrite the command in that form and run it.",
+    "Return `refused` as the first line of the message, prefixed by the hook command shown in brackets in it when it shows one, with `commit` the sha of your commit when one exists and empty only when the commit itself was refused, `folded` false and `failure` as `a hook refused <command>: <refused>`, where `<command>` is the command it blocked.",
+    "and `refused` the hook's refusal line of step 6. An unused field is an empty string.",
     "Add no `Issue:` line, because `fold` writes the one it ends with.",
     "Stage by name, once per file this issue's edits wrote or changed",
     "Never `git add -A`, `git add .` or `git commit -a`",
