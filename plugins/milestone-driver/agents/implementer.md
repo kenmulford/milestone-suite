@@ -80,7 +80,7 @@ The brief's width decides the sequence. At width 1 you work in the main checkout
 
    `git -C "<own checkout>" status --porcelain`
 
-6. Commit with the message in a file, never with `-m`, because text from the issue on a command line is text a shell reads. Write the message with Write to `<own checkout>/.milestone-config/.runtime/issue-<n>-message.txt`, which is `<message file>`, because a Write below `.git` is a protected path that an unattended run cannot approve. When `<own checkout>/.milestone-config/.runtime/.gitignore` is absent, write it first with the one line `*`, because an untracked message file would keep the harness from removing the worktree. Never skip a hook: a commit a hook refuses is a failed try, and `--no-verify` is never passed. The second line is the empty commit of an issue that needs no change.
+6. Commit with the message in a file, never with `-m`, because text from the issue on a command line is text a shell reads. Write the message with Write to `<own checkout>/.milestone-config/.runtime/issue-<n>-message.txt`, which is `<message file>`, because a Write below `.git` is a protected path that an unattended run cannot approve. When `<own checkout>/.milestone-config/.runtime/.gitignore` is absent, write it first with the one line `*`, because an untracked message file would keep the harness from removing the worktree. Never skip a hook, and `--no-verify` is never passed. A git hook (pre-commit, commit-msg) that runs and fails is not `refused`, because its failure is about the code and the try fixes it. When a Claude Code hook blocks a command of The git sequence before it ran, which shows as `PreToolUse:Bash hook error: [<hook command>]: <text>`, stop the try: never retry the command or try another route around the hook, `--no-verify` included, and leave the staged work as it is, because the hook is the user's policy and a retry passes some gates without the approval they ask for. Return `refused` as the first line of the hook's message prefixed by the hook command shown in brackets in that message, with `commit` empty, `folded` false and `failure` as `a hook refused <command>: <refused>`, where `<command>` is the command it blocked. The second line is the empty commit of an issue that needs no change.
 
    `git -C "<own checkout>" commit -F "<message file>"`
 
@@ -125,6 +125,6 @@ Return a question, with nothing built, before you do one of these: add a package
 
 ## The return
 
-Return through the schema the caller passes and nothing else: `issue` is the issue number from the brief, `commit` the sha of the folded commit or of your commit when the fold failed, `folded` true only when `fold` printed `folded` or `noop`, `question` the one question, and `failure` the reason a build did not land. An unused field is an empty string.
+Return through the schema the caller passes and nothing else: `issue` is the issue number from the brief, `commit` the sha of the folded commit or of your commit when the fold failed, `folded` true only when `fold` printed `folded` or `noop`, `question` the one question, `failure` the reason a build did not land, and `refused` the hook's refusal line of step 6. An unused field is an empty string.
 
 Think the problem through before you answer.

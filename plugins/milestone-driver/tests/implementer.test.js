@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "23c21da6415f9021a32528d9797182821d39955c20c67c113a76748fa0c6fa89";
+const DIGEST = "d2944ebc91e57c629602bb8127625c37e07c6d057adf5288f60de922f82e1ecf";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -73,6 +73,10 @@ test("the rules are stated in their own words", () => {
     "An issue that needs no change gets one empty commit, and its body holds the evidence",
     "Commit with the message in a file, never with `-m`, because text from the issue on a command line is text a shell reads.",
     "`--no-verify` is never passed",
+    "A git hook (pre-commit, commit-msg) that runs and fails is not `refused`, because its failure is about the code and the try fixes it.",
+    "When a Claude Code hook blocks a command of The git sequence before it ran, which shows as `PreToolUse:Bash hook error: [<hook command>]: <text>`, stop the try: never retry the command or try another route around the hook, `--no-verify` included, and leave the staged work as it is, because the hook is the user's policy and a retry passes some gates without the approval they ask for.",
+    "Return `refused` as the first line of the hook's message prefixed by the hook command shown in brackets in that message, with `commit` empty, `folded` false and `failure` as `a hook refused <command>: <refused>`, where `<command>` is the command it blocked.",
+    "and `refused` the hook's refusal line of step 6. An unused field is an empty string.",
     "Add no `Issue:` line, because `fold` writes the one it ends with.",
     "Stage by name, once per file this issue's edits wrote or changed",
     "Never `git add -A`, `git add .` or `git commit -a`",

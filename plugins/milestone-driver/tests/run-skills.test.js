@@ -71,7 +71,7 @@ const FIXED_RED = [
   "\u{1F534} Pull request #<pr> is still red after one fix. It is labeled needs review.",
   "\u{1F534} Pull request #<pr> was not merged: its state is <state>. It is left open, with no retry.",
   "\u{1F534} #<n> parked: <question> Default: <default>",
-  "\u{1F534} #<n> blocked after three tries: <failure> Default: the issue stays open and the next run builds it again.",
+  "\u{1F534} #<n> blocked after <tries> of 3 tries: <failure> Default: the issue stays open and the next run builds it again.",
   "\u{1F534} #<n> departure: <departure line> Default: the framework's own answer is kept and the existing component is not touched.",
 ];
 
@@ -146,8 +146,8 @@ const ROW_PINS = {
   3: [["`engine.js brief`, then `triage-issues`", "with the process audit beside it when due"], ["A null triage and a failed process check: step 3"]],
   4: [["Triage and Resolved comments", "/milestone-feeder:remediate <n>"], ["`milestone-feeder` absent: one line, and the issue parks"]],
   5: [["`needs decision`", "`\u{1F534} Parked - `", "PushNotification", "the start section of `trello.md`", "launch `build` in the same turn"], ["All parked and nothing folded: end"]],
-  6: [["`build`"], ["A `halted` build, an `error` and a `build` that does not run: step 6", "An issue that fails three tries: step 7"]],
-  7: [["`\u{1F534} Blocked - `", "`needs decision`"], ["Nothing folded: end, no push"]],
+  6: [["`build`"], ["A `halted` build, an `error` and a `build` that does not run: step 6", "An issue that fails its tries or is refused by a hook: step 7"]],
+  7: [["`\u{1F534} Blocked - `", "`needs decision`", "each issue of `failed`"], ["Nothing folded: end, no push"]],
   8: [
     ["`engine.js save`", "`git switch <run branch>`", "CHANGELOG commit"],
     ["Tracked changes left after `save`: name them in one red line and stop before the switch", "Failed switch: one red line, stop", "Failed commit: restore `CHANGELOG.md`, one line, go on"],
@@ -733,6 +733,18 @@ test("step 7 writes the unmerged work line into its task item, and step 16 passe
     "An exit other than 0 is the line `Clean failed: <line>` in place of the lock line, and `run-end.md` still runs with the `unmerged work:` text alone, because a failed `clean` loses only `unmerged`, which the task item names as well. Step 17 runs after it.",
   ]);
   assert.ok(!M.body.includes("clean --repo"), "no clean line without --run");
+});
+
+test("step 7 names the tries spent of 3 in the Blocked comment and the red line, keeps the opener bytes, and the board prints a state entry with ? tries", () => {
+  const seven = stepOf(M.body, 7);
+  contains(seven, [
+    "it opens with `\u{1F534} Blocked - #<n> failed <tries> of 3 tries`, where `<tries>` is the `tries` of the `failed` entry",
+    "print `\u{1F534} #<n> blocked after <tries> of 3 tries: <failure> Default: the issue stays open and the next run builds it again.`",
+  ]);
+  assert.ok(!M.body.includes("three tries"), "no place of the skill says three tries");
+  assert.ok(M.body.includes("\u{1F534} Blocked - #<n> failed"), "the opener keeps its bytes");
+  const board = sectionOf(M.body, "Final board");
+  assert.ok(board.includes("A `failed` entry taken from the `state` result prints the red line of step 7 with `<tries>` written `?`, because the `state` result carries no count."));
 });
 
 test("the final board reads the issues by the milestone number, so an all-digit title is no issue number, and drops pull requests", { skip: spawnSync("jq", ["--version"]).status !== 0 && "jq is not installed" }, () => {
