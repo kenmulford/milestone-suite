@@ -11,9 +11,13 @@ const PROFILE = { integrationBranch: "develop", protectedBranch: "main", sourceG
 // The hook writes the data path with forward slashes on Windows, because the sh of Windows git takes them.
 const slashed = (data) => (process.platform === "win32" ? data.replace(/\\/g, "/") : data);
 
+// A PATH entry reads `:` as the separator, so install writes a drive path in the MSYS form `/c/x` on Windows, while the file arguments keep `C:/x`.
+const pathEntry = (data) =>
+  process.platform === "win32" ? slashed(data).replace(/^([A-Za-z]):(?=\/|$)/, (_, drive) => `/${drive.toLowerCase()}`) : data;
+
 // The PATH line as install writes it, kept as a literal so a change to the filter in install.js fails the suites that assert it.
 const PATH_LINE = (data) =>
-  `export PATH='${slashed(data)}/shim'"$(r=$PATH:; o=; while [ -n "$r" ]; do d=\${r%%:*}; r=\${r#*:}; case $d in (*/milestone-driver/*/shims|*/milestone-driver-*/shim) ;; (*) o=$o:$d ;; esac; done; printf %s "$o")"`;
+  `export PATH='${pathEntry(data)}/shim'"$(r=$PATH:; o=; while [ -n "$r" ]; do d=\${r%%:*}; r=\${r#*:}; case $d in (*/milestone-driver/*/shims|*/milestone-driver-*/shim) ;; (*) o=$o:$d ;; esac; done; printf %s "$o")"`;
 
 // A string is written as given, so a case can write a profile that is not JSON.
 function writeProfile(dir, profile = PROFILE) {
