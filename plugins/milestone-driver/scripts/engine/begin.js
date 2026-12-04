@@ -164,6 +164,15 @@ function switchTo(repo, integ) {
   if (headNow() !== `refs/heads/${integ}`) throw new ProbeError("git checkout", `cannot switch to ${oneLine(integ)} (${firstLine(r)})`);
 }
 
+// Triage reads this checkout with agents that cannot run `git show`, so it must hold the tree that build detaches onto. Judged by the state after the switch, as switchTo is.
+function detachAt(repo, runBranch) {
+  const r = tryGit(repo, ["switch", "--detach", runBranch]);
+  const attached = tryGit(repo, ["symbolic-ref", "-q", "HEAD"]);
+  if (attached.status !== 1 || verifyRef(repo, "HEAD") !== verifyRef(repo, `refs/heads/${runBranch}`)) {
+    throw new ProbeError("git switch", `cannot detach at ${oneLine(runBranch)} (${firstLine(r)})`);
+  }
+}
+
 function usageProblem(args) {
   for (const key of Object.keys(args)) if (!["_", "repo", "milestone", "issue"].includes(key)) return `unknown flag --${key}`;
   if (Array.isArray(args._) && args._.length > 0) return `unexpected argument ${oneLine(args._[0])}`;
@@ -174,7 +183,7 @@ function usageProblem(args) {
   return null;
 }
 
-// Order: usage, profile, the run branch's name, save, tracked changes, fetch, the other builders, then the moves. A stop before the moves leaves every branch and HEAD as they were.
+// Order: usage, profile, the run branch's name, save, tracked changes, fetch, the other builders, then the moves, the last of which detaches HEAD at the run branch tip. A stop before the moves leaves every branch and HEAD as they were.
 function begin(repo, config, args) {
   const target = args.issue !== undefined ? { issue: args.issue } : { milestone: args.milestone };
   const t = resolveTarget(repo, target);
@@ -237,6 +246,7 @@ function begin(repo, config, args) {
     action = "recut";
   }
   addExclude(repo);
+  detachAt(repo, runBranch);
   return { runBranch, runFolder: runFolderOf(repo, runBranch), action };
 }
 

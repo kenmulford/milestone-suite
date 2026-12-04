@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.1
+
+- `begin` ends with the main checkout detached at the tip of the run branch instead of on the integration branch, and stops with `git switch: cannot detach at <run branch> (<git's first line>)` when the detach fails, because triage in steps 3 and 4 of `solve-milestone` read the integration branch and blocked an issue that names a symbol an earlier commit of the run branch added, with a false "symbol does not exist", while build builds on the run branch tip and the triage agents are read-only and cannot read the run branch with `git show`.
+- Existing users: `begin` now leaves the checkout detached at the run branch tip, so a person who runs a command in the main checkout after `begin` is on no branch until step 8 or step 15 switches.
+
 ## 2.2.0
 
 - The start move and the close-out skip a card that lacks a mark of `integrations.trello.customField` or `integrations.trello.labels`, and call three more tools: `get_board_labels`, `get_board_custom_fields` and `get_card`, because a card of another project on a shared board was ticked, moved and commented on. The driver creates and changes no label, field, option or mark, and a profile that sets none of the keys calls none of them.

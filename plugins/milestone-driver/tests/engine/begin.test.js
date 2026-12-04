@@ -30,15 +30,55 @@ const stashes = (w) => w.git("stash", "list").split("\n").filter(Boolean);
 // Every branch ref, HEAD and the stash list: what a stop before the moves must leave as it was.
 const picture = (w) => [w.git("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/"), S.head(w), stashes(w)];
 
-test("a clean checkout: the run branch is cut at origin's tip, the checkout stays on the integration branch, one JSON line", T, () => {
+// begin ends on no branch, at the tip of the run branch, because triage reads the tree that build builds on.
+function assertDetachedAtRun(w, message) {
+  assert.throws(() => w.git("symbolic-ref", "-q", "HEAD"), message);
+  assert.equal(S.sha(w, "HEAD"), S.sha(w, `refs/heads/${BASE}`), message);
+}
+
+test("a clean checkout: the run branch is cut at origin's tip, the checkout ends detached at it, one JSON line", T, () => {
   const w = world();
   const out = ok(w);
   assert.deepEqual(Object.keys(out), ["runBranch", "runFolder", "action"]);
   assert.deepEqual(out, { runBranch: BASE, runFolder: S.runFolder(w), action: "cut" });
-  assert.equal(S.head(w), "refs/heads/main");
+  assertDetachedAtRun(w);
+  assert.equal(S.sha(w, "HEAD"), S.sha(w, "refs/remotes/origin/main"));
   assert.equal(S.sha(w, `refs/heads/${BASE}`), S.sha(w, "refs/remotes/origin/main"));
   assert.ok(fs.statSync(out.runFolder).isDirectory());
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out.runFolder, "untracked.json"), "utf8")), []);
+});
+
+// The commit is made on a branch of its own, so it adds a file that origin's integration branch lacks.
+function runBranchWithFile(w, name) {
+  w.git("switch", "-c", BASE);
+  fs.writeFileSync(w.file(name), "folded\n");
+  w.git("add", name);
+  w.git("commit", "-m", "folded work");
+  w.git("switch", "main");
+}
+
+test("a run branch that holds a commit origin lacks puts that commit's file in the working tree", T, () => {
+  const w = world();
+  runBranchWithFile(w, "folded.txt");
+  assert.ok(!fs.existsSync(w.file("folded.txt")));
+  assert.equal(ok(w).action, "attached");
+  assertDetachedAtRun(w);
+  assert.equal(fs.readFileSync(w.file("folded.txt"), "utf8"), "folded\n");
+  assert.equal(S.sha(w, "refs/heads/main"), S.sha(w, "refs/remotes/origin/main"));
+});
+
+test("a failed detach is a stop with git's first line, and the checkout stays on the integration branch", T, () => {
+  const w = world();
+  runBranchWithFile(w, "folded.txt");
+  fs.writeFileSync(w.file("folded.txt"), "mine\n");
+  const tip = S.sha(w, `refs/heads/${BASE}`);
+  const line = stop(w, /^git switch: cannot detach at /);
+  assert.ok(line.startsWith(`git switch: cannot detach at ${BASE} (`) && line.endsWith(")"), line);
+  assert.ok(!/[\r\n]/.test(line), line);
+  assert.match(line, /untracked working tree files would be overwritten/);
+  assert.equal(S.head(w), "refs/heads/main");
+  assert.equal(S.sha(w, `refs/heads/${BASE}`), tip);
+  assert.equal(fs.readFileSync(w.file("folded.txt"), "utf8"), "mine\n");
 });
 
 test("a commit only the local integration branch holds is not on the run branch, and a fast-forward moves the checkout", T, () => {
@@ -72,7 +112,7 @@ test("a failed fast-forward is not a stop, and a missing local integration branc
   onFeature(gone);
   gone.git("branch", "-D", "main");
   ok(gone);
-  assert.equal(S.head(gone), "refs/heads/main");
+  assertDetachedAtRun(gone);
   assert.equal(S.sha(gone, "refs/heads/main"), S.sha(gone, "refs/remotes/origin/main"));
 });
 
@@ -83,7 +123,16 @@ test("a switch is judged by the state it leaves: a post-checkout hook that fails
   S.writeFile(hook, "#!/bin/sh\nexit 1\n");
   fs.chmodSync(hook, 0o755);
   assert.equal(ok(w).action, "cut");
-  assert.equal(S.head(w), "refs/heads/main");
+  assertDetachedAtRun(w);
+  assert.equal(S.sha(w, "refs/heads/main"), S.sha(w, "refs/remotes/origin/main"));
+
+  // On the integration branch already, only the detach runs the hook.
+  const onMain = world();
+  const mainHook = path.join(onMain.root, ".git", "hooks", "post-checkout");
+  S.writeFile(mainHook, "#!/bin/sh\nexit 1\n");
+  fs.chmodSync(mainHook, 0o755);
+  assert.equal(ok(onMain).action, "cut");
+  assertDetachedAtRun(onMain);
 });
 
 test("a merged pull request of the name makes the next run -2, and -3 after that", T, () => {
@@ -105,12 +154,14 @@ test("a second begin attaches the run branch with the same runBranch and runFold
   const w = world();
   const first = ok(w);
   assert.equal(first.action, "cut");
+  assertDetachedAtRun(w);
   S.advanceOrigin(w);
   const work = S.plantLocal(w, BASE, ["work"], "refs/heads/main");
   const again = ok(w);
   assert.deepEqual({ ...again, action: "cut" }, first);
   assert.equal(again.action, "attached");
   assert.equal(S.sha(w, `refs/heads/${BASE}`), work);
+  assertDetachedAtRun(w);
 });
 
 test("a run branch with no commit, no pull request and no worktree is recut; each of those three keeps it", T, () => {
@@ -156,7 +207,7 @@ test("a run branch that exists only on origin is attached as a local branch at o
   assert.equal(ok(w).action, "attached");
   assert.equal(S.sha(w, `refs/heads/${BASE}`), tip);
   assert.equal(S.sha(w, `refs/remotes/origin/${BASE}`), tip);
-  assert.equal(S.head(w), "refs/heads/main");
+  assertDetachedAtRun(w);
 });
 
 test("no other branch and no worktree is adopted: a head named like the run branch's sibling is left alone", T, () => {
@@ -425,7 +476,7 @@ test("begin runs save first for a try killed on the run branch", T, () => {
   fs.writeFileSync(w.file("new.txt"), "new\n");
   const out = ok(w);
   assert.equal(out.action, "attached");
-  assert.equal(S.head(w), "refs/heads/main");
+  assertDetachedAtRun(w);
   assert.equal(stashes(w).length, 2);
   assert.equal(fs.readFileSync(w.file("README.md"), "utf8"), "scratch\n");
 });

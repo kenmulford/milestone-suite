@@ -96,7 +96,7 @@ Run the root line, then the line below. It takes the run lock last. Read `step`,
 
 ### Step 2
 
-`begin` prints `runBranch`, `runFolder` and `action`. Keep both names, then go to step 3.
+`begin` prints `runBranch`, `runFolder` and `action`, and leaves the main checkout detached at the run branch tip, because triage in steps 3 and 4 reads the tree that build builds on. Keep both names, then go to step 3.
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" begin --milestone "<milestone>" --repo "<root>"`
 
