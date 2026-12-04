@@ -89,6 +89,28 @@ function readIntegrations(raw) {
       : readLeaf(lists, name, `integrations.trello.lists.${name}`, "string");
   const inProgress = readList("inProgress");
   const inReview = readList("inReview");
+  const customField = readNode(
+    trello,
+    "customField",
+    "integrations.trello.customField",
+  );
+  const readField = (name) =>
+    customField === undefined
+      ? undefined
+      : readLeaf(
+          customField,
+          name,
+          `integrations.trello.customField.${name}`,
+          "string",
+        );
+  const fieldName = readField("name");
+  const fieldValue = readField("value");
+  const labels = readLeaf(
+    trello,
+    "labels",
+    "integrations.trello.labels",
+    "strings",
+  );
   const out = {};
   if (boardId !== undefined) out.boardId = boardId;
   if (inProgress !== undefined || inReview !== undefined) {
@@ -96,6 +118,12 @@ function readIntegrations(raw) {
     if (inProgress !== undefined) out.lists.inProgress = inProgress;
     if (inReview !== undefined) out.lists.inReview = inReview;
   }
+  if (fieldName !== undefined || fieldValue !== undefined) {
+    out.customField = {};
+    if (fieldName !== undefined) out.customField.name = fieldName;
+    if (fieldValue !== undefined) out.customField.value = fieldValue;
+  }
+  if (labels !== undefined) out.labels = labels;
   return Object.keys(out).length === 0 ? undefined : { trello: out };
 }
 
