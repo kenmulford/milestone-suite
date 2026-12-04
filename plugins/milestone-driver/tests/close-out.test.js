@@ -24,7 +24,7 @@ const MILESTONE_LIST = 'gh api "repos/{owner}/{repo}/issues?milestone=<number>&s
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = {
   "close-out.md": "b0f386d54d35703be30082a80cd01700be889da05985da4ffbae828749d47cb4",
-  "trello.md": "240565fc38d9166fc21724a2b3ef64033fea3ba5e3131b38a395a371ad1351b5",
+  "trello.md": "f5e61660e39c3161cb791e3a0874e200074c2b65abc4d9e2cfa4953e13cbe92b",
 };
 
 for (const [rel, want] of Object.entries(DIGESTS)) {
@@ -302,6 +302,7 @@ test("step 2 holds the three steps that resolve the marks in their words, the tw
     "With the custom field set, call `mcp__trello__get_board_custom_fields`. `customField.name` must equal the `name` of exactly one field, with case counted, that field's `type` must be `list`, and `customField.value` must equal the `value.text` of exactly one of its `options`. The field's `id` and that option's `id` are kept.",
     "A card is read with `mcp__trello__get_card`. It is eligible when its `idLabels` holds every label id and its `customFieldItems` holds an item whose `idCustomField` is the field's id and whose `idValue` is the option's id.",
   ]) assert.ok(STEP_2.includes(s), s);
+  assert.ok(STEP_2.includes("A mark that is not configured is not checked: with no `labels` every card meets the `idLabels` clause, and with no custom field every card meets the `customFieldItems` clause."));
   assert.ok(STEP_2.includes(SELECTOR));
   assert.ok(STEP_2.includes(NOT_MARKED));
   assert.match(STEP_2, /steps 3 and 4 do not run/);

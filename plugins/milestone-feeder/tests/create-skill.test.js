@@ -245,6 +245,9 @@ test("the Trello steps pick the card by its marks, make a new one with them and 
   has(find, "the label ids as `labels`");
   has(find, "call `mcp__trello__update_card_custom_field` with the card's id, the field's id, `type` `list` and the option's id as `value`");
   has(find, "prints `Trello: custom field skipped: <error>` and steps 5 and 6 run");
+  has(find, 'prints `Trello: set "<customField.name>" to "<customField.value>" on the card by hand`');
+  has(find, "With no mark configured, take the first card whose name equals the milestone title exactly. With a mark configured and no eligible card, this rule finds none and the next rule runs");
+  has(steps, "A mark that is not configured is not checked: with no `labels` every card meets the `idLabels` clause, and with no custom field every card meets the `customFieldItems` clause.");
   const resolve = steps.slice(steps.indexOf("3. **Resolve the marks.**"), steps.indexOf("4. **Find the card.**"));
   has(resolve, "With no mark configured, skip this step");
   has(resolve, "and no card is made, because a card made without its marks is one the suite does not find again and the rerun would make a second");

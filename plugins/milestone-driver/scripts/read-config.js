@@ -71,6 +71,12 @@ function readNode(parent, name, key) {
   return check(key, parent[name], "object");
 }
 
+// A string leaf of a node the file may leave out.
+const readChild = (node, prefix) => (name) =>
+  node === undefined
+    ? undefined
+    : readLeaf(node, name, `${prefix}.${name}`, "string");
+
 function readIntegrations(raw) {
   const integrations = readNode(raw, "integrations", "integrations");
   if (integrations === undefined) return undefined;
@@ -83,10 +89,7 @@ function readIntegrations(raw) {
     "string",
   );
   const lists = readNode(trello, "lists", "integrations.trello.lists");
-  const readList = (name) =>
-    lists === undefined
-      ? undefined
-      : readLeaf(lists, name, `integrations.trello.lists.${name}`, "string");
+  const readList = readChild(lists, "integrations.trello.lists");
   const inProgress = readList("inProgress");
   const inReview = readList("inReview");
   const customField = readNode(
@@ -94,15 +97,7 @@ function readIntegrations(raw) {
     "customField",
     "integrations.trello.customField",
   );
-  const readField = (name) =>
-    customField === undefined
-      ? undefined
-      : readLeaf(
-          customField,
-          name,
-          `integrations.trello.customField.${name}`,
-          "string",
-        );
+  const readField = readChild(customField, "integrations.trello.customField");
   const fieldName = readField("name");
   const fieldValue = readField("value");
   const labels = readLeaf(
