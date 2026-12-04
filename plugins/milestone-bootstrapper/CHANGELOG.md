@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+
+- `plan` carries existing values of `integrations.trello.customField.name`, `integrations.trello.customField.value` and `integrations.trello.labels`, and `write-config.js` accepts them, because the driver and feeder read the three keys and `update` would otherwise propose them unset.
+
 ## 1.1.0
 
 - The `check` skill is new and read-only: it reports drift in `Runtime & frameworks` and `domainSkills` between the repo and the stored values, and writes nothing.

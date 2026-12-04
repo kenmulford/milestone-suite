@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0
+
+- `create` uses only a card that carries the marks of `integrations.trello.customField` and `integrations.trello.labels`, sets them on a card it makes, creates no field, option or label, and calls four more tools: `get_board_labels`, `get_board_custom_fields`, `get_card` and `update_card_custom_field`, because boards shared by several projects held cards of other projects that `create` found by title and reused. A profile that sets none of the keys calls none of them.
+- The copy of `driver.schema.json` follows the contract, because the contract gained the three keys.
+- Existing users: a profile that sets the mark keys needs feeder 2.1.0 and driver 2.2.0, because earlier versions ignore the keys and act on the board unfiltered, so update both before you set them.
+
 ## 2.0.2
 
 - `config.js` prints `integrations.trello.lists.inProgress`, and the copies of `driver.schema.json` and `labels.json` follow the contracts, because the driver reads that key and creates the `in progress` label again.

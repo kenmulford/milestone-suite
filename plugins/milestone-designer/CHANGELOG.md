@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+
+- The `driver.schema.json` copy follows the contract, because the contract gained `integrations.trello.customField.name`, `integrations.trello.customField.value` and `integrations.trello.labels`.
+
 ## 1.0.1
 
 - The `driver.schema.json` copy follows the contract, because the contract gained `integrations.trello.lists.inProgress`.
