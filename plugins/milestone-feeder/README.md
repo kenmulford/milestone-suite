@@ -57,7 +57,7 @@ It prints one `<tag>`, `<number>` and `<status>` row per plan row and ends with 
 
 A roadmap manifest deploys each milestone in build order and stops at the first failure. It then writes the `md-epic` parent that orders the milestones, with links for the first issue of every milestone and then the rest up to 100, and prints the count left out.
 
-With `integrations.trello.boardId` set, `create` adds one Trello card with a checklist of the issues and writes its link into the milestone description. A Trello failure prints one line and leaves the deploy as it was.
+With `integrations.trello.boardId` set, `create` adds one Trello card with a checklist of the issues and writes its link into the milestone description. A Trello failure prints one line and leaves the deploy as it was. On a board shared by several projects, `integrations.trello.customField.name`, `integrations.trello.customField.value` and `integrations.trello.labels` mark this project's cards: `create` makes each new card with the field's option and every label, and uses an existing card only when it carries all of them. A card must carry every mark to be used, so a card of another project with the same title is passed over. A missing field, option or label is never created, and the Trello steps end with one line and make no card. A card that already exists is marked by its owner on the board before the keys are set, because `create` never changes the marks of a card that exists. The custom field is a dropdown, and the custom field needs server 1.8.1 or later of the Trello MCP server. With no mark set, every card is used and no extra call is made.
 
 A clean deploy with no parked row starts `/milestone-driver:solve-milestone` with the exact milestone title, and a roadmap starts `/milestone-driver:solve-issue` with the parent's number. `autoHandoff: "off"` stops the handoff to the driver. Without the driver installed, `create` prints one line saying so.
 
@@ -85,7 +85,7 @@ A clean deploy with no parked row starts `/milestone-driver:solve-milestone` wit
 | `integrationBranch` | `driver.json` | The branch a dirty checkout is exported from. |
 | `nonNegotiables` | `driver.json` | Constraints the architect and every author must keep. |
 | `domainSkills` | `driver.json` | The skills the architect and the authors invoke first. |
-| `integrations.trello` | `driver.json` | `boardId` and `lists.queue` of the Trello mirror. |
+| `integrations.trello` | `driver.json` | `boardId`, `lists.queue`, `customField` and `labels` of the Trello mirror. |
 
 An absent `feeder.json` or `designer.json` means defaults. An absent `driver.json` stops `plan`, `create`, `update` and `file` with one line naming `/milestone-bootstrapper:plan`.
 

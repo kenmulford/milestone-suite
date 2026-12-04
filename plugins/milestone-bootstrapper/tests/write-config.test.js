@@ -325,6 +325,40 @@ test("a dotted --set of lists.inProgress writes the key and keeps boardId", () =
   });
 });
 
+test("a dotted --set of each shared-board key writes the key and keeps boardId and lists.queue", () => {
+  const cases = [
+    [
+      'integrations.trello.customField.name="Project"',
+      { customField: { name: "Project" } },
+    ],
+    [
+      'integrations.trello.customField.value="Storefront"',
+      { customField: { value: "Storefront" } },
+    ],
+    [
+      'integrations.trello.labels=["Storefront","Web"]',
+      { labels: ["Storefront", "Web"] },
+    ],
+  ];
+  for (const [edit, written] of cases) {
+    withRoot((root) => {
+      seed(
+        root,
+        canon({
+          integrations: { trello: { boardId: "b1", lists: { queue: "Queue" } } },
+        }),
+      );
+      const r = run(root, "driver", "--set", edit);
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(readJson(file(root)), {
+        integrations: {
+          trello: { boardId: "b1", lists: { queue: "Queue" }, ...written },
+        },
+      });
+    });
+  }
+});
+
 // The real schema retires no dotted key, so the dotted --unset cases run a copy of the script beside a fixture schema that does.
 const DOTTED_KEY = "integrations.trello.lists.sample";
 

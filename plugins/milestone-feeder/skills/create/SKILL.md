@@ -1,6 +1,6 @@
 ---
 name: create
-description: Deploys one reviewed plan file to GitHub through deploy.js, keeps parked rows and the rows that depend on them off GitHub, mirrors the milestone to a Trello card when the board is configured and starts the driver on a clean run. Starts when the user types /milestone-feeder:create or asks to deploy the approved plan.
+description: This skill should be used when the user types /milestone-feeder:create or asks to deploy the approved plan. Deploys one reviewed plan file to GitHub through deploy.js, keeps parked rows and the rows that depend on them off GitHub, mirrors the milestone to a Trello card when the board is configured and starts the driver on a clean run.
 argument-hint: "[plan file]"
 ---
 
@@ -31,7 +31,7 @@ argument-hint: "[plan file]"
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/config.js" --repo "<root>"`
 
-   Exit 0 prints one JSON line. Keep `autoHandoff` and `integrations.trello` (its `boardId`, null when absent, and `lists.queue`). Any other exit is the stop rule for the config.
+   Exit 0 prints one JSON line. Keep `autoHandoff` and `integrations.trello` (its `boardId`, null when absent, `lists.queue`, `customField.name` and `customField.value`, null when absent, and `labels`, empty when absent). Any other exit is the stop rule for the config.
 2. **Choose the plan file.** An argument is the plan file, and the skill runs no choice. With no argument run:
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" pending`
@@ -49,7 +49,7 @@ argument-hint: "[plan file]"
    The rerun after a yes to the exit 3 question is the line below, and its exit is read the same way.
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" deploy "<plan file>" --adopt-milestone "<number>"`
-5. **Mirror to Trello.** Skip this step with no output when `boardId` is null, because no board means no Trello call and no Trello line. With `boardId` set, read `${CLAUDE_PLUGIN_ROOT}/skills/create/trello.md` and follow it with `boardId`, the `lists.queue` name, `milestoneTitle` and one `<n>` and `<issue title>` pair per row of step 4 that has a number, in plan order. The step runs after any deploy that exited 0, whether or not rows were parked, and before the handoff. On a manifest it runs once per `milestone` line of step 4, in that order: that line's plan file, the `milestoneTitle` from the parse line of step 3 run on that plan file, and the rows under it. One entry's Trello failure leaves the next entry to run. It reads and writes the back-link with these lines, and `trello.md` says when:
+5. **Mirror to Trello.** Skip this step with no output when `boardId` is null, because no board means no Trello call and no Trello line, whatever the three marks hold. With `boardId` set, read `${CLAUDE_PLUGIN_ROOT}/skills/create/references/trello.md` and follow it with `boardId`, the `lists.queue` name, `customField.name`, `customField.value`, `labels`, `milestoneTitle` and one `<n>` and `<issue title>` pair per row of step 4 that has a number, in plan order. The step runs after any deploy that exited 0, whether or not rows were parked, and before the handoff. On a manifest it runs once per `milestone` line of step 4, in that order: that line's plan file, the `milestoneTitle` from the parse line of step 3 run on that plan file, and the rows under it. One entry's Trello failure leaves the next entry to run. It reads and writes the back-link with these lines, and `trello.md` says when:
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" backlink "<plan file>"`
 
