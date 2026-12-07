@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Shorter runs to develop
+
+- Scope the quick gate's e2e skip to the run's own ui issues, whatever the branch name (#266)
+- State the new quick-gate rule and its full-suite CI assumption in the README, schema, config doc and process contract (#267)
+- Defer the e2e suite on a tree that still has an open must-fix finding (#268)
+- Start a fix round only for a must-fix entry, and release milestone-driver 2.5.0 (#269)
+
 ## Root cause first
 
 - Record the cause of a bug in the feeder (#260)
