@@ -882,6 +882,51 @@ test("the sleep, the atomic write, the selector and the run record are defined o
   assert.match(files, /readPlain/);
 });
 
+// The caller polls the worker's file every few milliseconds, and Windows refuses a rename onto a file another process has open at that moment, so the worker that wrote its last word ended with the word of a running worker.
+test("the atomic write tries a rename again on Windows when it is refused with EPERM, EACCES or EBUSY, and not on another system or for another code", () => {
+  const { writeAtomic } = require(path.resolve(__dirname, "..", "scripts", "shared", "files.js"));
+  const dir = temp("atomic-");
+  const file = path.join(dir, "word");
+  const realRename = fs.renameSync;
+  const realPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  const refuse = (code, times) => {
+    let calls = 0;
+    fs.renameSync = (from, to) => {
+      calls++;
+      if (calls <= times) throw Object.assign(new Error(`${code}: rename`), { code });
+      return realRename(from, to);
+    };
+    return () => calls;
+  };
+  const on = (platform) => Object.defineProperty(process, "platform", { ...realPlatform, value: platform });
+  try {
+    for (const code of ["EPERM", "EACCES", "EBUSY"]) {
+      on("win32");
+      const calls = refuse(code, 3);
+      writeAtomic(file, `${code}\n`, Error);
+      assert.equal(fs.readFileSync(file, "utf8"), `${code}\n`);
+      assert.equal(calls(), 4);
+      assert.deepEqual(fs.readdirSync(dir), ["word"]);
+    }
+    on("win32");
+    let calls = refuse("ENOSPC", 1);
+    assert.throws(() => writeAtomic(file, "x\n", Error), /cannot be written \(ENOSPC\)/);
+    assert.equal(calls(), 1);
+    calls = refuse("EPERM", 1000);
+    assert.throws(() => writeAtomic(file, "x\n", Error), /cannot be written \(EPERM\)/);
+    assert.ok(calls() > 1 && calls() < 1000);
+    on("linux");
+    calls = refuse("EPERM", 1);
+    assert.throws(() => writeAtomic(file, "x\n", Error), /cannot be written \(EPERM\)/);
+    assert.equal(calls(), 1);
+    assert.equal(fs.readFileSync(file, "utf8"), "EBUSY\n");
+    assert.deepEqual(fs.readdirSync(dir), ["word"]);
+  } finally {
+    fs.renameSync = realRename;
+    Object.defineProperty(process, "platform", realPlatform);
+  }
+});
+
 test("a run record with a selector that breaks the pattern or no tests is no record, for destination.js as for gate.js", () => {
   const { SELECTOR, validDestinationRuns } = require(path.resolve(__dirname, "..", "scripts", "engine", "state.js"));
   assert.equal(SELECTOR.test("-x"), false);
