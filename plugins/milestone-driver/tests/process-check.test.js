@@ -920,6 +920,8 @@ test("each contract row states what the built scripts, workflows and agents do",
     ["Test gates", read("scripts", "gate.js"), 'COMMAND_KEY = { unit: "unitTestCmd", preflight: "preflightCmd", e2e: "e2eTestCmd" }'],
     ["Test gates", read("scripts", "gate.js"), '.some((label) => label.toLowerCase() === "ui")'],
     ["Test gates", read("scripts", "gate.js"), "gates.json"],
+    ["Test gates", read("scripts", "gate.js"), "destinations.json"],
+    ["Test gates", read("scripts", "gate.js"), "testDestinations"],
     ["Review cadence", read("scripts", "engine", "fold.js"), "const FIX_CAP = 3;"],
     ["Review cadence", read("scripts", "engine", "fold.js"), "const REDESIGN_CAP = 1;"],
     ["Park labels", read("contracts", "comments.json"), '"parked": "\u{1f534} Parked - "'],
@@ -933,6 +935,10 @@ test("each contract row states what the built scripts, workflows and agents do",
   assert.ok(contract.includes("A test of a criterion that names a `testDestinations` key runs through `destination.js` before and after the fix, whatever `testsAtEnd` holds."));
   const verifyRow = contract.split("\n").find((l) => l.startsWith("| Implementer verify |"));
   assert.equal(verifyRow.slice(1, -1).split("|")[2].trim(), "`testsAtEnd`, `testDestinations`");
+  assert.ok(contract.includes("and the recorded tests of each `testDestinations` entry"));
+  const gatesRow = contract.split("\n").find((l) => l.startsWith("| Test gates |"));
+  assert.ok(gatesRow.includes("has the `ui` label, and the recorded tests of each `testDestinations` entry,"));
+  assert.equal(gatesRow.slice(1, -1).split("|")[2].trim(), "`unitTestCmd`, `e2eTestCmd`, `preflightCmd`, `testDestinations`");
   assert.ok(contract.includes("`parallel` is unset, `testDestinations` is unset, and each command key is unset."));
   assert.ok(contract.includes("3 implementer dispatches and 1 planner dispatch"));
   assert.ok(contract.includes("`\u{1f534} Parked - `"));

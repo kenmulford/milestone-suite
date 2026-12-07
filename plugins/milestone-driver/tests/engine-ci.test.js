@@ -372,6 +372,24 @@ test("with no check run after 90 seconds only a gates.json of the same tree with
   for (const [name, s] of Object.entries(none)) assert.equal(go(s, { api: [api()] }).out.result, "none", name);
 });
 
+test("a four-gate gates.json is green on a passing destination gate and not on a failed one", T, () => {
+  const four = (destination) => (tree) => ({
+    tree,
+    gates: ["unit", "preflight", "e2e", "destination"].map((name) => {
+      const status = name === "destination" ? destination : name === "unit" ? "pass" : "n/a";
+      return { name, command: status === "n/a" ? null : "x", status, exitCode: status === "n/a" ? null : status === "pass" ? 0 : 1, log: null };
+    }),
+  });
+  for (const status of ["pass", "n/a"]) {
+    const r = go(scene({ gates: four(status) }), { api: [api()] });
+    assert.equal(r.out.result, "green", status);
+    assert.equal(r.out.basis, "gate", status);
+  }
+  assert.equal(go(scene({ gates: four("fail") }), { api: [api()] }).out.result, "none");
+  const only = (tree) => ({ tree, gates: [{ name: "destination", command: "x", status: "pass", exitCode: 0, log: null }] });
+  assert.equal(go(scene({ gates: only }), { api: [api()] }).out.result, "green");
+});
+
 test("a gates.json that is a link does not count", POSIX, () => {
   const linked = scene();
   const real = path.join(S.temp("ci-gates-"), "gates.json");

@@ -121,26 +121,22 @@ function isUi(folder, n) {
 
 // ---- running a gate
 
-// The child's stdout and stderr are the log file, opened without following a link, and its stdin is closed. A start that cannot happen, a signal and a spawn error are `fail` with no exit code.
-function runGate(name, command, env, repo, folder, st, opts) {
-  const log = path.join(folder, `${name}.log`);
-  const entry = (status, exitCode) => ({ name, command, status, exitCode, log });
-  let fd;
-  try {
-    const seen = lstatOrNull(log);
-    if (seen !== null && !seen.isFile()) throw new Error("not a regular file");
-    fd = fs.openSync(log, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NOFOLLOW, 0o666);
-  } catch {
-    return Promise.resolve(entry("fail", null));
-  }
+// A log is opened without following a link, so a link at its name is never written through.
+function openLog(log) {
+  const seen = lstatOrNull(log);
+  if (seen !== null && !seen.isFile()) throw new Error("not a regular file");
+  return fs.openSync(log, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NOFOLLOW, 0o666);
+}
+
+// The child's stdout and stderr are `fd` and its stdin is closed. A start that cannot happen, a signal and a spawn error give no exit code.
+function runOn(fd, command, env, repo, st, opts) {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (code) => {
       if (settled) return;
       settled = true;
-      fs.closeSync(fd);
       st.child = null;
-      if (!st.stopping) resolve(entry(code === 0 ? "pass" : "fail", code));
+      if (!st.stopping) resolve(code);
     };
     let child;
     try {
@@ -153,6 +149,103 @@ function runGate(name, command, env, repo, folder, st, opts) {
     child.on("error", () => finish(null));
     child.on("close", (code) => finish(typeof code === "number" ? code : null));
   });
+}
+
+// A start that cannot happen, a signal and a spawn error are `fail` with no exit code.
+async function runGate(name, command, env, repo, folder, st, opts) {
+  const log = path.join(folder, `${name}.log`);
+  const entry = (status, exitCode) => ({ name, command, status, exitCode, log });
+  let fd;
+  try {
+    fd = openLog(log);
+  } catch {
+    return entry("fail", null);
+  }
+  try {
+    const code = await runOn(fd, command, env, repo, st, opts);
+    return entry(code === 0 ? "pass" : "fail", code);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// ---- the destination gate
+
+// The pattern destination.js holds a selector to, restated because a record that breaks it was not written by that script.
+const SELECTOR = /^[A-Za-z0-9_][A-Za-z0-9_./:@-]{0,199}$/;
+
+const validRun = (r) =>
+  isObject(r) &&
+  Number.isSafeInteger(r.issue) &&
+  typeof r.destination === "string" &&
+  typeof r.phase === "string" &&
+  Array.isArray(r.tests) &&
+  r.tests.length > 0 &&
+  r.tests.every((t) => typeof t === "string" && SELECTOR.test(t)) &&
+  typeof r.status === "string" &&
+  (r.exitCode === null || Number.isSafeInteger(r.exitCode)) &&
+  typeof r.log === "string";
+
+// One entry that is not of the recorded shape makes the whole file untrusted, as it does for destination.js.
+const validRuns = (v) => isObject(v) && Array.isArray(v.runs) && v.runs.every(validRun);
+
+// The newest entry of each folded issue for the destination, whatever its status, because the last call of an issue lists every test of it. Sorted by code unit so the text is the same on every machine.
+function selectorsOf(runs, folded, name) {
+  const newest = new Map();
+  for (const r of runs) if (r.destination === name && folded.has(r.issue)) newest.set(r.issue, r);
+  return [...new Set([...newest.values()].flatMap((r) => r.tests))].sort();
+}
+
+// The destinations of the profile, in its order, that have a selector.
+function destinationPlan(config, folded, runs) {
+  if (!isObject(config.testDestinations) || runs === null) return [];
+  return Object.entries(config.testDestinations)
+    .map(([name, dest]) => ({ name, dest, tests: selectorsOf(runs.runs, folded, name) }))
+    .filter((p) => p.tests.length > 0);
+}
+
+// The name stands on a line of its own, also after output that has no final newline.
+function needsBreak(log) {
+  let fd;
+  try {
+    fd = fs.openSync(log, fs.constants.O_RDONLY | NOFOLLOW);
+    const size = fs.fstatSync(fd).size;
+    if (size === 0) return false;
+    const last = Buffer.alloc(1);
+    fs.readSync(fd, last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+// Every destination runs to its end with no timeout, as the other gates have none, and one that fails does not stop the next, because one fix round takes one `gate-destination` entry. The tree is judged after each, so a destination never runs on a tree another one changed.
+async function runDestinations(plan, command, baseEnv, repo, folder, st, opts, verify) {
+  const log = path.join(folder, "destination.log");
+  const entry = (status, exitCode) => ({ name: "destination", command, status, exitCode, log });
+  let fd;
+  try {
+    fd = openLog(log);
+  } catch {
+    return entry("fail", null);
+  }
+  const codes = [];
+  try {
+    for (const { name, dest, tests } of plan) {
+      fs.writeSync(fd, `${codes.length > 0 && needsBreak(log) ? "\n" : ""}${name}\n`);
+      // The two variables come last, so a key of either name in `env` never wins.
+      const env = commandEnv(baseEnv, { ...dest.env, MILESTONE_TESTS: tests.join(" "), MILESTONE_DESTINATION: name });
+      codes.push(await runOn(fd, dest.cmd, env, repo, st, opts));
+      verify("the destination gate changed the repo");
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  const failed = codes.filter((code) => code !== 0);
+  if (failed.length === 0) return entry("pass", 0);
+  return entry("fail", failed.find((code) => code !== null) ?? null);
 }
 
 // SIGINT and SIGTERM handlers do not run during spawnSync, which is why the commands are asynchronous.
@@ -263,12 +356,22 @@ async function gateCall(argv, opts, st) {
     const config = readConfig(repo);
     const previous = readRunFile(repo, folder, "gates.json", validPrevious);
     const commands = NAMES.map((name) => {
+      if (name === "destination") return null;
       const set = config[COMMAND_KEY[name]];
       if (typeof set !== "string" || set.trim() === "") return null;
       // contracts/driver.schema.json defines this value of preflightCmd as deferring to the pull request's own CI, so it is an unset key here and no other key has such a value.
       return name === "preflight" && set.trim() === DEFER_TO_CI ? null : set;
     });
-    if (commands[2] !== null && !foldedIssues(repo, config, run).some((n) => isUi(folder, n))) commands[2] = null;
+    let folded = null;
+    const foldedOnce = () => (folded ??= foldedIssues(repo, config, run));
+    if (commands[2] !== null && !foldedOnce().some((n) => isUi(folder, n))) commands[2] = null;
+    // Read under the lock, because destination.js takes it to add a record. `command` holds each destination with its selectors, so a pass is reused only for the same ones.
+    let plan = [];
+    if (isObject(config.testDestinations)) {
+      const issues = new Set(foldedOnce());
+      plan = destinationPlan(config, issues, readRunFile(repo, folder, "destinations.json", validRuns));
+      if (plan.length > 0) commands[3] = JSON.stringify(plan.map(({ name, dest, tests }) => [name, dest.cmd, tests]));
+    }
 
     const verify = (label) => {
       try {
@@ -288,7 +391,8 @@ async function gateCall(argv, opts, st) {
         gates.push(previous.gates[i]);
       } else {
         const env = commandEnv(baseEnv, name === "e2e" && isObject(config.e2eEnv) ? config.e2eEnv : {});
-        gates.push(await runGate(name, command, env, repo, folder, st, opts));
+        if (name === "destination") gates.push(await runDestinations(plan, command, baseEnv, repo, folder, st, opts, verify));
+        else gates.push(await runGate(name, command, env, repo, folder, st, opts));
         // A pass recorded for a tree the command changed would name a tree that was not tested, and the next gate would run on it.
         verify(`the ${name} gate changed the repo`);
       }

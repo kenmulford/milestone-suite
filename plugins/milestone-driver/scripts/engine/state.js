@@ -29,7 +29,7 @@ const CANARY_BRANCH = "release/guard-canary";
 // The head of a merged pull request is text from GitHub, and the run branch name is printed for later commands to use.
 const RUN_BRANCH = /^(?:milestone-[1-9]\d*|issue\/[1-9]\d*)(?:-[a-z0-9-]+)?$/;
 const DECIDING = new Set(["needs decision", "needs design", "blocked"]);
-const GATE_NAMES = ["unit", "preflight", "e2e"];
+const GATE_NAMES = ["unit", "preflight", "e2e", "destination"];
 const GATE_STATUS = ["pass", "fail", "n/a"];
 const FINDING_STATE = ["open", "fixed"];
 // GitHub's login form: letters, digits and hyphens, with the `[bot]` ending of an app. Nothing else enters an API path.
