@@ -2,9 +2,9 @@
 
 A bug is fixed against its proven cause. A bug whose cause is not proven is diagnosed in the build before any fix, and the fix is reviewed against the cause the build recorded.
 
-**Source.** Ken, 2026-12-07: "A bug issue with no proven cause gets a diagnose step before any fix. [...] Its result is recorded as a Cause line: the symbol, the evidence (the run log or trace), and the platform doc that explains it. The fix is built only against that Cause." Then: "i expect debugging - console output - (e.g. ** DEBUG A - sheet loaded **) to go into the app every step between loading the sheet, engaging the "find" button, and the end result. it should quickly tell you how far the command gets. then you work from the point of failure - the first missing debug message. and determine what's up."
+**Source.** Ken, 2026-12-07: "A bug issue with no proven cause gets a diagnose step before any fix. [...] Its result is recorded as a Cause line: the symbol, the evidence (the run log or trace), and the platform doc that explains it. The fix is built only against that Cause." Then: "i expect debugging - console output - (e.g. ** DEBUG A - sheet loaded **) to go into the app every step between loading the sheet, engaging the "find" button, and the end result. it should quickly tell you how far the command gets. then you work from the point of failure - the first missing debug message. and determine what's up." Then: "for each variant, make a button that calls the distinct code. then build once. saves time."
 
-**Gap.** The red-then-green rule of the build (`implementer.md`, The build) proves a fix works, not that it removes the cause. In a consumer run of 2026-12-06, a bug whose body said its cause was not pinned shipped as a workaround that turned its test green, and a fix round then spent 3.8 h trying about 12 suspects one at a time.
+**Gap.** The red-then-green rule of the build (`implementer.md`, The build) proves a fix works, not that it removes the cause. In a consumer run of 2026-12-06, a bug whose body said its cause was not pinned shipped as a workaround that turned its test green, and a fix round then spent 3.8 h trying about 12 suspects one at a time. A diagnose run rebuilt the app 12 times, at about 5 minutes a build, before it moved its variants into a file the app reads at run time.
 
 One milestone, `Root cause first`.
 
@@ -20,7 +20,8 @@ One milestone, `Root cause first`.
 - A `bug` issue without a proven `Cause:` line is diagnosed after its red run and before any fix:
   1. Add a console breadcrumb, `** DEBUG <letter> - <step> **`, at every step of the failing flow from its entry to its end result, and run the test once.
   2. The first missing or out-of-order breadcrumb is the point of failure. Narrow only from there, with finer breadcrumbs or one change at that point, in at most 6 more runs.
-  3. A change that hides the symptom, by keeping state safe from the faulty step or redoing the step, proves no cause.
+  3. The narrowing variants go into one build, each behind a runtime switch (a debug button, a launch argument or a file the app reads), so each variant is a run, not a rebuild. Build again only when a variant needs code the build lacks.
+  4. A change that hides the symptom, by keeping state safe from the faulty step or redoing the step, proves no cause.
 - The commit body holds the `Cause:` line with the code, the breadcrumb sequence as evidence and the platform doc. The fix changes the code the line names, and no breadcrumb stays in the commit.
 - With no cause after those runs, build nothing and park the issue with a question that starts `Cause not found:` and gives the runs. The blocker-resolver does not answer it, because only a run settles a cause.
 - A fix-round entry whose built code still fails and whose cause is unnamed gets the same step. With no cause, its commit records `Not diagnosed:` with the runs, the entry stays open, and the next round starts from those runs.
