@@ -10,6 +10,9 @@
 //   issues      absolute paths of the issue-<n>.md files of the folded issues
 //   range       the verify range, required in fix mode: two refs joined by .. or ..., no leading -, ending with the run branch or a lowercase hex sha
 //   redesign    optional, the planner's entries {id, where, change}; when it holds an entry, range must be origin/<ref>...<run>, because the verify review then covers the whole run branch
+//   runner      fix mode only: absolute path of scripts/destination.js, on one line without a double quote, dollar sign or backtick, because the implementer types it in double quotes; it enters as an argument because a workflow script has no filesystem
+//   destinations  fix mode only: the names of the profile's testDestinations, [] when it has none, each a non-empty single-line string
+//   round       fix mode only: the fix round, an integer from 1 to 99, because the implementer's phase is fix-<round> and the runner accepts fix-1 to fix-99
 // The list, the redesign and the paths are data: each enters a prompt only as one JSON line, with U+0085, U+2028 and U+2029 escaped, so no value can start a prompt line of its own.
 //
 // Returns {dispatched: false} when the list holds no entry or only nit entries, and then calls no agent.
@@ -85,6 +88,8 @@ const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isText = (v) => typeof v === 'string' && v.trim() !== '';
 const isLine = (v) => isText(v) && !/[\p{Cc}\u2028\u2029]/u.test(v);
 const isAbsolute = (v) => isLine(v) && (/^\//.test(v) || /^[A-Za-z]:[\\/]/.test(v) || /^\\\\/.test(v));
+const isPath = (v) => isAbsolute(v) && !/["$`]/.test(v);
+const isRound = (v) => Number.isInteger(v) && v >= 1 && v <= 99;
 const oneLine = (text) => String(text).replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ').trim().slice(0, 200);
 const data = (value) => JSON.stringify(value).replace(LINE_BREAKS, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const dataNote = (names) =>
@@ -135,6 +140,11 @@ function check(a) {
     const ok = Array.isArray(a.redesign) && a.redesign.every((e) => isObject(e) && isText(e.id) && isText(e.where) && isText(e.change));
     if (!ok) return 'args.redesign must be an array of {id, where, change} text entries';
   }
+  if (a.mode === 'fix') {
+    if (!isPath(a.runner)) return 'args.runner must be an absolute path on one line without a double quote, dollar sign or backtick';
+    if (!Array.isArray(a.destinations) || !a.destinations.every(isLine)) return 'args.destinations must be an array of non-empty single-line strings';
+    if (!isRound(a.round)) return 'args.round must be an integer from 1 to 99';
+  }
   const redesigned = a.redesign !== undefined && a.redesign.length > 0;
   if (a.mode === 'fix' || a.range !== undefined || redesigned) return rangeProblem(a, redesigned);
   return null;
@@ -148,6 +158,9 @@ async function implement(list) {
     `Fix the findings on the run branch ${args.run}.`,
     'Mode: fix',
     `Run branch: ${args.run}`,
+    `Runner: ${args.runner}`,
+    `Destinations: ${args.destinations.length > 0 ? data(args.destinations) : 'none'}`,
+    `Phase: fix-${args.round}`,
     `Issue files: ${data(args.issues)}`,
     `List: ${data(list)}`,
     ...(named ? [`Redesign: ${data(args.redesign)}`] : []),

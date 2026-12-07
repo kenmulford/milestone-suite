@@ -403,6 +403,9 @@ Call the Workflow tool with the workflow `milestone-driver:<name>` and one `args
 | `issues` | the absolute `issue-<n>.md` paths of the folded issues |
 | `range` | `<before>..<run branch>`, or `origin/<integrationBranch>...<run branch>` when `redesign` holds an entry, required in `fix` mode |
 | `redesign` | the entries of an earlier `redesign` mode, in `fix` mode only |
+| `runner` | `${CLAUDE_PLUGIN_ROOT}/scripts/destination.js`, as an absolute path |
+| `destinations` | the keys of `testDestinations` or `[]` |
+| `round` | `<k>` |
 
 ## Red lines
 

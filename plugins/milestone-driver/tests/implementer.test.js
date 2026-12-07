@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "57e3fa0d0a3e7ca608e1851991682e3a53e00e2b793c3d977db612667f9fff83";
+const DIGEST = "ca30139d91e32a98edaae067488f4b67acae46c54e6c01d7a1e2ed9755d2bb4d";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -66,7 +66,7 @@ test("the rules are stated in their own words", () => {
     "With `Tests at end: true` write the tests and run none. A UI test the issue touches is written and not run, because the finish runs it. A destination test is the exception and runs by the rule below.",
     "A `risk:light` line in the brief skips the failing-test-first step. The commit body then holds a `Verified:` line that says how you checked the change.",
     "A comment records a non-obvious why: a constraint, an ordering requirement, a hazard of one platform or a rejected alternative.",
-    "A finding in the brief is the whole job of that try. Change only what the finding names, leave a test that already fails on it as it is, and add no file.",
+    "A finding in the brief is the whole job of that try. Change only what the finding names, leave a test that already fails on it as it is, and add no file but the test that shows the finding.",
     "Grep the repo for the faulty pattern before you edit, because a finding names one site and the same defect often sits in others, and fix each copy.",
     "A finding that a criterion is not met is work even when the code is already built.",
     "leave its test unchanged when the test already holds the criterion. Report it fixed, never out of scope.",
@@ -181,6 +181,32 @@ test("a criterion that names a destination is proved red and then green through 
   assert.ok(SPANS.includes(line));
   assert.ok(build.indexOf(line) > build.indexOf("For each criterion that names a destination"));
   assert.ok(build.indexOf(line) < build.indexOf("A `pass` before any source change"));
+});
+
+test("Mode: fix shows each must-fix review entry by a test before the source changes, keeps a test that passes first as Not reproduced, and runs a gate-destination entry before it is fixed", () => {
+  const text = read();
+  const build = text.slice(text.indexOf("## The build"), text.indexOf("## The git sequence"));
+  const clauses = [
+    "In `Mode: fix`, an entry whose `source` is `review` and whose `mustFix` is true is shown by a test before the source changes: a test that already fails on it, or else one test written for it and run, because a finding that no test shows is a guess.",
+    "The test is a unit test file run by its path or, when the behavior shows only on a destination, a destination test run by the runner line with the number of the issue whose criteria name it and every selector of that issue. With `Destinations: none` it is a unit test file.",
+    "When that test passes before any source change, change no source for the entry, keep the test and add the commit-body line `Not reproduced: <id> (<test>)`, with `<id>` the entry id and `<test>` the test file path or the destination selector, because a finding no test shows is not fixed on a guess (Ken, 2026-12-06).",
+    "An entry `gate-destination` is run before it is fixed: read its `log`, run the failing selectors with the issue number `destinations.json` holds for them, fix, and run until `pass`. `destinations.json` stands in the folder of the files of the `Issue files:` line, and a runner call in this mode reads `running`, `busy` and `bound` as the destination rules above read them.",
+    "An entry whose `source` is `criteria` and whose text names a destination follows the destination rules above, because its fix is proved by the same red and green runs.",
+    "In `Mode: fix`, run only the test files this try changes or writes and the runner line, never `unitTestCmd`, `e2eTestCmd` or a `cmd` of `testDestinations`, because `gate.js` runs them after the round. These rules hold whatever `testsAtEnd` is, because the fix round is the milestone end.",
+  ];
+  let at = build.indexOf("A finding that a criterion is not met is work even when the code is already built.");
+  assert.ok(at >= 0);
+  for (const clause of clauses) {
+    assert.equal(text.split(clause).length - 1, 1, clause);
+    const next = build.indexOf(clause);
+    assert.ok(next > at, `${clause} stands in The build, after the one before it`);
+    at = next;
+  }
+  assert.ok(at < build.indexOf("An issue that needs no change gets one empty commit"), "the Mode: fix lines stand before the empty-commit lines that the other tests pin");
+  assert.ok(build.includes("is shown by a test before the source changes"));
+  assert.ok(build.includes("never `unitTestCmd`, `e2eTestCmd` or a `cmd` of `testDestinations`"));
+  assert.ok(text.includes("run only the unit test files the issue touches, with a timeout of 600000 ms"));
+  assert.ok(text.includes("With `Tests at end: true` write the tests and run none."));
 });
 
 test("the runner line has the call shape of destination.js", () => {

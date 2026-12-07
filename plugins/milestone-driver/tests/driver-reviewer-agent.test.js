@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "19d86cd4d3da2233daae33ce0d21a7a96300f3fbc62d94f9826eb89af4ed6236";
+const DIGEST = "6eae421fcd878f183adfd9121c335a6b172cc75e924792496130f05c24f9548b";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -81,6 +81,21 @@ test("reviewer: one verify-mode paragraph covers the brief, the answers, introdu
   ]) {
     assert.ok(section.includes(clause), clause);
   }
+});
+
+test("reviewer: verify mode answers an entry named in a Not reproduced line of the fix commit fixed when the named test is in the range and asserts the behavior, and open otherwise", () => {
+  const text = read();
+  const section = text.slice(text.indexOf("## Verify mode"), text.indexOf("## What you refuse"));
+  for (const clause of [
+    "An entry that a `Not reproduced: <id>` line of the fix commit names has no code change to show, so it is answered `fixed` when the test that line names is in the range and asserts the behavior the entry describes, and `open` otherwise, because a passing test of the claimed defect settles it and a test of something else settles nothing.",
+  ]) {
+    assert.equal(text.split(clause).length - 1, 1, clause);
+    assert.ok(section.includes(clause), clause);
+  }
+  const paragraph = section.trim().split("\n\n")[1];
+  assert.ok(paragraph.includes("`Not reproduced: <id>`"), "the rule stands inside the one paragraph of the section");
+  assert.ok(paragraph.indexOf("an entry you could not judge is `open`") < paragraph.indexOf("`Not reproduced: <id>`"));
+  assert.ok(paragraph.indexOf("`Not reproduced: <id>`") < paragraph.indexOf("the reply is the schema object"));
 });
 
 test("reviewer: a criterion that only a person can meet is returned as hand-check and not as unmet, and one that asks for a person's checklist is judged as usual", () => {
