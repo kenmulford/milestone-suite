@@ -21,12 +21,14 @@ A Repo setup row the owner answered holds the evidence `answered`. An existing v
 | `unitTestCmd` | always | A `test` script in a manifest; `Package.swift`, `Cargo.toml`, `pyproject.toml` test config; a Makefile `test` target | The command the repo shows, such as `npm test`, `swift test`, `cargo test` or `pytest`. |
 | `e2eTestCmd` | when shown | An existing driver.json value; an `e2e` script; Playwright, Cypress or UI-test config | The command the repo shows. |
 | `e2eEnv` | when shown | An existing driver.json value only | The existing value only. |
+| `testDestinations` | when shown | An existing driver.json value only | The existing value only. |
 | `preflightCmd` | when shown | A `preflight`, `lint` or `check` script or Makefile target; a workflow that already runs the checks on pull requests with no local command | That command, else `github-ci` when only the repo's own workflow runs the checks. |
 | `parallel` | always, as the shared-database question | An existing driver.json value; otherwise the question: do the tests share one database or device? | A yes records `false`. A no records nothing and leaves an existing value as it is. |
 | `maxParallelWorkers` | when shown | An existing driver.json value only | The existing value only. |
 | `domainSkills` | when shown | The session's skill list: exact `plugin:skill` names whose description names the repo's stack; an existing driver.json value | Those names; absent when no skill fits. |
 | `nonNegotiables` | when shown | An existing driver.json value; framework versions and platform targets pinned in manifests, such as `engines`, `<TargetFramework>`, deployment target | One line per pin the repo states. |
 | `testsAtEnd` | when shown | An existing driver.json value only | The existing value only. |
+| `quickIssueGate` | when shown | An existing driver.json value only | The existing value only. |
 | `versioning` | when shown | An existing driver.json value only | The existing value only. |
 | `permissionRules` | never | `.claude/settings.local.json` already holds every rule of `${CLAUDE_PLUGIN_ROOT}/contracts/permission-rules.json`; an existing driver.json value `declined` | State `none` when the rules are present or driver.json holds `declined`, otherwise `captured` with an empty Value. `plan` does not ask, because `apply` shows the rules and asks once. |
 | `protectedBranchProtection` | always | The probe line for the protected branch; a protection or ruleset the repo already has | One of `floor`, `none`, `external`. |
