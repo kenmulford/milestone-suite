@@ -29,6 +29,7 @@ function base(over = {}) {
     runBranch: "milestone-6-rewrite",
     runFolder: "/main/repo/.milestone-config/.runtime/driver/milestone-6-rewrite",
     engine: "/plugin/scripts/engine.js",
+    runner: "/plugin/scripts/destination.js",
     config: { parallel: true, maxParallelWorkers: 4, domainSkills: [], nonNegotiables: [], projectPaths: [] },
     issues: [],
     open: [],
@@ -529,6 +530,14 @@ const BAD_ARGS = [
   ["runFolder", (a) => (a.runFolder = '/run/"folder')],
   ["engine", (a) => (a.engine = "engine.js")],
   ["engine", (a) => (a.engine = "/run/$HOME/engine.js")],
+  ["args.runner", (a) => delete a.runner],
+  ["args.runner", (a) => (a.runner = "scripts/destination.js")],
+  ["args.runner", (a) => (a.runner = '/run/"x/destination.js')],
+  ["args.runner", (a) => (a.runner = "/run/$HOME/destination.js")],
+  ["args.runner", (a) => (a.runner = "/run/`id`/destination.js")],
+  ["args.config.testDestinations", (a) => (a.config.testDestinations = "Tablet")],
+  ["args.config.testDestinations", (a) => (a.config.testDestinations = ["Tablet"])],
+  ["args.config.testDestinations", (a) => (a.config.testDestinations = null)],
   ["config", (a) => (a.config = [])],
   ["config.parallel", (a) => (a.config.parallel = "yes")],
   ["config.maxParallelWorkers", (a) => (a.config.maxParallelWorkers = "4")],
@@ -594,6 +603,37 @@ test("an implementer prompt carries the skills, non-negotiables, project paths, 
   assert.ok(lines(p).includes("Run branch: milestone-6-rewrite"));
   assert.ok(lines(p).includes("Engine: /plugin/scripts/engine.js"));
   assert.ok(lines(p).includes("Width: 1"));
+});
+
+const TABLET = { Tablet: { cmd: "node tools/run-tests.js tablet", timeoutSeconds: 1200 } };
+
+test("an implementer prompt holds the Runner, Destinations and Phase lines after the Try line, in that order, and the second try is build-2", async () => {
+  const config = { ...width(1), testDestinations: TABLET };
+  const r = await go(base({ issues: [iss(1)], config }), (e) => (e.nth === 1 ? bad(1) : ok(1)));
+  const [first, second] = r.seen.map((s) => lines(s.prompt));
+  for (const [l, phase, n] of [[first, "build-1", 1], [second, "build-2", 2]]) {
+    const at = l.indexOf(`Try: ${n} of 3`);
+    assert.ok(at >= 0);
+    assert.deepEqual(l.slice(at + 1, at + 4), ["Runner: /plugin/scripts/destination.js", 'Destinations: ["Tablet"]', `Phase: ${phase}`]);
+    assert.equal(l.filter((x) => x.startsWith("Runner:")).length, 1);
+    assert.match(l[at + 3].slice("Phase: ".length), /^(build-[1-3]|fix-[1-9][0-9]?)$/);
+  }
+});
+
+test("the Destinations line lists every key of testDestinations as a JSON array, and a name stays on one line", async () => {
+  const config = { ...width(1), testDestinations: { Tablet: { cmd: "x" }, Desktop: { cmd: "y" }, 'Odd "one"': { cmd: "z" } } };
+  const r = await go(base({ issues: [iss(1)], config }), (e) => ok(e.issue));
+  assert.deepEqual(lineOf(r.seen[0].prompt, "Destinations"), ['Destinations: ["Tablet","Desktop","Odd \\"one\\""]']);
+});
+
+test("a profile without testDestinations, or with none in it, gives Destinations: none and still the Runner line", async () => {
+  for (const config of [width(1), { ...width(1), testDestinations: {} }]) {
+    const r = await go(base({ issues: [iss(1)], config }), (e) => ok(e.issue));
+    const p = lines(r.seen[0].prompt);
+    assert.ok(p.includes("Destinations: none"));
+    assert.ok(p.includes("Runner: /plugin/scripts/destination.js"));
+    assert.ok(p.includes("Phase: build-1"));
+  }
 });
 
 test("a value from an agent or a label stays on one JSON line and no line of it starts a line of the prompt", async () => {

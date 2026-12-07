@@ -43,6 +43,11 @@
       "default": null,
       "meaning": "Device or endpoint settings handed to the E2E runner, for example an endpoint and a device name."
     },
+    "testDestinations": {
+      "type": "object",
+      "default": null,
+      "meaning": "Named places a test runs, such as a simulator or a browser. Each name maps to `cmd`, the command that runs there the tests listed in the environment variable `MILESTONE_TESTS`, and to an optional `env` and `timeoutSeconds`."
+    },
     "preflightCmd": {
       "type": "string",
       "default": null,
@@ -73,7 +78,12 @@
     "testsAtEnd": {
       "type": "boolean",
       "default": false,
-      "meaning": "true means implementers write tests and run none, and the tests run once at milestone end."
+      "meaning": "true means implementers write tests and run none, and the tests run once at milestone end. A test of a `testDestinations` entry still runs in the build."
+    },
+    "quickIssueGate": {
+      "type": "boolean",
+      "default": false,
+      "meaning": "true means a solve-issue run whose issue has destination tests runs them in place of `e2eTestCmd`."
     },
     "versioning": {
       "type": "boolean",

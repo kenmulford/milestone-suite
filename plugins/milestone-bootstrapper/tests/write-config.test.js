@@ -169,6 +169,27 @@ test("a --set of every key in each schema succeeds for its kind", () => {
   }
 });
 
+test("a --set writes quickIssueGate true and a testDestinations object holding a Tablet entry", () => {
+  const tablet = {
+    Tablet: { cmd: "node tools/run-tests.js tablet", timeoutSeconds: 1200 },
+  };
+  withRoot((root) => {
+    const r = run(
+      root,
+      "driver",
+      "--set",
+      "quickIssueGate=true",
+      "--set",
+      `testDestinations=${JSON.stringify(tablet)}`,
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readJson(file(root, "driver.json")), {
+      quickIssueGate: true,
+      testDestinations: tablet,
+    });
+  });
+});
+
 test("an absent feeder.json or designer.json plus one valid --set creates the folder and a file holding only that key", () => {
   for (const [kind, arg] of [
     ["feeder", 'autoHandoff="off"'],
@@ -219,6 +240,8 @@ const BAD = [
   ["a value outside the enum", 'stack="cobol"', /stack/],
   ["a retired key", "visualCapture=true", /visualCapture/],
   ["versioning given a string", 'versioning="semver"', /versioning/],
+  ["testDestinations given a number", "testDestinations=1", /testDestinations/],
+  ["quickIssueGate given a string", 'quickIssueGate="yes"', /quickIssueGate/],
 ];
 
 test("an unknown key, wrong type, non-JSON value, out-of-enum value or retired key exits 1 naming the key and leaves the file unchanged or uncreated", () => {

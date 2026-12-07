@@ -911,11 +911,17 @@ test("each contract row states what the built scripts, workflows and agents do",
     ["Implementer verify", read("agents", "implementer.md"), "run only the unit test files the issue touches"],
     ["Implementer verify", read("agents", "implementer.md"), "With `Tests at end: true` write the tests and run none"],
     ["Implementer verify", read("workflows", "build.js"), "Tests at end: ${config.testsAtEnd === true}"],
+    ["Implementer verify", read("agents", "implementer.md"), "run the runner line before any source change"],
+    ["Implementer verify", read("agents", "implementer.md"), "This step runs whatever `Tests at end:` holds"],
+    ["Implementer verify", read("workflows", "build.js"), "Runner: ${args.runner}"],
+    ["Implementer verify", read("scripts", "destination.js"), "MILESTONE_DESTINATION"],
     ["Integration", read("workflows", "build.js"), "function widthOf(c)"],
     ["Integration", read("scripts", "engine", "fold.js"), "fold"],
     ["Test gates", read("scripts", "gate.js"), 'COMMAND_KEY = { unit: "unitTestCmd", preflight: "preflightCmd", e2e: "e2eTestCmd" }'],
     ["Test gates", read("scripts", "gate.js"), '.some((label) => label.toLowerCase() === "ui")'],
     ["Test gates", read("scripts", "gate.js"), "gates.json"],
+    ["Test gates", read("scripts", "gate.js"), "destinations.json"],
+    ["Test gates", read("scripts", "gate.js"), "testDestinations"],
     ["Review cadence", read("scripts", "engine", "fold.js"), "const FIX_CAP = 3;"],
     ["Review cadence", read("scripts", "engine", "fold.js"), "const REDESIGN_CAP = 1;"],
     ["Park labels", read("contracts", "comments.json"), '"parked": "\u{1f534} Parked - "'],
@@ -926,6 +932,16 @@ test("each contract row states what the built scripts, workflows and agents do",
     assert.ok(text.includes(needle), `${name}: ${needle}`);
     assert.ok(contract.includes(`| ${name === "Integration" ? "Integration and build cadence" : name} |`), name);
   }
+  assert.ok(contract.includes("A test of a criterion that names a `testDestinations` key runs through `destination.js` before and after the fix, whatever `testsAtEnd` holds."));
+  const verifyRow = contract.split("\n").find((l) => l.startsWith("| Implementer verify |"));
+  assert.equal(verifyRow.slice(1, -1).split("|")[2].trim(), "`testsAtEnd`, `testDestinations`");
+  assert.ok(contract.includes("and the recorded tests of each `testDestinations` entry"));
+  const gatesRow = contract.split("\n").find((l) => l.startsWith("| Test gates |"));
+  assert.ok(gatesRow.includes("has the `ui` label, and the recorded tests of each `testDestinations` entry,"));
+  assert.ok(gatesRow.includes("In an issue run with `quickIssueGate` `true` and a destination test, `e2eTestCmd` is not run."));
+  assert.equal(gatesRow.slice(1, -1).split("|")[2].trim(), "`unitTestCmd`, `e2eTestCmd`, `preflightCmd`, `testDestinations`, `quickIssueGate`");
+  assert.ok(contract.includes("`parallel` is unset, `testDestinations` is unset, `quickIssueGate` is `false`, and each command key is unset."));
+  assert.ok(read("scripts", "gate.js").includes('run.startsWith("issue/")'));
   assert.ok(contract.includes("3 implementer dispatches and 1 planner dispatch"));
   assert.ok(contract.includes("`\u{1f534} Parked - `"));
 });

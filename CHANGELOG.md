@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Device-verified fixes
+
+- Add the testDestinations and quickIssueGate keys to the driver profile (#242)
+- Add destination.js, the runner of destination tests, with a lock and a run record (#243)
+- Make the implementer prove each destination criterion red, then green (#244)
+- Add the destination gate that reruns the recorded destination tests (#245)
+- Make the reviewer judge a destination criterion by its run record (#246)
+- Make the fix round show each must-fix finding by a test before fixing it (#247)
+- Skip the e2e gate in an issue run that has destination tests (#248)
+- Name the destination in a bug's criterion and print the solve-issue command in the feeder (#249)
+- Set the five plugin versions and add their CHANGELOG entries for device-verified fixes (#250)
+- Open the file skill description in the third person (#251)
+
 ## Patch: hook refusals and the Windows gh shim in driver 2.2.2
 
 - Write the gh shim PATH entry in MSYS form on Windows, so the state canary finds the shim (#236)

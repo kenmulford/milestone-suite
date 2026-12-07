@@ -23,6 +23,15 @@ const DESCRIPTIONS = {
 };
 const PLUGINS = Object.keys(DESCRIPTIONS);
 
+// The release of the device-verified fixes milestone; the next release moves these values.
+const VERSIONS = {
+  "milestone-bootstrapper": "1.3.0",
+  "milestone-designer": "1.0.3",
+  "milestone-feeder": "2.2.0",
+  "milestone-driver": "2.3.0",
+  "milestone-coherence-reviewer": "1.0.3",
+};
+
 function readJson(...parts) {
   return JSON.parse(fs.readFileSync(path.join(REPO_ROOT, ...parts), "utf8"));
 }
@@ -86,6 +95,27 @@ for (const name of PLUGINS) {
     );
   });
 }
+
+// Older clients reject a manifest that holds an engines key.
+const holdsEngines = (manifest) => Object.hasOwn(manifest, "engines");
+
+for (const name of PLUGINS) {
+  test(`${name} plugin.json holds version ${VERSIONS[name]}`, () => {
+    const manifest = readJson("plugins", name, ".claude-plugin", "plugin.json");
+    assert.equal(manifest.version, VERSIONS[name]);
+  });
+
+  test(`${name} plugin.json holds no engines key`, () => {
+    const manifest = readJson("plugins", name, ".claude-plugin", "plugin.json");
+    assert.equal(holdsEngines(manifest), false, `${name} plugin.json holds an engines key`);
+  });
+}
+
+test("a plugin.json that holds an engines key is reported", () => {
+  assert.equal(holdsEngines({ name: "x", version: "1.0.0", engines: { node: ">=22" } }), true);
+  assert.equal(holdsEngines({ name: "x", version: "1.0.0", engines: {} }), true);
+  assert.equal(holdsEngines({ name: "x", version: "1.0.0" }), false);
+});
 
 test("a CHANGELOG with no heading for the version is reported missing", () => {
   assert.equal(versionHeadingMissing("# Changelog\n\n## 2.0.0\r\n\n## 1.0.0\n", "1.0.0"), false);

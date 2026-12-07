@@ -368,6 +368,7 @@ Call the Workflow tool with the workflow `milestone-driver:<name>` and one `args
 | `runBranch` | `<run branch>` |
 | `runFolder` | `<run folder>` |
 | `engine` | `${CLAUDE_PLUGIN_ROOT}/scripts/engine.js`, as an absolute path |
+| `runner` | `${CLAUDE_PLUGIN_ROOT}/scripts/destination.js`, as an absolute path |
 | `config` | the output of `read-config.js` with `projectPaths` set, `domainSkills` expanded to exact names, and `nonNegotiables` `[]` when absent |
 | `issues` | each clean and advisory-only issue that `folded` does not list, as `{number, dependsOn, labels}`, with the `dependsOn` of its triage row and `risk:<risk>` of that row added to `labels` when it holds no risk label and the risk is `heavy` or `light` |
 | `open` | the numbers of `issues` of the latest brief |
@@ -383,6 +384,7 @@ Call the Workflow tool with the workflow `milestone-driver:<name>` and one `args
 | `kind` | `kind` of the range line | all |
 | `issueFiles` | the absolute `issue-<n>.md` paths of the folded issues | all |
 | `head` | the output of the rev-parse line of item 3 | all |
+| `destinations` | the keys of `testDestinations` or `[]` | all |
 | `rangeDiff` | `<run folder>/range.diff` | source |
 | `coherenceSchema` | the parsed `${CLAUDE_PLUGIN_ROOT}/contracts/coherence-result.json` | source |
 | `sourceGlobs` | the profile's `sourceGlobs` | source |
@@ -401,6 +403,9 @@ Call the Workflow tool with the workflow `milestone-driver:<name>` and one `args
 | `issues` | the absolute `issue-<n>.md` paths of the folded issues |
 | `range` | `<before>..<run branch>`, or `origin/<integrationBranch>...<run branch>` when `redesign` holds an entry, required in `fix` mode |
 | `redesign` | the entries of an earlier `redesign` mode, in `fix` mode only |
+| `runner` | `${CLAUDE_PLUGIN_ROOT}/scripts/destination.js`, as an absolute path |
+| `destinations` | the keys of `testDestinations` or `[]` |
+| `round` | `<k>` |
 
 ## Red lines
 

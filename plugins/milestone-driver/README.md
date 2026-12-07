@@ -38,7 +38,7 @@ The run is the 17 steps of `solve-milestone`. Each step names what happens when 
 6. `build` runs one implementer agent per clean issue, at the width the profile gives, an issue gets three tries, and a hook refusal of a git command ends the issue after that try. Each commit folds onto the run branch with one `Issue: #<n>` line.
 7. An issue that parked in `build` gets a `🔴 Parked - ` comment, an issue that failed gets a `🔴 Blocked - ` comment that names the tries spent of 3, and each parked and failed issue gets `needs decision`.
 8. `engine.js save`, a switch to the run branch, then one CHANGELOG entry under `## <milestone title>`, then the version commit `Set the version to <to>`.
-9. `gate.js` runs the unit, preflight and E2E commands once over the run branch, in the background, while `review` reviews the whole range. Every must-fix finding and every red gate goes to one `fix`, then a verify review, then the gates again. At 3 implementer dispatches and 1 planner dispatch the run halts with one red line, pushes nothing and opens no pull request. An empty range skips steps 10 to 14.
+9. `gate.js` runs the unit, preflight and E2E commands, and the destination tests the folded issues recorded, once over the run branch, in the background, while `review` reviews the whole range. Every must-fix finding and every red gate goes to one `fix`, then a verify review, then the gates again. At 3 implementer dispatches and 1 planner dispatch the run halts with one red line, pushes nothing and opens no pull request. An empty range skips steps 10 to 14.
 10. `engine.js ready` merges the run branch and the integration branch where either holds a commit the other lacks, and exits 0 only when `gates.json` and `finish.json` match the tree and nothing is open.
 11. `git push -u origin <run branch>`.
 12. The branch's open pull request is reused, else `gh pr create --base <integrationBranch>` opens one.
@@ -61,6 +61,8 @@ The `versioning` key of `driver.json` governs the version commit of step 8. `fal
 Only the main session runs `git push`, `gh pr create`, `gh pr merge` and `gh issue close`. An agent never does.
 
 `solve-issue` runs the same 17 steps for a list of one issue at width 1. It writes no CHANGELOG entry at step 8 and closes no milestone. It sets no version, because an issue run has no milestone title. Its halt line prints the issue number where a milestone run prints the milestone number. A milestone run prints `🔴 Milestone <number> halted before the PR (cap spent): <items>`.
+
+`gate.js` does not run `e2eTestCmd` in a `solve-issue` run, and the `e2e` gate is `n/a`, when all three hold: `quickIssueGate` is `true`, the run branch starts with `issue/`, and the `destination` gate has at least one selector. The destination tests then prove the issue, and the whole suite first runs at the next milestone's gate. A milestone run, an issue run with no selector and a profile without the key run `e2eTestCmd`.
 
 ## Resume
 
@@ -101,6 +103,14 @@ Then it prints one command that files them as an issue. A person runs that comma
 `--status` writes the hash of the state it read to `process-pin.txt` in the run folder, and `--verify` exits 1 when its own read is another state, so a file edited between the audit and `--verify` keeps no row.
 
 A row is kept only when its quote occurs exactly once in its file, its replacement is `DELETE` or `See milestone-driver process-contract row "<row>".`, and it is within the caps of 300 characters of change and 1,000 of quote. The issue body stays under 60,000 characters, because the rows that would pass it are dropped.
+
+## Destination tests
+
+`testDestinations` of `.milestone-config/driver.json` names the places a test runs, such as a simulator or a browser. Each name maps to a `cmd` that runs there the tests listed in the variable `MILESTONE_TESTS`, and to an optional `env` and `timeoutSeconds` (see the [config page](docs/driver-config.md)). A profile with no `testDestinations` starts no runner, and a criterion that needs a device is judged as before.
+
+An issue is tied to a destination when a line of its acceptance criteria holds the destination's name. For each such criterion the implementer writes the test, runs it through `scripts/destination.js` before any source change and reads the log, so the bug is shown failing, then changes the source and runs the same line until it passes, so the fix is shown passing. This runs whatever `testsAtEnd` holds, because the runner takes the run's lock. A test that passes before the fix does not show the criterion, so the implementer rewrites it once, and a second pass parks the issue with one question that quotes the criterion and the selector while the build goes on.
+
+The runner appends each finished run, with its issue, destination, phase, tests, status, exit code and log, to `<run folder>/destinations.json`. It starts no command for the seventh run of one issue, destination and phase: it prints `bound` and exits 1, and the implementer ends the try with the log path as its failure. That is the bound of 6 runs per issue, destination and phase, because a loop of device runs that has not converged in 6 costs minutes a run and will not in a seventh.
 
 ## Cost record
 

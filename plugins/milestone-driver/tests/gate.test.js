@@ -208,7 +208,7 @@ test("--repo must be the top folder of a work tree, and defaults to the working 
   refused(gateRaw(w, ["--run", RUN, "--repo", sub]), 2, /top folder/);
   refused(gateRaw(w, ["--run", RUN, "--repo", w.file("missing")]), 2, /does not exist/);
   const out = ok(gateRaw(w, [`--run=${RUN}`]));
-  assert.equal(out.gates.length, 3);
+  assert.equal(out.gates.length, 4);
 });
 
 test("a run branch with a slash gets the folder name with a dash", () => {
@@ -321,7 +321,7 @@ test("a tracked file in the runtime folder is a refusal", () => {
 
 // ---- gates
 
-test("all three gates run for a ui issue, and gates.json holds the tree and each result", () => {
+test("the unit, preflight and e2e gates run for a ui issue, and gates.json holds the tree and each result", () => {
   const w = world();
   commit(w, ["feat", "Issue: #5"]);
   issueFile(w, 5, "bug, ui");
@@ -329,9 +329,9 @@ test("all three gates run for a ui issue, and gates.json holds the tree and each
   const r = gate(w);
   const out = ok(r);
   assert.equal(out.tree, w.git("rev-parse", "HEAD^{tree}").trim());
-  assert.deepEqual(summary(out), [row("unit", "pass", 0), row("preflight", "pass", 0), row("e2e", "pass", 0)]);
+  assert.deepEqual(summary(out), [row("unit", "pass", 0), row("preflight", "pass", 0), row("e2e", "pass", 0), row("destination", "n/a", null)]);
   const p = JSON.parse(fs.readFileSync(w.file(".milestone-config/driver.json"), "utf8"));
-  for (const g of out.gates) {
+  for (const g of out.gates.slice(0, 3)) {
     assert.equal(g.log, path.join(w.folder, `${g.name}.log`));
     assert.equal(g.command, p[{ unit: "unitTestCmd", preflight: "preflightCmd", e2e: "e2eTestCmd" }[g.name]]);
     assert.equal(fs.readFileSync(g.log, "utf8"), "run 1\n");
@@ -340,13 +340,13 @@ test("all three gates run for a ui issue, and gates.json holds the tree and each
   assert.deepEqual(fs.readdirSync(w.folder).sort(), ["e2e.log", "gates.json", "issue-5.md", "preflight.log", "unit.log"]);
 });
 
-test("an unset command is n/a and not run, and a profile with none exits 0 with three n/a", () => {
+test("an unset command is n/a and not run, and a profile with none exits 0 with four n/a", () => {
   const w = world();
   const na = (name) => ({ name, command: null, status: "n/a", exitCode: null, log: null });
-  assert.deepEqual(ok(gate(w)).gates, [na("unit"), na("preflight"), na("e2e")]);
+  assert.deepEqual(ok(gate(w)).gates, [na("unit"), na("preflight"), na("e2e"), na("destination")]);
   assert.deepEqual(fs.readdirSync(w.folder), ["gates.json"]);
   profile(w, { unitTestCmd: "", preflightCmd: "  ", e2eTestCmd: counted(w, "e2e") });
-  assert.deepEqual(ok(gate(w)).gates, [na("unit"), na("preflight"), na("e2e")]);
+  assert.deepEqual(ok(gate(w)).gates, [na("unit"), na("preflight"), na("e2e"), na("destination")]);
   assert.equal(count(w, "e2e"), 0);
 });
 
@@ -356,7 +356,7 @@ test("e2e is n/a when no folded issue carries ui", () => {
   issueFile(w, 5, "bug");
   profile(w, { unitTestCmd: counted(w, "unit"), e2eTestCmd: counted(w, "e2e") });
   const out = ok(gate(w));
-  assert.deepEqual(summary(out), [row("unit", "pass", 0), row("preflight", "n/a", null), row("e2e", "n/a", null)]);
+  assert.deepEqual(summary(out), [row("unit", "pass", 0), row("preflight", "n/a", null), row("e2e", "n/a", null), row("destination", "n/a", null)]);
   assert.equal(out.gates[2].command, null);
   assert.equal(count(w, "e2e"), 0);
 });
@@ -367,7 +367,7 @@ test("a non-zero exit is a fail with its code and log, the other gates still run
   issueFile(w, 5, "ui");
   profile(w, { unitTestCmd: cmd(w, "exit", "3"), preflightCmd: counted(w, "preflight"), e2eTestCmd: counted(w, "e2e") });
   const out = ok(gate(w), 1);
-  assert.deepEqual(summary(out), [row("unit", "fail", 3), row("preflight", "pass", 0), row("e2e", "pass", 0)]);
+  assert.deepEqual(summary(out), [row("unit", "fail", 3), row("preflight", "pass", 0), row("e2e", "pass", 0), row("destination", "n/a", null)]);
   assert.ok(fs.existsSync(out.gates[0].log));
   assert.equal(count(w, "preflight"), 1);
   assert.equal(count(w, "e2e"), 1);
@@ -379,7 +379,7 @@ test("a shell that does not exist is a fail with no exit code, and the next gate
   profile(w, { unitTestCmd: cmd(w, "exit", "0"), preflightCmd: cmd(w, "exit", "0") });
   const r = await inproc(w, { shell: path.join(temp("gate-no-shell-"), "no-such-shell") });
   const out = ok(r, 1);
-  assert.deepEqual(summary(out), [row("unit", "fail", null), row("preflight", "fail", null), row("e2e", "n/a", null)]);
+  assert.deepEqual(summary(out), [row("unit", "fail", null), row("preflight", "fail", null), row("e2e", "n/a", null), row("destination", "n/a", null)]);
   lockGone(w);
 });
 
@@ -387,7 +387,7 @@ test("a command that ends on a signal is a fail with no exit code, and the next 
   const w = world();
   profile(w, { unitTestCmd: "kill -9 $$", preflightCmd: counted(w, "preflight") });
   const out = ok(gate(w), 1);
-  assert.deepEqual(summary(out), [row("unit", "fail", null), row("preflight", "pass", 0), row("e2e", "n/a", null)]);
+  assert.deepEqual(summary(out), [row("unit", "fail", null), row("preflight", "pass", 0), row("e2e", "n/a", null), row("destination", "n/a", null)]);
 });
 
 test("a missing program is the shell's 127, a fail", POSIX, () => {
@@ -450,13 +450,19 @@ test("a previous gates.json that is not exactly the shape counts as no file", as
   const good = readGates(w);
   const mutations = {
     "tree not hex": (g) => (g.tree = "z".repeat(40)),
-    "two entries": (g) => g.gates.pop(),
+    "three entries, as 2.2.2 wrote them": (g) => g.gates.pop(),
+    "five entries": (g) => g.gates.push({ ...g.gates[0] }),
     "names out of order": (g) => g.gates.reverse(),
     "unit exit code 1 under pass": (g) => (g.gates[0].exitCode = 1),
     "unit command a number": (g) => (g.gates[0].command = 5),
     "preflight status": (g) => (g.gates[1].status = "bogus"),
     "e2e log a number": (g) => (g.gates[2].log = 5),
     "e2e exit code a string": (g) => (g.gates[2].exitCode = "x"),
+    "destination status": (g) => (g.gates[3].status = "bogus"),
+    "destination command a number": (g) => (g.gates[3].command = 5),
+    "destination log a number": (g) => (g.gates[3].log = 5),
+    "destination exit code a string": (g) => (g.gates[3].exitCode = "x"),
+    "destination named otherwise": (g) => (g.gates[3].name = "e2e"),
     "gates not a list": (g) => (g.gates = {}),
   };
   let runs = 1;
@@ -729,6 +735,346 @@ test("e2eEnv reaches the e2e command alone, and no git variable reaches any comm
   assert.deepEqual(seen("e2e"), { PROBE_E2E: "yes", ...base });
 });
 
+// ---- the destination gate
+
+const TABLET = "node tools/run-tests.js tablet";
+const DESKTOP = "node tools/run-tests.js desktop";
+const KEEPS = "UiTests/SheetTests/testKeepsFocus";
+const STAYS = "UiTests/SheetTests/testStaysOpen";
+const NA_DESTINATION = { name: "destination", command: null, status: "n/a", exitCode: null, log: null };
+// The destination command of every test here: it records what it sees in record.log of its working folder, prints one line and exits with the number in code-<name>, or kills itself when that file says signal.
+const DEST_RUNNER = `"use strict";
+const fs = require("node:fs");
+const [dest] = process.argv.slice(2);
+fs.appendFileSync("record.log", JSON.stringify({ dest, tests: process.env.MILESTONE_TESTS ?? null, destination: process.env.MILESTONE_DESTINATION ?? null, cwd: process.cwd() }) + "\\n");
+console.log("output of " + dest);
+const code = fs.existsSync("code-" + dest) ? fs.readFileSync("code-" + dest, "utf8").trim() : "0";
+if (code === "signal") process.kill(process.pid, "SIGKILL");
+process.exitCode = Number(code);
+`;
+const withNode = { PATH: `${path.dirname(NODE)}${path.delimiter}${process.env.PATH}` };
+
+const attempt = (issue, destination, tests, extra = {}) => ({ issue, destination, phase: "build-1", tests, status: "pass", exitCode: 0, log: `destination-${issue}-1.log`, ...extra });
+const destLog = (w) => path.join(w.folder, "destination.log");
+const ran = (w) => {
+  try {
+    return fs.readFileSync(w.file("record.log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  } catch {
+    return [];
+  }
+};
+const recordRuns = (w, runs) => {
+  fs.mkdirSync(w.folder, { recursive: true });
+  fs.writeFileSync(path.join(w.folder, "destinations.json"), typeof runs === "string" ? runs : JSON.stringify({ runs }));
+};
+const setExit = (w, name, code) => fs.writeFileSync(w.file(`code-${name}`), String(code));
+const logText = (file) => fs.readFileSync(file, "utf8").replace(/\r/g, "");
+
+function destWorld({ destinations = { Tablet: { cmd: TABLET } }, runs = [attempt(7, "Tablet", [STAYS, KEEPS])], issues = [7], run = RUN } = {}) {
+  const w = world({ run });
+  fs.mkdirSync(w.file("tools"));
+  fs.writeFileSync(w.file(path.join("tools", "run-tests.js")), DEST_RUNNER);
+  for (const n of issues) commit(w, ["feat", `Issue: #${n}`]);
+  profile(w, destinations === null ? {} : { testDestinations: destinations });
+  if (runs !== null) recordRuns(w, runs);
+  return w;
+}
+
+test("the destination gate runs the command once with the recorded selectors, and gates.json holds four gates", () => {
+  const w = destWorld();
+  const r = gate(w, [], withNode);
+  const out = ok(r);
+  assert.deepEqual(
+    out.gates.map((g) => g.name),
+    ["unit", "preflight", "e2e", "destination"],
+  );
+  const text = '[["Tablet","node tools/run-tests.js tablet",["UiTests/SheetTests/testKeepsFocus","UiTests/SheetTests/testStaysOpen"]]]';
+  assert.deepEqual(out.gates[3], { name: "destination", command: text, status: "pass", exitCode: 0, log: destLog(w) });
+  const seen = ran(w);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].tests, `${KEEPS} ${STAYS}`);
+  assert.equal(seen[0].destination, "Tablet");
+  assert.equal(fs.realpathSync(seen[0].cwd), fs.realpathSync(w.root));
+  assert.equal(logText(destLog(w)), "Tablet\noutput of tablet\n");
+  assert.equal(r.stdout, fs.readFileSync(gatesPath(w), "utf8"));
+});
+
+test("the selectors are those of the newest entry of each folded issue, and an unfolded issue or an unknown name adds none", () => {
+  const w = destWorld({
+    issues: [7, 9],
+    runs: [
+      attempt(7, "Tablet", [STAYS]),
+      attempt(8, "Tablet", [STAYS]),
+      attempt(9, "Tablet", [KEEPS], { status: "fail", exitCode: 1 }),
+      attempt(7, "Phone", [STAYS]),
+      attempt(7, "Tablet", [KEEPS], { status: "timeout", exitCode: 1 }),
+    ],
+  });
+  const out = ok(gate(w, [], withNode));
+  assert.equal(out.gates[3].command, JSON.stringify([["Tablet", TABLET, [KEEPS]]]));
+  assert.deepEqual(
+    ran(w).map((x) => x.tests),
+    [KEEPS],
+  );
+});
+
+test("the selectors of several issues are joined sorted and without repeats", () => {
+  const w = destWorld({ issues: [7, 9], runs: [attempt(9, "Tablet", [KEEPS]), attempt(7, "Tablet", [STAYS, KEEPS, STAYS])] });
+  const out = ok(gate(w, [], withNode));
+  assert.equal(out.gates[3].command, JSON.stringify([["Tablet", TABLET, [KEEPS, STAYS]]]));
+  assert.equal(ran(w)[0].tests, `${KEEPS} ${STAYS}`);
+});
+
+test("a destination with no selector is skipped, and destination.log names each destination that ran in profile order", () => {
+  const destinations = { Tablet: { cmd: TABLET }, Desktop: { cmd: DESKTOP } };
+  const w = destWorld({ destinations, runs: [attempt(7, "Desktop", [STAYS])] });
+  const out = ok(gate(w, [], withNode));
+  assert.equal(out.gates[3].command, JSON.stringify([["Desktop", DESKTOP, [STAYS]]]));
+  assert.deepEqual(
+    ran(w).map((x) => x.destination),
+    ["Desktop"],
+  );
+  assert.equal(logText(destLog(w)), "Desktop\noutput of desktop\n");
+  recordRuns(w, [attempt(7, "Desktop", [STAYS]), attempt(7, "Tablet", [KEEPS])]);
+  const both = ok(gate(w, [], withNode));
+  assert.equal(both.gates[3].command, JSON.stringify([["Tablet", TABLET, [KEEPS]], ["Desktop", DESKTOP, [STAYS]]]));
+  assert.equal(logText(destLog(w)), "Tablet\noutput of tablet\nDesktop\noutput of desktop\n");
+});
+
+test("the name of a destination stands on its own line after output with no final newline", () => {
+  const silent = 'node -e "process.stdout.write(\'no newline\')"';
+  const w = destWorld({ destinations: { Tablet: { cmd: silent }, Desktop: { cmd: silent } }, runs: [attempt(7, "Tablet", [KEEPS]), attempt(7, "Desktop", [STAYS])] });
+  ok(gate(w, [], withNode));
+  assert.equal(logText(destLog(w)), "Tablet\nno newline\nDesktop\nno newline");
+});
+
+test("every destination runs after one fails, and the gate is fail with the first non-zero code and exit 1", () => {
+  const destinations = { Tablet: { cmd: TABLET }, Desktop: { cmd: DESKTOP } };
+  const w = destWorld({ destinations, runs: [attempt(7, "Desktop", [STAYS]), attempt(7, "Tablet", [KEEPS])] });
+  setExit(w, "tablet", 1);
+  setExit(w, "desktop", 3);
+  const out = ok(gate(w, [], withNode), 1);
+  assert.deepEqual(summary(out)[3], row("destination", "fail", 1));
+  assert.deepEqual(
+    ran(w).map((x) => x.destination),
+    ["Tablet", "Desktop"],
+  );
+  assert.equal(logText(destLog(w)), "Tablet\noutput of tablet\nDesktop\noutput of desktop\n");
+  lockGone(w);
+});
+
+test("a destination that ends on a signal has no code, and a later code is the first one", POSIX, () => {
+  // `exec` makes node the child itself, because dash (the sh of ubuntu) keeps a forking shell that reports a killed node as its own exit 137 where bash execs it.
+  const destinations = { Tablet: { cmd: `exec ${TABLET}` }, Desktop: { cmd: DESKTOP } };
+  const w = destWorld({ destinations, runs: [attempt(7, "Tablet", [KEEPS]), attempt(7, "Desktop", [STAYS])] });
+  setExit(w, "tablet", "signal");
+  assert.deepEqual(summary(ok(gate(w, [], withNode), 1))[3], row("destination", "fail", null));
+  assert.equal(ran(w).length, 2);
+  setExit(w, "desktop", 3);
+  assert.deepEqual(summary(ok(gate(w, [], withNode), 1))[3], row("destination", "fail", 3));
+});
+
+test("with no testDestinations the fourth gate is n/a, no command starts, no log is written and origin is not needed", () => {
+  const w = destWorld({ destinations: null });
+  profile(w, { integrationBranch: "nope" });
+  const out = ok(gate(w, [], withNode));
+  assert.deepEqual(out.gates[3], NA_DESTINATION);
+  assert.deepEqual(ran(w), []);
+  assert.ok(!fs.existsSync(destLog(w)));
+});
+
+test("with testDestinations and no selector for any destination the fourth gate is n/a and no command starts", () => {
+  const shapes = {
+    "no destinations.json": null,
+    "not JSON": "{nope",
+    "no runs": "{}",
+    "runs not a list": JSON.stringify({ runs: {} }),
+    "an entry that is no object": JSON.stringify({ runs: [1] }),
+    "tests a string": JSON.stringify({ runs: [attempt(7, "Tablet", STAYS)] }),
+    "a selector with a space": JSON.stringify({ runs: [attempt(7, "Tablet", ["a b"])] }),
+    "issue a string": JSON.stringify({ runs: [attempt("7", "Tablet", [STAYS])] }),
+    "exit code a string": JSON.stringify({ runs: [attempt(7, "Tablet", [STAYS], { exitCode: "x" })] }),
+    "log a number": JSON.stringify({ runs: [attempt(7, "Tablet", [STAYS], { log: 5 })] }),
+    "one entry good and one bad": JSON.stringify({ runs: [attempt(7, "Tablet", [STAYS]), { issue: 7 }] }),
+    "no entry of a folded issue": JSON.stringify({ runs: [attempt(8, "Tablet", [STAYS]), attempt(7, "Phone", [STAYS])] }),
+    "an empty list": JSON.stringify({ runs: [] }),
+  };
+  const w = destWorld({ runs: null });
+  for (const [name, text] of Object.entries(shapes)) {
+    fs.rmSync(path.join(w.folder, "destinations.json"), { force: true });
+    if (text !== null) recordRuns(w, text);
+    assert.deepEqual(ok(gate(w, [], withNode)).gates[3], NA_DESTINATION, name);
+    assert.deepEqual(ran(w), [], name);
+    assert.ok(!fs.existsSync(destLog(w)), name);
+  }
+});
+
+// runtimeDir refuses a link that is there when the call starts, so the link appears during the wait for the lock.
+test("a destinations.json that became a link is no record, so the fourth gate is n/a", POSIX, async () => {
+  const w = destWorld({ runs: null });
+  fs.mkdirSync(w.folder, { recursive: true });
+  fs.writeFileSync(w.file("elsewhere.json"), JSON.stringify({ runs: [attempt(7, "Tablet", [STAYS])] }));
+  seedLock(w, `${process.pid}\n`);
+  const r = await inproc(w, {
+    onWait: () => {
+      fs.symlinkSync(w.file("elsewhere.json"), path.join(w.folder, "destinations.json"));
+      fs.rmSync(lockPath(w));
+    },
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout).gates[3], NA_DESTINATION);
+  assert.deepEqual(ran(w), []);
+});
+
+test("a destination command that changes the tracked tree is a refusal that leaves gates.json as it was", () => {
+  const w = destWorld();
+  ok(gate(w, [], withNode));
+  const before = fs.readFileSync(gatesPath(w), "utf8");
+  commit(w, ["next"], "next.txt");
+  profile(w, { testDestinations: { Tablet: { cmd: cmd(w, "append", w.file("README.md"), "x") } } });
+  refused(gate(w, [], withNode), 2, /the destination gate changed the repo/);
+  assert.equal(fs.readFileSync(gatesPath(w), "utf8"), before);
+  lockGone(w);
+});
+
+test("a missing origin/<integrationBranch> is a refusal when testDestinations is set, and no command starts", () => {
+  const w = destWorld();
+  profile(w, { integrationBranch: "nope", testDestinations: { Tablet: { cmd: TABLET } } });
+  refused(gate(w, [], withNode), 2, /origin\/nope/);
+  untouched(w);
+  lockGone(w);
+  assert.deepEqual(ran(w), []);
+});
+
+test("a second call on the same tree, profile and records reuses the pass, a new entry with another selector and a fail run again", () => {
+  const w = destWorld({ runs: [attempt(7, "Tablet", [STAYS])] });
+  ok(gate(w, [], withNode));
+  assert.equal(ran(w).length, 1);
+  const bytes = fs.readFileSync(gatesPath(w), "utf8");
+  ok(gate(w, [], withNode));
+  assert.equal(ran(w).length, 1);
+  assert.equal(fs.readFileSync(gatesPath(w), "utf8"), bytes);
+  recordRuns(w, [attempt(7, "Tablet", [STAYS]), attempt(7, "Tablet", [KEEPS, STAYS], { phase: "fix-1" })]);
+  ok(gate(w, [], withNode));
+  assert.equal(ran(w).length, 2);
+  assert.equal(ran(w)[1].tests, `${KEEPS} ${STAYS}`);
+  setExit(w, "tablet", 1);
+  recordRuns(w, [attempt(7, "Tablet", [KEEPS])]);
+  assert.equal(ok(gate(w, [], withNode), 1).gates[3].status, "fail");
+  assert.equal(ran(w).length, 3);
+  assert.equal(ok(gate(w, [], withNode), 1).gates[3].status, "fail");
+  assert.equal(ran(w).length, 4);
+});
+
+test("a three-gate gates.json, as 2.2.2 wrote it, is not reused", () => {
+  const w = destWorld({ destinations: null });
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  ok(gate(w, [], withNode));
+  const four = readGates(w);
+  fs.writeFileSync(gatesPath(w), JSON.stringify({ tree: four.tree, gates: four.gates.slice(0, 3) }));
+  const out = ok(gate(w, [], withNode));
+  assert.equal(count(w, "unit"), 2);
+  assert.equal(out.gates.length, 4);
+});
+
+test("a destination.log that became a link is not written through, its gate is a fail with no code and no command starts", POSIX, async () => {
+  const w = destWorld();
+  fs.writeFileSync(w.file("outside.txt"), "keep\n");
+  seedLock(w, `${process.pid}\n`);
+  const r = await inproc(w, {
+    onWait: () => {
+      fs.symlinkSync(w.file("outside.txt"), destLog(w));
+      fs.rmSync(lockPath(w));
+    },
+  });
+  const out = ok(r, 1);
+  assert.deepEqual(summary(out)[3], row("destination", "fail", null));
+  assert.equal(fs.readFileSync(w.file("outside.txt"), "utf8"), "keep\n");
+  assert.deepEqual(ran(w), []);
+});
+
+test("the destination command gets the entry's env and the two variables, and no e2eEnv and no git variable", () => {
+  const w = destWorld();
+  const names = "PROBE_E2E,PROBE_DEST,MILESTONE_TESTS,MILESTONE_DESTINATION,GIT_INDEX_FILE";
+  profile(w, {
+    e2eEnv: { PROBE_E2E: "yes" },
+    testDestinations: { Tablet: { cmd: cmd(w, "env", w.file("env-tablet"), names), env: { PROBE_DEST: "yes", MILESTONE_TESTS: "evil" } } },
+  });
+  ok(gate(w, [], { ...withNode, GIT_INDEX_FILE: path.join(w.root, "no-such") }));
+  assert.deepEqual(JSON.parse(fs.readFileSync(w.file("env-tablet"), "utf8")), {
+    PROBE_E2E: null,
+    PROBE_DEST: "yes",
+    MILESTONE_TESTS: `${KEEPS} ${STAYS}`,
+    MILESTONE_DESTINATION: "Tablet",
+    GIT_INDEX_FILE: null,
+  });
+});
+
+// ---- the quick gate of an issue run
+
+const ISSUE_RUN = "issue/7-sheet";
+const MILESTONE_RUN = "milestone-3-sheets";
+
+// A ui issue 7 whose recorded tests are on Tablet, with e2eTestCmd counting its starts and `quick` the value of quickIssueGate (absent when undefined).
+function quickWorld(run, quick, { runs } = {}) {
+  const w = destWorld({ run, ...(runs === undefined ? {} : { runs }) });
+  issueFile(w, 7, "ui");
+  profile(w, { testDestinations: { Tablet: { cmd: TABLET } }, e2eTestCmd: counted(w, "e2e"), ...(quick === undefined ? {} : { quickIssueGate: quick }) });
+  return w;
+}
+
+test("an issue run with quickIssueGate true and a selector skips e2e as n/a with no command started, and the destination gate runs", () => {
+  const w = quickWorld(ISSUE_RUN, true);
+  const out = ok(gate(w, [], withNode));
+  assert.deepEqual(out.gates[2], { name: "e2e", command: null, status: "n/a", exitCode: null, log: null });
+  assert.deepEqual(summary(out)[3], row("destination", "pass", 0));
+  assert.equal(count(w, "e2e"), 0);
+  assert.ok(!fs.existsSync(path.join(w.folder, "e2e.log")));
+  assert.equal(ran(w).length, 1);
+  assert.deepEqual(readGates(w).gates[2], out.gates[2]);
+});
+
+test("an issue run with quickIssueGate absent or false runs e2e", () => {
+  for (const quick of [undefined, false]) {
+    const w = quickWorld(ISSUE_RUN, quick);
+    const out = ok(gate(w, [], withNode));
+    assert.deepEqual(summary(out)[2], row("e2e", "pass", 0), String(quick));
+    assert.deepEqual(summary(out)[3], row("destination", "pass", 0), String(quick));
+    assert.equal(count(w, "e2e"), 1, String(quick));
+  }
+});
+
+test("an issue run with quickIssueGate true and no selector runs e2e, because a ui issue with no destination test would merge with no ui check", () => {
+  const records = { "no destinations.json": null, "only an unfolded issue": [attempt(8, "Tablet", [STAYS])], "only an unknown name": [attempt(7, "Phone", [STAYS])] };
+  for (const [name, runs] of Object.entries(records)) {
+    const w = quickWorld(ISSUE_RUN, true, { runs });
+    const out = ok(gate(w, [], withNode));
+    assert.deepEqual(summary(out)[2], row("e2e", "pass", 0), name);
+    assert.deepEqual(out.gates[3], NA_DESTINATION, name);
+    assert.equal(count(w, "e2e"), 1, name);
+    assert.deepEqual(ran(w), [], name);
+  }
+});
+
+test("an issue run with quickIssueGate true, a selector and a failing destination command is a fail, e2e is n/a and the exit is 1, because the skip tests for a selector and never for a pass", () => {
+  const w = quickWorld(ISSUE_RUN, true);
+  setExit(w, "tablet", 1);
+  const out = ok(gate(w, [], withNode), 1);
+  assert.deepEqual(summary(out)[3], row("destination", "fail", 1));
+  assert.deepEqual(out.gates[2], { name: "e2e", command: null, status: "n/a", exitCode: null, log: null });
+  assert.equal(count(w, "e2e"), 0);
+  assert.equal(ran(w).length, 1);
+  lockGone(w);
+});
+
+test("a milestone run with quickIssueGate true and a selector runs e2e", () => {
+  const w = quickWorld(MILESTONE_RUN, true);
+  const out = ok(gate(w, [], withNode));
+  assert.deepEqual(summary(out)[2], row("e2e", "pass", 0));
+  assert.deepEqual(summary(out)[3], row("destination", "pass", 0));
+  assert.equal(count(w, "e2e"), 1);
+});
+
 // ---- the lock
 
 test("a lock naming a dead process is replaced, and the lock is gone after the run", async () => {
@@ -921,7 +1267,7 @@ test("a log that became a link is not written through, and its gate is a fail", 
     preflightCmd: counted(w, "preflight"),
   });
   const out = ok(gate(w), 1);
-  assert.deepEqual(summary(out), [row("unit", "pass", 0), row("preflight", "fail", null), row("e2e", "n/a", null)]);
+  assert.deepEqual(summary(out), [row("unit", "pass", 0), row("preflight", "fail", null), row("e2e", "n/a", null), row("destination", "n/a", null)]);
   assert.equal(fs.readFileSync(w.file("outside.txt"), "utf8"), "keep\n");
   assert.equal(count(w, "preflight"), 0);
 });

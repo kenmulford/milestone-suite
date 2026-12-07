@@ -5,7 +5,8 @@
 //   integrationBranch a plain ref name: letters, digits and . _ - /, no .., no leading -, because it enters the /code-review command line
 //   kind              "source", "documents" or "empty"
 //   issueFiles        absolute paths of the issue-<n>.md files of the folded issues
-//   rangeDiff         absolute path of range.diff                                  (source only)
+//   destinations      string[], the keys of the profile's testDestinations, [] when it has none, so the reviewer knows which names tie a criterion to a destination
+//   rangeDiff        absolute path of range.diff                                  (source only)
 //   coherenceSchema   the parsed coherence-result.json contract, passed to coherence as it came (source only)
 //   head              the 40 or 64 character lowercase hex sha of the run branch the review covers, returned as it came so the writer can refuse a branch that moved
 //   sourceGlobs       string[], the profile's globs                                (source only)
@@ -56,6 +57,7 @@ function check(a) {
     if (!isAbsolute(a.issueFiles[i])) return `args.issueFiles[${i}] must be an absolute path on one line`;
   }
   if (typeof a.head !== 'string' || !SHA.test(a.head)) return 'args.head must be a 40 or 64 character lowercase hex sha';
+  if (!isLines(a.destinations, isLine)) return 'args.destinations must be an array of non-empty single-line strings';
   if (a.kind !== 'source') return null;
   if (!isAbsolute(a.rangeDiff)) return 'args.rangeDiff must be an absolute path on one line';
   if (!isObject(a.coherenceSchema)) return 'args.coherenceSchema must be an object';
@@ -154,6 +156,7 @@ async function reviewCall(a, mode) {
           `Review the run branch ${a.runBranch}.`,
           'Mode: full',
           `Issue files: ${JSON.stringify(a.issueFiles)}`,
+          `Destinations: ${JSON.stringify(a.destinations)}`,
           `Range: ${range}`,
           'Run this command once with the Skill tool, before anything else:',
           `/code-review medium --max-findings all ${range}`,
@@ -162,6 +165,7 @@ async function reviewCall(a, mode) {
           `Check the acceptance criteria of the folded issues against the run branch ${a.runBranch}.`,
           'Mode: criteria-only',
           `Issue files: ${JSON.stringify(a.issueFiles)}`,
+          `Destinations: ${JSON.stringify(a.destinations)}`,
           `Range: ${range}`,
           'Run no code review.',
         ]
