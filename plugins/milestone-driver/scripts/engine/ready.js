@@ -317,7 +317,8 @@ function check(ctx, branch, canaries, stop) {
   if (open.length > 0) return step9(`${open.length} must-fix findings are open: review again`);
 
   let gates = readRunFile(repo, folder, "gates.json", validGates);
-  if (gates === null || gates.tree !== tree) {
+  // A deferred gate holds no result, and the push needs every gate's, so the gate runs again now that no must-fix finding is open.
+  if (gates === null || gates.tree !== tree || gates.gates.some((g) => g.status === "deferred")) {
     const r = child(ctx, GATE_JS, ["--run", branch, "--repo", repo]);
     if (r.status !== 0 && r.status !== 1) return stop(firstLine(r.err) || (typeof r.status === "number" ? `gate.js exit ${r.status}` : "gate.js did not exit"));
     if (shaOf(ctx, "HEAD^{commit}") !== head || headProblem(ctx, branch) !== null) return stop("HEAD moved while gate.js ran");

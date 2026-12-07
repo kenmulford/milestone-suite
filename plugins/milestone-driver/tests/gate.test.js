@@ -361,6 +361,147 @@ test("e2e is n/a when no folded issue carries ui", () => {
   assert.equal(count(w, "e2e"), 0);
 });
 
+// ---- the deferred e2e gate
+
+const DEFERRED_E2E = { name: "e2e", command: null, status: "deferred", exitCode: null, log: null };
+const finishPath = (w) => path.join(w.folder, "finish.json");
+const finding = (extra = {}) => ({ id: "review-1", mustFix: true, state: "open", ...extra });
+// finish.json of the run folder, for the tree of HEAD unless `tree` says another.
+function writeFinish(w, findings, tree = w.git("rev-parse", "HEAD^{tree}").trim()) {
+  fs.writeFileSync(finishPath(w), `${JSON.stringify({ commit: w.git("rev-parse", "HEAD").trim(), tree, round: 1, findings })}\n`);
+}
+
+// A ui issue 5 with every command counted.
+function deferWorld() {
+  const w = world();
+  commit(w, ["feat", "Issue: #5"]);
+  issueFile(w, 5, "ui");
+  profile(w, { unitTestCmd: counted(w, "unit"), preflightCmd: counted(w, "preflight"), e2eTestCmd: counted(w, "e2e") });
+  return w;
+}
+
+test("an open must-fix finding on the tree defers e2e: no command, no log, the other gates run and the exit is 0", () => {
+  const w = deferWorld();
+  writeFinish(w, [finding(), finding({ id: "review-2", mustFix: false })]);
+  const out = ok(gate(w));
+  assert.deepEqual(out.gates[2], DEFERRED_E2E);
+  assert.deepEqual(summary(out), [row("unit", "pass", 0), row("preflight", "pass", 0), row("e2e", "deferred", null), row("destination", "n/a", null)]);
+  assert.equal(count(w, "e2e"), 0);
+  assert.equal(count(w, "unit"), 1);
+  assert.equal(count(w, "preflight"), 1);
+  assert.ok(!fs.existsSync(path.join(w.folder, "e2e.log")));
+  assert.deepEqual(readGates(w).gates[2], DEFERRED_E2E);
+  lockGone(w);
+});
+
+test("a finish.json for another tree, with only fixed findings or with only open findings that are not must-fix leaves e2e running", () => {
+  const cases = {
+    "another tree": (w) => writeFinish(w, [finding()], "0".repeat(40)),
+    "only fixed findings": (w) => writeFinish(w, [finding({ state: "fixed" })]),
+    "no must-fix finding": (w) => writeFinish(w, [finding({ mustFix: false })]),
+    "no findings": (w) => writeFinish(w, []),
+  };
+  for (const [name, make] of Object.entries(cases)) {
+    const w = deferWorld();
+    make(w);
+    const out = ok(gate(w));
+    assert.deepEqual(summary(out)[2], row("e2e", "pass", 0), name);
+    assert.equal(count(w, "e2e"), 1, name);
+  }
+});
+
+test("a finish.json that is missing, unreadable, not JSON or not the shape of validFinish leaves e2e running", () => {
+  const cases = {
+    missing: () => {},
+    "not JSON": (w) => fs.writeFileSync(finishPath(w), "{ nope"),
+    "an array": (w) => fs.writeFileSync(finishPath(w), "[]"),
+    "no findings array": (w) => fs.writeFileSync(finishPath(w), JSON.stringify({ commit: "a", tree: w.git("rev-parse", "HEAD^{tree}").trim() })),
+    "a finding with an unknown state": (w) => writeFinish(w, [finding({ state: "parked" })]),
+    "a finding with no mustFix flag": (w) => writeFinish(w, [{ id: "review-1", state: "open" }]),
+    "a folder at its name": (w) => fs.mkdirSync(finishPath(w)),
+  };
+  for (const [name, make] of Object.entries(cases)) {
+    const w = deferWorld();
+    make(w);
+    const out = ok(gate(w));
+    assert.deepEqual(summary(out)[2], row("e2e", "pass", 0), name);
+    assert.equal(count(w, "e2e"), 1, name);
+  }
+});
+
+// The run folder refuses any link before the gate reads a file, so a link at finish.json never defers e2e.
+test("a finish.json that is a link is refused with no gate started, and defers nothing", POSIX, () => {
+  const w = deferWorld();
+  writeFinish(w, [finding()]);
+  const copy = w.file("finish-copy.json");
+  fs.renameSync(finishPath(w), copy);
+  fs.symlinkSync(copy, finishPath(w));
+  refused(gate(w), 2, /must not be a link/);
+  assert.equal(count(w, "e2e"), 0);
+  untouched(w);
+});
+
+test("an e2e gate that is n/a stays n/a under an open must-fix finding, with no e2eTestCmd or with no folded ui issue", () => {
+  const w = world();
+  commit(w, ["feat", "Issue: #5"]);
+  issueFile(w, 5, "ui");
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  writeFinish(w, [finding()]);
+  assert.deepEqual(ok(gate(w)).gates[2], na("e2e"));
+  const v = world();
+  commit(v, ["feat", "Issue: #5"]);
+  issueFile(v, 5, "bug");
+  profile(v, { unitTestCmd: counted(v, "unit"), e2eTestCmd: counted(v, "e2e") });
+  writeFinish(v, [finding()]);
+  assert.deepEqual(ok(gate(v)).gates[2], na("e2e"));
+  assert.equal(count(v, "e2e"), 0);
+});
+
+test("a pass of e2e that gates.json holds for the tree and command is kept under an open must-fix finding", () => {
+  const w = deferWorld();
+  assert.deepEqual(summary(ok(gate(w)))[2], row("e2e", "pass", 0));
+  writeFinish(w, [finding()]);
+  const out = ok(gate(w));
+  assert.deepEqual(summary(out)[2], row("e2e", "pass", 0));
+  assert.equal(count(w, "e2e"), 1);
+});
+
+test("a deferred entry is never reused: the next gate on the tree runs e2e once the must-fix finding is fixed, and reuses the green gates", () => {
+  const w = deferWorld();
+  writeFinish(w, [finding()]);
+  assert.deepEqual(ok(gate(w)).gates[2], DEFERRED_E2E);
+  writeFinish(w, [finding({ state: "fixed" })]);
+  const out = ok(gate(w));
+  assert.deepEqual(summary(out), [row("unit", "pass", 0), row("preflight", "pass", 0), row("e2e", "pass", 0), row("destination", "n/a", null)]);
+  assert.equal(count(w, "e2e"), 1);
+  // The deferred gates.json was read as valid, so the green gates beside it were reused.
+  assert.equal(count(w, "unit"), 1);
+  assert.equal(count(w, "preflight"), 1);
+  assert.ok(fs.existsSync(path.join(w.folder, "e2e.log")));
+});
+
+test("a deferred e2e is no fail: a failed unit gate is the exit 1, gates.json holds both, and no e2e command starts", () => {
+  const w = deferWorld();
+  setCode(w, "unit", 3);
+  writeFinish(w, [finding()]);
+  const out = ok(gate(w), 1);
+  assert.deepEqual(summary(out), [row("unit", "fail", 3), row("preflight", "pass", 0), row("e2e", "deferred", null), row("destination", "n/a", null)]);
+  assert.deepEqual(readGates(w).gates.map((g) => g.status), ["fail", "pass", "deferred", "n/a"]);
+  assert.equal(count(w, "e2e"), 0);
+});
+
+test("a deferred e2e does not wait on a destination gate, which runs as before", () => {
+  const w = destWorld();
+  issueFile(w, 7, "ui");
+  profile(w, { testDestinations: { Tablet: { cmd: TABLET } }, e2eTestCmd: counted(w, "e2e") });
+  writeFinish(w, [finding()]);
+  const out = ok(gate(w, [], withNode));
+  assert.deepEqual(out.gates[2], DEFERRED_E2E);
+  assert.deepEqual(summary(out)[3], row("destination", "pass", 0));
+  assert.equal(count(w, "e2e"), 0);
+  assert.equal(ran(w).length, 1);
+});
+
 test("a non-zero exit is a fail with its code and log, the other gates still run and the exit is 1", () => {
   const w = world();
   commit(w, ["feat", "Issue: #5"]);

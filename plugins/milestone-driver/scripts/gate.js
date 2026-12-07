@@ -6,7 +6,7 @@ const path = require("node:path");
 
 const { readConfig } = require("./read-config.js");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
-const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, DEFER_TO_CI, validDestinationRuns, readRunFile, readRunLog, issuesOf, verifyRef } = require("./engine/state.js");
+const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, DEFER_TO_CI, validDestinationRuns, validFinish, openMustFix, readRunFile, readRunLog, issuesOf, verifyRef } = require("./engine/state.js");
 const { runGit } = require("../hooks/guard/profile.js");
 const { oneLine, isObject } = require("./shared/text.js");
 const { NOFOLLOW, lstatOrNull, readPlain, writeAtomic } = require("./shared/files.js");
@@ -333,11 +333,17 @@ async function gateCall(argv, opts, st) {
       plan = destinationPlan(config, issues, destinationRuns);
       if (plan.length > 0) commands[3] = JSON.stringify(plan.map(({ name, dest, tests }) => [name, dest.cmd, tests]));
     }
+    let deferE2e = false;
     if (commands[2] !== null) {
       // The skip tests each ui issue with a plan of its own, because the pooled plan holds a selector when only one of two issues has one, and the other would merge with no ui check. It tests for a selector and never for a pass, so a failing destination still ends the call with exit 1. The run's branch name does not matter, because its scope is the issues it folds.
       const ui = foldedOnce().filter((n) => isUi(folder, n));
       const quick = config.quickIssueGate === true && ui.every((n) => destinationPlan(config, new Set([n]), destinationRuns).length > 0);
       if (quick || ui.length === 0) commands[2] = null;
+      else {
+        // An open must-fix finding on this tree means another fix round, which throws this suite's result away. Only a finish.json that is usable and for this tree counts, so a doubtful file never skips a suite that would have run.
+        const finish = readRunFile(repo, folder, "finish.json", validFinish);
+        deferE2e = finish !== null && finish.tree === tree && openMustFix(finish.findings).length > 0;
+      }
     }
 
     const verify = (label) => {
@@ -356,6 +362,8 @@ async function gateCall(argv, opts, st) {
         gates.push({ name, command: null, status: "n/a", exitCode: null, log: null });
       } else if (previous !== null && previous.tree === tree && reusable(previous.gates[i], command)) {
         gates.push(previous.gates[i]);
+      } else if (name === "e2e" && deferE2e) {
+        gates.push({ name, command: null, status: "deferred", exitCode: null, log: null });
       } else {
         const env = commandEnv(baseEnv, name === "e2e" && isObject(config.e2eEnv) ? config.e2eEnv : {});
         if (name === "destination") gates.push(await runDestinations(plan, command, baseEnv, repo, folder, st, opts, verify));
