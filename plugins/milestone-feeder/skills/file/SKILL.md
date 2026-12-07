@@ -1,6 +1,6 @@
 ---
 name: file
-description: Files one verified bug report as one ready-to-build issue in an existing milestone. Resolves the milestone, runs the issue author once in bug mode, checks the body and writes through deploy.js file, which adopts an issue of the same title instead of duplicating it. Starts when the user types /milestone-feeder:file or asks to file a bug.
+description: This skill should be used when the user types /milestone-feeder:file or asks to "file a bug" or "file a bug report". Files one verified bug report as one ready-to-build issue in an existing milestone. Resolves the milestone, runs the issue author once in bug mode, checks the body and writes through deploy.js file, which adopts an issue of the same title instead of duplicating it.
 argument-hint: "<bug report> [--milestone <title>]"
 ---
 
@@ -57,6 +57,7 @@ argument-hint: "<bug report> [--milestone <title>]"
 5. **Author.** Call the Workflow tool with the workflow `milestone-feeder:author` and one `args` object, with no `resumeFromRunId`, because a resumed workflow replays results of a tree that moved:
    - `mode` `bug`, and `report` is the report word for word, never trimmed or reworded, because the author reads the reporter's own text.
    - `outDir` absolute, `readRoot` absolute, and `nonNegotiables` and `domainSkills` as read in step 1.
+   - `destinations` is the keys of `testDestinations` in the line of step 1, in the order it printed them, when that value holds at least one entry, on every run, because the driver ties an issue to a destination by name and the author writes that name into the regression criterion. Pass no `destinations` for `null` or `{}`, so a profile without destinations files as before.
    - `findings` and `answers` on a rerun only, as steps 6 and 8 say.
 
    The result is `{ error }` or `{ result }`. An `{error}` is the stop rule for a workflow error. `{ result }` holds `status`, `labels`, `gap`, `departures` and `title`, with `status` `AUTHORED` or `PRODUCT_GAP`, and the body is in `<outDir>/body-bug.md`.
@@ -72,15 +73,15 @@ argument-hint: "<bug report> [--milestone <title>]"
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/check-issue-body.js" "<outDir>/body-bug.md" "<readRoot>" --mode bug`
 
    Add `--surface ui` when the labels of the result hold `ui`, because a `ui` body needs its `Controls:` line checked. Exit 0 passes. Exit 1 prints its findings on stdout, one per line, and exit 2 prints one stderr line. The finding is its stdout lines as one string, or the stderr line on exit 2. A `Platform source:` line is required on every bug body, and `none found: <what was searched>` passes.
-8. **Retry the failure.** A body that failed step 7 goes back once: one more `author` run with `findings` holding the checker's stdout as one string, or its one stderr line on exit 2, and `answers` as before, then the checks after every `author` run, then run the line of step 7 again on the new body and the new labels. A departure the retry returns is not asked, as step 6 says. A body that still fails ends the run by the stop rule for a failed check, with the findings of the second run joined with `; `.
+8. **Retry the failure.** A body that failed step 7 goes back once: one more `author` run with `findings` holding the checker's stdout as one string, or its one stderr line on exit 2, and `answers` as before, and `destinations` as step 5 says, then the checks after every `author` run, then run the line of step 7 again on the new body and the new labels. A departure the retry returns is not asked, as step 6 says. A body that still fails ends the run by the stop rule for a failed check, with the findings of the second run joined with `; `.
 9. **Write the title.** Write `<outDir>/title.txt` with the Write tool holding `title` of the result and one final line feed, because `deploy.js file` removes that one line end and a title with another line break is refused.
 10. **File.** Run the one `deploy.js` call.
 
     `node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" file --body "<outDir>/body-bug.md" --title-file "<outDir>/title.txt" --milestone "<number>"`
 
     Append `--label "<label>"` once per entry of `labels` of the result. The script matches the title exactly over every page and state of the milestone and never an outside issue, and it creates the issue with `bug` and those labels only when nothing matched. Exit 0 prints `<issue number>`, a tab and `created`, `matched` or `closed`. Any other exit ends the run with `🔴 deploy exited <code>: <stderr line>`, because a failed `gh` call exits 4 with its error and a refused argument exits 2.
-11. **End.** The last message is one line for the result of step 10, followed by one 🔴 line per departure question left unanswered:
-    - `Filed #<number>.` for `created`.
+11. **End.** The last message is one line for the result of step 10, and for `created` one more line below it, followed by one 🔴 line per departure question left unanswered:
+    - `Filed #<number>.` for `created`, followed by the line `Next: /milestone-driver:solve-issue <number> builds it alone.`, before any 🔴 line, because `solve-issue` builds this bug without the milestone's other issues.
     - `#<number> is already filed.` for `matched`.
     - `🔴 #<number> is closed. Reopen it for the driver to build it.` for `closed`.
     - Each question line is the departure question of step 6 with its values filled, once per component and path whose answer is `unanswered` or that was not asked.

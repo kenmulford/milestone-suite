@@ -3,25 +3,23 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawn, spawnSync } = require("node:child_process");
 
-const { gitEnv } = require("../hooks/guard/profile.js");
 const { readConfig } = require("./read-config.js");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
-const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, DEFER_TO_CI, readRunFile, readRunLog, issuesOf, verifyRef } = require("./engine/state.js");
+const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, DEFER_TO_CI, validDestinationRuns, readRunFile, readRunLog, issuesOf, verifyRef } = require("./engine/state.js");
 const { runGit } = require("../hooks/guard/profile.js");
 const { oneLine, isObject } = require("./shared/text.js");
-const { NOFOLLOW, lstatOrNull } = require("./shared/files.js");
+const { NOFOLLOW, lstatOrNull, readPlain, writeAtomic } = require("./shared/files.js");
 const { folderName } = require("./shared/run-folder.js");
 const { resolveRepo: topFolder } = require("./shared/cli.js");
 const { trackedChanges } = require("./engine/save.js");
+const { takeLock, releaseLock, commandEnv, killTree, spawnCommand, KILL_GRACE_MS } = require("./shared/locked-run.js");
 
 const EXIT_FAIL = 1;
 const EXIT_REFUSED = 2;
 const EXIT_PROFILE = 3;
 // The main session's call has a timeout of 7200000 ms, so the wait for a live holder has none of its own.
 const POLL_MS = 1000;
-const KILL_GRACE_MS = 2000;
 const NAMES = GATE_NAMES;
 const COMMAND_KEY = { unit: "unitTestCmd", preflight: "preflightCmd", e2e: "e2eTestCmd" };
 const STATUS = GATE_STATUS;
@@ -29,17 +27,6 @@ const FLAGS = ["run", "repo"];
 const TREE = /^[0-9a-f]{40,64}$/;
 
 class Refusal extends Error {}
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function readText(file) {
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | NOFOLLOW);
-  try {
-    return fs.readFileSync(fd, "utf8");
-  } finally {
-    fs.closeSync(fd);
-  }
-}
 
 // ---- arguments
 
@@ -111,8 +98,9 @@ function isUi(folder, n) {
   const file = path.join(folder, `issue-${n}.md`);
   let text;
   try {
-    if (!fs.lstatSync(file).isFile()) return true;
-    text = readText(file);
+    const read = readPlain(file, file, Error);
+    if (read === null) return true;
+    text = read.bytes.toString("utf8");
   } catch {
     return true;
   }
@@ -123,153 +111,28 @@ function isUi(folder, n) {
   return line.slice("Labels:".length).replace(/^ /, "").split(", ").some((label) => label.toLowerCase() === "ui");
 }
 
-// ---- the lock
-
-// {kind: none | pid | unknown}. A holder creates the file before it writes its id, so a file with no id is held, not dead.
-function readLock(file) {
-  const st = lstatOrNull(file);
-  if (st === null) return { kind: "none" };
-  if (!st.isFile()) throw new Refusal(`${file} is not a regular file`);
-  let text;
-  try {
-    text = readText(file);
-  } catch (err) {
-    if (err.code === "ENOENT") return { kind: "none" };
-    throw new Refusal(`${file} cannot be read (${err.code || "error"})`);
-  }
-  const id = text.trim();
-  if (/^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))) return { kind: "pid", pid: Number(id) };
-  return { kind: "unknown" };
-}
-
-// EPERM is a live process of another user, and any other error is not proof of death.
-function isLive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err.code !== "ESRCH";
-  }
-}
-
-function tryCreate(file) {
-  let fd;
-  try {
-    fd = fs.openSync(file, "wx");
-  } catch (err) {
-    if (err.code === "EEXIST") return false;
-    throw new Refusal(`${file} cannot be created (${err.code || "error"})`);
-  }
-  try {
-    fs.writeSync(fd, `${process.pid}\n`);
-  } catch (err) {
-    fs.rmSync(file, { force: true });
-    throw new Refusal(`${file} cannot be written (${err.code || "error"})`);
-  } finally {
-    fs.closeSync(fd);
-  }
-  return true;
-}
-
-// Only the call that holds the exclusive file beside the lock replaces a dead one, and it reads the lock again under it: two waiters that read the same dead id would otherwise each take it, or one would remove a lock a live call took in between. The section is synchronous, so a signal cannot stop it half done.
-function replaceDead(file, opts) {
-  const guard = `${file}.replace`;
-  let fd;
-  try {
-    fd = fs.openSync(guard, "wx");
-  } catch (err) {
-    if (err.code === "EEXIST") return false;
-    throw new Refusal(`${guard} cannot be created (${err.code || "error"})`);
-  }
-  try {
-    fs.writeSync(fd, `${process.pid}\n`);
-    fs.closeSync(fd);
-    if (opts.afterGuard) opts.afterGuard();
-    const now = readLock(file);
-    if (now.kind === "none") return tryCreate(file);
-    if (now.kind !== "pid" || isLive(now.pid)) return false;
-    fs.rmSync(file);
-    return tryCreate(file);
-  } finally {
-    fs.rmSync(guard, { force: true });
-  }
-}
-
-async function takeLock(file, st, opts) {
-  for (;;) {
-    if (tryCreate(file)) {
-      st.lockFile = file;
-      return;
-    }
-    const seen = readLock(file);
-    if (seen.kind === "none") continue;
-    if (seen.kind === "pid" && !isLive(seen.pid) && replaceDead(file, opts)) {
-      st.lockFile = file;
-      return;
-    }
-    if (opts.onWait) opts.onWait();
-    await sleep(opts.pollMs);
-  }
-}
-
-// A lock another call replaced is that call's, so this one goes only when it still names this process.
-function releaseLock(st) {
-  const file = st.lockFile;
-  st.lockFile = null;
-  if (file === null) return;
-  try {
-    const seen = readLock(file);
-    if (seen.kind === "pid" && seen.pid === process.pid) fs.rmSync(file, { force: true });
-  } catch {
-    // A lock that cannot be read is left for its owner.
-  }
-}
-
 // ---- running a gate
 
-function commandEnv(base, extra) {
-  const env = gitEnv({}, base);
-  for (const [key, value] of Object.entries(extra)) {
-    if (key !== "__proto__" && ["string", "number", "boolean"].includes(typeof value)) env[key] = String(value);
-  }
-  return env;
+// A log is opened without following a link, so a link at its name is never written through.
+function openLog(log) {
+  const seen = lstatOrNull(log);
+  if (seen !== null && !seen.isFile()) throw new Error("not a regular file");
+  return fs.openSync(log, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NOFOLLOW, 0o666);
 }
 
-function killTree(child, signal) {
-  if (child.pid === undefined) return;
-  try {
-    if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-    else process.kill(-child.pid, signal);
-  } catch {
-    // The group is already gone.
-  }
-}
-
-// The child's stdout and stderr are the log file, opened without following a link, and its stdin is closed. A start that cannot happen, a signal and a spawn error are `fail` with no exit code.
-function runGate(name, command, env, repo, folder, st, opts) {
-  const log = path.join(folder, `${name}.log`);
-  const entry = (status, exitCode) => ({ name, command, status, exitCode, log });
-  let fd;
-  try {
-    const seen = lstatOrNull(log);
-    if (seen !== null && !seen.isFile()) throw new Error("not a regular file");
-    fd = fs.openSync(log, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NOFOLLOW, 0o666);
-  } catch {
-    return Promise.resolve(entry("fail", null));
-  }
+// The child's stdout and stderr are `fd` and its stdin is closed. A start that cannot happen, a signal and a spawn error give no exit code.
+function runOn(fd, command, env, repo, st, opts) {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (code) => {
       if (settled) return;
       settled = true;
-      fs.closeSync(fd);
       st.child = null;
-      if (!st.stopping) resolve(entry(code === 0 ? "pass" : "fail", code));
+      if (!st.stopping) resolve(code);
     };
     let child;
     try {
-      // A process group on POSIX, so a signal stops the shell and everything it started.
-      child = spawn(command, { shell: opts.shell, cwd: repo, env, stdio: ["ignore", fd, fd], windowsHide: true, detached: process.platform !== "win32" });
+      child = spawnCommand(command, { shell: opts.shell, cwd: repo, env, fd });
     } catch {
       finish(null);
       return;
@@ -278,6 +141,85 @@ function runGate(name, command, env, repo, folder, st, opts) {
     child.on("error", () => finish(null));
     child.on("close", (code) => finish(typeof code === "number" ? code : null));
   });
+}
+
+// A start that cannot happen, a signal and a spawn error are `fail` with no exit code.
+async function runGate(name, command, env, repo, folder, st, opts) {
+  const log = path.join(folder, `${name}.log`);
+  const entry = (status, exitCode) => ({ name, command, status, exitCode, log });
+  let fd;
+  try {
+    fd = openLog(log);
+  } catch {
+    return entry("fail", null);
+  }
+  try {
+    const code = await runOn(fd, command, env, repo, st, opts);
+    return entry(code === 0 ? "pass" : "fail", code);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// ---- the destination gate
+
+// The newest entry of each folded issue for the destination, whatever its status, because the last call of an issue lists every test of it. Sorted by code unit so the text is the same on every machine.
+function selectorsOf(runs, folded, name) {
+  const newest = new Map();
+  for (const r of runs) if (r.destination === name && folded.has(r.issue)) newest.set(r.issue, r);
+  return [...new Set([...newest.values()].flatMap((r) => r.tests))].sort();
+}
+
+// The destinations of the profile, in its order, that have a selector.
+function destinationPlan(config, folded, runs) {
+  if (!isObject(config.testDestinations) || runs === null) return [];
+  return Object.entries(config.testDestinations)
+    .map(([name, dest]) => ({ name, dest, tests: selectorsOf(runs.runs, folded, name) }))
+    .filter((p) => p.tests.length > 0);
+}
+
+// The name stands on a line of its own, also after output that has no final newline.
+function needsBreak(log) {
+  let fd;
+  try {
+    fd = fs.openSync(log, fs.constants.O_RDONLY | NOFOLLOW);
+    const size = fs.fstatSync(fd).size;
+    if (size === 0) return false;
+    const last = Buffer.alloc(1);
+    fs.readSync(fd, last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+// Every destination runs to its end with no timeout, as the other gates have none, and one that fails does not stop the next, because one fix round takes one `gate-destination` entry. The tree is judged after each, so a destination never runs on a tree another one changed.
+async function runDestinations(plan, command, baseEnv, repo, folder, st, opts, verify) {
+  const log = path.join(folder, "destination.log");
+  const entry = (status, exitCode) => ({ name: "destination", command, status, exitCode, log });
+  let fd;
+  try {
+    fd = openLog(log);
+  } catch {
+    return entry("fail", null);
+  }
+  const codes = [];
+  try {
+    for (const { name, dest, tests } of plan) {
+      fs.writeSync(fd, `${codes.length > 0 && needsBreak(log) ? "\n" : ""}${name}\n`);
+      // The two variables come last, so a key of either name in `env` never wins.
+      const env = commandEnv(baseEnv, { ...dest.env, MILESTONE_TESTS: tests.join(" "), MILESTONE_DESTINATION: name });
+      codes.push(await runOn(fd, dest.cmd, env, repo, st, opts));
+      verify("the destination gate changed the repo");
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  const failed = codes.filter((code) => code !== 0);
+  if (failed.length === 0) return entry("pass", 0);
+  return entry("fail", failed.find((code) => code !== null) ?? null);
 }
 
 // SIGINT and SIGTERM handlers do not run during spawnSync, which is why the commands are asynchronous.
@@ -331,20 +273,6 @@ const validPrevious = (v) =>
 
 const reusable = (prior, command) => prior.status === "pass" && prior.exitCode === 0 && prior.command === command;
 
-// Written beside and renamed, so a reader never sees half a file and a link at the name is replaced, never written through.
-function writeGates(folder, text) {
-  const file = path.join(folder, "gates.json");
-  const beside = `${file}.${process.pid}.tmp`;
-  try {
-    fs.rmSync(beside, { force: true });
-    fs.writeFileSync(beside, text, { flag: "wx" });
-    fs.renameSync(beside, file);
-  } catch (err) {
-    fs.rmSync(beside, { force: true });
-    throw new Refusal(`${file} cannot be written (${err.code || "error"})`);
-  }
-}
-
 function ensureFolder(folder) {
   if (lstatOrNull(folder) === null) {
     try {
@@ -388,12 +316,24 @@ async function gateCall(argv, opts, st) {
     const config = readConfig(repo);
     const previous = readRunFile(repo, folder, "gates.json", validPrevious);
     const commands = NAMES.map((name) => {
+      if (name === "destination") return null;
       const set = config[COMMAND_KEY[name]];
       if (typeof set !== "string" || set.trim() === "") return null;
       // contracts/driver.schema.json defines this value of preflightCmd as deferring to the pull request's own CI, so it is an unset key here and no other key has such a value.
       return name === "preflight" && set.trim() === DEFER_TO_CI ? null : set;
     });
-    if (commands[2] !== null && !foldedIssues(repo, config, run).some((n) => isUi(folder, n))) commands[2] = null;
+    let folded = null;
+    const foldedOnce = () => (folded ??= foldedIssues(repo, config, run));
+    // Read under the lock, because destination.js takes it to add a record. `command` holds each destination with its selectors, so a pass is reused only for the same ones.
+    let plan = [];
+    if (isObject(config.testDestinations)) {
+      const issues = new Set(foldedOnce());
+      plan = destinationPlan(config, issues, readRunFile(repo, folder, "destinations.json", validDestinationRuns));
+      if (plan.length > 0) commands[3] = JSON.stringify(plan.map(({ name, dest, tests }) => [name, dest.cmd, tests]));
+    }
+    // The plan comes first because the skip of e2e tests it. The skip tests for a selector and never for a pass, so a failing destination still ends the call with exit 1, and a milestone run keeps the whole suite.
+    const quick = config.quickIssueGate === true && run.startsWith("issue/") && plan.length > 0;
+    if (commands[2] !== null && (quick || !foldedOnce().some((n) => isUi(folder, n)))) commands[2] = null;
 
     const verify = (label) => {
       try {
@@ -413,7 +353,8 @@ async function gateCall(argv, opts, st) {
         gates.push(previous.gates[i]);
       } else {
         const env = commandEnv(baseEnv, name === "e2e" && isObject(config.e2eEnv) ? config.e2eEnv : {});
-        gates.push(await runGate(name, command, env, repo, folder, st, opts));
+        if (name === "destination") gates.push(await runDestinations(plan, command, baseEnv, repo, folder, st, opts, verify));
+        else gates.push(await runGate(name, command, env, repo, folder, st, opts));
         // A pass recorded for a tree the command changed would name a tree that was not tested, and the next gate would run on it.
         verify(`the ${name} gate changed the repo`);
       }
@@ -421,7 +362,7 @@ async function gateCall(argv, opts, st) {
     if (opts.beforeWrite) opts.beforeWrite();
     verify("before gates.json was written");
     const text = `${JSON.stringify({ tree, gates })}\n`;
-    writeGates(folder, text);
+    writeAtomic(path.join(folder, "gates.json"), text, Refusal);
     return { status: gates.some((g) => g.status === "fail") ? EXIT_FAIL : 0, stdout: text, stderr: "" };
   } finally {
     releaseLock(st);

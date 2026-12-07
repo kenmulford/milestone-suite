@@ -73,6 +73,8 @@ A clean deploy with no parked row starts `/milestone-driver:solve-milestone` wit
 
 `file` turns one verified bug report into one issue. It uses the one open milestone, asks once when several are open, and writes nothing with none open. It runs `issue-author` once in bug mode with the report word for word, then `check-issue-body.js --mode bug`, one retry, then `deploy.js file`. That call adopts an issue of the same exact title in any state or creates one with the label `bug`. A product gap writes nothing and prints one 🔴 line. No architect runs.
 
+With `testDestinations` set in `driver.json`, the author gets the names of `testDestinations` in order, and a report that ties the bug to a platform one of them stands for gets a regression-test criterion that holds that name as written, because the driver ties an issue to a destination by that name. A profile without `testDestinations` files as before. A created issue ends with the line `Next: /milestone-driver:solve-issue <number> builds it alone.`, so the bug builds without the milestone's other issues. A matched or closed issue prints no `Next:` line.
+
 ## Configuration
 
 | Key | File | Meaning |
@@ -85,6 +87,7 @@ A clean deploy with no parked row starts `/milestone-driver:solve-milestone` wit
 | `integrationBranch` | `driver.json` | The branch a dirty checkout is exported from. |
 | `nonNegotiables` | `driver.json` | Constraints the architect and every author must keep. |
 | `domainSkills` | `driver.json` | The skills the architect and the authors invoke first. |
+| `testDestinations` | `driver.json` | Named places a test runs. `file` hands the author the names, and the driver reads the commands. |
 | `integrations.trello` | `driver.json` | `boardId`, `lists.queue`, `customField` and `labels` of the Trello mirror. |
 
 An absent `feeder.json` or `designer.json` means defaults. An absent `driver.json` stops `plan`, `create`, `update` and `file` with one line naming `/milestone-bootstrapper:plan`.

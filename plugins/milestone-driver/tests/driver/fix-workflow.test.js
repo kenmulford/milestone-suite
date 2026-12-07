@@ -16,6 +16,7 @@ const TYPES = [IMPLEMENTER, REVIEWER, PLANNER];
 const RUN = "milestone-6-rewrite-driver";
 const SHA = "a".repeat(40);
 const RANGE = `origin/develop...${RUN}`;
+const RUNNER = "/plugin/scripts/destination.js";
 
 const entry = (id, over = {}) => ({
   id,
@@ -39,6 +40,9 @@ const baseArgs = (over = {}) => ({
   list: LIST,
   issues: ["/repo/.run/issue-1.md", "/repo/.run/issue-2.md"],
   range: RANGE,
+  runner: RUNNER,
+  destinations: ["Tablet"],
+  round: 2,
   ...over,
 });
 
@@ -88,6 +92,81 @@ test("fix: the implementer prompt holds Mode: fix, the run branch, the issue fil
   assert.deepEqual(Object.keys(call.args[1]).sort(), ["agentType", "label", "phase"]);
   assert.ok(!Object.hasOwn(call.args[1], "schema"));
   assert.ok(!Object.hasOwn(call.args[1], "isolation"));
+});
+
+test("fix: the implementer prompt holds the runner, the destinations as one JSON line and the phase of the round, each on a line of its own", async () => {
+  const { calls } = await go();
+  const lines = promptLines(byType(calls, IMPLEMENTER)[0].args[0]);
+  assert.ok(lines.includes(`Runner: ${RUNNER}`));
+  assert.ok(lines.includes('Destinations: ["Tablet"]'));
+  assert.ok(lines.includes("Phase: fix-2"));
+  for (const key of ["Runner", "Destinations", "Phase"]) assert.equal(lines.filter((l) => l.startsWith(`${key}:`)).length, 1, key);
+  const first = await go({ round: 1, destinations: ["Tablet", "Desktop"] });
+  const firstLines = promptLines(byType(first.calls, IMPLEMENTER)[0].args[0]);
+  assert.ok(firstLines.includes("Phase: fix-1"));
+  assert.ok(firstLines.includes('Destinations: ["Tablet","Desktop"]'));
+  const last = await go({ round: 99 });
+  assert.ok(promptLines(byType(last.calls, IMPLEMENTER)[0].args[0]).includes("Phase: fix-99"));
+});
+
+test("fix: with no destination the prompt holds Destinations: none and still holds Runner and Phase", async () => {
+  const { calls } = await go({ destinations: [] });
+  const lines = promptLines(byType(calls, IMPLEMENTER)[0].args[0]);
+  assert.ok(lines.includes("Destinations: none"));
+  assert.ok(lines.includes(`Runner: ${RUNNER}`));
+  assert.ok(lines.includes("Phase: fix-2"));
+  assert.ok(!lines.some((l) => l.startsWith("Destinations: [")));
+});
+
+test("fix: the runner, the destinations and the phase are in the implementer prompt only", async () => {
+  const { calls } = await go();
+  for (const prompt of [byType(calls, REVIEWER)[0].args[0], byType((await go({ mode: "redesign" })).calls, PLANNER)[0].args[0]]) {
+    const lines = promptLines(prompt);
+    assert.ok(!lines.some((l) => /^(?:Runner|Destinations|Phase):/.test(l)));
+    assert.ok(!prompt.includes(RUNNER));
+  }
+});
+
+test("fix: a missing, relative or unsafe runner, a malformed destinations value and a round outside 1 to 99 return {error} naming the field before any call, also for a nit-only list", async () => {
+  const nit = [entry("a", { severity: "nit", mustFix: false })];
+  const bad = [
+    ["runner", [undefined, null, 3, "", " ", "destination.js", "./destination.js", "C:", '/plugin/"x"/destination.js', "/plugin/$HOME/destination.js", "/plugin/`x`/destination.js", ...control.map((c) => `/plugin/${c}`)]],
+    ["destinations", [undefined, null, "Tablet", {}, 3, [1], [""], [" "], [null], [["Tablet"]], ["Tablet", ""], ...control.map((c) => [`Tab${c}`])]],
+    ["round", [undefined, null, 0, -1, 100, 1.5, NaN, Infinity, "2", "02", true, [2], {}]],
+  ];
+  for (const [name, values] of bad) {
+    for (const value of values) {
+      for (const list of [LIST, nit]) {
+        const { result, calls } = await go({ [name]: value, list });
+        assert.deepEqual(Object.keys(result), ["error"], `${name} ${String(value)}`);
+        assert.match(result.error, new RegExp(`\\bargs\\.${name}\\b`));
+        assert.ok(!/[\r\n]/.test(result.error));
+        assert.equal(agents(calls).length, 0, name);
+      }
+    }
+  }
+});
+
+test("fix: a runner path of a drive letter or a UNC share, the empty destinations and the edges of the round pass", async () => {
+  for (const over of [{ runner: "C:\\plugin\\scripts\\destination.js" }, { runner: "\\\\host\\share\\destination.js" }, { destinations: [] }, { round: 1 }, { round: 99 }]) {
+    const { result } = await go(over);
+    assert.ok(!("error" in result), JSON.stringify(over));
+  }
+});
+
+test("redesign: none of runner, destinations and round is needed, and the planner prompt is the same with or without them", async () => {
+  const without = await go({ mode: "redesign", runner: undefined, destinations: undefined, round: undefined });
+  assert.ok(!("error" in without.result), without.result.error);
+  const withThem = await go({ mode: "redesign" });
+  const [a] = byType(without.calls, PLANNER);
+  const [b] = byType(withThem.calls, PLANNER);
+  assert.equal(a.args[0], b.args[0]);
+  assert.ok(!promptLines(a.args[0]).some((l) => /^(?:Runner|Destinations|Phase):/.test(l)));
+  assert.deepEqual(without.result, { dispatched: true, ran: true, redesign: REDESIGN });
+  const absent = baseArgs({ mode: "redesign" });
+  for (const key of ["runner", "destinations", "round"]) delete absent[key];
+  const { result } = await runWorkflow(SCRIPT, { args: absent, agent: respond() });
+  assert.ok(!("error" in result), result.error);
 });
 
 test("fix: a list entry keeps only its six fields in the prompt", async () => {
@@ -477,6 +556,9 @@ const BAD_ARGS = [
   ...field("issues", [undefined, "x", {}, [1], [""], ["rel/issue-1.md"], ["./issue-1.md"], ...control.map((c) => [`/a/${c}.md`])]),
   ...field("redesign", [null, "x", {}, [1], [null], [{ id: "a", where: "w" }], [{ id: "a", change: "c" }], [{ where: "w", change: "c" }], [{ id: "a", where: "", change: "c" }], [{ id: "a", where: "w", change: 3 }]]),
   ...field("range", badRanges),
+  ...field("runner", [undefined, 3, "", "destination.js", "./destination.js", "C:", '/a"b', "/a$b", "/a`b", ...control.map((c) => `/plugin/${c}`)]),
+  ...field("destinations", [undefined, null, "Tablet", {}, [1], [""], [null], ["a\nb"], ...control.map((c) => [`Tab${c}`])]),
+  ...field("round", [undefined, 0, -1, 100, 1.5, "2", null, true]),
 ];
 
 test("a missing or wrong-typed arg returns {error} naming it, and no agent is called", async () => {
@@ -564,7 +646,7 @@ test("a list, redesign or text value never starts a prompt line of its own and n
   const fixRun = await go({ list, ...ranges }, { verify });
   const redesignRun = await go({ mode: "redesign", list, ...ranges }, { planner: { redesign } });
   const prompts = [
-    [byType(fixRun.calls, IMPLEMENTER)[0].args[0], 12],
+    [byType(fixRun.calls, IMPLEMENTER)[0].args[0], 15],
     [byType(fixRun.calls, REVIEWER)[0].args[0], 9],
     [byType(redesignRun.calls, PLANNER)[0].args[0], 6],
   ];
@@ -667,7 +749,7 @@ test("the file opens with its meta literal, is LF only, calls neither Date.now n
   assert.ok(!/Date\.now|Math\.random|\bimport\(/.test(text));
   assert.ok(!/[–—]/.test(text));
   const top = text.slice(0, text.indexOf("export const meta"));
-  for (const word of ["run", "runFolder", "mode", "list", "issues", "range", "redesign", "{dispatched, ran, verified, answers, introduced}", "{dispatched, ran, redesign}", "{dispatched: false}", "{error}"]) {
+  for (const word of ["run", "runFolder", "mode", "list", "issues", "range", "redesign", "runner", "destinations", "round", "{dispatched, ran, verified, answers, introduced}", "{dispatched, ran, redesign}", "{dispatched: false}", "{error}"]) {
     assert.ok(top.includes(word), word);
   }
 });

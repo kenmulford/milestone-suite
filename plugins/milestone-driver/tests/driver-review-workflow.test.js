@@ -23,6 +23,7 @@ const baseArgs = (over = {}) => ({
   rangeDiff: "/repo/.run/range.diff",
   coherenceSchema: SCHEMA,
   head: HEAD,
+  destinations: ["Tablet"],
   sourceGlobs: ["src/**", "plugins/**"],
   domainSkills: ["stack:one"],
   decided: "none",
@@ -94,6 +95,27 @@ test("the reviewer prompt holds the issue file paths and the command, and the ca
   assert.ok(prompt.includes(JSON.stringify(baseArgs().issueFiles)));
   assert.ok(!Object.hasOwn(call.args[1], "schema"));
   assert.match(prompt, /^Mode: full$/m);
+});
+
+test("every reviewer prompt holds the Destinations line right after the Issue files line, in all three kinds", async () => {
+  for (const [kind, rest] of [["source", {}], ["documents", noSource], ["empty", noSource]]) {
+    for (const destinations of [["Tablet"], ["Tablet", "Desktop"], []]) {
+      const { result, calls } = await go({ kind, ...rest, destinations }, { review: kind === "source" ? GOOD : fence([C]) });
+      assert.ok(!("error" in result), `${kind} ${JSON.stringify(destinations)}`);
+      const lines = byType(calls, REVIEWER)[0].args[0].split("\n");
+      const at = lines.indexOf(`Issue files: ${JSON.stringify(baseArgs().issueFiles)}`);
+      assert.ok(at >= 0, kind);
+      assert.equal(lines[at + 1], `Destinations: ${JSON.stringify(destinations)}`, kind);
+      assert.equal(lines.filter((l) => l.startsWith("Destinations:")).length, 1, kind);
+    }
+  }
+  const empty = await go({ destinations: [] });
+  assert.ok(byType(empty.calls, REVIEWER)[0].args[0].split("\n").includes("Destinations: []"));
+});
+
+test("the coherence prompt holds no Destinations line", async () => {
+  const { calls } = await go();
+  assert.ok(!/^Destinations:/m.test(byType(calls, COHERENCE)[0].args[0]));
 });
 
 test("the coherence prompt holds the seven lines and no Pattern line, and the schema goes as it came", async () => {
@@ -359,6 +381,7 @@ const BAD_ARGS = [
   ...bad("integrationBranch", [undefined, 3, "", "-x", "--upload-pack=x", "a..b", "dev elop", "dev;x", "dev$(x)", "dev`x`", "dev'x", ...control.map((c) => `dev${c}`)]),
   ...bad("kind", [undefined, "all", "source ", "Source", 1]),
   ...bad("issueFiles", [undefined, "x", {}, [1], [""], ["rel/issue-1.md"], ["./issue-1.md"], ...control.map((c) => [`/a/${c}.md`])]),
+  ...bad("destinations", [undefined, null, "Tablet", {}, 3, [1], [""], [" "], ["Tablet", null], ...control.map((c) => [`Tab${c}let`])]),
   ...bad("rangeDiff", [undefined, 1, "", "range.diff", ...control.map((c) => `/a/${c}`)]),
   ...bad("coherenceSchema", [undefined, null, [], "schema"]),
   ...bad("head", [undefined, 5, "", "abc", "a".repeat(39), "a".repeat(41), "A".repeat(40), "g".repeat(40), "a".repeat(63), `${"a".repeat(40)}\n`]),
@@ -377,6 +400,25 @@ test("a missing or wrong-typed field returns {error} naming it, and no agent is 
     assert.ok(!/[\r\n]/.test(result.error));
     assert.equal(calls.filter((c) => c.fn !== "log" && c.fn !== "phase").length, 0, field);
   }
+});
+
+test("destinations is checked in every kind, before the source-only fields, and an empty array passes", async () => {
+  for (const kind of ["source", "documents", "empty"]) {
+    const rest = kind === "source" ? {} : noSource;
+    for (const destinations of [undefined, "Tablet", [1], ["a\nb"]]) {
+      const { result, calls } = await runWorkflow(SCRIPT, {
+        args: baseArgs({ kind, ...rest, destinations }),
+        agent: () => assert.fail("an agent was called"),
+      });
+      assert.deepEqual(Object.keys(result), ["error"], `${kind} ${JSON.stringify(destinations)}`);
+      assert.ok(result.error.includes("args.destinations"), result.error);
+      assert.equal(calls.filter((c) => c.fn === "agent").length, 0);
+    }
+    const { result } = await runWorkflow(SCRIPT, { args: baseArgs({ kind, ...rest, destinations: [] }), agent: () => (kind === "source" ? GOOD : fence([C])) });
+    assert.ok(!("error" in result), kind);
+  }
+  const first = await runWorkflow(SCRIPT, { args: baseArgs({ ...noSource, destinations: undefined }), agent: () => assert.fail("an agent was called") });
+  assert.ok(first.result.error.includes("args.destinations"), first.result.error);
 });
 
 test("a plain ref name, a 64-character head and every run branch form pass the check", async () => {
@@ -416,7 +458,7 @@ test("the file opens with its meta literal, calls neither Date.now nor Math.rand
     assert.equal(text.split(shape).length - 1, 1, shape);
   }
   const top = text.slice(0, text.indexOf("export const meta"));
-  for (const word of ["runBranch", "integrationBranch", "kind", "issueFiles", "rangeDiff", "coherenceSchema", "head", "sourceGlobs", "domainSkills", "decided", "writeUps", "{head, review: {findings, helpers, criteria}, coherence, notices}"]) {
+  for (const word of ["runBranch", "integrationBranch", "kind", "issueFiles", "destinations", "rangeDiff", "coherenceSchema", "head", "sourceGlobs", "domainSkills", "decided", "writeUps", "{head, review: {findings, helpers, criteria}, coherence, notices}"]) {
     assert.ok(top.includes(word), word);
   }
 });

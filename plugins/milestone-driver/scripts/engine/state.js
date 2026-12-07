@@ -29,8 +29,10 @@ const CANARY_BRANCH = "release/guard-canary";
 // The head of a merged pull request is text from GitHub, and the run branch name is printed for later commands to use.
 const RUN_BRANCH = /^(?:milestone-[1-9]\d*|issue\/[1-9]\d*)(?:-[a-z0-9-]+)?$/;
 const DECIDING = new Set(["needs decision", "needs design", "blocked"]);
-const GATE_NAMES = ["unit", "preflight", "e2e"];
+const GATE_NAMES = ["unit", "preflight", "e2e", "destination"];
 const GATE_STATUS = ["pass", "fail", "n/a"];
+// The command reads the selectors from a variable that a shell splits on spaces, and a selector that starts with `-` would be read as a flag.
+const SELECTOR = /^[A-Za-z0-9_][A-Za-z0-9_./:@-]{0,199}$/;
 const FINDING_STATE = ["open", "fixed"];
 // GitHub's login form: letters, digits and hyphens, with the `[bot]` ending of an app. Nothing else enters an API path.
 const LOGIN = /^[A-Za-z0-9-]+(?:\[bot\])?$/;
@@ -301,6 +303,19 @@ const validGates = (v) =>
   typeof v.tree === "string" &&
   Array.isArray(v.gates) &&
   v.gates.every((g) => isObject(g) && GATE_NAMES.includes(g.name) && GATE_STATUS.includes(g.status));
+// The runs of destinations.json, as destination.js writes them. One entry that is not of this shape makes the whole file untrusted, for the script that writes it and for the gate that reads it.
+const validDestinationRun = (r) =>
+  isObject(r) &&
+  Number.isSafeInteger(r.issue) &&
+  typeof r.destination === "string" &&
+  typeof r.phase === "string" &&
+  Array.isArray(r.tests) &&
+  r.tests.length > 0 &&
+  r.tests.every((t) => typeof t === "string" && SELECTOR.test(t)) &&
+  typeof r.status === "string" &&
+  (r.exitCode === null || Number.isSafeInteger(r.exitCode)) &&
+  typeof r.log === "string";
+const validDestinationRuns = (v) => isObject(v) && Array.isArray(v.runs) && v.runs.every(validDestinationRun);
 const validFinish = (v) =>
   isObject(v) &&
   typeof v.commit === "string" &&
@@ -827,6 +842,8 @@ module.exports = {
   DEFER_TO_CI,
   GATE_NAMES,
   GATE_STATUS,
+  SELECTOR,
+  validDestinationRuns,
   ProbeError,
   run,
   runBranchName,

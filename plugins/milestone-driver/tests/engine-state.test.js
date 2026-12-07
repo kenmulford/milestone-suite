@@ -318,6 +318,7 @@ test("a gates.json or finish.json that is not JSON of the recorded shape, mismat
     ["gates status unknown", gates(tree, "maybe"), finish(tree)],
     ["gates name unknown", { tree, gates: [{ name: "lint", status: "pass" }] }, finish(tree)],
     ["gates tree not a string", { tree: 1, gates: [] }, finish(tree)],
+    ["the destination gate failed", { tree, gates: [{ name: "destination", status: "fail" }] }, finish(tree)],
     ["finish findings missing", gates(tree), { commit: "a", tree }],
     ["finish mustFix not boolean", gates(tree), finish(tree, [{ mustFix: "yes", state: "open" }])],
     ["finish state unknown", gates(tree), finish(tree, [{ mustFix: true, state: "wip" }])],
@@ -336,6 +337,9 @@ test("a gates.json or finish.json that is not JSON of the recorded shape, mismat
   assert.equal(stepOf(w, { issues: [issue(5)] }, SPAWN), 2);
   fs.rmSync(folderOf(w), { recursive: true, force: true });
   writeRun(w, gates(tree, "n/a"), finish(tree, [{ ...open[0], mustFix: false }]));
+  assert.equal(settles(), true);
+  fs.rmSync(folderOf(w), { recursive: true, force: true });
+  writeRun(w, { tree, gates: [{ name: "unit", status: "pass" }, { name: "destination", status: "pass" }] }, finish(tree));
   assert.equal(settles(), true);
   assert.equal(stepOf(w, { issues: [issue(5)] }), 10);
 });

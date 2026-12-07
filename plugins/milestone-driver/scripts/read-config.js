@@ -20,11 +20,16 @@ const TYPES = {
   ],
   boolean: [(v) => typeof v === "boolean", "a boolean"],
   integer: [(v) => Number.isInteger(v), "an integer"],
+  timeout: [
+    (v) => Number.isInteger(v) && v >= 60 && v <= 7200,
+    "an integer from 60 to 7200",
+  ],
+  command: [(v) => typeof v === "string" && v !== "", "a string"],
   object: [isObject, "an object"],
   declined: [(v) => v === "declined", '"declined"'],
 };
 
-// Output follows this order, so the same profile prints the same bytes whatever order the file holds its keys in.
+// Output follows this order, so the same profile prints the same bytes whatever order the file holds its keys in. A fourth element reads the value once its type has passed; undefined from it prints no key.
 const KEYS = [
   ["integrationBranch", "string", true],
   ["protectedBranch", "string", true],
@@ -34,12 +39,14 @@ const KEYS = [
   ["unitTestCmd", "string"],
   ["e2eTestCmd", "string"],
   ["e2eEnv", "object"],
+  ["testDestinations", "object", false, readDestinations],
   ["preflightCmd", "string"],
   ["parallel", "boolean"],
   ["maxParallelWorkers", "integer"],
   ["domainSkills", "strings"],
   ["nonNegotiables", "strings"],
   ["testsAtEnd", "boolean"],
+  ["quickIssueGate", "boolean"],
   ["versioning", "boolean"],
   ["permissionRules", "declined"],
 ];
@@ -122,6 +129,67 @@ function readIntegrations(raw) {
   return Object.keys(out).length === 0 ? undefined : { trello: out };
 }
 
+const MAX_DESTINATIONS = 8;
+const DESTINATION_KEYS = ["cmd", "env", "timeoutSeconds"];
+const DEFAULT_TIMEOUT_SECONDS = 1200;
+// A name enters a prompt line and a command argument, so it holds no quote, slash or control character.
+const DESTINATION_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,62}[A-Za-z0-9])?$/;
+
+// The rule of gate.js commandEnv for e2eEnv, restated because this file requires only node:fs and node:path.
+function readEnv(env) {
+  const kept = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (
+      name !== "__proto__" &&
+      ["string", "number", "boolean"].includes(typeof value)
+    )
+      kept[name] = value;
+  }
+  return Object.keys(kept).length === 0 ? undefined : kept;
+}
+
+// The faults report in the order the checks run: the whole object first, then each entry in file order.
+function readDestinations(destinations) {
+  const names = Object.keys(destinations);
+  if (names.length === 0) return undefined;
+  if (names.length > MAX_DESTINATIONS)
+    throw new ConfigError(
+      `driver.json: testDestinations holds more than ${MAX_DESTINATIONS} entries`,
+    );
+  if (!names.every((name) => DESTINATION_NAME.test(name)))
+    throw new ConfigError(
+      "driver.json: testDestinations holds a name that is not 1 to 64 letters, digits, spaces, dots, underscores or hyphens",
+    );
+  const out = {};
+  for (const name of names) {
+    const key = `testDestinations.${name}`;
+    const entry = check(key, destinations[name], "object");
+    const cmd = check(
+      `${key}.cmd`,
+      has(entry, "cmd") ? entry.cmd : undefined,
+      "command",
+    );
+    const env = readLeaf(entry, "env", `${key}.env`, "object");
+    const timeout = readLeaf(
+      entry,
+      "timeoutSeconds",
+      `${key}.timeoutSeconds`,
+      "timeout",
+    );
+    const unknown = Object.keys(entry).find((k) => !DESTINATION_KEYS.includes(k));
+    if (unknown !== undefined)
+      // The key is not validated, so a control character in it would split the one stderr line.
+      throw new ConfigError(
+        `driver.json: ${key}.${unknown.replace(/[\u0000-\u001f\u007f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)} is an unknown key`,
+      );
+    out[name] = { cmd };
+    const kept = env === undefined ? undefined : readEnv(env);
+    if (kept !== undefined) out[name].env = kept;
+    out[name].timeoutSeconds = timeout ?? DEFAULT_TIMEOUT_SECONDS;
+  }
+  return out;
+}
+
 function readFile(repoDir) {
   const file = path.join(repoDir, ".milestone-config", "driver.json");
   let text;
@@ -150,12 +218,14 @@ function readConfig(repoDir) {
     throw new ConfigError("driver.json: must be a JSON object");
 
   const profile = {};
-  for (const [key, type, required] of KEYS) {
+  for (const [key, type, required, read] of KEYS) {
     if (!has(raw, key)) {
       if (required) throw new ConfigError(`driver.json: missing ${key}`);
       continue;
     }
-    profile[key] = check(key, raw[key], type);
+    const value = check(key, raw[key], type);
+    const kept = read === undefined ? value : read(value);
+    if (kept !== undefined) profile[key] = kept;
   }
   const integrations = readIntegrations(raw);
   if (integrations !== undefined) profile.integrations = integrations;

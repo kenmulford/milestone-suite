@@ -17,17 +17,17 @@ test("the settled tree exits with {commit, tree, merged} and writes pr-body.md",
   assert.deepEqual(r.merged, []);
   const body = read(bodyPath(w));
   assert.ok(body.startsWith("Issue: #3\nIssue: #12\n"), body);
-  assert.match(body, /## Gates\n\n- unit: n\/a\n- preflight: n\/a\n- e2e: n\/a\n/);
+  assert.match(body, /## Gates\n\n- unit: n\/a\n- preflight: n\/a\n- e2e: n\/a\n- destination: n\/a\n\n## Code Review/);
   assert.match(body, /## Code Review\n\nRound: 1\n/);
 });
 
 test("every gate pass or n/a leaves no gate open", () => {
   const w = setup();
   writeFinish(w);
-  writeGates(w, { unit: "pass", preflight: "pass", e2e: "n/a" });
+  writeGates(w, { unit: "pass", preflight: "pass", e2e: "n/a", destination: "pass" });
   const r = go(w);
   assert.equal(r.commit, sha(w));
-  assert.match(read(bodyPath(w)), /- unit: pass `cmd unit`\n- preflight: pass `cmd preflight`\n- e2e: n\/a\n/);
+  assert.match(read(bodyPath(w)), /- unit: pass `cmd unit`\n- preflight: pass `cmd preflight`\n- e2e: n\/a\n- destination: pass `cmd destination`\n\n## Code Review/);
 });
 
 test("a second call with nothing new makes no merge and leaves the line, the run folder and the refs as they were", () => {
@@ -323,6 +323,9 @@ test("a link at finish.json or gates.json is no file of the run", POSIX, () => {
 test("a gate array that lacks a name, repeats one or holds another status is not a pass and gate.js runs", () => {
   const bad = [
     (t) => ({ tree: t, gates: NAMES.slice(0, 2).map((name) => ({ name, command: null, status: "n/a", exitCode: null, log: null })) }),
+    // The three gates that 2.2.2 wrote.
+    (t) => ({ tree: t, gates: NAMES.slice(0, 3).map((name) => ({ name, command: null, status: "n/a", exitCode: null, log: null })) }),
+    (t) => ({ tree: t, gates: ["unit", "unit", "preflight", "e2e"].map((name) => ({ name, command: null, status: "n/a", exitCode: null, log: null })) }),
     (t) => ({ tree: t, gates: ["unit", "unit", "preflight"].map((name) => ({ name, command: null, status: "n/a", exitCode: null, log: null })) }),
     (t) => ({ tree: t, gates: NAMES.map((name) => ({ name, command: null, status: "skipped", exitCode: null, log: null })) }),
     (t) => ({ tree: t, gates: [...NAMES, "unit"].map((name) => ({ name, command: null, status: "n/a", exitCode: null, log: null })) }),
@@ -338,15 +341,25 @@ test("a gate array that lacks a name, repeats one or holds another status is not
   }
 });
 
-test("a gate with status fail returns fix with the names in the order unit, preflight, e2e, and gate.js is not run again for the same tree", () => {
+test("a gate with status fail returns fix with the names in the order unit, preflight, e2e, destination, and gate.js is not run again for the same tree", () => {
   const w = setup();
   writeFinish(w);
   const gates = NAMES.map((name) => ({ name, command: "c", status: name === "preflight" ? "pass" : "fail", exitCode: name === "preflight" ? 0 : 1, log: "l" }));
-  S.writeFile(gatesPath(w), JSON.stringify({ tree: treeOf(w), gates: [gates[2], gates[1], gates[0]] }));
+  S.writeFile(gatesPath(w), JSON.stringify({ tree: treeOf(w), gates: [gates[3], gates[2], gates[1], gates[0]] }));
   const rec = recorder();
   const r = go(w, { rec });
-  assert.deepEqual(r, { stop: "gate failed: unit, e2e", action: "fix", gates: ["unit", "e2e"] });
+  assert.deepEqual(r, { stop: "gate failed: unit, e2e, destination", action: "fix", gates: ["unit", "e2e", "destination"] });
   assert.equal(rec.children().length, 0);
+});
+
+test("a red destination gate alone returns fix with gates destination, the fix-list entry gate-destination", () => {
+  const w = setup();
+  writeFinish(w);
+  writeGates(w, { unit: "pass", preflight: "pass", e2e: "n/a", destination: "fail" });
+  const rec = recorder();
+  assert.deepEqual(go(w, { rec }), { stop: "gate failed: destination", action: "fix", gates: ["destination"] });
+  assert.equal(rec.children().length, 0);
+  assert.equal(fs.existsSync(bodyPath(w)), false);
 });
 
 test("a stale gates.json runs gate.js, and a failed command comes back as fix", () => {

@@ -470,7 +470,9 @@ test("CHANGELOG names what a person upgrading from 1.35.0 meets, with no issue n
     "`/milestone-driver:setup`",
   ])
     has(text, change);
-  assert.ok(!/#\d/.test(text), "wrong: CHANGELOG holds an issue number");
+  // The 2.3.0 entry cites its issues by number, as its milestone's acceptance criteria require.
+  const earlier = text.replace(/^## 2\.3\.0\n[\s\S]*?(?=^## )/m, "");
+  assert.ok(!/#\d/.test(earlier), "wrong: CHANGELOG holds an issue number");
 });
 
 // The files, skills, agents and flags the docs name must exist in the tree.

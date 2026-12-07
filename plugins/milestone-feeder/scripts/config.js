@@ -35,6 +35,7 @@ const SOURCES = [
       "integrationBranch",
       "nonNegotiables",
       "domainSkills",
+      "testDestinations",
     ],
     prefix: "integrations.trello.",
   },

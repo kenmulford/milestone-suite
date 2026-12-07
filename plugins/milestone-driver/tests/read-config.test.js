@@ -67,6 +67,14 @@ test("a valid profile exits 0 and prints one JSON line of the keys read", () => 
     unitTestCmd: "npm test",
     e2eTestCmd: "npm run e2e",
     e2eEnv: { endpoint: "http://localhost", device: "sim" },
+    testDestinations: {
+      Tablet: {
+        cmd: "node tools/run-tests.js tablet",
+        env: { SIZE: "large", RETRIES: 2, FAST: true },
+        timeoutSeconds: 600,
+      },
+      Desktop: { cmd: "node tools/run-tests.js desktop", timeoutSeconds: 1200 },
+    },
     preflightCmd: "github-ci",
     parallel: true,
     maxParallelWorkers: 8,
@@ -81,6 +89,7 @@ test("a valid profile exits 0 and prints one JSON line of the keys read", () => 
       },
     },
     testsAtEnd: false,
+    quickIssueGate: true,
     versioning: true,
     permissionRules: "declined",
   };
@@ -143,7 +152,7 @@ test("a folder at driver.json exits 3 and names driver.json", () => {
 
 const STRING_KEYS = ["integrationBranch", "protectedBranch", "unitTestCmd", "e2eTestCmd", "preflightCmd"];
 const ARRAY_KEYS = ["protectedBranches", "sourceGlobs", "uiSurfaceGlobs", "domainSkills", "nonNegotiables"];
-const BOOLEAN_KEYS = ["parallel", "testsAtEnd", "versioning"];
+const BOOLEAN_KEYS = ["parallel", "testsAtEnd", "quickIssueGate", "versioning"];
 
 test("a string key of the wrong type exits 3 and names the key", () => {
   for (const key of STRING_KEYS) {
@@ -276,6 +285,275 @@ test("maxParallelWorkers is not range checked here", () => {
 test("e2eEnv that is not an object exits 3 and names the key", () => {
   for (const bad of ["x", 5, true, [], ["a"], null]) {
     assertRejected(read(repoWithProfile({ ...REQUIRED, e2eEnv: bad })), "e2eEnv");
+  }
+});
+
+const TABLET = { cmd: "node tools/run-tests.js tablet" };
+const NAME_LINE =
+  "driver.json: testDestinations holds a name that is not 1 to 64 letters, digits, spaces, dots, underscores or hyphens";
+
+function withDestinations(destinations) {
+  return repoWithProfile({ ...REQUIRED, testDestinations: destinations });
+}
+
+function assertLine(res, line) {
+  assertRejected(res, line);
+  assert.equal(stderrLine(res), line);
+}
+
+test("an entry that sets cmd alone prints timeoutSeconds 1200 after e2eEnv and before preflightCmd", () => {
+  const res = read(
+    repoWithProfile({
+      ...REQUIRED,
+      preflightCmd: "npm run check",
+      testDestinations: { Tablet: TABLET },
+      e2eEnv: { a: "b" },
+    }),
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stderr, "");
+  assert.ok(
+    res.stdout.includes(
+      '"e2eEnv":{"a":"b"},"testDestinations":{"Tablet":{"cmd":"node tools/run-tests.js tablet","timeoutSeconds":1200}},"preflightCmd"',
+    ),
+    res.stdout,
+  );
+});
+
+test("an entry prints cmd, env and timeoutSeconds in that order whatever order the file holds", () => {
+  const text =
+    '{"integrationBranch":"develop","protectedBranch":"main","sourceGlobs":["src/**"],"testDestinations":{"Tablet":{"timeoutSeconds":90,"env":{"A":"1"},"cmd":"c"}}}';
+  const res = read(repoWith(text));
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(
+    res.stdout.includes('"Tablet":{"cmd":"c","env":{"A":"1"},"timeoutSeconds":90}'),
+    res.stdout,
+  );
+});
+
+test("env keeps each entry whose key is not __proto__ and whose value is a string, number or boolean, as written", () => {
+  const text =
+    '{"integrationBranch":"develop","protectedBranch":"main","sourceGlobs":["src/**"],"testDestinations":{"Tablet":{"cmd":"c","env":{"S":"x","N":2,"B":false,"__proto__":"y","O":{"a":1},"A":[1],"Z":null}}}}';
+  const res = read(repoWith(text));
+  assert.equal(res.status, 0, res.stderr);
+  const env = JSON.parse(res.stdout).testDestinations.Tablet.env;
+  assert.deepEqual(Object.keys(env), ["S", "N", "B"]);
+  assert.deepEqual(env, { S: "x", N: 2, B: false });
+});
+
+test("an env that is absent or keeps no entry prints no env", () => {
+  for (const env of [undefined, {}, { O: { a: 1 }, A: [1], Z: null }]) {
+    const res = read(withDestinations({ Tablet: { ...TABLET, env } }));
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(JSON.parse(res.stdout).testDestinations, {
+      Tablet: { cmd: TABLET.cmd, timeoutSeconds: 1200 },
+    });
+  }
+  const proto = read(
+    repoWith(
+      '{"integrationBranch":"d","protectedBranch":"m","sourceGlobs":["s"],"testDestinations":{"Tablet":{"cmd":"c","env":{"__proto__":"y"}}}}',
+    ),
+  );
+  assert.equal(proto.status, 0, proto.stderr);
+  assert.ok(!("env" in JSON.parse(proto.stdout).testDestinations.Tablet));
+});
+
+test("entries print in the order the file holds them", () => {
+  const res = read(
+    withDestinations({ Zeta: TABLET, Alpha: TABLET, Mid: TABLET }),
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(Object.keys(JSON.parse(res.stdout).testDestinations), [
+    "Zeta",
+    "Alpha",
+    "Mid",
+  ]);
+});
+
+test("quickIssueGate true and false are kept and print after testsAtEnd and before versioning", () => {
+  for (const value of [true, false]) {
+    const res = read(
+      repoWithProfile({
+        ...REQUIRED,
+        versioning: false,
+        quickIssueGate: value,
+        testsAtEnd: true,
+      }),
+    );
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(
+      res.stdout.includes(
+        `"testsAtEnd":true,"quickIssueGate":${value},"versioning":false`,
+      ),
+      res.stdout,
+    );
+  }
+});
+
+test("a profile without testDestinations or with {} prints none, and one without quickIssueGate prints none", () => {
+  for (const extra of [{}, { testDestinations: {} }]) {
+    const res = read(repoWithProfile({ ...REQUIRED, testsAtEnd: false, ...extra }));
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(
+      res.stdout,
+      `${JSON.stringify({ ...REQUIRED, testsAtEnd: false })}\n`,
+    );
+  }
+});
+
+test("a testDestinations that is not an object exits 3 with the one line and no stdout", () => {
+  for (const bad of ["Tablet", 5, true, null, ["Tablet"]]) {
+    assertLine(read(withDestinations(bad)), "driver.json: testDestinations must be an object");
+  }
+});
+
+test("an entry that is not an object exits 3 naming its name", () => {
+  for (const bad of ["node x", 5, true, null, [TABLET]]) {
+    assertLine(
+      read(withDestinations({ Tablet: bad })),
+      "driver.json: testDestinations.Tablet must be an object",
+    );
+  }
+});
+
+test("a cmd that is missing, empty or not a string exits 3 naming the entry", () => {
+  for (const entry of [{}, { cmd: "" }, { cmd: 5 }, { cmd: null }, { cmd: ["x"] }]) {
+    assertLine(
+      read(withDestinations({ "Tablet 2": entry })),
+      "driver.json: testDestinations.Tablet 2.cmd must be a string",
+    );
+  }
+});
+
+test("an env that is not an object exits 3 naming the entry", () => {
+  for (const bad of ["A=1", 5, true, null, ["A"]]) {
+    assertLine(
+      read(withDestinations({ Tablet: { ...TABLET, env: bad } })),
+      "driver.json: testDestinations.Tablet.env must be an object",
+    );
+  }
+});
+
+test("a timeoutSeconds outside 60 to 7200 or not an integer exits 3 naming the entry", () => {
+  for (const bad of [59, 7201, 90.5, "90", 0, -60, true, null, [90]]) {
+    assertLine(
+      read(withDestinations({ Tablet: { ...TABLET, timeoutSeconds: bad } })),
+      "driver.json: testDestinations.Tablet.timeoutSeconds must be an integer from 60 to 7200",
+    );
+  }
+});
+
+test("a key inside an entry other than cmd, env and timeoutSeconds exits 3 naming it", () => {
+  assertLine(
+    read(withDestinations({ Tablet: { command: "x", cmd: "c" } })),
+    "driver.json: testDestinations.Tablet.command is an unknown key",
+  );
+  assertLine(
+    read(withDestinations({ Tablet: { cmd: "c", Cmd: "c" } })),
+    "driver.json: testDestinations.Tablet.Cmd is an unknown key",
+  );
+});
+
+test("an unknown key with a control character still fails on one stderr line", () => {
+  const res = read(withDestinations({ Tablet: { cmd: "c", "a\nb": 1 } }));
+  assert.equal(res.status, 3);
+  assert.equal(res.stdout, "");
+  assert.equal(
+    stderrLine(res),
+    "driver.json: testDestinations.Tablet.a\\u000ab is an unknown key",
+  );
+});
+
+test("a name outside the pattern exits 3 with the name line", () => {
+  const bad = [
+    "",
+    " Tablet",
+    "Tablet ",
+    "-Tablet",
+    "Tablet_",
+    "Tablet.",
+    "a".repeat(65),
+    "Tab/let",
+    "Tablet\n",
+    "Tablet$",
+    "Tablé",
+    "_x",
+  ];
+  for (const name of bad) {
+    assertLine(read(withDestinations({ [name]: TABLET })), NAME_LINE);
+  }
+  const proto = read(
+    repoWith(
+      '{"integrationBranch":"d","protectedBranch":"m","sourceGlobs":["s"],"testDestinations":{"__proto__":{"cmd":"c"}}}',
+    ),
+  );
+  assertLine(proto, NAME_LINE);
+});
+
+test("more than 8 entries exits 3 and exactly 8 read", () => {
+  const nine = {};
+  for (let i = 1; i <= 9; i++) nine[`D${i}`] = TABLET;
+  assertLine(
+    read(withDestinations(nine)),
+    "driver.json: testDestinations holds more than 8 entries",
+  );
+  delete nine.D9;
+  const res = read(withDestinations(nine));
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(Object.keys(JSON.parse(res.stdout).testDestinations).length, 8);
+});
+
+test("a value with several faults reports the first of the order", () => {
+  const nine = {};
+  for (let i = 1; i <= 9; i++) nine[`D${i}`] = 5;
+  assertLine(read(withDestinations(nine)), "driver.json: testDestinations holds more than 8 entries");
+  assertLine(read(withDestinations({ Tablet: 5, "-bad": TABLET })), NAME_LINE);
+  assertLine(
+    read(withDestinations({ Tablet: { cmd: "", env: 5, timeoutSeconds: 1, extra: 1 } })),
+    "driver.json: testDestinations.Tablet.cmd must be a string",
+  );
+  assertLine(
+    read(withDestinations({ Tablet: { cmd: "c", env: 5, timeoutSeconds: 1, extra: 1 } })),
+    "driver.json: testDestinations.Tablet.env must be an object",
+  );
+  assertLine(
+    read(withDestinations({ Tablet: { cmd: "c", timeoutSeconds: 1, extra: 1 } })),
+    "driver.json: testDestinations.Tablet.timeoutSeconds must be an integer from 60 to 7200",
+  );
+  assertLine(
+    read(withDestinations({ A: { cmd: "c", extra: 1 }, B: 5 })),
+    "driver.json: testDestinations.A.extra is an unknown key",
+  );
+  assertLine(
+    read(withDestinations({ A: 5, B: { cmd: "" } })),
+    "driver.json: testDestinations.A must be an object",
+  );
+});
+
+test("names of 1 and 64 characters, an inner space, the bounds of timeoutSeconds, constructor and toString read and print as written", () => {
+  const long = `a${"b".repeat(62)}c`;
+  const names = ["x", long, "Tablet 2", "a.b_c-d", "constructor", "toString"];
+  const destinations = {};
+  for (const name of names)
+    destinations[name] = { cmd: `run ${name}`, timeoutSeconds: 60 };
+  destinations.Tablet = { cmd: "c", timeoutSeconds: 7200 };
+  const res = read(withDestinations(destinations));
+  assert.equal(res.status, 0, res.stderr);
+  const out = JSON.parse(res.stdout).testDestinations;
+  assert.deepEqual(Object.keys(out), [...names, "Tablet"]);
+  assert.deepEqual(out, destinations);
+  assert.equal(Object.getPrototypeOf(out), Object.prototype);
+  assert.equal(out.constructor.cmd, "run constructor");
+  assert.equal(out.toString.cmd, "run toString");
+  assert.equal(out.Tablet.timeoutSeconds, 7200);
+});
+
+test("a quickIssueGate that is not a boolean exits 3 with the one line", () => {
+  for (const bad of ["yes", "true", 1, 0, null, [], {}]) {
+    assertLine(
+      read(repoWithProfile({ ...REQUIRED, quickIssueGate: bad })),
+      "driver.json: quickIssueGate must be a boolean",
+    );
   }
 });
 

@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "269895490b0b93758d7a7284e6896cc32ad0a8c256ab3c026f94923a22b9948c";
+const DIGEST = "6eae421fcd878f183adfd9121c335a6b172cc75e924792496130f05c24f9548b";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -83,6 +83,21 @@ test("reviewer: one verify-mode paragraph covers the brief, the answers, introdu
   }
 });
 
+test("reviewer: verify mode answers an entry named in a Not reproduced line of the fix commit fixed when the named test is in the range and asserts the behavior, and open otherwise", () => {
+  const text = read();
+  const section = text.slice(text.indexOf("## Verify mode"), text.indexOf("## What you refuse"));
+  for (const clause of [
+    "An entry that a `Not reproduced: <id>` line of the fix commit names has no code change to show, so it is answered `fixed` when the test that line names is in the range and asserts the behavior the entry describes, and `open` otherwise, because a passing test of the claimed defect settles it and a test of something else settles nothing.",
+  ]) {
+    assert.equal(text.split(clause).length - 1, 1, clause);
+    assert.ok(section.includes(clause), clause);
+  }
+  const paragraph = section.trim().split("\n\n")[1];
+  assert.ok(paragraph.includes("`Not reproduced: <id>`"), "the rule stands inside the one paragraph of the section");
+  assert.ok(paragraph.indexOf("an entry you could not judge is `open`") < paragraph.indexOf("`Not reproduced: <id>`"));
+  assert.ok(paragraph.indexOf("`Not reproduced: <id>`") < paragraph.indexOf("the reply is the schema object"));
+});
+
 test("reviewer: a criterion that only a person can meet is returned as hand-check and not as unmet, and one that asks for a person's checklist is judged as usual", () => {
   const text = read();
   const section = text.slice(text.indexOf("## The criteria check"), text.indexOf("## Verify mode"));
@@ -105,6 +120,32 @@ test("reviewer: a criterion that needs the app run on a device or simulator beyo
   ]) {
     assert.ok(section.includes(clause), clause);
   }
+});
+
+test("reviewer: the brief names the Destinations line as a JSON array that is [] when the profile has none", () => {
+  const text = read();
+  const section = text.slice(text.indexOf("## The brief"), text.indexOf("## What you run"));
+  assert.ok(section.includes("`Destinations:` (a JSON array of destination names, `[]` when the profile has none)"));
+  assert.ok(section.indexOf("`Issue files:`") < section.indexOf("`Destinations:`"));
+  assert.ok(section.indexOf("`Destinations:`") < section.indexOf("`Range:`"));
+});
+
+test("reviewer: a criterion that names a destination is judged by the runs of destinations.json, returned as important without a fail then a pass, and as hand-check when the commit quotes it as not automatable", () => {
+  const text = read();
+  const section = text.slice(text.indexOf("## The criteria check"), text.indexOf("## Verify mode"));
+  for (const clause of [
+    "A criterion whose line holds a name of the `Destinations:` line, compared as written, is judged with `destinations.json` in the folder of its issue file",
+    "the `runs` entries whose `issue` is the number of `issue-<n>.md` and whose `destination` is that name",
+    "`{issue, destination, phase, tests, status, exitCode, log}`",
+    "When those runs hold a `fail` and end in a `pass`, the criterion is judged as usual on the test and the code of the range.",
+    "When those runs do not, including a missing `destinations.json`, the criterion is returned as `important`, naming the destination and the missing run, because the profile gives the command that runs it.",
+    "When the commit of that issue, the commit of the range whose body holds `Issue: #<n>`, holds a `Not automatable:` line that quotes the criterion, the criterion is returned as `hand-check`, because no test can drive it.",
+    "A device criterion that names no destination keeps the rule above.",
+  ]) {
+    assert.ok(section.includes(clause), clause);
+    assert.equal(text.split(clause).length - 1, 1, clause);
+  }
+  assert.ok(section.indexOf("beyond the commands the gates run") < section.indexOf("hold a `fail` and end in a `pass`"));
 });
 
 test("reviewer: the criteria array also holds each criterion the criteria check returns as hand-check", () => {

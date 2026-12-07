@@ -19,7 +19,7 @@ const IDENT = { GIT_AUTHOR_NAME: "A", GIT_AUTHOR_EMAIL: "a@example.test", GIT_CO
 // The two words are joined so no line of this file holds the flag or the setting as one literal.
 const SKIP_HOOKS = `--no-${"verify"}`;
 const HOOKS_PATH = `core.hooks${"Path"}`;
-const NAMES = ["unit", "preflight", "e2e"];
+const NAMES = ["unit", "preflight", "e2e", "destination"];
 const cp = (s) => Array.from(s).length;
 
 // The merge starts with -c pairs that pin the person's git config; the subcommand is the first word after them.

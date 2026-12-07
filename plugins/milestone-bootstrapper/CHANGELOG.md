@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0
+
+- `plan` carries existing values of `testDestinations` and `quickIssueGate`, and `write-config.js` accepts them, because the driver and feeder read the two keys and `update` would otherwise propose them unset.
+
 ## 1.2.0
 
 - `plan` carries existing values of `integrations.trello.customField.name`, `integrations.trello.customField.value` and `integrations.trello.labels`, and `write-config.js` accepts them, because the driver and feeder read the three keys and `update` would otherwise propose them unset.

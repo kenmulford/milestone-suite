@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0
+
+- The author names a destination in a bug's regression criterion: `config.js` prints `testDestinations`, `file` passes its names to `author`, and `issue-author` writes the criterion with the name as written when the report ties the bug to that platform, because the driver ties an issue to a destination by that name and the author was handed none, so a run took the device's name from the repo's docs.
+- `file` ends a created issue with `Next: /milestone-driver:solve-issue <number> builds it alone.`, because the bug was built with six other issues and its build started 8 minutes late.
+- The description of `file/SKILL.md` opens "This skill should be used when", because plugin skills name their use in the third person.
+
 ## 2.1.0
 
 - `create` uses only a card that carries the marks of `integrations.trello.customField` and `integrations.trello.labels`, sets them on a card it makes, creates no field, option or label, and calls four more tools: `get_board_labels`, `get_board_custom_fields`, `get_card` and `update_card_custom_field`, because boards shared by several projects held cards of other projects that `create` found by title and reused. A profile that sets none of the keys calls none of them.
