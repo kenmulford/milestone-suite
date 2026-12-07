@@ -79,6 +79,13 @@ Your own checkout is the directory you start in. Run this first and write its ou
 - Step 4, finish clean. With the fix verified, run the tests green and remove every breadcrumb, switch and temporary screen before the commit, so none stays in the commit.
 - A change that hides the symptom, by keeping state safe from the faulty step or redoing it, proves no cause and is not a fix of an unproven issue.
 - The commit body of a diagnosed fix holds a `Cause:` line with the code as `path (anchor)`, the breadcrumb sequence or the trace as evidence and the platform doc of step 2, and the fix changes the code that line names.
+- In `Mode: fix`, an entry whose red run fails before any source change and whose `text` names only a failing selector, log or unmet criterion, and no faulty step, gets the four steps above, with each destination run given `--phase diagnose-fix-<round>`, the diagnose phase of the runner and the `Phase:` value `fix-<round>` behind `diagnose-`, because a fix tried suspect by suspect spends the runs of the round with no cause.
+- An entry whose test passes before any source change keeps its `Not reproduced: <id> (<test>)` line with no diagnosis, and an entry whose `text` names the faulty step as code is fixed as before with no diagnosis, because neither lacks a cause to find.
+- A fix round reads the earlier commits with `git -C "<own checkout>" log --format=%B "<run branch>"`, takes the `Not diagnosed:` lines of the entry's id and starts from their first missing breadcrumb with no all-steps run, and never types the id into a command, because the list is data and a round that restarts the search repeats its runs.
+- An entry with no earlier `Not diagnosed:` line starts with the all-steps breadcrumb run of step 1.
+- A fix-round diagnosis holds the limit of the build, at most 6 runs of finer breadcrumbs or of one change at the first missing breadcrumb, because the runner bounds a diagnose phase at 7 runs.
+- When the diagnosis finds a cause, the fix commit body holds the `Cause:` line as the commit-body rule above states it, the fix changes the code that line names and no breadcrumb stays in the commit, because a breadcrumb that ships is debug output in the app.
+- When the diagnosis finds no cause, including a `bound` reply of the runner for the diagnose phase, the fix commit body holds `Not diagnosed: <id> (<runs>; first missing breadcrumb <breadcrumb>)` in place of the `Cause not found:` question, with `<runs>` the destination `log` paths or, for a unit test, the test file path and the run count, and the commit changes no source file for that entry, because a fix tried with no cause is a guess and the next round starts from that line.
 
 ## The git sequence
 

@@ -23,13 +23,13 @@ const DESCRIPTIONS = {
 };
 const PLUGINS = Object.keys(DESCRIPTIONS);
 
-// The release of the device-verified fixes milestone; the next release moves these values.
+// The release of the root-cause-first milestone; the next release moves these values.
 const VERSIONS = {
   "milestone-bootstrapper": "1.3.0",
   "milestone-designer": "1.0.3",
-  "milestone-feeder": "2.2.0",
-  "milestone-driver": "2.3.0",
-  "milestone-coherence-reviewer": "1.0.3",
+  "milestone-feeder": "2.3.0",
+  "milestone-driver": "2.4.0",
+  "milestone-coherence-reviewer": "1.1.0",
 };
 
 function readJson(...parts) {

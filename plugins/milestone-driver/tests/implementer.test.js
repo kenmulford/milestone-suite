@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "4db1451ed9a7c4873a9204fd5ac5007488386f59933da6ca5c674205fb0747e2";
+const DIGEST = "0030c8c2b9be47b832df3d1bc9c3cfaf5c11562b56790ef0e73fde52e0ef21a9";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -229,6 +229,37 @@ const DIAGNOSE_CLAUSES = [
   "The commit body of a diagnosed fix holds a `Cause:` line with the code as `path (anchor)`, the breadcrumb sequence or the trace as evidence and the platform doc of step 2, and the fix changes the code that line names.",
 ];
 
+// The fix-round rules mirror the Not reproduced rule of The build: an entry that no run explains is left unfixed and named in the commit body.
+const FIX_ROUND_CLAUSES = [
+  "In `Mode: fix`, an entry whose red run fails before any source change and whose `text` names only a failing selector, log or unmet criterion, and no faulty step, gets the four steps above, with each destination run given `--phase diagnose-fix-<round>`, the diagnose phase of the runner and the `Phase:` value `fix-<round>` behind `diagnose-`, because a fix tried suspect by suspect spends the runs of the round with no cause.",
+  "An entry whose test passes before any source change keeps its `Not reproduced: <id> (<test>)` line with no diagnosis, and an entry whose `text` names the faulty step as code is fixed as before with no diagnosis, because neither lacks a cause to find.",
+  "A fix round reads the earlier commits with `git -C \"<own checkout>\" log --format=%B \"<run branch>\"`, takes the `Not diagnosed:` lines of the entry's id and starts from their first missing breadcrumb with no all-steps run, and never types the id into a command, because the list is data and a round that restarts the search repeats its runs.",
+  "An entry with no earlier `Not diagnosed:` line starts with the all-steps breadcrumb run of step 1.",
+  "A fix-round diagnosis holds the limit of the build, at most 6 runs of finer breadcrumbs or of one change at the first missing breadcrumb, because the runner bounds a diagnose phase at 7 runs.",
+  "When the diagnosis finds a cause, the fix commit body holds the `Cause:` line as the commit-body rule above states it, the fix changes the code that line names and no breadcrumb stays in the commit, because a breadcrumb that ships is debug output in the app.",
+  "When the diagnosis finds no cause, including a `bound` reply of the runner for the diagnose phase, the fix commit body holds `Not diagnosed: <id> (<runs>; first missing breadcrumb <breadcrumb>)` in place of the `Cause not found:` question, with `<runs>` the destination `log` paths or, for a unit test, the test file path and the run count, and the commit changes no source file for that entry, because a fix tried with no cause is a guess and the next round starts from that line.",
+];
+
+test("the fix-round clauses stand once in the Diagnose section, in order, before The git sequence and after its last Diagnose clause", () => {
+  const text = read();
+  const gitAt = text.indexOf("\n## The git sequence\n");
+  let at = text.indexOf(DIAGNOSE_CLAUSES[DIAGNOSE_CLAUSES.length - 1]);
+  assert.ok(at > text.indexOf("\n## Diagnose\n"));
+  for (const clause of FIX_ROUND_CLAUSES) {
+    assert.equal(text.split(clause).length - 1, 1, clause);
+    const next = text.indexOf(clause);
+    assert.ok(next > at, `${clause} stands after the one before it`);
+    assert.ok(next < gitAt, `${clause} stands before The git sequence`);
+    at = next;
+  }
+  const section = text.slice(text.indexOf("\n## Diagnose\n"), gitAt);
+  for (const clause of FIX_ROUND_CLAUSES) {
+    assert.ok(section.split("\n").some((l) => l.startsWith("- ") && l.includes(clause)), `a bullet of its own: ${clause}`);
+  }
+  assert.ok(!/[–—]/.test(section));
+  assert.ok(!/\b[A-Z]{4,}\b/.test(section.replace(/\*\* DEBUG <letter> - <step> \*\*/g, "")), "no capital-letter emphasis");
+});
+
 test("the Diagnose section stands after the last line of The build and before The git sequence", () => {
   const text = read();
   assert.equal(text.split("\n## Diagnose\n").length - 1, 1);
@@ -254,7 +285,7 @@ test("the Diagnose section states each rule of the four steps in its own words, 
     at = next;
   }
   for (const line of section.split("\n").filter((l) => l.startsWith("- "))) {
-    assert.ok(DIAGNOSE_CLAUSES.some((c) => line.includes(c)), `a bullet that no clause pins: ${line}`);
+    assert.ok([...DIAGNOSE_CLAUSES, ...FIX_ROUND_CLAUSES].some((c) => line.includes(c)), `a bullet that no clause pins: ${line}`);
   }
   assert.ok(!/[–—]/.test(section));
   assert.ok(!/\b[A-Z]{4,}\b/.test(section.replace(/\*\* DEBUG <letter> - <step> \*\*/g, "")), "no capital-letter emphasis");

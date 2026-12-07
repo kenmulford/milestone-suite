@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.0
+
+- The `issue-body.json` copy follows the contract, because the contract gained `cause` and `causeUnproven`, the `Cause:` and `unproven:` labels of a bug body.
+
 ## 1.0.3
 
 - The `driver.schema.json` copy follows the contract, because the contract gained `testDestinations` and `quickIssueGate`.
