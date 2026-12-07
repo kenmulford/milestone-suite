@@ -14,7 +14,7 @@ const { RUN_BRANCH, SELECTOR, validDestinationRuns, runFolderOf } = require("./e
 const { oneLine, isObject } = require("./shared/text.js");
 const { NOFOLLOW, lstatOrNull, readPlain, writeAtomic, plainFolder } = require("./shared/files.js");
 const { resolveRepo: topFolder } = require("./shared/cli.js");
-const { sleep, takeLock, releaseLock, commandEnv, killTree, spawnCommand, isLive, KILL_GRACE_MS } = require("./shared/locked-run.js");
+const { sleep, takeLock, renewLock, releaseLock, holderDead, commandEnv, killTree, spawnCommand, KILL_GRACE_MS } = require("./shared/locked-run.js");
 
 const EXIT_FAIL = 1;
 const EXIT_REFUSED = 2;
@@ -27,7 +27,7 @@ const MAX_TESTS = 20;
 const WAIT_MS = 540000;
 const POLL_MS = 500;
 const ATTEMPTS = 5;
-// A worker's pid says nothing once the worker is killed by SIGKILL, the OOM killer or a reboot and the pid goes to another process, so each live word of a worker carries the time after which the worker cannot still be at work, and that grace covers the slow ends of a wait and of a kill.
+// A worker's pid says nothing once the worker is killed by SIGKILL, the OOM killer or a reboot and the pid goes to another process, so each holder a worker leaves behind (its live word, its claim and gate.lock) carries the time after which the worker cannot still be at work, and that grace covers the slow ends of a wait and of a kill.
 const EXPIRY_GRACE_MS = 60000;
 const PHASE = /^(build-[1-3]|fix-[1-9][0-9]?)$/;
 const COUNT = /^[1-9][0-9]*$/;
@@ -173,9 +173,6 @@ function readState(file) {
   return fine ? value : null;
 }
 
-// A live word past its expiry is a dead worker's, whoever holds the pid now.
-const expired = (s) => LIVE.includes(s.status) && Date.now() > s.expires;
-
 const sameKey = (s, call) => s.destination === call.destination && s.phase === call.phase && JSON.stringify(s.tests) === JSON.stringify(call.tests);
 
 function reply({ status, exitCode = null, log = null, left }) {
@@ -202,7 +199,7 @@ async function follow(ctx, pid, child) {
     child.once("exit", () => (exited = true));
     child.once("error", () => (exited = true));
   }
-  const alive = (s) => (child !== null ? !exited : isLive(pid) && !(s !== null && expired(s)));
+  const alive = (s) => (child !== null ? !exited : !holderDead(s ?? { pid, expires: null }));
   const ownWord = () => {
     const s = readState(ctx.stateFile);
     return s !== null && s.pid === pid ? s : null;
@@ -241,7 +238,7 @@ async function runCall(argv, opts) {
     const runs = readRuns(folder);
     const state = readState(ctx.stateFile);
     let seen = null;
-    if (state !== null && LIVE.includes(state.status) && isLive(state.pid) && !expired(state)) {
+    if (state !== null && LIVE.includes(state.status) && !holderDead(state)) {
       if (!sameKey(state, call)) return reply({ status: "busy", left: leftOf(runs, call) });
       seen = state.pid;
     } else if (state !== null && state.status === "done" && sameKey(state, call)) {
@@ -354,7 +351,7 @@ function installSignals(st, claim) {
 
 // The profile is read again under the lock and that reading decides, as gate.js does, because a worker that waited may have been handed a new profile.
 async function underLock(ctx, st, say, opts) {
-  const { call, main, repo, folder } = ctx;
+  const { call, main, repo, folder, claim } = ctx;
   const entry = entryOf(readConfig(main), call.destination);
   const runs = readRuns(folder);
   const same = runs.filter(sameRun(call)).length;
@@ -365,7 +362,10 @@ async function underLock(ctx, st, say, opts) {
   // The two variables come last, so a key of either name in `env` never wins.
   const env = commandEnv({ ...process.env }, { ...entry.env, MILESTONE_TESTS: call.tests.join(" "), MILESTONE_DESTINATION: call.destination });
   if (opts.onStart) opts.onStart({ timeoutMs });
-  say({ status: "running", log, left, expires: Date.now() + timeoutMs + 2 * KILL_GRACE_MS + EXPIRY_GRACE_MS });
+  // The waiting expiry may pass during a long command, so the three holders move out together before the word does. A holder another call replaced means that call judged this worker dead, and the command does not start.
+  const expires = Date.now() + timeoutMs + 2 * KILL_GRACE_MS + EXPIRY_GRACE_MS;
+  if (!(await renewLock(st, expires)) || !(await renewLock(claim, expires))) throw new Refusal(`a lock of issue ${call.issue} was replaced before its command started`);
+  say({ status: "running", log, left, expires });
   const outcome = await runCommand(entry.cmd, env, repo, log, st, timeoutMs, call.shell ?? true);
   runs.push({ issue: call.issue, destination: call.destination, phase: call.phase, tests: call.tests, status: outcome.status, exitCode: outcome.exitCode, log });
   writeAtomic(path.join(folder, "destinations.json"), `${JSON.stringify({ runs })}\n`, Refusal);
@@ -380,10 +380,14 @@ async function workCall(argv, opts, st, claim) {
   const stateFile = path.join(folder, `destination-${call.issue}.worker`);
   const say = (patch) => writeAtomic(stateFile, `${JSON.stringify({ pid: process.pid, destination: call.destination, phase: call.phase, tests: call.tests, ...patch })}\n`, Refusal);
 
+  // The claim, gate.lock and the waiting word expire together, because a worker killed in its wait leaves all three.
+  const expires = call.until + EXPIRY_GRACE_MS;
+
   // One worker per issue: a worker that finds the claim held leaves at once, and the call that started it looks again.
   try {
     await takeLock(path.join(folder, `destination-${call.issue}.lock`), claim, {
       pollMs,
+      expires,
       onWait: () => {
         throw new Stop();
       },
@@ -395,10 +399,11 @@ async function workCall(argv, opts, st, claim) {
 
   let word;
   try {
-    say({ status: "waiting", expires: call.until + EXPIRY_GRACE_MS });
+    say({ status: "waiting", expires });
     try {
       await takeLock(path.join(folder, "gate.lock"), st, {
         pollMs,
+        expires,
         onWait: () => {
           if (Date.now() >= call.until) throw new Stop();
         },
@@ -413,7 +418,7 @@ async function workCall(argv, opts, st, claim) {
       }
       return say({ status: "busy", result: { status: "busy", exitCode: null, log: null, left } });
     }
-    word = await underLock({ call, main, repo, folder }, st, say, opts);
+    word = await underLock({ call, main, repo, folder, claim }, st, say, opts);
   } catch (err) {
     word = { status: "refused", code: err && err.exitCode === EXIT_PROFILE ? EXIT_PROFILE : EXIT_REFUSED, message: oneLine(err && err.message) };
   } finally {

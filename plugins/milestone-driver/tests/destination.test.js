@@ -547,6 +547,51 @@ test("a worker word with no expiry is no word", async () => {
   assert.equal(count(w, "t"), 1);
 });
 
+// What a SIGKILLed worker leaves: its word, its claim and gate.lock, all naming the test's own pid and one expiry.
+const leftBehind = (w, status, expires) => {
+  strayWord(w, status, expires);
+  fs.writeFileSync(claimPath(w), `${process.pid} ${expires}\n`);
+  fs.writeFileSync(lockPath(w), `${process.pid} ${expires}\n`);
+};
+
+test("the word, the claim and gate.lock of a worker past its expiry are all dead whatever process holds the pid, so the same line runs once and leaves no lock", async () => {
+  for (const status of ["running", "waiting"]) {
+    const w = world();
+    profile(w, { Tablet: { cmd: counted(w, "t") } });
+    leftBehind(w, status, Date.now() - 1000);
+    assert.deepEqual(ok(await inproc(w, {}, { waitMs: 20000 })), { status: "pass", exitCode: 0, log: logPath(w, 7, 1), left: 5 }, status);
+    assert.equal(count(w, "t"), 1, status);
+    assert.equal(readRuns(w).runs.length, 1, status);
+    await waitFor(() => !fs.existsSync(claimPath(w)));
+    lockGone(w);
+    assert.ok(!fs.existsSync(`${claimPath(w)}.replace`), status);
+  }
+});
+
+test("the same three files with a live pid and a future expiry are a worker at work: another key is busy and the same key joins it", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  leftBehind(w, "running", Date.now() + 60000);
+  const files = listing(w);
+  assert.deepEqual(ok(await inproc(w, { phase: "build-2" }, { waitMs: 20000 })), { status: "busy", exitCode: null, log: null, left: 6 });
+  assert.deepEqual(ok(await inproc(w, {}, { waitMs: 300 })), { status: "running", exitCode: null, log: logPath(w, 7, 1), left: 5 });
+  assert.equal(count(w, "t"), 0);
+  assert.deepEqual(listing(w), files);
+});
+
+test("a gate.lock with a bare pid of a live process holds after the word and the claim of a dead worker are replaced", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  strayWord(w, "running", Date.now() - 1000);
+  fs.writeFileSync(claimPath(w), `${process.pid} ${Date.now() - 1000}\n`);
+  fs.writeFileSync(lockPath(w), `${process.pid}\n`);
+  assert.deepEqual(ok(await inproc(w, {}, { waitMs: 300 })), { status: "busy", exitCode: null, log: null, left: 6 });
+  assert.equal(fs.readFileSync(lockPath(w), "utf8"), `${process.pid}\n`);
+  assert.equal(count(w, "t"), 0);
+  assert.ok(!fs.existsSync(runsPath(w)));
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+});
+
 test("a call of an issue whose worker is at work with another destination, phase or selector list prints busy at once and counts no run", { timeout: 60000 }, async () => {
   const w = world();
   profile(w, { Tablet: { cmd: waiting(w, "t") }, Desktop: { cmd: counted(w, "d") } });
@@ -576,7 +621,7 @@ test("the worker holds gate.lock for the length of the command, and a gate.js ca
   ok(await inproc(w, {}, { waitMs: 300 }));
   await waitFor(() => fs.existsSync(w.file("seen.json")));
   const seen = JSON.parse(fs.readFileSync(w.file("seen.json"), "utf8"));
-  const holder = Number(seen.text.trim());
+  const holder = Number(seen.text.trim().split(" ")[0]);
   assert.ok(Number.isSafeInteger(holder) && alive(holder));
   assert.equal(JSON.parse(fs.readFileSync(workerPath(w), "utf8")).pid, holder);
   const gate = spawn(NODE, [GATE, "--run", RUN, "--repo", w.root], { cwd: w.root, env: w.repo.env, stdio: ["ignore", "pipe", "pipe"] });
@@ -697,6 +742,42 @@ test("locked-run.js exports the lock, environment, kill and spawn of the gate, a
     assert.doesNotMatch(gate, new RegExp(`(?:function|const|let|var)\\s+${name}\\b`), name);
   }
   assert.match(fs.readFileSync(DEST, "utf8"), /require\("\.\/shared\/locked-run\.js"\)/);
+});
+
+test("a lock holds a pid or a pid and an expiry, holderDead judges both, and renewLock leaves a lock that names another pid", async () => {
+  const { readLock, holderDead, takeLock, renewLock, releaseLock } = require(LOCKED);
+  const file = path.join(temp("locked-run-"), "x.lock");
+  const write = (text) => fs.writeFileSync(file, text);
+  write("123\n");
+  assert.deepEqual(readLock(file), { kind: "pid", pid: 123, expires: null });
+  write("123 1800000000000\n");
+  assert.deepEqual(readLock(file), { kind: "pid", pid: 123, expires: 1800000000000 });
+  for (const bad of ["123 abc\n", "123 456\n", "123 1800000000000 5\n", "123 -4\n", ""]) {
+    write(bad);
+    assert.equal(readLock(file).kind, "unknown", JSON.stringify(bad));
+  }
+  const now = Date.now();
+  assert.equal(holderDead({ pid: process.pid, expires: null }), false);
+  assert.equal(holderDead({ pid: process.pid, expires: now + 60000 }), false);
+  assert.equal(holderDead({ pid: process.pid, expires: now - 1 }), true);
+  assert.equal(holderDead({ pid: deadPid(), expires: null }), true);
+  assert.equal(holderDead({ pid: deadPid(), expires: now + 60000 }), true);
+
+  fs.rmSync(file);
+  const bare = { lockFile: null };
+  await takeLock(file, bare, { pollMs: 10 });
+  assert.equal(fs.readFileSync(file, "utf8"), `${process.pid}\n`);
+  releaseLock(bare);
+  const st = { lockFile: null };
+  await takeLock(file, st, { pollMs: 10, expires: now + 5000 });
+  assert.equal(fs.readFileSync(file, "utf8"), `${process.pid} ${now + 5000}\n`);
+  assert.equal(await renewLock(st, now + 9000), true);
+  assert.equal(fs.readFileSync(file, "utf8"), `${process.pid} ${now + 9000}\n`);
+  write(`424242 ${now + 9000}\n`);
+  assert.equal(await renewLock(st, now + 12000), false);
+  assert.equal(fs.readFileSync(file, "utf8"), `424242 ${now + 9000}\n`);
+  assert.ok(!fs.existsSync(`${file}.replace`));
+  assert.equal(await renewLock({ lockFile: null }, now + 12000), false);
 });
 
 test("the sleep, the atomic write, the selector and the run record are defined once, and gate.js and destination.js require them", () => {

@@ -6,18 +6,22 @@ const fs = require("node:fs");
 const { spawn, spawnSync } = require("node:child_process");
 
 const { gitEnv } = require("../../hooks/guard/profile.js");
-const { readPlain } = require("./files.js");
+const { readPlain, writeAtomic } = require("./files.js");
 
 const KILL_GRACE_MS = 2000;
+const RENEW_ATTEMPTS = 100;
+const RENEW_POLL_MS = 20;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// {kind: none | pid | unknown}. A holder creates the file before it writes its id, so a file with no id is held, not dead.
+// {kind: none | pid | unknown}. A lock holds `<pid>` or `<pid> <expires ms>`, and expires is null for a bare pid. An expiry is a 13-digit millisecond time, so a second number of any other length is a stray and the lock is held, not dead. A holder creates the file before it writes its id, so a file with no id is held, not dead.
 function readLock(file) {
   const read = readPlain(file, file, Error);
   if (read === null) return { kind: "none" };
-  const id = read.bytes.toString("utf8").trim();
-  if (/^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))) return { kind: "pid", pid: Number(id) };
+  const m = /^([1-9]\d*)(?: (\d{13}))?$/.exec(read.bytes.toString("utf8").trim());
+  if (m !== null && Number.isSafeInteger(Number(m[1])) && (m[2] === undefined || Number.isSafeInteger(Number(m[2])))) {
+    return { kind: "pid", pid: Number(m[1]), expires: m[2] === undefined ? null : Number(m[2]) };
+  }
   return { kind: "unknown" };
 }
 
@@ -31,7 +35,12 @@ function isLive(pid) {
   }
 }
 
-function tryCreate(file) {
+// A holder past its expiry is dead whoever holds its pid now: a worker killed by SIGKILL, the OOM killer or a reboot never releases what it held, and its pid may go to an unrelated process.
+function holderDead({ pid, expires }) {
+  return !isLive(pid) || (Number.isSafeInteger(expires) && Date.now() > expires);
+}
+
+function tryCreate(file, expires) {
   let fd;
   try {
     fd = fs.openSync(file, "wx");
@@ -40,7 +49,7 @@ function tryCreate(file) {
     throw new Error(`${file} cannot be created (${err.code || "error"})`);
   }
   try {
-    fs.writeSync(fd, `${process.pid}\n`);
+    fs.writeSync(fd, expires === undefined ? `${process.pid}\n` : `${process.pid} ${expires}\n`);
   } catch (err) {
     fs.rmSync(file, { force: true });
     throw new Error(`${file} cannot be written (${err.code || "error"})`);
@@ -50,45 +59,71 @@ function tryCreate(file) {
   return true;
 }
 
-// Only the call that holds the exclusive file beside the lock replaces a dead one, and it reads the lock again under it: two waiters that read the same dead id would otherwise each take it, or one would remove a lock a live call took in between. The section is synchronous, so a signal cannot stop it half done.
-function replaceDead(file, opts) {
+// Runs `fn` while this call holds the exclusive file beside the lock, and returns undefined without running it when another call holds that file. The section is synchronous, so a signal cannot stop it half done.
+function underGuard(file, opts, fn) {
   const guard = `${file}.replace`;
   let fd;
   try {
     fd = fs.openSync(guard, "wx");
   } catch (err) {
-    if (err.code === "EEXIST") return false;
+    if (err.code === "EEXIST") return undefined;
     throw new Error(`${guard} cannot be created (${err.code || "error"})`);
   }
   try {
     fs.writeSync(fd, `${process.pid}\n`);
     fs.closeSync(fd);
     if (opts.afterGuard) opts.afterGuard();
-    const now = readLock(file);
-    if (now.kind === "none") return tryCreate(file);
-    if (now.kind !== "pid" || isLive(now.pid)) return false;
-    fs.rmSync(file);
-    return tryCreate(file);
+    return fn();
   } finally {
     fs.rmSync(guard, { force: true });
   }
 }
 
+// Only the call that holds the exclusive file beside the lock replaces a dead one, and it reads the lock again under it: two waiters that read the same dead id would otherwise each take it, or one would remove a lock a live call took in between.
+function replaceDead(file, opts) {
+  return (
+    underGuard(file, opts, () => {
+      const now = readLock(file);
+      if (now.kind === "none") return tryCreate(file, opts.expires);
+      if (now.kind !== "pid" || !holderDead(now)) return false;
+      fs.rmSync(file);
+      return tryCreate(file, opts.expires);
+    }) === true
+  );
+}
+
 async function takeLock(file, st, opts) {
   for (;;) {
-    if (tryCreate(file)) {
+    if (tryCreate(file, opts.expires)) {
       st.lockFile = file;
       return;
     }
     const seen = readLock(file);
     if (seen.kind === "none") continue;
-    if (seen.kind === "pid" && !isLive(seen.pid) && replaceDead(file, opts)) {
+    if (seen.kind === "pid" && holderDead(seen) && replaceDead(file, opts)) {
       st.lockFile = file;
       return;
     }
     if (opts.onWait) opts.onWait();
     await sleep(opts.pollMs);
   }
+}
+
+// A holder that lives on past the expiry it wrote moves the expiry out under the file of the replacement, so no call replaces the lock between the read and the write. A lock another call replaced is that call's and is left alone, and true says this process still holds it. A call inside the replacement is waited out, because its section is short.
+async function renewLock(st, expires) {
+  const file = st.lockFile;
+  if (file === null) return false;
+  for (let attempt = 0; attempt < RENEW_ATTEMPTS; attempt++) {
+    const out = underGuard(file, {}, () => {
+      const seen = readLock(file);
+      if (seen.kind !== "pid" || seen.pid !== process.pid) return false;
+      writeAtomic(file, `${process.pid} ${expires}\n`, Error);
+      return true;
+    });
+    if (out !== undefined) return out;
+    await sleep(RENEW_POLL_MS);
+  }
+  return false;
 }
 
 // A lock another call replaced is that call's, so this one goes only when it still names this process.
@@ -127,4 +162,4 @@ function spawnCommand(command, { shell, cwd, env, fd }) {
   return spawn(command, { shell, cwd, env, stdio: ["ignore", fd, fd], windowsHide: true, detached: process.platform !== "win32" });
 }
 
-module.exports = { sleep, takeLock, releaseLock, readLock, commandEnv, killTree, spawnCommand, isLive, KILL_GRACE_MS };
+module.exports = { sleep, takeLock, renewLock, releaseLock, readLock, holderDead, commandEnv, killTree, spawnCommand, isLive, KILL_GRACE_MS };
