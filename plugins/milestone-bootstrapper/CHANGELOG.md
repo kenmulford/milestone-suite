@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- The `driver.schema.json` copy follows the contract, because the contract's `quickIssueGate` meaning changed.
+
 ## 1.3.0
 
 - `plan` carries existing values of `testDestinations` and `quickIssueGate`, and `write-config.js` accepts them, because the driver and feeder read the two keys and `update` would otherwise propose them unset.
