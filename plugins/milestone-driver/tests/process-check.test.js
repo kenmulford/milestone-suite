@@ -938,10 +938,9 @@ test("each contract row states what the built scripts, workflows and agents do",
   assert.ok(contract.includes("and the recorded tests of each `testDestinations` entry"));
   const gatesRow = contract.split("\n").find((l) => l.startsWith("| Test gates |"));
   assert.ok(gatesRow.includes("has the `ui` label, and the recorded tests of each `testDestinations` entry,"));
-  assert.ok(gatesRow.includes("In an issue run with `quickIssueGate` `true` and a destination test, `e2eTestCmd` is not run."));
+  assert.ok(gatesRow.includes("With `quickIssueGate` `true`, `e2eTestCmd` is not run when every folded `ui` issue has a destination test of its own, and the key assumes the consumer runs its full suite after the merge, as a CI job on the integration branch, because a selective gate with no full run after it lets a break in a flow no issue touched go unseen."));
   assert.equal(gatesRow.slice(1, -1).split("|")[2].trim(), "`unitTestCmd`, `e2eTestCmd`, `preflightCmd`, `testDestinations`, `quickIssueGate`");
   assert.ok(contract.includes("`parallel` is unset, `testDestinations` is unset, `quickIssueGate` is `false`, and each command key is unset."));
-  assert.ok(read("scripts", "gate.js").includes('run.startsWith("issue/")'));
   assert.ok(contract.includes("3 implementer dispatches and 1 planner dispatch"));
   assert.ok(contract.includes("`\u{1f534} Parked - `"));
 });

@@ -30,7 +30,7 @@ const CANARY_BRANCH = "release/guard-canary";
 const RUN_BRANCH = /^(?:milestone-[1-9]\d*|issue\/[1-9]\d*)(?:-[a-z0-9-]+)?$/;
 const DECIDING = new Set(["needs decision", "needs design", "blocked"]);
 const GATE_NAMES = ["unit", "preflight", "e2e", "destination"];
-const GATE_STATUS = ["pass", "fail", "n/a"];
+const GATE_STATUS = ["pass", "fail", "n/a", "deferred"];
 // The command reads the selectors from a variable that a shell splits on spaces, and a selector that starts with `-` would be read as a flag.
 const SELECTOR = /^[A-Za-z0-9_][A-Za-z0-9_./:@-]{0,199}$/;
 const FINDING_STATE = ["open", "fixed"];
@@ -844,6 +844,7 @@ module.exports = {
   GATE_STATUS,
   SELECTOR,
   validDestinationRuns,
+  validFinish,
   ProbeError,
   run,
   runBranchName,

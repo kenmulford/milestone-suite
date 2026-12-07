@@ -62,7 +62,7 @@ Only the main session runs `git push`, `gh pr create`, `gh pr merge` and `gh iss
 
 `solve-issue` runs the same 17 steps for a list of one issue at width 1. It writes no CHANGELOG entry at step 8 and closes no milestone. It sets no version, because an issue run has no milestone title. Its halt line prints the issue number where a milestone run prints the milestone number. A milestone run prints `🔴 Milestone <number> halted before the PR (cap spent): <items>`.
 
-`gate.js` does not run `e2eTestCmd` in a `solve-issue` run, and the `e2e` gate is `n/a`, when all three hold: `quickIssueGate` is `true`, the run branch starts with `issue/`, and the `destination` gate has at least one selector. The destination tests then prove the issue, and the whole suite first runs at the next milestone's gate. A milestone run, an issue run with no selector and a profile without the key run `e2eTestCmd`.
+With `quickIssueGate` `true`, `gate.js` does not run `e2eTestCmd`, and the `e2e` gate is `n/a`, when every folded `ui` issue has a destination selector of its own, on any run branch. The destination tests then prove each `ui` issue. A `ui` issue with no selector keeps `e2e`, a run with no `ui` issue skips `e2e` as before, and the key is `false` when absent. The key assumes the consumer runs its full suite after the merge, as a CI job on the integration branch, because a selective gate with no full run after it lets a break in a flow no issue touched go unseen.
 
 ## Resume
 

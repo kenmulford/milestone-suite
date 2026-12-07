@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.5.0
+
+- Under `quickIssueGate`, `gate.js` skips the `e2e` gate on any run branch when each `ui` issue the run folded has a destination test, because the `destination` gate already runs that test on its device and the full suite then ran a second time.
+- `gates.json` can hold the status `deferred`: `gate.js` starts no `e2eTestCmd` while `finish.json` holds the current tree and an open must-fix finding, and `engine.js ready` runs the gates again once none is open, because an `e2e` run on a tree that a fix round is about to change is a run spent on the wrong tree.
+- Step 9 of `solve-milestone` starts a fix round only when the fix list holds an entry with `mustFix` true, and a round carries the optional entries of its list, because a round of about 65 minutes plus a gate bought little for optional findings alone, and those findings go to the pull request body with the nits.
+- Existing users: under `quickIssueGate`, a milestone run whose `ui` issues each have a destination test now skips `e2e`. Add a full-suite CI job on the integration branch before setting the key.
+- Existing users: `gates.json` can hold `deferred`.
+- Existing users: optional findings alone no longer start a fix round.
+
 ## 2.4.0
 
 - The build diagnoses a `bug` issue that has no proven `Cause:` line before it fixes it: the implementer builds once with `** DEBUG <letter> - <step> **` breadcrumbs, reads the first missing one as the point of failure, narrows in at most 6 more runs, reads the platform doc, tries every candidate fix in one build and removes each breadcrumb before the commit, because a fix tried suspect by suspect spent builds and could hide the symptom while the cause stayed. The commit body holds the `Cause:` line with the code as `path (anchor)`, the evidence and the doc, and the fix changes the code that line names.
