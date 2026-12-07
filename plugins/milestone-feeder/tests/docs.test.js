@@ -43,6 +43,7 @@ const KEYS = [
   "integrationBranch",
   "nonNegotiables",
   "domainSkills",
+  "testDestinations",
   "integrations.trello",
 ];
 
@@ -85,7 +86,7 @@ test("the README names the five skills", () => {
   for (const skill of SKILLS) has(text, `/${NAME}:${skill}`);
 });
 
-test("the README names the nine keys", () => {
+test("the README names the ten keys", () => {
   const text = readme();
   for (const key of KEYS) has(text, `\`${key}\``);
 });

@@ -6,36 +6,17 @@ const fs = require("node:fs");
 const { spawn, spawnSync } = require("node:child_process");
 
 const { gitEnv } = require("../../hooks/guard/profile.js");
-const { NOFOLLOW, lstatOrNull } = require("./files.js");
+const { readPlain } = require("./files.js");
 
 const KILL_GRACE_MS = 2000;
 
-class Refusal extends Error {}
-
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function readText(file) {
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | NOFOLLOW);
-  try {
-    return fs.readFileSync(fd, "utf8");
-  } finally {
-    fs.closeSync(fd);
-  }
-}
 
 // {kind: none | pid | unknown}. A holder creates the file before it writes its id, so a file with no id is held, not dead.
 function readLock(file) {
-  const st = lstatOrNull(file);
-  if (st === null) return { kind: "none" };
-  if (!st.isFile()) throw new Refusal(`${file} is not a regular file`);
-  let text;
-  try {
-    text = readText(file);
-  } catch (err) {
-    if (err.code === "ENOENT") return { kind: "none" };
-    throw new Refusal(`${file} cannot be read (${err.code || "error"})`);
-  }
-  const id = text.trim();
+  const read = readPlain(file, file, Error);
+  if (read === null) return { kind: "none" };
+  const id = read.bytes.toString("utf8").trim();
   if (/^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))) return { kind: "pid", pid: Number(id) };
   return { kind: "unknown" };
 }
@@ -56,13 +37,13 @@ function tryCreate(file) {
     fd = fs.openSync(file, "wx");
   } catch (err) {
     if (err.code === "EEXIST") return false;
-    throw new Refusal(`${file} cannot be created (${err.code || "error"})`);
+    throw new Error(`${file} cannot be created (${err.code || "error"})`);
   }
   try {
     fs.writeSync(fd, `${process.pid}\n`);
   } catch (err) {
     fs.rmSync(file, { force: true });
-    throw new Refusal(`${file} cannot be written (${err.code || "error"})`);
+    throw new Error(`${file} cannot be written (${err.code || "error"})`);
   } finally {
     fs.closeSync(fd);
   }
@@ -77,7 +58,7 @@ function replaceDead(file, opts) {
     fd = fs.openSync(guard, "wx");
   } catch (err) {
     if (err.code === "EEXIST") return false;
-    throw new Refusal(`${guard} cannot be created (${err.code || "error"})`);
+    throw new Error(`${guard} cannot be created (${err.code || "error"})`);
   }
   try {
     fs.writeSync(fd, `${process.pid}\n`);
@@ -146,4 +127,4 @@ function spawnCommand(command, { shell, cwd, env, fd }) {
   return spawn(command, { shell, cwd, env, stdio: ["ignore", fd, fd], windowsHide: true, detached: process.platform !== "win32" });
 }
 
-module.exports = { takeLock, releaseLock, readLock, commandEnv, killTree, spawnCommand, isLive, KILL_GRACE_MS };
+module.exports = { sleep, takeLock, releaseLock, readLock, commandEnv, killTree, spawnCommand, isLive, KILL_GRACE_MS };

@@ -2,7 +2,7 @@
 
 ## 1.0.3
 
-- The `driver.schema.json` copy follows the contract (#242), because the contract gained `testDestinations` and `quickIssueGate`.
+- The `driver.schema.json` copy follows the contract, because the contract gained `testDestinations` and `quickIssueGate`.
 
 ## 1.0.2
 

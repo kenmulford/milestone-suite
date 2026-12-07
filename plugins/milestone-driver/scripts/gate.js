@@ -6,10 +6,10 @@ const path = require("node:path");
 
 const { readConfig } = require("./read-config.js");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
-const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, DEFER_TO_CI, readRunFile, readRunLog, issuesOf, verifyRef } = require("./engine/state.js");
+const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, DEFER_TO_CI, validDestinationRuns, readRunFile, readRunLog, issuesOf, verifyRef } = require("./engine/state.js");
 const { runGit } = require("../hooks/guard/profile.js");
 const { oneLine, isObject } = require("./shared/text.js");
-const { NOFOLLOW, lstatOrNull } = require("./shared/files.js");
+const { NOFOLLOW, lstatOrNull, readPlain, writeAtomic } = require("./shared/files.js");
 const { folderName } = require("./shared/run-folder.js");
 const { resolveRepo: topFolder } = require("./shared/cli.js");
 const { trackedChanges } = require("./engine/save.js");
@@ -27,15 +27,6 @@ const FLAGS = ["run", "repo"];
 const TREE = /^[0-9a-f]{40,64}$/;
 
 class Refusal extends Error {}
-
-function readText(file) {
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | NOFOLLOW);
-  try {
-    return fs.readFileSync(fd, "utf8");
-  } finally {
-    fs.closeSync(fd);
-  }
-}
 
 // ---- arguments
 
@@ -107,8 +98,9 @@ function isUi(folder, n) {
   const file = path.join(folder, `issue-${n}.md`);
   let text;
   try {
-    if (!fs.lstatSync(file).isFile()) return true;
-    text = readText(file);
+    const read = readPlain(file, file, Error);
+    if (read === null) return true;
+    text = read.bytes.toString("utf8");
   } catch {
     return true;
   }
@@ -170,24 +162,6 @@ async function runGate(name, command, env, repo, folder, st, opts) {
 }
 
 // ---- the destination gate
-
-// The pattern destination.js holds a selector to, restated because a record that breaks it was not written by that script.
-const SELECTOR = /^[A-Za-z0-9_][A-Za-z0-9_./:@-]{0,199}$/;
-
-const validRun = (r) =>
-  isObject(r) &&
-  Number.isSafeInteger(r.issue) &&
-  typeof r.destination === "string" &&
-  typeof r.phase === "string" &&
-  Array.isArray(r.tests) &&
-  r.tests.length > 0 &&
-  r.tests.every((t) => typeof t === "string" && SELECTOR.test(t)) &&
-  typeof r.status === "string" &&
-  (r.exitCode === null || Number.isSafeInteger(r.exitCode)) &&
-  typeof r.log === "string";
-
-// One entry that is not of the recorded shape makes the whole file untrusted, as it does for destination.js.
-const validRuns = (v) => isObject(v) && Array.isArray(v.runs) && v.runs.every(validRun);
 
 // The newest entry of each folded issue for the destination, whatever its status, because the last call of an issue lists every test of it. Sorted by code unit so the text is the same on every machine.
 function selectorsOf(runs, folded, name) {
@@ -299,20 +273,6 @@ const validPrevious = (v) =>
 
 const reusable = (prior, command) => prior.status === "pass" && prior.exitCode === 0 && prior.command === command;
 
-// Written beside and renamed, so a reader never sees half a file and a link at the name is replaced, never written through.
-function writeGates(folder, text) {
-  const file = path.join(folder, "gates.json");
-  const beside = `${file}.${process.pid}.tmp`;
-  try {
-    fs.rmSync(beside, { force: true });
-    fs.writeFileSync(beside, text, { flag: "wx" });
-    fs.renameSync(beside, file);
-  } catch (err) {
-    fs.rmSync(beside, { force: true });
-    throw new Refusal(`${file} cannot be written (${err.code || "error"})`);
-  }
-}
-
 function ensureFolder(folder) {
   if (lstatOrNull(folder) === null) {
     try {
@@ -368,7 +328,7 @@ async function gateCall(argv, opts, st) {
     let plan = [];
     if (isObject(config.testDestinations)) {
       const issues = new Set(foldedOnce());
-      plan = destinationPlan(config, issues, readRunFile(repo, folder, "destinations.json", validRuns));
+      plan = destinationPlan(config, issues, readRunFile(repo, folder, "destinations.json", validDestinationRuns));
       if (plan.length > 0) commands[3] = JSON.stringify(plan.map(({ name, dest, tests }) => [name, dest.cmd, tests]));
     }
     // The plan comes first because the skip of e2e tests it. The skip tests for a selector and never for a pass, so a failing destination still ends the call with exit 1, and a milestone run keeps the whole suite.
@@ -402,7 +362,7 @@ async function gateCall(argv, opts, st) {
     if (opts.beforeWrite) opts.beforeWrite();
     verify("before gates.json was written");
     const text = `${JSON.stringify({ tree, gates })}\n`;
-    writeGates(folder, text);
+    writeAtomic(path.join(folder, "gates.json"), text, Refusal);
     return { status: gates.some((g) => g.status === "fail") ? EXIT_FAIL : 0, stdout: text, stderr: "" };
   } finally {
     releaseLock(st);

@@ -351,7 +351,7 @@ test("--repo is the top folder of a work tree", async () => {
 test("a run folder that does not exist, or is a link, and a destinations.json that does not parse exit 2", POSIX, async () => {
   const w = world();
   profile(w, { Tablet: { cmd: counted(w, "t") } });
-  for (const text of ["{ nope", "[]", "null", '{"runs": {}}', '{"runs": [1]}', '{"runs": [{"issue": "7", "destination": "Tablet", "phase": "build-1"}]}', ""]) {
+  for (const text of ["{ nope", "[]", "null", '{"runs": {}}', '{"runs": [1]}', '{"runs": [{"issue": "7", "destination": "Tablet", "phase": "build-1"}]}', '{"runs": [{"issue": 7, "destination": "Tablet", "phase": "build-1"}]}', ""]) {
     fs.writeFileSync(runsPath(w), text);
     refused(await inproc(w), 2, /destinations\.json/);
     assert.equal(fs.readFileSync(runsPath(w), "utf8"), text);
@@ -507,6 +507,46 @@ test("the joined result carries the exit code of its status, and a result that l
   assert.equal(count(w, "t"), 2);
 });
 
+// A worker killed by SIGKILL, the OOM killer or a reboot leaves its word as `waiting` or `running`, and its pid may belong to an unrelated process by the next call. The test's own pid stands for that process.
+const strayWord = (w, status, expires) =>
+  fs.writeFileSync(
+    workerPath(w),
+    `${JSON.stringify({ pid: process.pid, destination: "Tablet", phase: "build-1", tests: TESTS, status, ...(status === "running" ? { log: logPath(w, 7, 1), left: 5 } : {}), expires })}\n`,
+  );
+
+test("a worker word that is past its expiry is dead whatever process holds its pid, so the same line starts a new worker", async () => {
+  for (const status of ["running", "waiting"]) {
+    const w = world();
+    profile(w, { Tablet: { cmd: counted(w, "t") } });
+    strayWord(w, status, Date.now() - 1000);
+    const started = Date.now();
+    assert.deepEqual(ok(await inproc(w, {}, { waitMs: 20000 })), { status: "pass", exitCode: 0, log: logPath(w, 7, 1), left: 5 }, status);
+    assert.ok(Date.now() - started < 10000, status);
+    assert.equal(count(w, "t"), 1, status);
+    assert.equal(readRuns(w).runs.length, 1, status);
+  }
+});
+
+test("a call that joined a worker whose word expires meanwhile ends with a refusal and not with the rest of its wait", async () => {
+  for (const status of ["running", "waiting"]) {
+    const w = world();
+    profile(w, { Tablet: { cmd: counted(w, "t") } });
+    strayWord(w, status, Date.now() + 400);
+    const started = Date.now();
+    refused(await inproc(w, {}, { waitMs: 20000 }), 2, /ended without a result/);
+    assert.ok(Date.now() - started < 10000, status);
+    assert.equal(count(w, "t"), 0, status);
+  }
+});
+
+test("a worker word with no expiry is no word", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  fs.writeFileSync(workerPath(w), `${JSON.stringify({ pid: process.pid, destination: "Tablet", phase: "build-1", tests: TESTS, status: "waiting" })}\n`);
+  ok(await inproc(w, {}, { waitMs: 20000 }));
+  assert.equal(count(w, "t"), 1);
+});
+
 test("a call of an issue whose worker is at work with another destination, phase or selector list prints busy at once and counts no run", { timeout: 60000 }, async () => {
   const w = world();
   profile(w, { Tablet: { cmd: waiting(w, "t") }, Desktop: { cmd: counted(w, "d") } });
@@ -657,4 +697,36 @@ test("locked-run.js exports the lock, environment, kill and spawn of the gate, a
     assert.doesNotMatch(gate, new RegExp(`(?:function|const|let|var)\\s+${name}\\b`), name);
   }
   assert.match(fs.readFileSync(DEST, "utf8"), /require\("\.\/shared\/locked-run\.js"\)/);
+});
+
+test("the sleep, the atomic write, the selector and the run record are defined once, and gate.js and destination.js require them", () => {
+  assert.equal(typeof require(LOCKED).sleep, "function");
+  assert.equal(typeof require(path.resolve(__dirname, "..", "scripts", "shared", "files.js")).writeAtomic, "function");
+  const state = require(path.resolve(__dirname, "..", "scripts", "engine", "state.js"));
+  assert.ok(state.SELECTOR instanceof RegExp);
+  assert.equal(typeof state.validDestinationRuns, "function");
+  const defined = (name) => new RegExp(`(?:function|const|let|var|class)\\s+${name}\\b`);
+  for (const [file, names] of [
+    [GATE, ["sleep", "writeAtomic", "writeGates", "SELECTOR", "validRun", "validRuns", "readText"]],
+    [DEST, ["sleep", "writeAtomic", "SELECTOR", "validRun"]],
+    [LOCKED, ["Refusal", "readText"]],
+  ]) {
+    const text = fs.readFileSync(file, "utf8");
+    for (const name of names) assert.doesNotMatch(text, defined(name), `${path.basename(file)} ${name}`);
+  }
+  const files = fs.readFileSync(LOCKED, "utf8");
+  assert.match(files, /readPlain/);
+});
+
+test("a run record with a selector that breaks the pattern or no tests is no record, for destination.js as for gate.js", () => {
+  const { SELECTOR, validDestinationRuns } = require(path.resolve(__dirname, "..", "scripts", "engine", "state.js"));
+  assert.equal(SELECTOR.test("-x"), false);
+  assert.equal(SELECTOR.test("a b"), false);
+  assert.equal(SELECTOR.test(TESTS[0]), true);
+  assert.equal(validDestinationRuns({ runs: seed(1) }), true);
+  assert.equal(validDestinationRuns({ runs: seed(1, { tests: ["a b"] }) }), false);
+  assert.equal(validDestinationRuns({ runs: seed(1, { tests: [] }) }), false);
+  assert.equal(validDestinationRuns({ runs: seed(1, { exitCode: "1" }) }), false);
+  assert.equal(validDestinationRuns({ runs: [] }), true);
+  assert.equal(validDestinationRuns({}), false);
 });

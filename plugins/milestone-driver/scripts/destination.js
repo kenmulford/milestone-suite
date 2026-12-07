@@ -10,11 +10,11 @@ const { spawn } = require("node:child_process");
 
 const { readConfig } = require("./read-config.js");
 const { runGit } = require("../hooks/guard/profile.js");
-const { RUN_BRANCH, runFolderOf } = require("./engine/state.js");
+const { RUN_BRANCH, SELECTOR, validDestinationRuns, runFolderOf } = require("./engine/state.js");
 const { oneLine, isObject } = require("./shared/text.js");
-const { NOFOLLOW, lstatOrNull, readPlain, plainFolder } = require("./shared/files.js");
+const { NOFOLLOW, lstatOrNull, readPlain, writeAtomic, plainFolder } = require("./shared/files.js");
 const { resolveRepo: topFolder } = require("./shared/cli.js");
-const { takeLock, releaseLock, commandEnv, killTree, spawnCommand, isLive, KILL_GRACE_MS } = require("./shared/locked-run.js");
+const { sleep, takeLock, releaseLock, commandEnv, killTree, spawnCommand, isLive, KILL_GRACE_MS } = require("./shared/locked-run.js");
 
 const EXIT_FAIL = 1;
 const EXIT_REFUSED = 2;
@@ -27,8 +27,8 @@ const MAX_TESTS = 20;
 const WAIT_MS = 540000;
 const POLL_MS = 500;
 const ATTEMPTS = 5;
-// The command reads the selectors from a variable that a shell splits on spaces, and a selector that starts with `-` would be read as a flag.
-const SELECTOR = /^[A-Za-z0-9_][A-Za-z0-9_./:@-]{0,199}$/;
+// A worker's pid says nothing once the worker is killed by SIGKILL, the OOM killer or a reboot and the pid goes to another process, so each live word of a worker carries the time after which the worker cannot still be at work, and that grace covers the slow ends of a wait and of a kill.
+const EXPIRY_GRACE_MS = 60000;
 const PHASE = /^(build-[1-3]|fix-[1-9][0-9]?)$/;
 const COUNT = /^[1-9][0-9]*$/;
 const RUN_FLAGS = ["repo", "run", "issue", "destination", "phase", "test"];
@@ -48,8 +48,6 @@ class Refusal extends Error {
 
 // The worker leaves a wait it may not finish: another worker of the issue holds the claim, or the run's lock stayed held until the end of the wait.
 class Stop extends Error {}
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ---- arguments
 
@@ -131,8 +129,6 @@ function locate(call) {
   return { repo, main };
 }
 
-const validRun = (r) => isObject(r) && Number.isSafeInteger(r.issue) && typeof r.destination === "string" && typeof r.phase === "string";
-
 function readRuns(folder) {
   const read = readPlain(path.join(folder, "destinations.json"), "destinations.json", Refusal);
   if (read === null) return [];
@@ -142,21 +138,8 @@ function readRuns(folder) {
   } catch {
     throw new Refusal("destinations.json does not parse");
   }
-  if (!isObject(parsed) || !Array.isArray(parsed.runs) || !parsed.runs.every(validRun)) throw new Refusal('destinations.json is not {"runs": [...]} of runs');
+  if (!validDestinationRuns(parsed)) throw new Refusal('destinations.json is not {"runs": [...]} of runs');
   return parsed.runs;
-}
-
-// Written beside and renamed, so a reader never sees half a file and a link at the name is replaced, never written through.
-function writeAtomic(file, text) {
-  const beside = `${file}.${process.pid}.tmp`;
-  try {
-    fs.rmSync(beside, { force: true });
-    fs.writeFileSync(beside, text, { flag: "wx" });
-    fs.renameSync(beside, file);
-  } catch (err) {
-    fs.rmSync(beside, { force: true });
-    throw new Refusal(`${file} cannot be written (${err.code || "error"})`);
-  }
 }
 
 const sameRun = (call) => (r) => r.issue === call.issue && r.destination === call.destination && r.phase === call.phase;
@@ -164,7 +147,7 @@ const leftOf = (runs, call) => Math.max(0, BOUND - runs.filter(sameRun(call)).le
 
 // ---- the worker's file
 
-// What a repeated line finds its worker by: {pid, destination, phase, tests, status} and, by status, log and left (running), result (done, busy) or code and message (refused).
+// What a repeated line finds its worker by: {pid, destination, phase, tests, status} and, by status, expires (waiting, running, in ms since the epoch), log and left (running), result (done, busy) or code and message (refused).
 function readState(file) {
   let value;
   try {
@@ -183,11 +166,15 @@ function readState(file) {
     Array.isArray(value.tests) &&
     value.tests.every((t) => typeof t === "string") &&
     [...LIVE, ...FINAL].includes(value.status) &&
+    (!LIVE.includes(value.status) || Number.isSafeInteger(value.expires)) &&
     (value.status !== "running" || (typeof value.log === "string" && Number.isSafeInteger(value.left))) &&
     (!["done", "busy"].includes(value.status) || (isObject(value.result) && typeof value.result.status === "string")) &&
     (value.status !== "refused" || (typeof value.message === "string" && typeof value.code === "number"));
   return fine ? value : null;
 }
+
+// A live word past its expiry is a dead worker's, whoever holds the pid now.
+const expired = (s) => LIVE.includes(s.status) && Date.now() > s.expires;
 
 const sameKey = (s, call) => s.destination === call.destination && s.phase === call.phase && JSON.stringify(s.tests) === JSON.stringify(call.tests);
 
@@ -215,14 +202,14 @@ async function follow(ctx, pid, child) {
     child.once("exit", () => (exited = true));
     child.once("error", () => (exited = true));
   }
-  const alive = () => (child !== null ? !exited : isLive(pid));
+  const alive = (s) => (child !== null ? !exited : isLive(pid) && !(s !== null && expired(s)));
   const ownWord = () => {
     const s = readState(ctx.stateFile);
     return s !== null && s.pid === pid ? s : null;
   };
   for (;;) {
     let s = ownWord();
-    if ((s === null || !FINAL.includes(s.status)) && !alive()) {
+    if ((s === null || !FINAL.includes(s.status)) && !alive(s)) {
       // Its last word can land between the read and the check of its life.
       s = ownWord();
       if (s === null) return GONE;
@@ -254,7 +241,7 @@ async function runCall(argv, opts) {
     const runs = readRuns(folder);
     const state = readState(ctx.stateFile);
     let seen = null;
-    if (state !== null && LIVE.includes(state.status) && isLive(state.pid)) {
+    if (state !== null && LIVE.includes(state.status) && isLive(state.pid) && !expired(state)) {
       if (!sameKey(state, call)) return reply({ status: "busy", left: leftOf(runs, call) });
       seen = state.pid;
     } else if (state !== null && state.status === "done" && sameKey(state, call)) {
@@ -378,10 +365,10 @@ async function underLock(ctx, st, say, opts) {
   // The two variables come last, so a key of either name in `env` never wins.
   const env = commandEnv({ ...process.env }, { ...entry.env, MILESTONE_TESTS: call.tests.join(" "), MILESTONE_DESTINATION: call.destination });
   if (opts.onStart) opts.onStart({ timeoutMs });
-  say({ status: "running", log, left });
+  say({ status: "running", log, left, expires: Date.now() + timeoutMs + 2 * KILL_GRACE_MS + EXPIRY_GRACE_MS });
   const outcome = await runCommand(entry.cmd, env, repo, log, st, timeoutMs, call.shell ?? true);
   runs.push({ issue: call.issue, destination: call.destination, phase: call.phase, tests: call.tests, status: outcome.status, exitCode: outcome.exitCode, log });
-  writeAtomic(path.join(folder, "destinations.json"), `${JSON.stringify({ runs })}\n`);
+  writeAtomic(path.join(folder, "destinations.json"), `${JSON.stringify({ runs })}\n`, Refusal);
   return { status: "done", result: { status: outcome.status, exitCode: outcome.exitCode, log, left } };
 }
 
@@ -391,7 +378,7 @@ async function workCall(argv, opts, st, claim) {
   const folder = runFolder(main, call.run);
   const pollMs = call.pollMs ?? POLL_MS;
   const stateFile = path.join(folder, `destination-${call.issue}.worker`);
-  const say = (patch) => writeAtomic(stateFile, `${JSON.stringify({ pid: process.pid, destination: call.destination, phase: call.phase, tests: call.tests, ...patch })}\n`);
+  const say = (patch) => writeAtomic(stateFile, `${JSON.stringify({ pid: process.pid, destination: call.destination, phase: call.phase, tests: call.tests, ...patch })}\n`, Refusal);
 
   // One worker per issue: a worker that finds the claim held leaves at once, and the call that started it looks again.
   try {
@@ -408,7 +395,7 @@ async function workCall(argv, opts, st, claim) {
 
   let word;
   try {
-    say({ status: "waiting" });
+    say({ status: "waiting", expires: call.until + EXPIRY_GRACE_MS });
     try {
       await takeLock(path.join(folder, "gate.lock"), st, {
         pollMs,

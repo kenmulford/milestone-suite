@@ -34,7 +34,22 @@ function readPlain(file, what, Fail) {
       fs.closeSync(fd);
     }
   } catch (err) {
+    // The file went between the lstat and the open.
+    if (err.code === "ENOENT") return null;
     throw new Fail(`${what} cannot be read: ${oneLine(err.message)}`);
+  }
+}
+
+// Written beside and renamed, so a reader never sees half a file and a link at the name is replaced, never written through.
+function writeAtomic(file, text, Fail) {
+  const beside = `${file}.${process.pid}.tmp`;
+  try {
+    fs.rmSync(beside, { force: true });
+    fs.writeFileSync(beside, text, { flag: "wx" });
+    fs.renameSync(beside, file);
+  } catch (err) {
+    fs.rmSync(beside, { force: true });
+    throw new Fail(`${file} cannot be written (${err.code || "error"})`);
   }
 }
 
@@ -49,4 +64,4 @@ function plainFolder(repo, folder) {
   return true;
 }
 
-module.exports = { NOFOLLOW, lstatOrNull, readPlain, plainFolder };
+module.exports = { NOFOLLOW, lstatOrNull, readPlain, writeAtomic, plainFolder };

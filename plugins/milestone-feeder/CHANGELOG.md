@@ -2,9 +2,9 @@
 
 ## 2.2.0
 
-- The author names a destination in a bug's regression criterion (#249): `config.js` prints `testDestinations`, `file` passes its names to `author`, and `issue-author` writes the criterion with the name as written when the report ties the bug to that platform, because the driver ties an issue to a destination by that name and the author was handed none, so a run took the device's name from the repo's docs.
+- The author names a destination in a bug's regression criterion: `config.js` prints `testDestinations`, `file` passes its names to `author`, and `issue-author` writes the criterion with the name as written when the report ties the bug to that platform, because the driver ties an issue to a destination by that name and the author was handed none, so a run took the device's name from the repo's docs.
 - `file` ends a created issue with `Next: /milestone-driver:solve-issue <number> builds it alone.`, because the bug was built with six other issues and its build started 8 minutes late.
-- The description of `file/SKILL.md` opens "This skill should be used when" (#251), because plugin skills name their use in the third person.
+- The description of `file/SKILL.md` opens "This skill should be used when", because plugin skills name their use in the third person.
 
 ## 2.1.0
 

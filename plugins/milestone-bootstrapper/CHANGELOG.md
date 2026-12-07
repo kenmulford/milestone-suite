@@ -2,7 +2,7 @@
 
 ## 1.3.0
 
-- `plan` carries existing values of `testDestinations` and `quickIssueGate`, and `write-config.js` accepts them (#242), because the driver and feeder read the two keys and `update` would otherwise propose them unset.
+- `plan` carries existing values of `testDestinations` and `quickIssueGate`, and `write-config.js` accepts them, because the driver and feeder read the two keys and `update` would otherwise propose them unset.
 
 ## 1.2.0
 
