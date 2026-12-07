@@ -3,9 +3,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawn, spawnSync } = require("node:child_process");
 
-const { gitEnv } = require("../hooks/guard/profile.js");
 const { readConfig } = require("./read-config.js");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
 const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, DEFER_TO_CI, readRunFile, readRunLog, issuesOf, verifyRef } = require("./engine/state.js");
@@ -15,13 +13,13 @@ const { NOFOLLOW, lstatOrNull } = require("./shared/files.js");
 const { folderName } = require("./shared/run-folder.js");
 const { resolveRepo: topFolder } = require("./shared/cli.js");
 const { trackedChanges } = require("./engine/save.js");
+const { takeLock, releaseLock, commandEnv, killTree, spawnCommand, KILL_GRACE_MS } = require("./shared/locked-run.js");
 
 const EXIT_FAIL = 1;
 const EXIT_REFUSED = 2;
 const EXIT_PROFILE = 3;
 // The main session's call has a timeout of 7200000 ms, so the wait for a live holder has none of its own.
 const POLL_MS = 1000;
-const KILL_GRACE_MS = 2000;
 const NAMES = GATE_NAMES;
 const COMMAND_KEY = { unit: "unitTestCmd", preflight: "preflightCmd", e2e: "e2eTestCmd" };
 const STATUS = GATE_STATUS;
@@ -29,8 +27,6 @@ const FLAGS = ["run", "repo"];
 const TREE = /^[0-9a-f]{40,64}$/;
 
 class Refusal extends Error {}
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function readText(file) {
   const fd = fs.openSync(file, fs.constants.O_RDONLY | NOFOLLOW);
@@ -123,127 +119,7 @@ function isUi(folder, n) {
   return line.slice("Labels:".length).replace(/^ /, "").split(", ").some((label) => label.toLowerCase() === "ui");
 }
 
-// ---- the lock
-
-// {kind: none | pid | unknown}. A holder creates the file before it writes its id, so a file with no id is held, not dead.
-function readLock(file) {
-  const st = lstatOrNull(file);
-  if (st === null) return { kind: "none" };
-  if (!st.isFile()) throw new Refusal(`${file} is not a regular file`);
-  let text;
-  try {
-    text = readText(file);
-  } catch (err) {
-    if (err.code === "ENOENT") return { kind: "none" };
-    throw new Refusal(`${file} cannot be read (${err.code || "error"})`);
-  }
-  const id = text.trim();
-  if (/^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))) return { kind: "pid", pid: Number(id) };
-  return { kind: "unknown" };
-}
-
-// EPERM is a live process of another user, and any other error is not proof of death.
-function isLive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err.code !== "ESRCH";
-  }
-}
-
-function tryCreate(file) {
-  let fd;
-  try {
-    fd = fs.openSync(file, "wx");
-  } catch (err) {
-    if (err.code === "EEXIST") return false;
-    throw new Refusal(`${file} cannot be created (${err.code || "error"})`);
-  }
-  try {
-    fs.writeSync(fd, `${process.pid}\n`);
-  } catch (err) {
-    fs.rmSync(file, { force: true });
-    throw new Refusal(`${file} cannot be written (${err.code || "error"})`);
-  } finally {
-    fs.closeSync(fd);
-  }
-  return true;
-}
-
-// Only the call that holds the exclusive file beside the lock replaces a dead one, and it reads the lock again under it: two waiters that read the same dead id would otherwise each take it, or one would remove a lock a live call took in between. The section is synchronous, so a signal cannot stop it half done.
-function replaceDead(file, opts) {
-  const guard = `${file}.replace`;
-  let fd;
-  try {
-    fd = fs.openSync(guard, "wx");
-  } catch (err) {
-    if (err.code === "EEXIST") return false;
-    throw new Refusal(`${guard} cannot be created (${err.code || "error"})`);
-  }
-  try {
-    fs.writeSync(fd, `${process.pid}\n`);
-    fs.closeSync(fd);
-    if (opts.afterGuard) opts.afterGuard();
-    const now = readLock(file);
-    if (now.kind === "none") return tryCreate(file);
-    if (now.kind !== "pid" || isLive(now.pid)) return false;
-    fs.rmSync(file);
-    return tryCreate(file);
-  } finally {
-    fs.rmSync(guard, { force: true });
-  }
-}
-
-async function takeLock(file, st, opts) {
-  for (;;) {
-    if (tryCreate(file)) {
-      st.lockFile = file;
-      return;
-    }
-    const seen = readLock(file);
-    if (seen.kind === "none") continue;
-    if (seen.kind === "pid" && !isLive(seen.pid) && replaceDead(file, opts)) {
-      st.lockFile = file;
-      return;
-    }
-    if (opts.onWait) opts.onWait();
-    await sleep(opts.pollMs);
-  }
-}
-
-// A lock another call replaced is that call's, so this one goes only when it still names this process.
-function releaseLock(st) {
-  const file = st.lockFile;
-  st.lockFile = null;
-  if (file === null) return;
-  try {
-    const seen = readLock(file);
-    if (seen.kind === "pid" && seen.pid === process.pid) fs.rmSync(file, { force: true });
-  } catch {
-    // A lock that cannot be read is left for its owner.
-  }
-}
-
 // ---- running a gate
-
-function commandEnv(base, extra) {
-  const env = gitEnv({}, base);
-  for (const [key, value] of Object.entries(extra)) {
-    if (key !== "__proto__" && ["string", "number", "boolean"].includes(typeof value)) env[key] = String(value);
-  }
-  return env;
-}
-
-function killTree(child, signal) {
-  if (child.pid === undefined) return;
-  try {
-    if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-    else process.kill(-child.pid, signal);
-  } catch {
-    // The group is already gone.
-  }
-}
 
 // The child's stdout and stderr are the log file, opened without following a link, and its stdin is closed. A start that cannot happen, a signal and a spawn error are `fail` with no exit code.
 function runGate(name, command, env, repo, folder, st, opts) {
@@ -268,8 +144,7 @@ function runGate(name, command, env, repo, folder, st, opts) {
     };
     let child;
     try {
-      // A process group on POSIX, so a signal stops the shell and everything it started.
-      child = spawn(command, { shell: opts.shell, cwd: repo, env, stdio: ["ignore", fd, fd], windowsHide: true, detached: process.platform !== "win32" });
+      child = spawnCommand(command, { shell: opts.shell, cwd: repo, env, fd });
     } catch {
       finish(null);
       return;

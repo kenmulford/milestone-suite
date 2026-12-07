@@ -1,0 +1,660 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawn, spawnSync } = require("node:child_process");
+const { test } = require("node:test");
+
+const { repoPool, isolateGit, cleanEnv } = require("../../../tests/helpers/repo.js");
+const { tempPool } = require("../../../tests/helpers/temp.js");
+
+isolateGit();
+
+const DEST = path.resolve(__dirname, "..", "scripts", "destination.js");
+const GATE = path.resolve(__dirname, "..", "scripts", "gate.js");
+const LOCKED = path.resolve(__dirname, "..", "scripts", "shared", "locked-run.js");
+const { execute } = require(DEST);
+const NODE = process.execPath;
+const RUN = "milestone-7-tablet";
+const TESTS = ["UiTests/SheetTests/testStaysOpen", "UiTests/SheetTests/testKeepsFocus"];
+const POSIX = { skip: process.platform === "win32" && "needs POSIX signals, a POSIX shell or a link" };
+const MISSING_PROFILE = "No .milestone-config/driver.json. Run /milestone-bootstrapper:plan.";
+const BASE = { integrationBranch: "main", protectedBranch: "production", sourceGlobs: ["src/**"] };
+
+const newRepo = repoPool();
+const temp = tempPool();
+
+// Every test command is this one file, started with the Node of this process.
+const PROBE = `"use strict";
+const fs = require("node:fs");
+const [mode, a, b, c] = process.argv.slice(2);
+const bump = (file) => {
+  fs.appendFileSync(file, "x\\n");
+  return fs.readFileSync(file, "utf8").split("\\n").length - 1;
+};
+if (mode === "code") {
+  console.log("run " + bump(a));
+  process.exitCode = Number(fs.readFileSync(b, "utf8").trim());
+} else if (mode === "exit") process.exitCode = Number(a);
+else if (mode === "noise") {
+  console.log("OUT-NOISE");
+  console.error("ERR-NOISE");
+} else if (mode === "stdin") {
+  process.stdin.resume();
+  process.stdin.on("end", () => console.log("stdin-closed"));
+} else if (mode === "env") {
+  fs.writeFileSync(a, JSON.stringify(Object.fromEntries(b.split(",").map((k) => [k, process.env[k] ?? null]))));
+} else if (mode === "dump") {
+  bump(c);
+  fs.writeFileSync(a, JSON.stringify({ cwd: process.cwd(), tag: b }));
+} else if (mode === "hold") {
+  fs.writeFileSync(a, String(process.pid));
+  setInterval(() => {}, 1000);
+} else if (mode === "stubborn") {
+  process.on("SIGTERM", () => {});
+  fs.writeFileSync(a, String(process.pid));
+  setInterval(() => {}, 1000);
+} else if (mode === "wait") {
+  bump(a);
+  const timer = setInterval(() => {
+    let text = "";
+    try {
+      text = fs.readFileSync(b, "utf8").trim();
+    } catch {}
+    if (text !== "") {
+      clearInterval(timer);
+      process.exitCode = Number(text);
+    }
+  }, 20);
+} else if (mode === "lock") {
+  const text = fs.readFileSync(a, "utf8");
+  fs.writeFileSync(b, JSON.stringify({ text }));
+} else if (mode === "relock") {
+  fs.writeFileSync(a, b);
+  fs.writeFileSync(c, String(process.pid));
+  setInterval(() => {}, 1000);
+} else if (mode === "link") fs.symlinkSync(a, b);
+else if (mode === "write") fs.writeFileSync(a, b);
+`;
+
+const q = (p) => `"${p}"`;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(fn, ms = 10000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = fn();
+    if (value) return value;
+    if (Date.now() > end) throw new Error("waitFor timed out");
+    await sleep(20);
+  }
+}
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code !== "ESRCH";
+  }
+};
+const deadPid = () => spawnSync(NODE, ["--version"]).pid;
+
+function world({ run = RUN } = {}) {
+  const repo = newRepo();
+  const root = repo.root;
+  fs.mkdirSync(path.join(root, ".milestone-config"));
+  fs.writeFileSync(path.join(root, "probe.js"), PROBE);
+  const w = {
+    repo,
+    root,
+    run,
+    git: (...args) => repo.git(args),
+    file: (name) => path.join(root, name),
+    folder: path.join(root, ".milestone-config", ".runtime", "driver", run.replaceAll("/", "-")),
+  };
+  fs.mkdirSync(w.folder, { recursive: true });
+  profile(w, { Tablet: { cmd: cmd(w, "exit", "0") } });
+  return w;
+}
+
+function profile(w, destinations, extra = {}, at = w.root) {
+  fs.mkdirSync(path.join(at, ".milestone-config"), { recursive: true });
+  const body = { ...BASE, ...extra };
+  if (destinations !== undefined) body.testDestinations = destinations;
+  fs.writeFileSync(path.join(at, ".milestone-config", "driver.json"), JSON.stringify(body));
+}
+
+const cmd = (w, ...args) => [q(NODE), q(path.join(w.root, "probe.js")), ...args.map(q)].join(" ");
+const counted = (w, name, code = 0) => {
+  fs.writeFileSync(w.file(`code-${name}`), String(code));
+  return cmd(w, "code", w.file(`c-${name}`), w.file(`code-${name}`));
+};
+const setCode = (w, name, code) => fs.writeFileSync(w.file(`code-${name}`), String(code));
+const count = (w, name) => {
+  try {
+    return fs.readFileSync(w.file(`c-${name}`), "utf8").split("\n").length - 1;
+  } catch {
+    return 0;
+  }
+};
+// A command that starts, counts itself and stays at work until the test writes its exit code into the release file.
+const waiting = (w, name) => cmd(w, "wait", w.file(`c-${name}`), w.file(`release-${name}`));
+const release = (w, name, code = 0) => fs.writeFileSync(w.file(`release-${name}`), String(code));
+
+const runsPath = (w) => path.join(w.folder, "destinations.json");
+const readRuns = (w) => JSON.parse(fs.readFileSync(runsPath(w), "utf8"));
+const lockPath = (w) => path.join(w.folder, "gate.lock");
+const claimPath = (w, n = 7) => path.join(w.folder, `destination-${n}.lock`);
+const workerPath = (w, n = 7) => path.join(w.folder, `destination-${n}.worker`);
+const logPath = (w, n, count2) => path.join(w.folder, `destination-${n}-${count2}.log`);
+const seedRuns = (w, runs) => fs.writeFileSync(runsPath(w), `${JSON.stringify({ runs })}\n`);
+const seed = (n, extra = {}) =>
+  Array.from({ length: n }, () => ({ issue: 7, destination: "Tablet", phase: "build-1", tests: TESTS, status: "fail", exitCode: 1, log: "x", ...extra }));
+
+function argv(w, o = {}) {
+  const f = { repo: w.root, run: w.run, issue: "7", destination: "Tablet", phase: "build-1", ...o };
+  const tests = o.tests ?? TESTS;
+  return ["run", "--repo", f.repo, "--run", f.run, "--issue", f.issue, "--destination", f.destination, "--phase", f.phase, ...tests.flatMap((t) => ["--test", t])];
+}
+const cli = (w, o = {}, env = {}, cwd = w.root) => spawnSync(NODE, [DEST, ...argv(w, o)], { cwd, env: { ...w.repo.env, ...env }, encoding: "utf8", timeout: 60000 });
+// The in-process call shortens the wait and the polling, and the worker it starts reads them from its argument line.
+const inproc = (w, o = {}, options = {}) => execute(argv(w, o), { pollMs: 20, waitMs: 8000, ...options });
+
+function ok(r, status = 0) {
+  assert.equal(r.status, status, r.stdout + r.stderr);
+  assert.equal(r.stderr, "");
+  const lines = r.stdout.split("\n");
+  assert.equal(lines.length, 2, r.stdout);
+  assert.equal(lines[1], "");
+  const out = JSON.parse(lines[0]);
+  assert.deepEqual(Object.keys(out), ["status", "exitCode", "log", "left"]);
+  return out;
+}
+
+function refused(r, status, pattern) {
+  assert.equal(r.status, status, r.stdout + r.stderr);
+  assert.equal(r.stdout, "");
+  const lines = r.stderr.split("\n");
+  assert.equal(lines.length, 2, r.stderr);
+  assert.equal(lines[1], "");
+  assert.match(lines[0], pattern);
+}
+
+const listing = (w) => fs.readdirSync(w.folder).sort();
+const lockGone = (w) => {
+  assert.ok(!fs.existsSync(lockPath(w)), "gate.lock is still there");
+  assert.ok(!fs.existsSync(`${lockPath(w)}.replace`), "gate.lock.replace is still there");
+};
+
+// ---- the result
+
+test("a command that exits 1 gives fail and one entry, and the same call with exit 0 gives pass and a second", () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t", 1) } });
+  assert.ok(!fs.existsSync(runsPath(w)));
+  const first = ok(cli(w), 1);
+  assert.deepEqual(first, { status: "fail", exitCode: 1, log: logPath(w, 7, 1), left: 5 });
+  assert.equal(path.isAbsolute(first.log), true);
+  assert.equal(readRuns(w).runs.length, 1);
+  setCode(w, "t", 0);
+  const second = ok(cli(w), 0);
+  assert.deepEqual(second, { status: "pass", exitCode: 0, log: logPath(w, 7, 2), left: 4 });
+  const { runs } = readRuns(w);
+  assert.equal(runs.length, 2);
+  assert.deepEqual(Object.keys(runs[0]), ["issue", "destination", "phase", "tests", "status", "exitCode", "log"]);
+  assert.deepEqual(runs[0], { issue: 7, destination: "Tablet", phase: "build-1", tests: TESTS, status: "fail", exitCode: 1, log: first.log });
+  assert.deepEqual(runs[1], { issue: 7, destination: "Tablet", phase: "build-1", tests: TESTS, status: "pass", exitCode: 0, log: second.log });
+  assert.equal(count(w, "t"), 2);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(runsPath(w), "utf8"))), ["runs"]);
+  lockGone(w);
+});
+
+test("the log number is one more than the entries that name the issue, whatever their destination and phase", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: cmd(w, "exit", "0") }, Desktop: { cmd: cmd(w, "exit", "0") } });
+  seedRuns(w, [...seed(2), ...seed(1, { issue: 8 }), ...seed(1, { destination: "Desktop", phase: "fix-1" })]);
+  const out = ok(await inproc(w));
+  assert.equal(out.log, logPath(w, 7, 4));
+  assert.equal(ok(await inproc(w, { issue: "8" })).log, logPath(w, 8, 2));
+  assert.equal(ok(await inproc(w, { issue: "9" })).log, logPath(w, 9, 1));
+  assert.equal(readRuns(w).runs.length, 7);
+});
+
+test("the command runs in --repo with the environment of the call, the entry's env and the two variables last", { timeout: 60000 }, () => {
+  const w = world();
+  const names = "MILESTONE_TESTS,MILESTONE_DESTINATION,ENTRY_VAR,SHARED,OTHER_VAR,GIT_AUTHOR_NAME,GIT_INDEX_FILE,GIT_DIR,GIT_WORK_TREE,GIT_LITERAL_PATHSPECS";
+  profile(w, { Tablet: { cmd: cmd(w, "env", w.file("env.json"), names), env: { ENTRY_VAR: "entry", SHARED: "entry", MILESTONE_TESTS: "evil", MILESTONE_DESTINATION: "evil" } } });
+  const bogus = path.join(w.root, "no-such");
+  const env = { OTHER_VAR: "kept", SHARED: "call", GIT_AUTHOR_NAME: "caller", GIT_INDEX_FILE: bogus, GIT_DIR: bogus, GIT_WORK_TREE: bogus, GIT_LITERAL_PATHSPECS: "1" };
+  ok(cli(w, {}, env, temp("destination-cwd-")));
+  assert.deepEqual(JSON.parse(fs.readFileSync(w.file("env.json"), "utf8")), {
+    MILESTONE_TESTS: TESTS.join(" "),
+    MILESTONE_DESTINATION: "Tablet",
+    ENTRY_VAR: "entry",
+    SHARED: "entry",
+    OTHER_VAR: "kept",
+    GIT_AUTHOR_NAME: "caller",
+    GIT_INDEX_FILE: null,
+    GIT_DIR: null,
+    GIT_WORK_TREE: null,
+    GIT_LITERAL_PATHSPECS: null,
+  });
+});
+
+test("the command's working folder is --repo", () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: cmd(w, "dump", w.file("where.json"), "main", w.file("c-where")) } });
+  ok(cli(w, {}, {}, temp("destination-cwd-")));
+  assert.equal(JSON.parse(fs.readFileSync(w.file("where.json"), "utf8")).cwd, w.root);
+});
+
+test("the output of the command goes to the log alone, its stdin is closed and the call prints one line", () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: cmd(w, "noise") }, Desktop: { cmd: cmd(w, "stdin") } });
+  const noisy = ok(cli(w));
+  assert.equal(fs.readFileSync(noisy.log, "utf8").replace(/\r/g, ""), "OUT-NOISE\nERR-NOISE\n");
+  const quiet = ok(cli(w, { destination: "Desktop" }));
+  assert.equal(fs.readFileSync(quiet.log, "utf8").trim(), "stdin-closed");
+});
+
+test("a selector of 200 characters runs and one of 201 is refused", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  const long = `a${"b".repeat(199)}`;
+  ok(await inproc(w, { tests: [long] }));
+  assert.equal(readRuns(w).runs[0].tests[0], long);
+  refused(await inproc(w, { tests: [`${long}b`] }), 2, /--test/);
+  assert.equal(count(w, "t"), 1);
+});
+
+// ---- refusals
+
+test("a profile with no testDestinations or with none in it refuses --destination with one line, starts nothing and writes nothing", async () => {
+  const w = world();
+  const before = listing(w);
+  for (const destinations of [undefined, {}]) {
+    profile(w, destinations);
+    refused(await inproc(w), 2, /--destination Tablet is not an entry of testDestinations/);
+    assert.deepEqual(listing(w), before);
+  }
+});
+
+test("--test -x, a b and a;b and --destination Phone exit 2 with empty stdout and start no command", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  const before = listing(w);
+  for (const bad of ["-x", "a b", "a;b", "", "/abs", ".hidden", "a\nb", "a$(x)", "a`b`", "a'b", 'a"b', "-", "a|b", "a&b", "a>b"]) {
+    refused(await inproc(w, { tests: [TESTS[0], bad] }), 2, /--test/);
+  }
+  refused(await inproc(w, { destination: "Phone" }), 2, /--destination Phone is not an entry/);
+  refused(await inproc(w, { destination: "constructor" }), 2, /--destination constructor is not an entry/);
+  assert.equal(count(w, "t"), 0);
+  assert.deepEqual(listing(w), before);
+});
+
+test("each missing, repeated or malformed flag exits 2 with one line and starts nothing", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  const before = listing(w);
+  const good = argv(w);
+  const without = (flag) => {
+    const i = good.indexOf(flag);
+    return [...good.slice(0, i), ...good.slice(i + 2)];
+  };
+  const cases = [
+    [],
+    ["start"],
+    ["run"],
+    ...["--repo", "--run", "--issue", "--destination", "--phase"].map(without),
+    good.filter((_, i) => i < good.indexOf("--test")),
+    [...good, ...Array.from({ length: 19 }, () => ["--test", "a"]).flat()],
+    [...good, "--issue", "7"],
+    [...good, "--repo", w.root],
+    [...good, "--run", RUN],
+    [...good, "--destination", "Tablet"],
+    [...good, "--phase", "build-1"],
+    [...good, "--bogus", "x"],
+    [...good, "extra"],
+    [...good, "--until", "5"],
+    [...good, "--shell", "sh"],
+    [...good, "--poll-ms", "5"],
+    [...good, "--timeout-ms", "5"],
+    [...good.slice(0, -1)],
+  ];
+  for (const given of cases) refused(await execute(given), 2, /./);
+  for (const bad of ["0", "07", "+7", "7.0", "1e1", " 7", "-7", "", "9007199254740993", "x"]) refused(await inproc(w, { issue: bad }), 2, /--issue/);
+  for (const bad of ["main", "../x", "milestone-7/../x", "milestone-0-x", "issue/7/x", "milestone-7-A", "", "milestone-7-t\n"]) refused(await inproc(w, { run: bad }), 2, /--run/);
+  for (const bad of ["build-0", "build-4", "fix-0", "fix-100", "fix-01", "build-1 ", "Build-1", "", "build-1\n", "fix-"]) refused(await inproc(w, { phase: bad }), 2, /--phase/);
+  assert.equal(count(w, "t"), 0);
+  assert.deepEqual(listing(w), before);
+});
+
+test("21 selectors are refused and 20 run", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  const tests = Array.from({ length: 21 }, (_, i) => `t${i}`);
+  refused(await inproc(w, { tests }), 2, /--test/);
+  assert.equal(count(w, "t"), 0);
+  ok(await inproc(w, { tests: tests.slice(0, 20) }));
+  assert.equal(count(w, "t"), 1);
+});
+
+test("--repo is the top folder of a work tree", async () => {
+  const w = world();
+  fs.mkdirSync(w.file("sub"));
+  refused(await inproc(w, { repo: w.file("sub") }), 2, /--repo/);
+  refused(await inproc(w, { repo: w.file("no-such") }), 2, /--repo/);
+});
+
+test("a run folder that does not exist, or is a link, and a destinations.json that does not parse exit 2", POSIX, async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  for (const text of ["{ nope", "[]", "null", '{"runs": {}}', '{"runs": [1]}', '{"runs": [{"issue": "7", "destination": "Tablet", "phase": "build-1"}]}', ""]) {
+    fs.writeFileSync(runsPath(w), text);
+    refused(await inproc(w), 2, /destinations\.json/);
+    assert.equal(fs.readFileSync(runsPath(w), "utf8"), text);
+  }
+  fs.rmSync(runsPath(w));
+  fs.mkdirSync(runsPath(w));
+  refused(await inproc(w), 2, /destinations\.json/);
+  fs.rmSync(runsPath(w), { recursive: true });
+  const moved = path.join(path.dirname(w.folder), "moved");
+  fs.renameSync(w.folder, moved);
+  refused(await inproc(w), 2, /run folder/);
+  fs.symlinkSync(moved, w.folder);
+  refused(await inproc(w), 2, /run folder/);
+  assert.equal(count(w, "t"), 0);
+  assert.deepEqual(fs.readdirSync(moved), []);
+});
+
+test("the flags are judged first, then the profile, then the destination, the run folder and destinations.json", async () => {
+  const w = world();
+  fs.rmSync(path.join(w.root, ".milestone-config", "driver.json"));
+  refused(await inproc(w, { issue: "x" }), 2, /--issue/);
+  refused(await inproc(w, { destination: "Phone" }), 3, new RegExp(`^${MISSING_PROFILE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+  fs.writeFileSync(path.join(w.root, ".milestone-config", "driver.json"), "{ not json");
+  refused(await inproc(w), 3, /^driver\.json: invalid JSON$/);
+  profile(w, { Tablet: {} });
+  refused(await inproc(w, { destination: "Phone" }), 3, /^driver\.json: testDestinations\.Tablet\.cmd must be a string$/);
+  profile(w, { Tablet: { cmd: "x" } });
+  fs.writeFileSync(runsPath(w), "{ nope");
+  fs.rmSync(w.folder, { recursive: true });
+  refused(await inproc(w, { destination: "Phone" }), 2, /--destination Phone/);
+  refused(await inproc(w), 2, /run folder/);
+  fs.mkdirSync(w.folder, { recursive: true });
+  fs.writeFileSync(runsPath(w), "{ nope");
+  refused(await inproc(w), 2, /destinations\.json/);
+});
+
+test("a common git folder that is not named .git names no main working folder and exits 3", () => {
+  const base = temp("destination-separate-");
+  const work = path.join(base, "work");
+  const made = spawnSync("git", ["init", "--separate-git-dir", path.join(base, "store.git"), work], { env: cleanEnv(), encoding: "utf8" });
+  assert.equal(made.status, 0, made.stderr);
+  const real = fs.realpathSync.native(work);
+  const r = spawnSync(NODE, [DEST, ...argv({ root: real, run: RUN })], { cwd: real, env: cleanEnv(), encoding: "utf8" });
+  refused(r, 3, /not named \.git/);
+  assert.deepEqual(fs.readdirSync(real).filter((n) => n !== ".git"), []);
+});
+
+// ---- the main working folder
+
+test("a driver.json changed in a linked worktree changes no command, and the entry lands in the main folder's run folder", () => {
+  const w = world();
+  const linked = w.repo.worktree;
+  profile(w, { Tablet: { cmd: cmd(w, "dump", w.file("which.json"), "main", w.file("c-which")) } });
+  profile(w, { Tablet: { cmd: cmd(w, "dump", w.file("which.json"), "linked", w.file("c-which")) } }, {}, linked);
+  ok(cli(w, { repo: linked }, {}, linked));
+  assert.deepEqual(JSON.parse(fs.readFileSync(w.file("which.json"), "utf8")), { cwd: fs.realpathSync.native(linked), tag: "main" });
+  assert.equal(readRuns(w).runs.length, 1);
+  assert.ok(!fs.existsSync(path.join(linked, ".milestone-config", ".runtime")));
+  // A profile the main folder lacks is not found in the linked one.
+  fs.rmSync(path.join(w.root, ".milestone-config", "driver.json"));
+  refused(cli(w, { repo: linked }, {}, linked), 3, /./);
+});
+
+// ---- bound and phases
+
+test("the seventh call of one issue, destination and phase is bound and starts nothing, and build-2 runs after six of build-1", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") }, Desktop: { cmd: counted(w, "d") } });
+  seedRuns(w, seed(6));
+  const before = fs.readFileSync(runsPath(w), "utf8");
+  const files = listing(w);
+  const r = await inproc(w);
+  assert.equal(r.stdout, '{"status":"bound","exitCode":null,"log":null,"left":0}\n');
+  assert.equal(r.status, 1);
+  assert.equal(r.stderr, "");
+  assert.equal(count(w, "t"), 0);
+  assert.equal(fs.readFileSync(runsPath(w), "utf8"), before);
+  assert.deepEqual(listing(w), files);
+  assert.deepEqual(ok(await inproc(w, { phase: "build-2" })), { status: "pass", exitCode: 0, log: logPath(w, 7, 7), left: 5 });
+  assert.equal(ok(await inproc(w, { destination: "Desktop" })).left, 5);
+  assert.equal(ok(await inproc(w, { issue: "8" })).left, 5);
+  assert.equal(count(w, "t"), 2);
+});
+
+test("the sixth run leaves none, and the call after it is bound", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t", 1) } });
+  seedRuns(w, seed(5));
+  assert.equal(ok(await inproc(w), 1).left, 0);
+  const again = await inproc(w);
+  assert.equal(again.status, 1);
+  assert.equal(JSON.parse(again.stdout).status, "bound");
+  assert.equal(count(w, "t"), 1);
+  assert.equal(readRuns(w).runs.length, 6);
+});
+
+// ---- the lock and the worker
+
+test("a lock held by a live process for the whole wait gives busy, exit 0, no entry and no change to the lock, and the worker starts nothing after", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  fs.writeFileSync(lockPath(w), `${process.pid}\n`);
+  const r = await inproc(w, {}, { waitMs: 300 });
+  assert.deepEqual(ok(r), { status: "busy", exitCode: null, log: null, left: 6 });
+  assert.ok(!fs.existsSync(runsPath(w)));
+  assert.equal(fs.readFileSync(lockPath(w), "utf8"), `${process.pid}\n`);
+  fs.rmSync(lockPath(w));
+  await sleep(300);
+  assert.equal(count(w, "t"), 0);
+  assert.ok(!fs.existsSync(runsPath(w)));
+  assert.ok(!fs.existsSync(claimPath(w)));
+});
+
+test("a lock that names a dead process is replaced", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  fs.writeFileSync(lockPath(w), `${deadPid()}\n`);
+  ok(await inproc(w));
+  assert.equal(count(w, "t"), 1);
+  lockGone(w);
+});
+
+test("a command still at work when the wait ends prints running, and the same line joins that worker and starts no second command", { timeout: 60000 }, async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: waiting(w, "t") } });
+  const first = ok(await inproc(w, {}, { waitMs: 300 }));
+  assert.deepEqual(first, { status: "running", exitCode: null, log: logPath(w, 7, 1), left: 5 });
+  await waitFor(() => count(w, "t") === 1);
+  assert.ok(!fs.existsSync(runsPath(w)));
+  const second = inproc(w, {}, { waitMs: 20000 });
+  await sleep(150);
+  release(w, "t", 0);
+  assert.deepEqual(ok(await second), { status: "pass", exitCode: 0, log: first.log, left: 5 });
+  assert.equal(count(w, "t"), 1);
+  assert.equal(readRuns(w).runs.length, 1);
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+  lockGone(w);
+});
+
+test("the joined result carries the exit code of its status, and a result that landed before the join is delivered once", { timeout: 60000 }, async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: waiting(w, "t") } });
+  ok(await inproc(w, {}, { waitMs: 200 }));
+  await waitFor(() => count(w, "t") === 1);
+  release(w, "t", 3);
+  await waitFor(() => fs.existsSync(runsPath(w)));
+  const joined = await inproc(w);
+  assert.deepEqual(ok(joined, 1), { status: "fail", exitCode: 3, log: logPath(w, 7, 1), left: 5 });
+  assert.equal(count(w, "t"), 1);
+  // The result went once: the same line now starts a new command, which finds the release file and ends at once.
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+  assert.deepEqual(ok(await inproc(w), 1), { status: "fail", exitCode: 3, log: logPath(w, 7, 2), left: 4 });
+  assert.equal(count(w, "t"), 2);
+});
+
+test("a call of an issue whose worker is at work with another destination, phase or selector list prints busy at once and counts no run", { timeout: 60000 }, async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: waiting(w, "t") }, Desktop: { cmd: counted(w, "d") } });
+  ok(await inproc(w, {}, { waitMs: 200 }));
+  await waitFor(() => count(w, "t") === 1);
+  const files = listing(w);
+  for (const other of [{ destination: "Desktop" }, { phase: "build-2" }, { tests: [TESTS[1], TESTS[0]] }, { tests: [TESTS[0]] }]) {
+    const started = Date.now();
+    assert.deepEqual(ok(await inproc(w, other, { waitMs: 20000 })), { status: "busy", exitCode: null, log: null, left: 6 });
+    assert.ok(Date.now() - started < 5000);
+  }
+  assert.equal(count(w, "t"), 1);
+  assert.equal(count(w, "d"), 0);
+  assert.deepEqual(listing(w), files);
+  // Another issue is another worker, and it waits for the lock of the run.
+  const queued = inproc(w, { issue: "8", destination: "Desktop" }, { waitMs: 200 });
+  assert.equal(ok(await queued).status, "busy");
+  release(w, "t", 0);
+  assert.equal(ok(await inproc(w, {}, { waitMs: 20000 })).status, "pass");
+  assert.equal(readRuns(w).runs.length, 1);
+});
+
+test("the worker holds gate.lock for the length of the command, and a gate.js call made meanwhile waits for it", { ...POSIX, timeout: 60000 }, async () => {
+  const w = world();
+  w.git("checkout", "-b", RUN);
+  profile(w, { Tablet: { cmd: `${cmd(w, "lock", lockPath(w), w.file("seen.json"))} && ${waiting(w, "t")}` } }, { unitTestCmd: cmd(w, "write", w.file("gate-ran"), "yes") });
+  ok(await inproc(w, {}, { waitMs: 300 }));
+  await waitFor(() => fs.existsSync(w.file("seen.json")));
+  const seen = JSON.parse(fs.readFileSync(w.file("seen.json"), "utf8"));
+  const holder = Number(seen.text.trim());
+  assert.ok(Number.isSafeInteger(holder) && alive(holder));
+  assert.equal(JSON.parse(fs.readFileSync(workerPath(w), "utf8")).pid, holder);
+  const gate = spawn(NODE, [GATE, "--run", RUN, "--repo", w.root], { cwd: w.root, env: w.repo.env, stdio: ["ignore", "pipe", "pipe"] });
+  const closed = new Promise((resolve) => gate.on("close", (status) => resolve(status)));
+  await sleep(1500);
+  assert.ok(!fs.existsSync(w.file("gate-ran")), "the gate ran while the command held the lock");
+  release(w, "t", 0);
+  assert.equal(await closed, 0);
+  assert.ok(fs.existsSync(w.file("gate-ran")));
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+  lockGone(w);
+});
+
+test("the lock files are gone after a pass, a fail, a timeout, a missing shell and a bound", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t", 0) }, Desktop: { cmd: counted(w, "d", 1) } });
+  ok(await inproc(w));
+  lockGone(w);
+  ok(await inproc(w, { destination: "Desktop" }), 1);
+  lockGone(w);
+  const none = path.join(temp("destination-no-shell-"), "no-such-shell");
+  ok(await inproc(w, { phase: "build-2" }, { shell: none }), 1);
+  lockGone(w);
+  seedRuns(w, seed(6, { phase: "build-3" }));
+  await inproc(w, { phase: "build-3" });
+  lockGone(w);
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+});
+
+// ---- timeout, signals and starts that cannot happen
+
+test("a command that outlasts the timeout is killed with its children and recorded as timeout with exit 1", { ...POSIX, timeout: 60000 }, async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: cmd(w, "hold", w.file("pid")) } });
+  const r = await inproc(w, {}, { timeoutMs: 400 });
+  assert.deepEqual(ok(r, 1), { status: "timeout", exitCode: 1, log: logPath(w, 7, 1), left: 5 });
+  assert.deepEqual(readRuns(w).runs[0], { issue: 7, destination: "Tablet", phase: "build-1", tests: TESTS, status: "timeout", exitCode: 1, log: logPath(w, 7, 1) });
+  await waitFor(() => !alive(Number(fs.readFileSync(w.file("pid"), "utf8"))));
+  lockGone(w);
+});
+
+test("a command that ignores SIGTERM is killed with SIGKILL after 2000 ms", { ...POSIX, timeout: 60000 }, async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: cmd(w, "stubborn", w.file("pid")) } });
+  const started = Date.now();
+  const r = await inproc(w, {}, { timeoutMs: 400 });
+  assert.equal(ok(r, 1).status, "timeout");
+  assert.ok(Date.now() - started >= 2300, `${Date.now() - started} ms`);
+  assert.ok(!alive(Number(fs.readFileSync(w.file("pid"), "utf8"))));
+  lockGone(w);
+});
+
+test("timeoutSeconds is the entry's as readConfig returns it, and 1200 for an entry with cmd alone", async () => {
+  const w = world();
+  const seen = [];
+  const workerArgs = (o) => ["work", ...argv(w, o).slice(1), "--until", String(Date.now() + 5000), "--poll-ms", "20"];
+  profile(w, { Tablet: { cmd: counted(w, "t") }, Desktop: { cmd: counted(w, "d"), timeoutSeconds: 90 } });
+  await execute(workerArgs({}), { onStart: (info) => seen.push(info.timeoutMs) });
+  await execute(workerArgs({ destination: "Desktop" }), { onStart: (info) => seen.push(info.timeoutMs) });
+  assert.deepEqual(seen, [1200000, 90000]);
+  assert.equal(readRuns(w).runs.length, 2);
+});
+
+test("a start that cannot happen, a signal and a spawn error are fail with no exit code", POSIX, async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: "kill -9 $$" }, Desktop: { cmd: counted(w, "d") }, Phone: { cmd: counted(w, "p") } });
+  assert.deepEqual(ok(await inproc(w), 1), { status: "fail", exitCode: null, log: logPath(w, 7, 1), left: 5 });
+  fs.writeFileSync(w.file("outside.txt"), "keep\n");
+  fs.symlinkSync(w.file("outside.txt"), logPath(w, 7, 2));
+  assert.deepEqual(ok(await inproc(w, { destination: "Desktop" }), 1), { status: "fail", exitCode: null, log: logPath(w, 7, 2), left: 5 });
+  assert.equal(fs.readFileSync(w.file("outside.txt"), "utf8"), "keep\n");
+  assert.equal(count(w, "d"), 0);
+  const none = path.join(temp("destination-no-shell-"), "no-such-shell");
+  assert.deepEqual(ok(await inproc(w, { destination: "Phone" }, { shell: none }), 1), { status: "fail", exitCode: null, log: logPath(w, 7, 3), left: 5 });
+  assert.deepEqual(
+    readRuns(w).runs.map((r) => [r.status, r.exitCode]),
+    [["fail", null], ["fail", null], ["fail", null]],
+  );
+  lockGone(w);
+});
+
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  test(`${signal} to the worker kills the command's process tree, removes its lock and appends no entry`, { ...POSIX, timeout: 60000 }, async () => {
+    const w = world();
+    profile(w, { Tablet: { cmd: cmd(w, "hold", w.file("pid")) } });
+    ok(await inproc(w, {}, { waitMs: 300 }));
+    await waitFor(() => fs.existsSync(w.file("pid")) && fs.readFileSync(w.file("pid"), "utf8") !== "");
+    const worker = JSON.parse(fs.readFileSync(workerPath(w), "utf8")).pid;
+    const command = Number(fs.readFileSync(w.file("pid"), "utf8"));
+    assert.ok(alive(worker) && alive(command));
+    process.kill(worker, signal);
+    await waitFor(() => !alive(worker) && !alive(command));
+    lockGone(w);
+    assert.ok(!fs.existsSync(claimPath(w)));
+    assert.ok(!fs.existsSync(runsPath(w)));
+  });
+}
+
+test("a signal to the worker leaves a lock that names another process in place", { ...POSIX, timeout: 60000 }, async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: cmd(w, "relock", lockPath(w), "424242", w.file("pid")) } });
+  ok(await inproc(w, {}, { waitMs: 400 }));
+  await waitFor(() => fs.existsSync(w.file("pid")) && fs.readFileSync(w.file("pid"), "utf8") !== "");
+  const worker = JSON.parse(fs.readFileSync(workerPath(w), "utf8")).pid;
+  process.kill(worker, "SIGTERM");
+  await waitFor(() => !alive(worker) && !alive(Number(fs.readFileSync(w.file("pid"), "utf8"))));
+  assert.equal(fs.readFileSync(lockPath(w), "utf8"), "424242");
+});
+
+// ---- the moved code
+
+test("locked-run.js exports the lock, environment, kill and spawn of the gate, and gate.js defines none of them", () => {
+  const moved = require(LOCKED);
+  for (const name of ["takeLock", "releaseLock", "readLock", "commandEnv", "killTree", "spawnCommand"]) assert.equal(typeof moved[name], "function", name);
+  const gate = fs.readFileSync(GATE, "utf8");
+  assert.match(gate, /require\("\.\/shared\/locked-run\.js"\)/);
+  for (const name of ["takeLock", "releaseLock", "readLock", "commandEnv", "killTree", "spawnCommand", "isLive", "tryCreate", "replaceDead", "sleep"]) {
+    assert.doesNotMatch(gate, new RegExp(`(?:function|const|let|var)\\s+${name}\\b`), name);
+  }
+  assert.match(fs.readFileSync(DEST, "utf8"), /require\("\.\/shared\/locked-run\.js"\)/);
+});
