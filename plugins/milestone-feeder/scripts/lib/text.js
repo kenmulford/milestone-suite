@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
+const path = require("node:path");
 
 const BOM = String.fromCharCode(0xfeff);
 const CONTROL = new RegExp(`[\\p{Cc}${String.fromCharCode(0x2028)}${String.fromCharCode(0x2029)}]+`, "gu");
@@ -18,6 +19,13 @@ const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v)
 
 const readText = (file) => fs.readFileSync(file, "utf8");
 const readJson = (file) => JSON.parse(stripBom(readText(file)));
+
+// The contracts of the plugin are read once per run, on first use, so a missing file ends the run that needs it and never at load.
+const contracts = new Map();
+function contract(name) {
+  if (!contracts.has(name)) contracts.set(name, readJson(path.join(__dirname, "..", "..", "contracts", name)));
+  return contracts.get(name);
+}
 
 // Written to a temporary file and renamed, so a kill leaves the old file or the new one and never a partial. The temporary file is removed only when this call made it.
 function writeAtomic(target, text) {
@@ -56,5 +64,6 @@ module.exports = {
   isObject,
   readText,
   readJson,
+  contract,
   writeAtomic,
 };

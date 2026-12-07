@@ -11,13 +11,14 @@ const AGENT = path.resolve(__dirname, "..", "agents", "issue-author.md");
 const agentText = () => fs.readFileSync(AGENT, "utf8");
 const TOOLS = "Read, Grep, Glob, Write, Skill, WebSearch, WebFetch, mcp__xcode__DocumentationSearch, mcp__claude_ai_Microsoft_Learn__*";
 
-test("issue-author: frontmatter keys in order, sonnet, high effort and the exact tool list", () => {
+test("issue-author: frontmatter keys in order, sonnet, high effort, purple and the exact tool list", () => {
   const { data, errors } = parseFrontmatter(agentText());
   assert.deepEqual(errors, []);
-  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort"]);
+  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "color"]);
   assert.equal(data.name, "issue-author");
   assert.equal(data.model, "sonnet");
   assert.equal(data.effort, "high");
+  assert.equal(data.color, "purple");
   assert.equal(data.tools, TOOLS);
   assert.ok(data.description.includes("author workflow"));
   const tools = String(data.tools).split(",").map((t) => t.trim());
@@ -191,6 +192,42 @@ test("issue-author: a bug whose report names a platform that a Destinations name
     assert.equal(bug.split(clause).length - 1, 1, `once: ${clause}`);
   }
   assert.equal(text.split("holds that name as written").length - 1, 1, "the rule is stated once");
+});
+
+const CONTRACT = JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "contracts", "issue-body.json"), "utf8"));
+const bugSection = () => agentText().split(/^(?=## )/m).find((s) => s.startsWith("## Bug mode\n"));
+
+test("issue-author: the text quotes the cause and causeUnproven values of the issue body contract byte for byte", () => {
+  const text = agentText();
+  assert.ok(text.includes(`\`${CONTRACT.cause}\``), CONTRACT.cause);
+  assert.ok(text.includes(`\`${CONTRACT.cause} ${CONTRACT.causeUnproven}\``), CONTRACT.causeUnproven);
+});
+
+test("issue-author: the bug design block always carries a Cause line beside Platform source", () => {
+  const clause = `a \`${CONTRACT.cause}\` line beside \`${CONTRACT.platformSource}\``;
+  assert.equal(bugSection().split(clause).length - 1, 1);
+});
+
+test("issue-author: the proven cause names the code as path (anchor), the evidence and the platform documentation", () => {
+  const clause = "The proven form names the faulty code as `path (anchor)`, the evidence and the platform documentation.";
+  assert.equal(bugSection().split(clause).length - 1, 1);
+});
+
+test("issue-author: the proven cause is written only when the report quotes a run, log or trace that shows the faulty step", () => {
+  const clause =
+    "The proven form is written only when the `Bug report` quotes a run, log or trace that shows the faulty step, because you run nothing.";
+  assert.equal(bugSection().split(clause).length - 1, 1);
+});
+
+test("issue-author: a report without such a quote gets an unproven cause followed by what is known", () => {
+  const clause = `A report without such a quote gets \`${CONTRACT.cause} ${CONTRACT.causeUnproven}\` followed by what is known.`;
+  assert.equal(bugSection().split(clause).length - 1, 1);
+});
+
+test("issue-author: the criteria of an unproven body state the fixed behavior and never how the fix works", () => {
+  const clause =
+    "The acceptance criteria of an unproven body state the fixed behavior and never how the fix works, so the build is not steered to a workaround.";
+  assert.equal(bugSection().split(clause).length - 1, 1);
 });
 
 test("issue-author: the Destinations line is no input of plan mode, and the hand-check paragraph keeps its bytes", () => {

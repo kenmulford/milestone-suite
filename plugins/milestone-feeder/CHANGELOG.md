@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0
+
+- A bug body carries a `Cause:` line beside `Platform source:`, in the proven form with the faulty code as `path (anchor)` only when the report quotes a run, log or trace that shows the faulty step, and as `Cause: unproven:` otherwise, because the author runs nothing and a cause it guessed steered the build to a workaround. `check-issue-body.js` reads the labels from `contracts/issue-body.json` and requires the line with `--mode bug`.
+- The build runs the diagnose step for an unproven body, because a bug body with `Cause: unproven:` or with no `Cause:` line names no faulty step, so the driver finds the cause by a run before it fixes.
+- The `issue-author` sets `color`, because the sub-agents documentation lists it as the field of a subagent's display and the agent had none.
+- Existing users: a bug body without a `Cause:` line fails the checker, because `check-issue-body.js` requires the line in bug mode, so add `Cause: unproven:` with what is known when the body has no proven cause.
+
 ## 2.2.0
 
 - The author names a destination in a bug's regression criterion: `config.js` prints `testDestinations`, `file` passes its names to `author`, and `issue-author` writes the criterion with the name as written when the report ties the bug to that platform, because the driver ties an issue to a destination by that name and the author was handed none, so a run took the device's name from the repo's docs.

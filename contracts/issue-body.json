@@ -16,5 +16,7 @@
     "Sites searched:"
   ],
   "platformSource": "Platform source:",
+  "cause": "Cause:",
+  "causeUnproven": "unproven:",
   "controls": "Controls:"
 }

@@ -134,6 +134,93 @@ test("a * bullet in front of a Depends on line is a finding with its line", () =
   assert.deepEqual(run.stdout.split("\n").filter(Boolean), ['edges: expected a "- " bullet, found "* " on line 7']);
 });
 
+function runBody(body, extra, script = SCRIPT) {
+  const dir = tmp("cib-cause-");
+  fs.writeFileSync(path.join(dir, "body.md"), body);
+  fs.writeFileSync(path.join(dir, "sections.txt"), "");
+  const run = spawnSync(process.execPath, [script, path.join(dir, "body.md"), dir, "--sections", path.join(dir, "sections.txt"), ...extra], {
+    encoding: "utf8",
+  });
+  return { status: run.status, lines: run.stdout.split("\n").filter(Boolean), err: run.stderr };
+}
+
+const bug = (body) => runBody(body, ["--mode", "bug"]);
+const PLATFORM = "- Platform source: none found: the framework docs\n";
+const NO_CAUSE = 'cause: expected a "Cause:" line, found none';
+
+test("a bug body whose Cause line holds proven text or unproven: followed by text gets no cause finding", () => {
+  for (const line of ["- Cause: the sort reads the name key, shown by the run log", "- Cause: unproven: the report quotes no log"]) {
+    const run = bug(`${PLATFORM}${line}\n`);
+    assert.equal(run.status, 0, run.lines.join("\n") + run.err);
+    assert.deepEqual(run.lines, [], line);
+  }
+});
+
+test("a bug body with neither a Platform source nor a Cause line gets the platform source finding and then the cause finding", () => {
+  const run = bug("text\n");
+  assert.equal(run.status, 1);
+  assert.deepEqual(run.lines, ['platform source: expected a "Platform source:" line, found none', NO_CAUSE]);
+});
+
+test("a bug body with a Platform source line and no Cause line gets only the cause finding", () => {
+  const run = bug(PLATFORM);
+  assert.equal(run.status, 1);
+  assert.deepEqual(run.lines, [NO_CAUSE]);
+});
+
+test("a Cause line with an empty value, or with unproven: and nothing after it, gets the no-text finding", () => {
+  for (const line of ["- Cause:", "- Cause:   ", "- Cause: unproven:", "- Cause: unproven:   "]) {
+    const run = bug(`${PLATFORM}${line}\n`);
+    assert.equal(run.status, 1, line);
+    assert.deepEqual(run.lines, ['cause: expected text after "Cause:", found none'], line);
+  }
+});
+
+test("a Cause line inside a code fence counts as no line", () => {
+  const run = bug(`${PLATFORM}\`\`\`\n- Cause: the sort reads the name key\n\`\`\`\n`);
+  assert.equal(run.status, 1);
+  assert.deepEqual(run.lines, [NO_CAUSE]);
+});
+
+test("a * bullet in front of Cause in bug mode is a finding with its line, and the line counts as missing", () => {
+  const run = bug(`${PLATFORM}* Cause: the sort reads the name key\n`);
+  assert.equal(run.status, 1);
+  assert.deepEqual(run.lines, [NO_CAUSE, 'cause: expected a "- " bullet, found "* " on line 2']);
+});
+
+test("plan mode reads no Cause line, so a body with none or with a * bullet gets no cause finding", () => {
+  for (const body of ["text\n", "text\n* Cause: the sort reads the name key\n"]) {
+    const run = runBody(body, []);
+    assert.equal(run.status, 0, run.lines.join("\n") + run.err);
+    assert.deepEqual(run.lines, []);
+  }
+});
+
+test("the labels come from contracts/issue-body.json of the plugin the script sits in, so a changed value changes the label it requires", () => {
+  const plugin = tmp("cib-plugin-");
+  fs.mkdirSync(path.join(plugin, "scripts"));
+  fs.mkdirSync(path.join(plugin, "contracts"));
+  fs.cpSync(path.join(PLUGIN, "scripts", "lib"), path.join(plugin, "scripts", "lib"), { recursive: true });
+  const script = path.join(plugin, "scripts", "check-issue-body.js");
+  fs.copyFileSync(SCRIPT, script);
+  const contract = JSON.parse(fs.readFileSync(path.join(PLUGIN, "contracts", "issue-body.json"), "utf8"));
+  const changed = { ...contract, platformSource: "Docs:", cause: "Root cause:", causeUnproven: "guess:" };
+  fs.writeFileSync(path.join(plugin, "contracts", "issue-body.json"), `${JSON.stringify(changed, null, 2)}\n`);
+
+  const missing = runBody(`${PLATFORM}- Cause: the sort reads the name key\n`, ["--mode", "bug"], script);
+  assert.equal(missing.status, 1, missing.err);
+  assert.deepEqual(missing.lines, ['platform source: expected a "Docs:" line, found none', 'cause: expected a "Root cause:" line, found none']);
+
+  const held = runBody("- Docs: the list page\n- Root cause: the sort reads the name key\n", ["--mode", "bug"], script);
+  assert.equal(held.status, 0, held.lines.join("\n") + held.err);
+
+  const empty = runBody("- Docs: the list page\n- Root cause: guess:\n", ["--mode", "bug"], script);
+  assert.deepEqual(empty.lines, ['cause: expected text after "Root cause:", found none']);
+
+  const star = runBody("- Docs: the list page\n* Root cause: x\n", ["--mode", "bug"], script);
+  assert.deepEqual(star.lines, ['cause: expected a "Root cause:" line, found none', 'cause: expected a "- " bullet, found "* " on line 2']);
+});
+
 test("the added folder holds every named fixture", () => {
   const have = folders(ADDED);
   assert.deepEqual(

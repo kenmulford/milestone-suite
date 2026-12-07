@@ -44,6 +44,20 @@ test("text.js: writeAtomic writes the file, leaves no temporary file, and throws
   );
 });
 
+test("text.js: contract reads a file of the plugin's contracts folder once and hands back the same object, and the checker and deploy-core use it", () => {
+  const { contract } = require(path.join(SCRIPTS, "lib", "text.js"));
+  assert.equal(typeof contract, "function");
+  const body = contract("issue-body.json");
+  assert.deepEqual(body, JSON.parse(fs.readFileSync(path.join(__dirname, "..", "contracts", "issue-body.json"), "utf8")));
+  assert.equal(contract("issue-body.json"), body);
+  const takes = /\{[^}]*\bcontract\b[^}]*\} = require\("\.\/(lib\/)?text\.js"\)/;
+  for (const file of ["check-issue-body.js", path.join("lib", "deploy-core.js")]) {
+    const source = fs.readFileSync(path.join(SCRIPTS, file), "utf8");
+    assert.ok(takes.test(source), `${file} takes contract from text.js`);
+    assert.ok(!/new Map\(\)|labelCache/.test(source.split("\n").filter((l) => /^(const contracts\b|let labelCache)/.test(l)).join("\n")), `${file} keeps no cache of contracts of its own`);
+  }
+});
+
 test("text.js: a stale <file>.<pid>.tmp from a killed run does not block the write, and a failed write unlinks only its own temporary file", () => {
   const { writeAtomic } = require(path.join(SCRIPTS, "lib", "text.js"));
   const dir = temp("lib-atomic-held-");
