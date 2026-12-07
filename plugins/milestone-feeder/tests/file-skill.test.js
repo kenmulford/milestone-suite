@@ -12,6 +12,8 @@ const { stubPool, skip } = require("../../../tests/helpers/gh.js");
 const PLUGIN = path.join(__dirname, "..");
 const SKILL_FILE = path.join(PLUGIN, "skills", "file", "SKILL.md");
 const RED = "🔴";
+const DESCRIPTION_OPENING =
+  'This skill should be used when the user types /milestone-feeder:file or asks to "file a bug" or "file a bug report". Files one verified bug report as one ready-to-build issue in an existing milestone.';
 
 const temp = tempPool();
 const repoOf = repoPool();
@@ -49,7 +51,9 @@ test("the frontmatter holds name file, a quoted argument-hint and no disable-mod
   assert.ok(lines.includes("name: file"));
   assert.ok(lines.includes('argument-hint: "<bug report> [--milestone <title>]"'));
   assert.ok(!m[1].includes("disable-model-invocation"));
-  assert.ok(lines.some((l) => l.startsWith("description: ")));
+  const description = lines.find((l) => l.startsWith("description: "));
+  assert.ok(description, "description");
+  assert.ok(description.startsWith(`description: ${DESCRIPTION_OPENING} `), "the description opens in the third person with the trigger phrases, then says what the skill does");
 });
 
 test("the stop rules and the loop are the first two sections, with every script command inside the loop", () => {

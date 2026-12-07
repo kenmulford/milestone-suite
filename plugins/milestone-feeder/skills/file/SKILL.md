@@ -1,6 +1,6 @@
 ---
 name: file
-description: Files one verified bug report as one ready-to-build issue in an existing milestone. Resolves the milestone, runs the issue author once in bug mode, checks the body and writes through deploy.js file, which adopts an issue of the same title instead of duplicating it. Starts when the user types /milestone-feeder:file or asks to file a bug.
+description: This skill should be used when the user types /milestone-feeder:file or asks to "file a bug" or "file a bug report". Files one verified bug report as one ready-to-build issue in an existing milestone. Resolves the milestone, runs the issue author once in bug mode, checks the body and writes through deploy.js file, which adopts an issue of the same title instead of duplicating it.
 argument-hint: "<bug report> [--milestone <title>]"
 ---
 
