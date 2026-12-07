@@ -770,8 +770,8 @@ const recordRuns = (w, runs) => {
 const setExit = (w, name, code) => fs.writeFileSync(w.file(`code-${name}`), String(code));
 const logText = (file) => fs.readFileSync(file, "utf8").replace(/\r/g, "");
 
-function destWorld({ destinations = { Tablet: { cmd: TABLET } }, runs = [attempt(7, "Tablet", [STAYS, KEEPS])], issues = [7] } = {}) {
-  const w = world();
+function destWorld({ destinations = { Tablet: { cmd: TABLET } }, runs = [attempt(7, "Tablet", [STAYS, KEEPS])], issues = [7], run = RUN } = {}) {
+  const w = world({ run });
   fs.mkdirSync(w.file("tools"));
   fs.writeFileSync(w.file(path.join("tools", "run-tests.js")), DEST_RUNNER);
   for (const n of issues) commit(w, ["feat", `Issue: #${n}`]);
@@ -1007,6 +1007,71 @@ test("the destination command gets the entry's env and the two variables, and no
     MILESTONE_DESTINATION: "Tablet",
     GIT_INDEX_FILE: null,
   });
+});
+
+// ---- the quick gate of an issue run
+
+const ISSUE_RUN = "issue/7-sheet";
+const MILESTONE_RUN = "milestone-3-sheets";
+
+// A ui issue 7 whose recorded tests are on Tablet, with e2eTestCmd counting its starts and `quick` the value of quickIssueGate (absent when undefined).
+function quickWorld(run, quick, { runs } = {}) {
+  const w = destWorld({ run, ...(runs === undefined ? {} : { runs }) });
+  issueFile(w, 7, "ui");
+  profile(w, { testDestinations: { Tablet: { cmd: TABLET } }, e2eTestCmd: counted(w, "e2e"), ...(quick === undefined ? {} : { quickIssueGate: quick }) });
+  return w;
+}
+
+test("an issue run with quickIssueGate true and a selector skips e2e as n/a with no command started, and the destination gate runs", () => {
+  const w = quickWorld(ISSUE_RUN, true);
+  const out = ok(gate(w, [], withNode));
+  assert.deepEqual(out.gates[2], { name: "e2e", command: null, status: "n/a", exitCode: null, log: null });
+  assert.deepEqual(summary(out)[3], row("destination", "pass", 0));
+  assert.equal(count(w, "e2e"), 0);
+  assert.ok(!fs.existsSync(path.join(w.folder, "e2e.log")));
+  assert.equal(ran(w).length, 1);
+  assert.deepEqual(readGates(w).gates[2], out.gates[2]);
+});
+
+test("an issue run with quickIssueGate absent or false runs e2e", () => {
+  for (const quick of [undefined, false]) {
+    const w = quickWorld(ISSUE_RUN, quick);
+    const out = ok(gate(w, [], withNode));
+    assert.deepEqual(summary(out)[2], row("e2e", "pass", 0), String(quick));
+    assert.deepEqual(summary(out)[3], row("destination", "pass", 0), String(quick));
+    assert.equal(count(w, "e2e"), 1, String(quick));
+  }
+});
+
+test("an issue run with quickIssueGate true and no selector runs e2e, because a ui issue with no destination test would merge with no ui check", () => {
+  const records = { "no destinations.json": null, "only an unfolded issue": [attempt(8, "Tablet", [STAYS])], "only an unknown name": [attempt(7, "Phone", [STAYS])] };
+  for (const [name, runs] of Object.entries(records)) {
+    const w = quickWorld(ISSUE_RUN, true, { runs });
+    const out = ok(gate(w, [], withNode));
+    assert.deepEqual(summary(out)[2], row("e2e", "pass", 0), name);
+    assert.deepEqual(out.gates[3], NA_DESTINATION, name);
+    assert.equal(count(w, "e2e"), 1, name);
+    assert.deepEqual(ran(w), [], name);
+  }
+});
+
+test("an issue run with quickIssueGate true, a selector and a failing destination command is a fail, e2e is n/a and the exit is 1, because the skip tests for a selector and never for a pass", () => {
+  const w = quickWorld(ISSUE_RUN, true);
+  setExit(w, "tablet", 1);
+  const out = ok(gate(w, [], withNode), 1);
+  assert.deepEqual(summary(out)[3], row("destination", "fail", 1));
+  assert.deepEqual(out.gates[2], { name: "e2e", command: null, status: "n/a", exitCode: null, log: null });
+  assert.equal(count(w, "e2e"), 0);
+  assert.equal(ran(w).length, 1);
+  lockGone(w);
+});
+
+test("a milestone run with quickIssueGate true and a selector runs e2e", () => {
+  const w = quickWorld(MILESTONE_RUN, true);
+  const out = ok(gate(w, [], withNode));
+  assert.deepEqual(summary(out)[2], row("e2e", "pass", 0));
+  assert.deepEqual(summary(out)[3], row("destination", "pass", 0));
+  assert.equal(count(w, "e2e"), 1);
 });
 
 // ---- the lock

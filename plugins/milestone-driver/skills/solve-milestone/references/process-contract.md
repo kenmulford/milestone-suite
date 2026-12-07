@@ -17,7 +17,7 @@ The check reads these files under the repo root and no others. A file that does 
 
 A repo choice that a profile key in the `Key` column exposes is never a finding, because it is the project's policy and not stale process. A row whose `Key` cell names keys applies to a line only when the line contradicts the row under the value those keys hold in `.milestone-config/driver.json`, and what a command key's command contains is always policy.
 
-An absent key reads as its default: `testsAtEnd` is `false`, `maxParallelWorkers` is 4, `parallel` is unset, `testDestinations` is unset, and each command key is unset.
+An absent key reads as its default: `testsAtEnd` is `false`, `maxParallelWorkers` is 4, `parallel` is unset, `testDestinations` is unset, `quickIssueGate` is `false`, and each command key is unset.
 
 ## The contract
 
@@ -27,6 +27,6 @@ An absent key reads as its default: `testsAtEnd` is `false`, `maxParallelWorkers
 | Packet content | The implementer works from `issue-<n>.md` in the run folder and reads no issue or comment from GitHub. | `none` |
 | Implementer verify | The implementer runs only the unit test files the issue touches, in the foreground, and runs none when `testsAtEnd` is `true`. A test of a criterion that names a `testDestinations` key runs through `destination.js` before and after the fix, whatever `testsAtEnd` holds. | `testsAtEnd`, `testDestinations` |
 | Integration and build cadence | A Wave builds as wide as `parallel` and `maxParallelWorkers` set, and `engine.js fold` is the only thing that moves the run branch during the build. | `parallel`, `maxParallelWorkers` |
-| Test gates | `gate.js` runs `unitTestCmd` and `preflightCmd`, and `e2eTestCmd` when a folded issue has the `ui` label, and the recorded tests of each `testDestinations` entry, once over the run branch, and writes `gates.json`. | `unitTestCmd`, `e2eTestCmd`, `preflightCmd`, `testDestinations` |
+| Test gates | `gate.js` runs `unitTestCmd` and `preflightCmd`, and `e2eTestCmd` when a folded issue has the `ui` label, and the recorded tests of each `testDestinations` entry, once over the run branch, and writes `gates.json`. In an issue run with `quickIssueGate` `true` and a destination test, `e2eTestCmd` is not run. | `unitTestCmd`, `e2eTestCmd`, `preflightCmd`, `testDestinations`, `quickIssueGate` |
 | Review cadence | One full-range review runs per run, and `fix` then runs inside a bound of 3 implementer dispatches and 1 planner dispatch per milestone end. | `none` |
 | Park labels | A park posts a `🔴 Parked - ` comment and applies `needs decision`, and `needs design` and `blocked` read as the same. | `none` |

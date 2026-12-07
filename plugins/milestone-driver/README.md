@@ -62,6 +62,8 @@ Only the main session runs `git push`, `gh pr create`, `gh pr merge` and `gh iss
 
 `solve-issue` runs the same 17 steps for a list of one issue at width 1. It writes no CHANGELOG entry at step 8 and closes no milestone. It sets no version, because an issue run has no milestone title. Its halt line prints the issue number where a milestone run prints the milestone number. A milestone run prints `🔴 Milestone <number> halted before the PR (cap spent): <items>`.
 
+`gate.js` does not run `e2eTestCmd` in a `solve-issue` run, and the `e2e` gate is `n/a`, when all three hold: `quickIssueGate` is `true`, the run branch starts with `issue/`, and the `destination` gate has at least one selector. The destination tests then prove the issue, and the whole suite first runs at the next milestone's gate. A milestone run, an issue run with no selector and a profile without the key run `e2eTestCmd`.
+
 ## Resume
 
 Typing the same command again continues a run. `state` reads git and GitHub and names the step the run enters at, so a run that was killed after the fold repeats no commit, comment or close. `state` enters the run at step 2, 8, 10 or 15. A workflow or gate of the run that is still running is waited for and never started again.
