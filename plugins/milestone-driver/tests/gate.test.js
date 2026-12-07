@@ -1016,9 +1016,9 @@ const ISSUE_RUN = "issue/7-sheet";
 const MILESTONE_RUN = "milestone-3-sheets";
 
 // A ui issue 7 whose recorded tests are on Tablet, with e2eTestCmd counting its starts and `quick` the value of quickIssueGate (absent when undefined).
-function quickWorld(run, quick, { runs } = {}) {
-  const w = destWorld({ run, ...(runs === undefined ? {} : { runs }) });
-  issueFile(w, 7, "ui");
+function quickWorld(run, quick, { runs, issues } = {}) {
+  const w = destWorld({ run, ...(runs === undefined ? {} : { runs }), ...(issues === undefined ? {} : { issues }) });
+  for (const n of issues ?? [7]) issueFile(w, n, "ui");
   profile(w, { testDestinations: { Tablet: { cmd: TABLET } }, e2eTestCmd: counted(w, "e2e"), ...(quick === undefined ? {} : { quickIssueGate: quick }) });
   return w;
 }
@@ -1067,12 +1067,97 @@ test("an issue run with quickIssueGate true, a selector and a failing destinatio
   lockGone(w);
 });
 
-test("a milestone run with quickIssueGate true and a selector runs e2e", () => {
+test("a milestone run with quickIssueGate true and a selector skips e2e as n/a with no command started", () => {
   const w = quickWorld(MILESTONE_RUN, true);
+  const out = ok(gate(w, [], withNode));
+  assert.deepEqual(out.gates[2], { name: "e2e", command: null, status: "n/a", exitCode: null, log: null });
+  assert.deepEqual(summary(out)[3], row("destination", "pass", 0));
+  assert.equal(count(w, "e2e"), 0);
+  assert.ok(!fs.existsSync(path.join(w.folder, "e2e.log")));
+  assert.equal(ran(w).length, 1);
+});
+
+test("a milestone run with two ui issues that each have a selector skips e2e, and the destination gate runs both selector sets in one call", () => {
+  const w = quickWorld(MILESTONE_RUN, true, {
+    issues: [7, 8],
+    runs: [attempt(7, "Tablet", [STAYS]), attempt(8, "Tablet", [KEEPS])],
+  });
+  const out = ok(gate(w, [], withNode));
+  assert.deepEqual(out.gates[2], { name: "e2e", command: null, status: "n/a", exitCode: null, log: null });
+  assert.deepEqual(summary(out)[3], row("destination", "pass", 0));
+  assert.equal(count(w, "e2e"), 0);
+  assert.ok(!fs.existsSync(path.join(w.folder, "e2e.log")));
+  assert.equal(ran(w).length, 1);
+  assert.equal(ran(w)[0].tests, `${KEEPS} ${STAYS}`);
+});
+
+test("a milestone run with two ui issues where one has no selector runs e2e, because the other issue's selector does not test it", () => {
+  const w = quickWorld(MILESTONE_RUN, true, { issues: [7, 8], runs: [attempt(7, "Tablet", [STAYS])] });
   const out = ok(gate(w, [], withNode));
   assert.deepEqual(summary(out)[2], row("e2e", "pass", 0));
   assert.deepEqual(summary(out)[3], row("destination", "pass", 0));
   assert.equal(count(w, "e2e"), 1);
+});
+
+test("a ui issue whose only entry is for a name outside the profile keeps e2e for the run, though another folded ui issue has a selector", () => {
+  const w = quickWorld(MILESTONE_RUN, true, {
+    issues: [7, 8],
+    runs: [attempt(7, "Phone", [STAYS]), attempt(8, "Tablet", [KEEPS])],
+  });
+  const out = ok(gate(w, [], withNode));
+  assert.deepEqual(summary(out)[2], row("e2e", "pass", 0));
+  assert.equal(count(w, "e2e"), 1);
+});
+
+test("a ui issue whose only entry is for an unfolded issue keeps e2e on a milestone run, and so does a run with no destinations.json or no testDestinations", () => {
+  const cases = {
+    "only an unfolded issue": (w) => recordRuns(w, [attempt(9, "Tablet", [STAYS])]),
+    "no destinations.json": (w) => fs.rmSync(path.join(w.folder, "destinations.json")),
+    "testDestinations unset": (w) => profile(w, { e2eTestCmd: counted(w, "e2e"), quickIssueGate: true }),
+  };
+  for (const [name, change] of Object.entries(cases)) {
+    const w = quickWorld(MILESTONE_RUN, true);
+    change(w);
+    const out = ok(gate(w, [], withNode));
+    assert.deepEqual(summary(out)[2], row("e2e", "pass", 0), name);
+    assert.equal(count(w, "e2e"), 1, name);
+  }
+});
+
+test("a folded issue that is not ui needs no selector, and a run with no folded ui issue skips e2e under quickIssueGate true", () => {
+  const w = quickWorld(MILESTONE_RUN, true, { issues: [7, 8] });
+  issueFile(w, 8, "bug");
+  const out = ok(gate(w, [], withNode));
+  assert.deepEqual(out.gates[2], { name: "e2e", command: null, status: "n/a", exitCode: null, log: null });
+  assert.equal(count(w, "e2e"), 0);
+
+  const none = quickWorld(MILESTONE_RUN, true, { issues: [8], runs: null });
+  issueFile(none, 8, "bug");
+  const skipped = ok(gate(none, [], withNode));
+  assert.deepEqual(skipped.gates[2], { name: "e2e", command: null, status: "n/a", exitCode: null, log: null });
+  assert.equal(count(none, "e2e"), 0);
+});
+
+test("a milestone run with quickIssueGate true, two ui issues with selectors and a failing destination command is a fail, e2e is n/a and the exit is 1", () => {
+  const w = quickWorld(MILESTONE_RUN, true, {
+    issues: [7, 8],
+    runs: [attempt(7, "Tablet", [STAYS]), attempt(8, "Tablet", [KEEPS])],
+  });
+  setExit(w, "tablet", 1);
+  const out = ok(gate(w, [], withNode), 1);
+  assert.deepEqual(summary(out)[3], row("destination", "fail", 1));
+  assert.deepEqual(out.gates[2], { name: "e2e", command: null, status: "n/a", exitCode: null, log: null });
+  assert.equal(count(w, "e2e"), 0);
+  lockGone(w);
+});
+
+test("a milestone run with quickIssueGate absent or false runs e2e for a ui issue with a selector", () => {
+  for (const quick of [undefined, false]) {
+    const w = quickWorld(MILESTONE_RUN, quick);
+    const out = ok(gate(w, [], withNode));
+    assert.deepEqual(summary(out)[2], row("e2e", "pass", 0), String(quick));
+    assert.equal(count(w, "e2e"), 1, String(quick));
+  }
 });
 
 // ---- the lock

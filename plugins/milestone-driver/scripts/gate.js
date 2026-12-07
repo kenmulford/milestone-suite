@@ -326,14 +326,19 @@ async function gateCall(argv, opts, st) {
     const foldedOnce = () => (folded ??= foldedIssues(repo, config, run));
     // Read under the lock, because destination.js takes it to add a record. `command` holds each destination with its selectors, so a pass is reused only for the same ones.
     let plan = [];
+    let destinationRuns = null;
     if (isObject(config.testDestinations)) {
       const issues = new Set(foldedOnce());
-      plan = destinationPlan(config, issues, readRunFile(repo, folder, "destinations.json", validDestinationRuns));
+      destinationRuns = readRunFile(repo, folder, "destinations.json", validDestinationRuns);
+      plan = destinationPlan(config, issues, destinationRuns);
       if (plan.length > 0) commands[3] = JSON.stringify(plan.map(({ name, dest, tests }) => [name, dest.cmd, tests]));
     }
-    // The plan comes first because the skip of e2e tests it. The skip tests for a selector and never for a pass, so a failing destination still ends the call with exit 1, and a milestone run keeps the whole suite.
-    const quick = config.quickIssueGate === true && run.startsWith("issue/") && plan.length > 0;
-    if (commands[2] !== null && (quick || !foldedOnce().some((n) => isUi(folder, n)))) commands[2] = null;
+    if (commands[2] !== null) {
+      // The skip tests each ui issue with a plan of its own, because the pooled plan holds a selector when only one of two issues has one, and the other would merge with no ui check. It tests for a selector and never for a pass, so a failing destination still ends the call with exit 1. The run's branch name does not matter, because its scope is the issues it folds.
+      const ui = foldedOnce().filter((n) => isUi(folder, n));
+      const quick = config.quickIssueGate === true && ui.every((n) => destinationPlan(config, new Set([n]), destinationRuns).length > 0);
+      if (quick || ui.length === 0) commands[2] = null;
+    }
 
     const verify = (label) => {
       try {

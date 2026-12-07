@@ -941,7 +941,6 @@ test("each contract row states what the built scripts, workflows and agents do",
   assert.ok(gatesRow.includes("In an issue run with `quickIssueGate` `true` and a destination test, `e2eTestCmd` is not run."));
   assert.equal(gatesRow.slice(1, -1).split("|")[2].trim(), "`unitTestCmd`, `e2eTestCmd`, `preflightCmd`, `testDestinations`, `quickIssueGate`");
   assert.ok(contract.includes("`parallel` is unset, `testDestinations` is unset, `quickIssueGate` is `false`, and each command key is unset."));
-  assert.ok(read("scripts", "gate.js").includes('run.startsWith("issue/")'));
   assert.ok(contract.includes("3 implementer dispatches and 1 planner dispatch"));
   assert.ok(contract.includes("`\u{1f534} Parked - `"));
 });
