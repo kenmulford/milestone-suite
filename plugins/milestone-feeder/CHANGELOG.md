@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.1
+
+- The `driver.schema.json` copy follows the contract, because the contract's `quickIssueGate` meaning changed.
+
 ## 2.3.0
 
 - A bug body carries a `Cause:` line beside `Platform source:`, in the proven form with the faulty code as `path (anchor)` only when the report quotes a run, log or trace that shows the faulty step, and as `Cause: unproven:` otherwise, because the author runs nothing and a cause it guessed steered the build to a workaround. `check-issue-body.js` reads the labels from `contracts/issue-body.json` and requires the line with `--mode bug`.

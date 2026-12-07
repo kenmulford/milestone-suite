@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.4
+
+- The `driver.schema.json` copy follows the contract, because the contract's `quickIssueGate` meaning changed.
+
 ## 1.0.3
 
 - The `driver.schema.json` copy follows the contract, because the contract gained `testDestinations` and `quickIssueGate`.

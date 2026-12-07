@@ -362,6 +362,28 @@ test("a red destination gate alone returns fix with gates destination, the fix-l
   assert.equal(fs.existsSync(bodyPath(w)), false);
 });
 
+test("a gates.json for the current tree that holds a deferred gate runs gate.js once, and pr-body.md is written from the gates.json that run leaves", () => {
+  const w = setup();
+  writeFinish(w);
+  writeGates(w, { unit: "pass", e2e: "deferred" });
+  const rec = recorder(gateAnswer(0, "", () => writeGates(w, { unit: "pass", e2e: "pass" })));
+  const r = go(w, { rec });
+  assert.equal(r.commit, sha(w));
+  assert.equal(rec.children().length, 1);
+  assert.equal(JSON.parse(read(gatesPath(w))).gates.some((g) => g.status === "deferred"), false);
+  assert.match(read(bodyPath(w)), /- e2e: pass/);
+  assert.doesNotMatch(read(bodyPath(w)), /deferred/);
+});
+
+test("a gates.json for the current tree with no deferred gate is not run again", () => {
+  const w = setup();
+  writeFinish(w);
+  writeGates(w, { e2e: "pass" });
+  const rec = recorder();
+  assert.equal(go(w, { rec }).commit, sha(w));
+  assert.equal(rec.children().length, 0);
+});
+
 test("a stale gates.json runs gate.js, and a failed command comes back as fix", () => {
   const probe = (w) => {
     const file = w.file("probe.js");
