@@ -1,1 +1,2 @@
 fail body-check: platform source: expected a "Platform source:" line, found none
+fail body-check: cause: expected a "Cause:" line, found none
