@@ -102,6 +102,14 @@ Then it prints one command that files them as an issue. A person runs that comma
 
 A row is kept only when its quote occurs exactly once in its file, its replacement is `DELETE` or `See milestone-driver process-contract row "<row>".`, and it is within the caps of 300 characters of change and 1,000 of quote. The issue body stays under 60,000 characters, because the rows that would pass it are dropped.
 
+## Destination tests
+
+`testDestinations` of `.milestone-config/driver.json` names the places a test runs, such as a simulator or a browser. Each name maps to a `cmd` that runs there the tests listed in the variable `MILESTONE_TESTS`, and to an optional `env` and `timeoutSeconds` (see the [config page](docs/driver-config.md)). A profile with no `testDestinations` starts no runner, and a criterion that needs a device is judged as before.
+
+An issue is tied to a destination when a line of its acceptance criteria holds the destination's name. For each such criterion the implementer writes the test, runs it through `scripts/destination.js` before any source change and reads the log, so the bug is shown failing, then changes the source and runs the same line until it passes, so the fix is shown passing. This runs whatever `testsAtEnd` holds, because the runner takes the run's lock. A test that passes before the fix does not show the criterion, so the implementer rewrites it once, and a second pass parks the issue with one question that quotes the criterion and the selector while the build goes on.
+
+The runner appends each finished run, with its issue, destination, phase, tests, status, exit code and log, to `<run folder>/destinations.json`. It starts no command for the seventh run of one issue, destination and phase: it prints `bound` and exits 1, and the implementer ends the try with the log path as its failure. That is the bound of 6 runs per issue, destination and phase, because a loop of device runs that has not converged in 6 costs minutes a run and will not in a seventh.
+
 ## Cost record
 
 Every run ends with a priced cost record and one board line. The run writes its start time into the step 1 task item with `cost.js --start`, and step 16 runs `cost.js` after `clean` and the labels, so a run that went on after compaction still prices from its start. The board line is:

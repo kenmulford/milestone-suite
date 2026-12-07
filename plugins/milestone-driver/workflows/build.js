@@ -5,7 +5,8 @@
 //   runBranch       the run branch name, in the form milestone-<number>[-slug] or issue/<n>[-slug]
 //   runFolder       absolute path of the folder that holds issue-<n>.md
 //   engine          absolute path of scripts/engine.js
-//   config          { parallel?, maxParallelWorkers?, unitTestCmd?, testsAtEnd?, domainSkills, nonNegotiables, projectPaths }
+//   runner          absolute path of scripts/destination.js; it enters as an argument because a workflow script has no filesystem
+//   config          { parallel?, maxParallelWorkers?, unitTestCmd?, testsAtEnd?, testDestinations?, domainSkills, nonNegotiables, projectPaths }
 //   issues          [{ number, dependsOn: [n], labels: [string] }], the issues to build; numbers unique, none of them in folded
 //   open            positive integers, the issues that are open
 //   folded          positive integers, the issues already folded; an edge to one is satisfied even when it is also in open
@@ -98,12 +99,14 @@ function check(a) {
   if (!isLine(a.runBranch) || !RUN_BRANCH.test(a.runBranch)) return 'args.runBranch must be a run branch name';
   if (!isPath(a.runFolder)) return 'args.runFolder must be an absolute path on one line without a double quote, dollar sign or backtick';
   if (!isPath(a.engine)) return 'args.engine must be an absolute path on one line without a double quote, dollar sign or backtick';
+  if (!isPath(a.runner)) return 'args.runner must be an absolute path on one line without a double quote, dollar sign or backtick';
   const c = a.config;
   if (!isObject(c)) return 'args.config must be an object';
   if (c.parallel !== undefined && typeof c.parallel !== 'boolean') return 'args.config.parallel must be a boolean';
   if (c.maxParallelWorkers !== undefined && typeof c.maxParallelWorkers !== 'number') return 'args.config.maxParallelWorkers must be a number';
   if (c.unitTestCmd !== undefined && typeof c.unitTestCmd !== 'string') return 'args.config.unitTestCmd must be a string';
   if (c.testsAtEnd !== undefined && typeof c.testsAtEnd !== 'boolean') return 'args.config.testsAtEnd must be a boolean';
+  if (c.testDestinations !== undefined && !isObject(c.testDestinations)) return 'args.config.testDestinations must be an object';
   for (const key of ['domainSkills', 'nonNegotiables', 'projectPaths']) {
     if (!isTexts(c[key])) return `args.config.${key} must be an array of non-empty strings`;
   }
@@ -322,6 +325,9 @@ async function run() {
       `Width: ${width}`,
       `Tests at end: ${config.testsAtEnd === true}`,
       `Try: ${s.tries + 1} of ${TRIES}`,
+      `Runner: ${args.runner}`,
+      `Destinations: ${list(Object.keys(config.testDestinations ?? {}))}`,
+      `Phase: build-${s.tries + 1}`,
       ...header(s.number),
     ];
     // GitHub label names are case-insensitive, so Risk:Light is the same label.

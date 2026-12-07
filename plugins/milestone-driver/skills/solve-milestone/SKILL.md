@@ -368,6 +368,7 @@ Call the Workflow tool with the workflow `milestone-driver:<name>` and one `args
 | `runBranch` | `<run branch>` |
 | `runFolder` | `<run folder>` |
 | `engine` | `${CLAUDE_PLUGIN_ROOT}/scripts/engine.js`, as an absolute path |
+| `runner` | `${CLAUDE_PLUGIN_ROOT}/scripts/destination.js`, as an absolute path |
 | `config` | the output of `read-config.js` with `projectPaths` set, `domainSkills` expanded to exact names, and `nonNegotiables` `[]` when absent |
 | `issues` | each clean and advisory-only issue that `folded` does not list, as `{number, dependsOn, labels}`, with the `dependsOn` of its triage row and `risk:<risk>` of that row added to `labels` when it holds no risk label and the risk is `heavy` or `light` |
 | `open` | the numbers of `issues` of the latest brief |
