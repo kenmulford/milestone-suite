@@ -864,7 +864,8 @@ test("every destination runs after one fails, and the gate is fail with the firs
 });
 
 test("a destination that ends on a signal has no code, and a later code is the first one", POSIX, () => {
-  const destinations = { Tablet: { cmd: TABLET }, Desktop: { cmd: DESKTOP } };
+  // `exec` makes node the child itself, because dash (the sh of ubuntu) keeps a forking shell that reports a killed node as its own exit 137 where bash execs it.
+  const destinations = { Tablet: { cmd: `exec ${TABLET}` }, Desktop: { cmd: DESKTOP } };
   const w = destWorld({ destinations, runs: [attempt(7, "Tablet", [KEEPS]), attempt(7, "Desktop", [STAYS])] });
   setExit(w, "tablet", "signal");
   assert.deepEqual(summary(ok(gate(w, [], withNode), 1))[3], row("destination", "fail", null));
