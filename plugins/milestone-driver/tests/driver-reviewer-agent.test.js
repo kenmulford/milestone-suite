@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "269895490b0b93758d7a7284e6896cc32ad0a8c256ab3c026f94923a22b9948c";
+const DIGEST = "19d86cd4d3da2233daae33ce0d21a7a96300f3fbc62d94f9826eb89af4ed6236";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -105,6 +105,32 @@ test("reviewer: a criterion that needs the app run on a device or simulator beyo
   ]) {
     assert.ok(section.includes(clause), clause);
   }
+});
+
+test("reviewer: the brief names the Destinations line as a JSON array that is [] when the profile has none", () => {
+  const text = read();
+  const section = text.slice(text.indexOf("## The brief"), text.indexOf("## What you run"));
+  assert.ok(section.includes("`Destinations:` (a JSON array of destination names, `[]` when the profile has none)"));
+  assert.ok(section.indexOf("`Issue files:`") < section.indexOf("`Destinations:`"));
+  assert.ok(section.indexOf("`Destinations:`") < section.indexOf("`Range:`"));
+});
+
+test("reviewer: a criterion that names a destination is judged by the runs of destinations.json, returned as important without a fail then a pass, and as hand-check when the commit quotes it as not automatable", () => {
+  const text = read();
+  const section = text.slice(text.indexOf("## The criteria check"), text.indexOf("## Verify mode"));
+  for (const clause of [
+    "A criterion whose line holds a name of the `Destinations:` line, compared as written, is judged with `destinations.json` in the folder of its issue file",
+    "the `runs` entries whose `issue` is the number of `issue-<n>.md` and whose `destination` is that name",
+    "`{issue, destination, phase, tests, status, exitCode, log}`",
+    "When those runs hold a `fail` and end in a `pass`, the criterion is judged as usual on the test and the code of the range.",
+    "When those runs do not, including a missing `destinations.json`, the criterion is returned as `important`, naming the destination and the missing run, because the profile gives the command that runs it.",
+    "When the commit of that issue, the commit of the range whose body holds `Issue: #<n>`, holds a `Not automatable:` line that quotes the criterion, the criterion is returned as `hand-check`, because no test can drive it.",
+    "A device criterion that names no destination keeps the rule above.",
+  ]) {
+    assert.ok(section.includes(clause), clause);
+    assert.equal(text.split(clause).length - 1, 1, clause);
+  }
+  assert.ok(section.indexOf("beyond the commands the gates run") < section.indexOf("hold a `fail` and end in a `pass`"));
 });
 
 test("reviewer: the criteria array also holds each criterion the criteria check returns as hand-check", () => {

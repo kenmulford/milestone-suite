@@ -384,6 +384,7 @@ Call the Workflow tool with the workflow `milestone-driver:<name>` and one `args
 | `kind` | `kind` of the range line | all |
 | `issueFiles` | the absolute `issue-<n>.md` paths of the folded issues | all |
 | `head` | the output of the rev-parse line of item 3 | all |
+| `destinations` | the keys of `testDestinations` or `[]` | all |
 | `rangeDiff` | `<run folder>/range.diff` | source |
 | `coherenceSchema` | the parsed `${CLAUDE_PLUGIN_ROOT}/contracts/coherence-result.json` | source |
 | `sourceGlobs` | the profile's `sourceGlobs` | source |
