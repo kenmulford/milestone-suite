@@ -83,7 +83,7 @@
     "quickIssueGate": {
       "type": "boolean",
       "default": false,
-      "meaning": "true means a solve-issue run whose issue has destination tests runs them in place of `e2eTestCmd`."
+      "meaning": "true means `e2eTestCmd` is not run, and the `e2e` gate is `n/a`, when every folded `ui` issue has a destination selector of its own, on any run branch. A `ui` issue with no selector keeps `e2e`, and a run with no `ui` issue skips `e2e` as before. The key assumes the consumer runs its full suite after the merge, as a CI job on the integration branch, because a selective gate with no full run after it lets a break in a flow no issue touched go unseen."
     },
     "versioning": {
       "type": "boolean",
