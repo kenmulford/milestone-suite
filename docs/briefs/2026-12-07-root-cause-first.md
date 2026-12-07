@@ -1,6 +1,6 @@
 # Brief: root cause first (milestone-suite)
 
-A bug is fixed against its cause. A bug issue whose cause is not proven gets a diagnose step before any fix: an experiment on the issue's test that makes the faulty step appear or disappear by changing one thing, or a log or trace that shows the step. The result is recorded as a `Cause:` line that names the code, the evidence and the platform doc that explains it, and the fix is built and reviewed against that line.
+A bug is fixed against its cause. A bug issue whose cause is not proven gets a diagnose step before any fix: console breadcrumbs at every step of the failing flow, one run on the issue's test, and narrowing from the first breadcrumb that does not appear, until a log line or one change shows the faulty step. The result is recorded as a `Cause:` line that names the code, the evidence and the platform doc that explains it, and the fix is built and reviewed against that line.
 
 **Goal.**
 - A bug whose cause is unknown is diagnosed in the build before any fix, so a workaround that turns its test green is not shipped as the fix.
@@ -8,7 +8,7 @@ A bug is fixed against its cause. A bug issue whose cause is not proven gets a d
 - A fix-round entry whose cause is unknown is diagnosed the same way, by a bounded number of experiments, and a round that finds no cause records what it ruled out instead of guessing.
 - A bug whose report already proves its cause skips the diagnose step.
 
-**Source.** Ken, 2026-12-07, relayed by the session that ordered this brief: "A bug issue with no proven cause gets a diagnose step before any fix. The step is an experiment on the named destination that makes the bug appear or disappear by changing one thing, or a trace that shows it. Its result is recorded as a Cause line: the symbol, the evidence (the run log or trace), and the platform doc that explains it. The fix is built only against that Cause."
+**Source.** Ken, 2026-12-07, relayed by the session that ordered this brief: "A bug issue with no proven cause gets a diagnose step before any fix. The step is an experiment on the named destination that makes the bug appear or disappear by changing one thing, or a trace that shows it. Its result is recorded as a Cause line: the symbol, the evidence (the run log or trace), and the platform doc that explains it. The fix is built only against that Cause." Then: "i expect debugging - console output - (e.g. ** DEBUG A - sheet loaded **) to go into the app every step between loading the sheet, engaging the "find" button, and the end result. it should quickly tell you how far the command gets. then you work from the point of failure - the first missing debug message. and determine what's up."
 
 Verified on 2026-12-07 against `develop` at `1c1ec04` (driver 2.3.0, feeder 2.2.0, coherence-reviewer 1.0.3), one consumer run of 2026-12-06 (a milestone of bug fixes, its run folder and one issue body), and the report of the session that ordered this brief.
 
@@ -37,7 +37,7 @@ Verified on 2026-12-07 against `develop` at `1c1ec04` (driver 2.3.0, feeder 2.2.
 - A cause is proven only by a run: a log or trace line from the faulty step, and the step stopping when the named code alone changes. An experiment that hides the symptom, by keeping state safe from the faulty step or by redoing the step after it, is a workaround and proves no cause, because that is what shipped in the consumer run.
 - The `Cause:` grammar is one set of strings in `contracts/issue-body.json`, and the feeder checker, the implementer and the reviewer read the same two forms: `Cause: unproven: <text>`, and the proven form `Cause: <path> (<anchor>); evidence: <text>; doc: <text>`, which a fix commit ends with `; entry: <id>`. Issue body, build commit and fix commit all use these bytes, because a line one plugin writes and another parses must not drift.
 - An issue with no `Cause:` line is read as unproven, so a hand-filed bug and a bug filed by feeder 2.2.0 build with a diagnose step and never park for the missing line.
-- The diagnose step is bounded at 6 experiments, the runner's bound per phase, because round 2 spent 3.8 h on about 12 suspects.
+- The diagnose step is one breadcrumb run and at most 6 runs after it, because round 2 spent 3.8 h on about 12 suspects tried one at a time, and the breadcrumbs show the point of failure in one run (Ken, 2026-12-07).
 - No hook is added, because a plugin agent's `hooks` field is ignored (`sub-agents`) and the reviewer already refuses what it cannot see in the range.
 - No label, comment opener or issue-body heading changes. `Cause:`, `unproven:`, `evidence:`, `doc:`, `Cause not found:` and `Not diagnosed:` keep their bytes once released, because consumer issue bodies and commit history hold them.
 - The agents keep their `tools`, `model` and `effort` lines (CLAUDE.md, agent rule). `solve-milestone/SKILL.md` does not change.
@@ -84,24 +84,25 @@ Verified on 2026-12-07 against `develop` at `1c1ec04` (driver 2.3.0, feeder 2.2.
 **Evidence:** the red-then-green rule proved the consumer's workaround as a fix. The runner refuses any phase but `build-<n>` and `fix-<k>`, and a question goes to the blocker-resolver, which answers from the record and so would answer a cause question by reading code.
 
 **Work:**
-- `destination.js`: `PHASE` becomes `/^(diagnose-)?(build-[1-3]|fix-[1-9][0-9]?)$/`, and the refusal names the diagnose phases. Each phase keeps its own bound of 6, so experiments do not spend the fix's runs. The gate and the reviewer read `runs` as today: a diagnose run is a run of the issue and destination like any other.
+- `destination.js`: `PHASE` becomes `/^(diagnose-)?(build-[1-3]|fix-[1-9][0-9]?)$/`, and the refusal names the diagnose phases. Each phase keeps its own bound, 6 for a build or fix phase and 7 for a diagnose phase (the breadcrumb run and 6 more), so diagnosis does not spend the fix's runs. The gate and the reviewer read `runs` as today: a diagnose run is a run of the issue and destination like any other.
 - `build.js`: a question whose text starts with `Cause not found:` parks the issue with that question and an empty default and calls no resolver, because only a run settles a cause.
 - `implementer.md`, The build, gains these rules, each with its reason:
   - An issue whose `Labels:` line holds `bug` is diagnosed before it is fixed, unless its design block holds a `Cause:` line that is not `unproven:`, because a test that turns green proves the fix works and not that it removes the cause (Ken, 2026-12-07). An issue with no `Cause:` line is unproven.
-  - The diagnose step runs after the red run and before any source change of the fix. Each experiment changes one thing, or adds log lines at the step the issue names, and runs the issue's test: the runner line with `--phase "diagnose-<phase>"` for a destination test, else the unit test file by its path.
+  - The diagnose step runs after the red run and before any source change of the fix. Its first run is the breadcrumb run: add one console line, `** DEBUG <letter> - <step> **`, at every step of the failing flow from its entry to its end result, and run the issue's test once, because the output shows how far the flow gets (Ken, 2026-12-07). A run is the runner line with `--phase "diagnose-<phase>"` for a destination test, else the unit test file by its path.
+  - The first missing or out-of-order breadcrumb is the point of failure. Each later run narrows from there: finer breadcrumbs only around that point, or one change at it, and never a suspect elsewhere in the flow, because the breadcrumbs already showed the steps before it ran.
   - The cause is found when the evidence shows the faulty step itself happen, by a log or trace line from that step, and shows it stop when the named code alone changes. An experiment that makes the symptom go away by keeping state safe from the faulty step, or by redoing the step after it, is a workaround and proves no cause.
   - Name the platform doc that explains the mechanism, from a domain skill or the web tools, or write `none found: <what was searched>`.
-  - At most 6 experiments. The fix commit holds no change an experiment made.
-  - The commit body holds the line `Cause: <path> (<anchor>); evidence: <log path or test path>: "<the line that shows the faulty step>"; doc: <doc>`, copied from the issue when the issue's line is proven. The fix changes the code that line names.
-  - With no cause after 6 experiments, build nothing and return a `question` that starts `Cause not found:` and lists each experiment, its change and its result, one per line, because a fix with no cause is a guess and an unattended run parks the issue and goes on.
+  - At most 6 runs after the breadcrumb run. The fix commit holds no breadcrumb and no change a diagnose run made.
+  - The commit body holds the line `Cause: <path> (<anchor>); evidence: <log path or test path>: "<the breadcrumb sequence up to the point of failure>"; doc: <doc>`, copied from the issue when the issue's line is proven. The fix changes the code that line names.
+  - With no cause after those 6 runs, build nothing and return a `question` that starts `Cause not found:` and gives the breadcrumb sequence, then each later run, its change and its result, one per line, because a fix with no cause is a guess and an unattended run parks the issue and goes on.
   - This step runs whatever `Tests at end:` holds and is not skipped by `risk:light`, because the label sizes the change, not the cause.
-- `process-contract.md`, row `Implementer verify`, gains "A `bug` issue with no proven `Cause:` line is diagnosed by at most 6 experiments before its fix, and its commit records the `Cause:` line."
+- `process-contract.md`, row `Implementer verify`, gains "A `bug` issue with no proven `Cause:` line is diagnosed before its fix by one breadcrumb run and at most 6 runs that narrow from its point of failure, and its commit records the `Cause:` line."
 - `implementer.test.js`, `destination.test.js`, `build.test.js` and `process-check.test.js` pin the lines below.
 
 **Acceptance:**
-- `destination.js run` accepts `--phase diagnose-build-1` and `diagnose-fix-12`, refuses `diagnose-1` and `diagnose-build-4` with exit 2, and the seventh run of one issue, destination and diagnose phase returns `bound` while its `build-1` runs are unaffected.
+- `destination.js run` accepts `--phase diagnose-build-1` and `diagnose-fix-12`, refuses `diagnose-1` and `diagnose-build-4` with exit 2, and the eighth run of one issue, destination and diagnose phase returns `bound` while its `build-1` runs are unaffected.
 - A build result `{commit: "", question: "Cause not found: ..."}` parks the issue with that question and an empty default, and the run makes no `blocker-resolver` call. Any other question still goes to the resolver.
-- `implementer.md` holds "is diagnosed before it is fixed", "is a workaround and proves no cause", `--phase "diagnose-<phase>"`, the `Cause:` commit line, "At most 6 experiments" and `Cause not found:`, and its frontmatter is unchanged.
+- `implementer.md` holds "is diagnosed before it is fixed", "is a workaround and proves no cause", `** DEBUG <letter> - <step> **`, "The first missing or out-of-order breadcrumb is the point of failure", `--phase "diagnose-<phase>"`, the `Cause:` commit line, "At most 6 runs after the breadcrumb run" and `Cause not found:`, and its frontmatter is unchanged.
 - The contract row holds the new sentence, and the test "each contract row states what the built scripts, workflows and agents do" checks it against `implementer.md`.
 
 ## 4. The fix round diagnoses an entry of unknown cause
@@ -112,15 +113,15 @@ Verified on 2026-12-07 against `develop` at `1c1ec04` (driver 2.3.0, feeder 2.2.
 - `implementer.md`, for `Mode: fix`:
   - An entry whose test is red although the range already holds the code its criterion or finding asks for, and whose text names no code that produces the behavior, gets the diagnose step of the build, with `--phase "diagnose-fix-<k>"`, because built code that still fails has a cause the entry does not name.
   - A found cause is recorded in the fix commit in the proven form of the build with `; entry: <id>` at its end, `Cause: <path> (<anchor>); evidence: ...; doc: ...; entry: <id>`, and the fix changes the code it names.
-  - With no cause after 6 experiments, change no source for the entry and add the commit-body line `Not diagnosed: <id> (<change> -> <result>; ...)`, because an entry with no cause is not fixed on a guess.
+  - With no cause after those 6 runs, change no source for the entry and add the commit-body line `Not diagnosed: <id> (<breadcrumb sequence>; <change> -> <result>; ...)`, because an entry with no cause is not fixed on a guess.
   - Read the `Not diagnosed:` lines of the run branch's earlier commits first and repeat no experiment they record, because a later round starts where the last one stopped.
 - `reviewer.md`, verify mode: an entry a `Not diagnosed: <id>` line names is answered `open`. An entry a `Cause:` line ending `; entry: <id>` names is answered `fixed` only when the range changes the code that line names and the code shows the problem gone.
-- `process-contract.md`, row `Implementer verify`, gains "A fix entry whose built code still fails and whose cause is unnamed is diagnosed the same way, and one with no cause after 6 experiments is recorded `Not diagnosed:` and left open."
+- `process-contract.md`, row `Implementer verify`, gains "A fix entry whose built code still fails and whose cause is unnamed is diagnosed the same way, and one with no cause after its breadcrumb run and 6 more is recorded `Not diagnosed:` and left open."
 - `finish.js`, `fix.js` and the selection of step 9 item 5 do not change.
 - `implementer.test.js`, `driver-reviewer-agent.test.js` and `process-check.test.js` pin the lines below.
 
 **Acceptance:**
-- `implementer.md` holds "names no code that produces the behavior", `--phase "diagnose-fix-<k>"`, `; entry: <id>`, `Not diagnosed: <id> (<change> -> <result>; ...)` and "repeat no experiment they record".
+- `implementer.md` holds "names no code that produces the behavior", `--phase "diagnose-fix-<k>"`, `; entry: <id>`, `Not diagnosed: <id> (<breadcrumb sequence>; <change> -> <result>; ...)` and "repeat no experiment they record".
 - `reviewer.md` holds both verify answers.
 
 ## 5. The reviewer judges the fix against its cause
@@ -153,7 +154,7 @@ Verified on 2026-12-07 against `develop` at `1c1ec04` (driver 2.3.0, feeder 2.2.
 No issue is made from this section.
 
 1. Confirm the names in the first row of Open, and fenced before the release pull request from `develop` to `main`, because a rename after it breaks every consumer issue body and commit that holds them.
-2. One live run on a throwaway repo with one destination whose command runs a small test script. File a bug whose report shows the symptom and no cause, and run `solve-issue` on it. Passing is a body with `Cause: unproven:`, `destinations.json` holding a `build-1` fail, at least one `diagnose-build-1` run and a `build-1` pass, and a commit whose `Cause:` line names the code the fix changed.
+2. One live run on a throwaway repo with one destination whose command runs a small test script. File a bug whose report shows the symptom and no cause, and run `solve-issue` on it. Passing is a body with `Cause: unproven:`, `destinations.json` holding a `build-1` fail, a `diagnose-build-1` run whose log holds the `** DEBUG` breadcrumbs, a `build-1` pass, no breadcrumb in the fix diff, and a commit whose `Cause:` line names the code the fix changed.
 3. On the same repo, file a bug whose cause no experiment can show. Passing is one parked issue whose question starts `Cause not found:` and lists the experiments, and no fix commit.
 
 ## Open, and fenced
@@ -164,8 +165,9 @@ Each row has a default. The build uses it until Ken says otherwise.
 |---|---|
 | The names, a one-way door once a consumer holds them | `Cause:` with `unproven:`, `evidence:`, `doc:` and `entry:`, the phases `diagnose-build-<n>` and `diagnose-fix-<k>`, and the lines `Cause not found:` and `Not diagnosed:` |
 | Where the diagnose step lives | In the driver's build, because the runner and the destination are there. Triage parks nothing for an unproven cause |
-| Experiments per diagnose step | 6, the runner's bound per phase |
+| Runs per diagnose step | One breadcrumb run, then at most 6 that narrow from its point of failure |
+| Breadcrumbs after the diagnosis | Removed before the fix commit, not left behind a debug flag, so the fix diff holds only the fix |
 | A build that finds no cause | The issue parks with the `Cause not found:` question and no resolver call, and the other issues build |
 | A fix-round entry that finds no cause | `Not diagnosed:` in the fix commit, answered `open`, and the next round starts from those lines |
-| A bug whose cause is obvious from the code | Still diagnosed. One log line at the faulty step and one change make the cheapest experiment |
+| A bug whose cause is obvious from the code | Still diagnosed. The breadcrumb run alone often shows it |
 | The feeder writes a proven cause | Only when the report quotes the run, log or trace, because the author runs nothing |
