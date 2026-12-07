@@ -17,15 +17,16 @@ One milestone, `Root cause first`.
 ## 2. The build diagnoses before it fixes
 
 - A `bug` issue with no `Cause:` line, such as a hand-filed one, is unproven.
-- A `bug` issue without a proven `Cause:` line is diagnosed after its red run and before any fix, with as few builds as find the cause:
-  1. When the runner can drive a platform tool that observes the running build with no rebuild, use it first, with each logged message in the breadcrumb form of step 2 so step 3 reads it the same way. On Apple these are Xcode breakpoints with a Log Message action and auto-continue (`/documentation/Xcode/diagnosing-and-resolving-bugs-in-your-running-app#Inspect-variables-and-execution-sequence-without-pausing`) and the Instruments SwiftUI template's cause-and-effect graph (`/documentation/Xcode/understanding-and-improving-swiftui-performance#Reduce-the-frequency-of-view-updates`).
-  2. Otherwise build once with a console breadcrumb, `** DEBUG <letter> - <step> **`, at every step of the failing flow from its entry to its end result, and every narrowing variant behind a runtime switch (a debug button, a launch argument or a file the app reads), then run the test once.
-  3. The first missing or out-of-order breadcrumb is the point of failure. Narrow only from there, with finer breadcrumbs or one change at that point, in at most 6 more runs. Each variant is a run, not a rebuild, and the app is built again only when a variant needs code the build lacks.
-  4. A change that hides the symptom, by keeping state safe from the faulty step or redoing the step, proves no cause.
+- A `bug` issue without a proven `Cause:` line is worked after its red run in four steps, with as few builds as the work needs:
+  1. **Find the root cause.** When the runner can drive a platform tool that observes the running build with no rebuild, use it first, logging in the breadcrumb form below. On Apple these are Xcode breakpoints with a Log Message action and auto-continue (`/documentation/Xcode/diagnosing-and-resolving-bugs-in-your-running-app#Inspect-variables-and-execution-sequence-without-pausing`) and the Instruments SwiftUI template's cause-and-effect graph (`/documentation/Xcode/understanding-and-improving-swiftui-performance#Reduce-the-frequency-of-view-updates`). Otherwise build once with a console breadcrumb, `** DEBUG <letter> - <step> **`, at every step of the failing flow from its entry to its end result, and run the test once. The first missing or out-of-order breadcrumb is the point of failure. Narrow only from there, with finer breadcrumbs or one change at that point, in at most 6 more runs.
+  2. **Read the docs.** With the cause found, read the platform doc for the code it names, to confirm the cause and the approach the platform prescribes, before writing the fix.
+  3. **Pick the cheapest way to try fixes.** When more than one fix fits or the right one is unclear, and a change needs a build, put every candidate into one build behind a runtime switch (a temporary debug button or page, a launch argument or a file the app reads) and run each. Where code runs without a build step, try them one at a time.
+  4. **Finish clean.** With the fix verified, run the tests green and remove every breadcrumb, switch and temporary screen before the commit.
+- A change that hides the symptom, by keeping state safe from the faulty step or redoing the step, proves no cause.
 - The commit body holds the `Cause:` line with the code, the breadcrumb sequence or the trace as evidence and the platform doc. The fix changes the code the line names, and no breadcrumb stays in the commit.
 - With no cause after those runs, build nothing and park the issue with a question that starts `Cause not found:` and gives the runs. The blocker-resolver does not answer it, because only a run settles a cause.
-- A fix-round entry whose built code still fails and whose cause is unnamed gets the same step. With no cause, its commit records `Not diagnosed:` with the runs, the entry stays open, and the next round starts from those runs.
-- Diagnose runs on a destination have their own runner bound in `destination.js`, so they do not spend the fix's runs.
+- A fix-round entry whose built code still fails and whose cause is unnamed gets the same four steps. With no cause, its commit records `Not diagnosed:` with the runs, the entry stays open, and the next round starts from those runs.
+- Root-cause runs on a destination have their own runner bound in `destination.js`, so they do not spend the fix's runs, and fix trials run under the fix's bound.
 
 ## 3. The reviewer checks the fix against its cause
 
