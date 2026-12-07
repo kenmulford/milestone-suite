@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Root cause first
+
+- Record the cause of a bug in the feeder (#260)
+- Diagnose an unproven bug before the build fixes it (#261)
+- Diagnose unnamed fix-round causes and review fixes against their cause, and set the plugin versions (#262)
+
 ## Device-verified fixes
 
 - Add the testDestinations and quickIssueGate keys to the driver profile (#242)

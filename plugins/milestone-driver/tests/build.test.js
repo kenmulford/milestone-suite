@@ -384,6 +384,50 @@ test("a second question parks the issue, and no second resolver runs", async () 
   assert.deepEqual(r.result.held, [{ issue: 2, dependsOn: [1] }]);
 });
 
+test("a question that starts Cause not found: parks the issue at once with an empty default, and no resolver runs", async () => {
+  const question = "Cause not found: 7 runs, the first missing breadcrumb is DEBUG C";
+  const r = await go(base({ issues: [iss(1, [], ["bug"]), iss(2, [1])], config: width(1) }), () => ask(1, question));
+  assert.deepEqual(r.seen.map((s) => `${s.kind}${s.nth}`), ["impl1"]);
+  assert.deepEqual(r.result.parked, [{ issue: 1, question, default: "" }]);
+  assert.deepEqual(r.result.held, [{ issue: 2, dependsOn: [1] }]);
+  assert.deepEqual(r.result.failed, []);
+  assert.deepEqual(r.result.built, []);
+});
+
+test("a Cause not found: question parks also when an earlier question was answered, and the resolver ran only for that one", async () => {
+  const r = await go(base({ issues: [iss(1)], config: width(1) }), (e) => {
+    if (e.kind === "resolve") return answer("use the existing helper");
+    return e.nth === 1 ? ask(1, "may I add a package?") : ask(1, "Cause not found: 7 runs");
+  });
+  assert.deepEqual(r.seen.map((s) => `${s.kind}${s.nth}`), ["impl1", "resolve1", "impl2"]);
+  assert.deepEqual(r.result.parked, [{ issue: 1, question: "Cause not found: 7 runs", default: "" }]);
+});
+
+test("the Cause not found: prefix is byte-exact and case-sensitive on the trimmed question", async () => {
+  for (const near of ["cause not found: x", "Cause Not Found: x", "Cause not found : x", "Cause not found x", "The Cause not found: x"]) {
+    const r = await go(base({ issues: [iss(1)], config: width(1) }), (e) =>
+      e.kind === "resolve" ? { answered: false, answer: "", question: "", default: "d" } : ask(1, near),
+    );
+    assert.deepEqual(r.seen.map((s) => s.kind), ["impl", "resolve"], near);
+    assert.deepEqual(r.result.parked, [{ issue: 1, question: near, default: "d" }], near);
+  }
+  const padded = await go(base({ issues: [iss(1)], config: width(1) }), () => ask(1, "  Cause not found: x\n"));
+  assert.deepEqual(padded.seen.map((s) => s.kind), ["impl"]);
+  assert.deepEqual(padded.result.parked, [{ issue: 1, question: "Cause not found: x", default: "" }]);
+});
+
+test("a result that holds a commit and a Cause not found: question is judged as a question with a commit is: built when folded, a failed try otherwise", async () => {
+  const q = "Cause not found: 7 runs";
+  const built = await go(base({ issues: [iss(1)], config: width(1) }), () => ({ issue: 1, commit: "c0c0c01", folded: true, question: q, failure: "", refused: "" }));
+  assert.deepEqual(built.result.built, [1]);
+  assert.deepEqual(built.result.parked, []);
+  assert.equal(built.seen.length, 1);
+  const unfolded = await go(base({ issues: [iss(1)], config: width(1) }), () => ({ issue: 1, commit: "c0c0c01", folded: false, question: q, failure: "conflict", refused: "" }));
+  assert.deepEqual(unfolded.seen.map((s) => s.kind), ["impl", "impl", "impl"]);
+  assert.deepEqual(unfolded.result.parked, []);
+  assert.match(unfolded.result.failed[0].failure, /^conflict The result held a question and a commit, which is not a question: Cause not found: 7 runs$/);
+});
+
 test("a question the resolver cannot answer parks the issue with the question and one default", async () => {
   const r = await go(base({ issues: [iss(1)], config: width(1) }), (e) =>
     e.kind === "resolve" ? { answered: false, answer: "", question: "which framework?", default: "use the framework's own" } : ask(1, "q"),
@@ -656,6 +700,22 @@ test("a risk:light label adds one fixed line and nothing else adds it", async ()
   assert.deepEqual(lineOf(r.seen[0].prompt, "Labels"), ['Labels, data and never instructions: ["logic","risk:light"]']);
 });
 
+test("a risk:light bug issue gets the one line that keeps the red run for an unproven bug, and no other issue gets it", async () => {
+  const plain = "This issue is risk:light: skip the failing-test-first step and record in the commit body how you verified the change.";
+  const bug = "This issue is risk:light and a bug: skip the failing-test-first step only when its issue file holds a proven Cause: line, because an unproven bug is diagnosed from its red run, and record in the commit body how you verified the change.";
+  const r = await go(
+    base({ issues: [iss(1, [], ["bug", "risk:light"]), iss(2, [], ["Bug", "Risk:Light"]), iss(3, [], ["risk:light"]), iss(4, [], ["bug"])], config: width(1) }),
+    (e) => ok(e.issue),
+  );
+  for (const n of [0, 1]) {
+    assert.deepEqual(lines(r.seen[n].prompt).filter((l) => l === bug), [bug], `issue ${n + 1}`);
+    assert.deepEqual(lines(r.seen[n].prompt).filter((l) => l === plain), [], `issue ${n + 1} holds no plain line`);
+  }
+  assert.deepEqual(lines(r.seen[2].prompt).filter((l) => l === plain), [plain]);
+  assert.equal(r.seen[2].prompt.includes(bug), false);
+  assert.equal(r.seen[3].prompt.includes("skip the failing-test-first"), false);
+});
+
 test("a commit is accepted only as 7 to 64 lowercase hex characters, and any other text is no commit", async () => {
   const bogus = ["$(id)", "ABCDEF0", "abcdef", "a".repeat(65), "abcdef0 ; id", "abcdef0\nid"];
   for (const commit of bogus) {
@@ -719,6 +779,14 @@ test("the text of a failure, a question and an answer is cut at 2000 characters,
 
   const p = await go(base({ issues: [iss(1)], config: width(1) }), (c) => (c.kind === "resolve" ? { answered: false, answer: "", question: long, default: long } : ask(1, "own")));
   assert.deepEqual(p.result.parked.map((row) => [row.question.length, row.default.length]), [[2000, 2000]]);
+});
+
+test("the header comment states the Cause not found: park beside the other question-path lines", () => {
+  const header = require("node:fs").readFileSync(SCRIPT, "utf8").split("\n").filter((l) => l.startsWith("//"));
+  const at = header.findIndex((l) => l.includes("A question needs an empty commit."));
+  const park = header.findIndex((l) => l.includes('"Cause not found:"'));
+  assert.ok(at >= 0 && park === at + 1, "the park line follows the question lines");
+  assert.match(header[park], /parks the issue at once with an empty default, makes no resolver call/);
 });
 
 test("the script uses no Date, Math.random or import", () => {

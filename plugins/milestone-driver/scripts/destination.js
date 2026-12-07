@@ -20,8 +20,10 @@ const EXIT_FAIL = 1;
 const EXIT_REFUSED = 2;
 const EXIT_PROFILE = 3;
 const EXIT_OF = { pass: 0, running: 0, busy: 0, fail: EXIT_FAIL, timeout: EXIT_FAIL, bound: EXIT_FAIL };
-// Each cycle of a device test costs minutes, so six runs of one issue, destination and phase end a loop that does not converge.
+// Each cycle of a device test costs minutes, so six runs of one issue, destination and phase end a loop that does not converge. A diagnose phase gets 7, one breadcrumb run and six narrowing runs, and is counted apart from the fix's runs because a phase keys the count.
 const BOUND = 6;
+const DIAGNOSE_BOUND = 7;
+const boundOf = (phase) => (phase.startsWith("diagnose-") ? DIAGNOSE_BOUND : BOUND);
 const MAX_TESTS = 20;
 // A foreground Bash call ends at 600000 ms, so the wait stays under it.
 const WAIT_MS = 540000;
@@ -29,7 +31,7 @@ const POLL_MS = 500;
 const ATTEMPTS = 5;
 // A worker's pid says nothing once the worker is killed by SIGKILL, the OOM killer or a reboot and the pid goes to another process, so each holder a worker leaves behind (its live word, its claim and gate.lock) carries the time after which the worker cannot still be at work, and that grace covers the slow ends of a wait and of a kill.
 const EXPIRY_GRACE_MS = 60000;
-const PHASE = /^(build-[1-3]|fix-[1-9][0-9]?)$/;
+const PHASE = /^(build-[1-3]|fix-[1-9][0-9]?|diagnose-build-[1-3]|diagnose-fix-[1-9][0-9]?)$/;
 const COUNT = /^[1-9][0-9]*$/;
 const RUN_FLAGS = ["repo", "run", "issue", "destination", "phase", "test"];
 const WORKER_FLAGS = [...RUN_FLAGS, "until", "poll-ms", "timeout-ms", "shell"];
@@ -88,7 +90,7 @@ function judgeFlags(flags, internal) {
   if (tests.length > MAX_TESTS) throw new Refusal(`--test is given more than ${MAX_TESTS} times`);
   if (!RUN_BRANCH.test(flags.run)) throw new Refusal(`--run ${oneLine(flags.run)} is not a run branch name`);
   if (!COUNT.test(flags.issue) || !Number.isSafeInteger(Number(flags.issue))) throw new Refusal(`--issue ${oneLine(flags.issue)} is not a positive integer`);
-  if (!PHASE.test(flags.phase)) throw new Refusal(`--phase ${oneLine(flags.phase)} is not build-1 to build-3 or fix-1 to fix-99`);
+  if (!PHASE.test(flags.phase)) throw new Refusal(`--phase ${oneLine(flags.phase)} is not build-1 to build-3, fix-1 to fix-99, diagnose-build-1 to diagnose-build-3 or diagnose-fix-1 to diagnose-fix-99`);
   for (const selector of tests) if (!SELECTOR.test(selector)) throw new Refusal(`--test ${oneLine(selector)} is not a test selector`);
   const call = { repo: flags.repo, run: flags.run, issue: Number(flags.issue), destination: flags.destination, phase: flags.phase, tests };
   if (internal) {
@@ -143,7 +145,7 @@ function readRuns(folder) {
 }
 
 const sameRun = (call) => (r) => r.issue === call.issue && r.destination === call.destination && r.phase === call.phase;
-const leftOf = (runs, call) => Math.max(0, BOUND - runs.filter(sameRun(call)).length);
+const leftOf = (runs, call) => Math.max(0, boundOf(call.phase) - runs.filter(sameRun(call)).length);
 
 // ---- the worker's file
 
@@ -355,9 +357,9 @@ async function underLock(ctx, st, say, opts) {
   const entry = entryOf(readConfig(main), call.destination);
   const runs = readRuns(folder);
   const same = runs.filter(sameRun(call)).length;
-  if (same >= BOUND) return { status: "done", result: { status: "bound", exitCode: null, log: null, left: 0 } };
+  if (same >= boundOf(call.phase)) return { status: "done", result: { status: "bound", exitCode: null, log: null, left: 0 } };
   const log = path.join(folder, `destination-${call.issue}-${runs.filter((r) => r.issue === call.issue).length + 1}.log`);
-  const left = BOUND - same - 1;
+  const left = boundOf(call.phase) - same - 1;
   const timeoutMs = call.timeoutMs ?? entry.timeoutSeconds * 1000;
   // The two variables come last, so a key of either name in `env` never wins.
   const env = commandEnv({ ...process.env }, { ...entry.env, MILESTONE_TESTS: call.tests.join(" "), MILESTONE_DESTINATION: call.destination });
@@ -410,7 +412,7 @@ async function workCall(argv, opts, st, claim) {
       });
     } catch (err) {
       if (!(err instanceof Stop)) throw err;
-      let left = BOUND;
+      let left = boundOf(call.phase);
       try {
         left = leftOf(readRuns(folder), call);
       } catch {

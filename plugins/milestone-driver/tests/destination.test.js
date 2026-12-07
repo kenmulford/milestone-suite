@@ -326,7 +326,8 @@ test("each missing, repeated or malformed flag exits 2 with one line and starts 
   for (const given of cases) refused(await execute(given), 2, /./);
   for (const bad of ["0", "07", "+7", "7.0", "1e1", " 7", "-7", "", "9007199254740993", "x"]) refused(await inproc(w, { issue: bad }), 2, /--issue/);
   for (const bad of ["main", "../x", "milestone-7/../x", "milestone-0-x", "issue/7/x", "milestone-7-A", "", "milestone-7-t\n"]) refused(await inproc(w, { run: bad }), 2, /--run/);
-  for (const bad of ["build-0", "build-4", "fix-0", "fix-100", "fix-01", "build-1 ", "Build-1", "", "build-1\n", "fix-"]) refused(await inproc(w, { phase: bad }), 2, /--phase/);
+  const phaseLine = /^--phase .* is not build-1 to build-3, fix-1 to fix-99, diagnose-build-1 to diagnose-build-3 or diagnose-fix-1 to diagnose-fix-99$/;
+  for (const bad of ["build-0", "build-4", "fix-0", "fix-100", "fix-01", "build-1 ", "Build-1", "", "build-1\n", "fix-"]) refused(await inproc(w, { phase: bad }), 2, phaseLine);
   assert.equal(count(w, "t"), 0);
   assert.deepEqual(listing(w), before);
 });
@@ -446,6 +447,88 @@ test("the sixth run leaves none, and the call after it is bound", async () => {
   assert.equal(JSON.parse(again.stdout).status, "bound");
   assert.equal(count(w, "t"), 1);
   assert.equal(readRuns(w).runs.length, 6);
+});
+
+// ---- the diagnose phases
+
+const DIAGNOSE = ["diagnose-build-1", "diagnose-build-3", "diagnose-fix-1", "diagnose-fix-99"];
+
+test("diagnose-build-1 to diagnose-build-3 and diagnose-fix-1 to diagnose-fix-99 run the command and append a run of that phase", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  for (const [i, phase] of DIAGNOSE.entries()) {
+    const out = ok(await inproc(w, { phase }));
+    assert.equal(out.status, "pass");
+    assert.equal(out.log, logPath(w, 7, i + 1));
+    const { runs } = readRuns(w);
+    assert.equal(runs.length, i + 1);
+    assert.deepEqual(runs[i], { issue: 7, destination: "Tablet", phase, tests: TESTS, status: "pass", exitCode: 0, log: out.log });
+    assert.deepEqual(Object.keys(runs[i]), ["issue", "destination", "phase", "tests", "status", "exitCode", "log"]);
+  }
+  assert.equal(count(w, "t"), 4);
+  assert.ok(require(path.resolve(__dirname, "..", "scripts", "engine", "state.js")).validDestinationRuns(readRuns(w)));
+});
+
+test("a diagnose phase is bounded at 7 runs: the first call leaves 6, the 7th leaves 0 and the 8th is bound and starts nothing", async () => {
+  for (const phase of DIAGNOSE) {
+    const w = world();
+    profile(w, { Tablet: { cmd: counted(w, "t", 1) } });
+    assert.deepEqual(ok(await inproc(w, { phase }), 1), { status: "fail", exitCode: 1, log: logPath(w, 7, 1), left: 6 });
+    seedRuns(w, seed(6, { phase }));
+    assert.equal(ok(await inproc(w, { phase }), 1).left, 0);
+    const before = fs.readFileSync(runsPath(w), "utf8");
+    const files = listing(w);
+    const again = await inproc(w, { phase });
+    assert.equal(again.stdout, '{"status":"bound","exitCode":null,"log":null,"left":0}\n');
+    assert.equal(again.status, 1);
+    assert.equal(again.stderr, "");
+    assert.equal(count(w, "t"), 2);
+    assert.equal(fs.readFileSync(runsPath(w), "utf8"), before);
+    assert.equal(readRuns(w).runs.length, 7);
+    assert.deepEqual(listing(w), files);
+  }
+});
+
+test("a busy reply for a diagnose phase reports 7 less the runs of that phase, and one for build-1 does not count them", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  seedRuns(w, seed(2, { phase: "diagnose-build-1" }));
+  fs.writeFileSync(lockPath(w), `${process.pid}\n`);
+  assert.deepEqual(ok(await inproc(w, { phase: "diagnose-build-1" }, { waitMs: 300 })), { status: "busy", exitCode: null, log: null, left: 5 });
+  assert.deepEqual(ok(await inproc(w, { phase: "diagnose-fix-1" }, { waitMs: 300 })), { status: "busy", exitCode: null, log: null, left: 7 });
+  assert.deepEqual(ok(await inproc(w, { phase: "build-1" }, { waitMs: 300 })), { status: "busy", exitCode: null, log: null, left: 6 });
+  assert.equal(count(w, "t"), 0);
+});
+
+test("diagnose runs do not spend the runs of build-N or fix-N, and the bound of build-N and fix-N stays 6", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  seedRuns(w, seed(7, { phase: "diagnose-build-1" }));
+  assert.deepEqual(ok(await inproc(w, { phase: "build-1" })), { status: "pass", exitCode: 0, log: logPath(w, 7, 8), left: 5 });
+  assert.equal(ok(await inproc(w, { phase: "fix-1" })).left, 5);
+  seedRuns(w, [...seed(6, { phase: "build-2" }), ...seed(7, { phase: "diagnose-build-2" }), ...seed(6, { phase: "fix-2" })]);
+  for (const phase of ["build-2", "fix-2"]) {
+    const again = await inproc(w, { phase });
+    assert.equal(again.stdout, '{"status":"bound","exitCode":null,"log":null,"left":0}\n');
+    assert.equal(again.status, 1);
+  }
+  assert.equal(count(w, "t"), 2);
+  assert.equal(readRuns(w).runs.length, 19);
+});
+
+test("a diagnose phase is refused when its number is out of range or its spelling is not exact, with the one line of the four forms", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  const before = listing(w);
+  const bads = ["diagnose-build-0", "diagnose-build-4", "diagnose-fix-0", "diagnose-fix-100", "diagnose-fix-01", "diagnose-1", "diagnose-diagnose-build-1", "Diagnose-build-1", "diagnose-build-1 "];
+  for (const bad of bads) {
+    const r = await inproc(w, { phase: bad });
+    assert.equal(r.status, 2);
+    assert.equal(r.stdout, "");
+    assert.equal(r.stderr, `--phase ${bad.trim()} is not build-1 to build-3, fix-1 to fix-99, diagnose-build-1 to diagnose-build-3 or diagnose-fix-1 to diagnose-fix-99\n`);
+  }
+  assert.equal(count(w, "t"), 0);
+  assert.deepEqual(listing(w), before);
 });
 
 // ---- the lock and the worker
@@ -797,6 +880,51 @@ test("the sleep, the atomic write, the selector and the run record are defined o
   }
   const files = fs.readFileSync(LOCKED, "utf8");
   assert.match(files, /readPlain/);
+});
+
+// The caller polls the worker's file every few milliseconds, and Windows refuses a rename onto a file another process has open at that moment, so the worker that wrote its last word ended with the word of a running worker.
+test("the atomic write tries a rename again on Windows when it is refused with EPERM, EACCES or EBUSY, and not on another system or for another code", () => {
+  const { writeAtomic } = require(path.resolve(__dirname, "..", "scripts", "shared", "files.js"));
+  const dir = temp("atomic-");
+  const file = path.join(dir, "word");
+  const realRename = fs.renameSync;
+  const realPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  const refuse = (code, times) => {
+    let calls = 0;
+    fs.renameSync = (from, to) => {
+      calls++;
+      if (calls <= times) throw Object.assign(new Error(`${code}: rename`), { code });
+      return realRename(from, to);
+    };
+    return () => calls;
+  };
+  const on = (platform) => Object.defineProperty(process, "platform", { ...realPlatform, value: platform });
+  try {
+    for (const code of ["EPERM", "EACCES", "EBUSY"]) {
+      on("win32");
+      const calls = refuse(code, 3);
+      writeAtomic(file, `${code}\n`, Error);
+      assert.equal(fs.readFileSync(file, "utf8"), `${code}\n`);
+      assert.equal(calls(), 4);
+      assert.deepEqual(fs.readdirSync(dir), ["word"]);
+    }
+    on("win32");
+    let calls = refuse("ENOSPC", 1);
+    assert.throws(() => writeAtomic(file, "x\n", Error), /cannot be written \(ENOSPC\)/);
+    assert.equal(calls(), 1);
+    calls = refuse("EPERM", 1000);
+    assert.throws(() => writeAtomic(file, "x\n", Error), /cannot be written \(EPERM\)/);
+    assert.ok(calls() > 1 && calls() < 1000);
+    on("linux");
+    calls = refuse("EPERM", 1);
+    assert.throws(() => writeAtomic(file, "x\n", Error), /cannot be written \(EPERM\)/);
+    assert.equal(calls(), 1);
+    assert.equal(fs.readFileSync(file, "utf8"), "EBUSY\n");
+    assert.deepEqual(fs.readdirSync(dir), ["word"]);
+  } finally {
+    fs.renameSync = realRename;
+    Object.defineProperty(process, "platform", realPlatform);
+  }
 });
 
 test("a run record with a selector that breaks the pattern or no tests is no record, for destination.js as for gate.js", () => {

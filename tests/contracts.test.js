@@ -125,7 +125,7 @@ test("trello.json holds the back-link, checklist name and checklist item", () =>
   });
 });
 
-test("issue-body.json holds the headings, Design keys, Platform source and Controls", () => {
+test("issue-body.json holds the headings, Design keys, Platform source, Cause, unproven and Controls", () => {
   assert.deepEqual(JSON.parse(readContract("issue-body.json")), {
     headings: [
       "## Summary",
@@ -144,6 +144,8 @@ test("issue-body.json holds the headings, Design keys, Platform source and Contr
       "Sites searched:",
     ],
     platformSource: "Platform source:",
+    cause: "Cause:",
+    causeUnproven: "unproven:",
     controls: "Controls:",
   });
 });

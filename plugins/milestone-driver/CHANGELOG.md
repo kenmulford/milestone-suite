@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.0
+
+- The build diagnoses a `bug` issue that has no proven `Cause:` line before it fixes it: the implementer builds once with `** DEBUG <letter> - <step> **` breadcrumbs, reads the first missing one as the point of failure, narrows in at most 6 more runs, reads the platform doc, tries every candidate fix in one build and removes each breadcrumb before the commit, because a fix tried suspect by suspect spent builds and could hide the symptom while the cause stayed. The commit body holds the `Cause:` line with the code as `path (anchor)`, the evidence and the doc, and the fix changes the code that line names.
+- An issue with no cause after those runs is parked at once with a question that starts `Cause not found:` and gets no blocker-resolver answer, because only a run settles a cause. `destination.js` allows 7 runs per issue, destination and `diagnose-` phase, where any other phase keeps 6, because a diagnosis is 1 breadcrumb run and 6 narrowing runs and must not spend the runs of the fix.
+- A fix-round entry whose red run fails with no named faulty step gets the same diagnosis, with its destination runs on the phase `diagnose-fix-<round>`. With no cause, the commit body holds `Not diagnosed: <id> (<runs>; first missing breadcrumb <breadcrumb>)` and no source file changes for the entry, and the next round reads those lines and starts from the first missing breadcrumb, because a round that restarts the search repeats its runs.
+- The verify review answers `open` for an entry that a `Not diagnosed:` line names, because a diagnosis that found no cause fixed nothing.
+- The criteria check returns a `bug` issue as `important` when its commit has no proven `Cause:` line (a `Cause: unproven:` line counts as none) or when its range changes none of the code that line names, because a fix that no named cause backs is a guess.
+- The implementer and the reviewer set `color`, `green` and `cyan`, because the sub-agents documentation lists it as the field of a subagent's display and neither had it.
+- Existing users: a `bug` issue without a proven `Cause:` line in its commit is returned `important` by the review, and a fix round which finds no cause leaves its entry open with a `Not diagnosed:` line, because the review now reads the commit for the cause and the verify review answers such an entry `open`.
+
 ## 2.3.0
 
 - `testDestinations` is a new profile key: an object of destination names, each with a `cmd` that runs only the tests of `MILESTONE_TESTS`, an optional `env` and an optional `timeoutSeconds`, because a bug that shows only on one device was never proved there, and all 8 new tablet tests of a run failed on their first run. `quickIssueGate` is a new boolean key, `false` when absent. Both are in the profile schema and `read-config.js` checks them.

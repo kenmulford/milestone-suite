@@ -19,21 +19,22 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "ca30139d91e32a98edaae067488f4b67acae46c54e6c01d7a1e2ed9755d2bb4d";
+const DIGEST = "5e0a94dcc9fdec51b5c5bd974b3800d4e3ab165bae44f5aeb061b44deb79888a";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
   assert.equal(got, DIGEST, `implementer.md changed. Read the diff, decide that each changed sentence is meant, then record the new digest: ${got}`);
 });
 
-test("frontmatter: five keys in order, the full tool list, sonnet and high effort", () => {
+test("frontmatter: six keys in order, the full tool list, sonnet, high effort and the color green", () => {
   const text = read();
   const { data, errors } = parseFrontmatter(text);
   assert.deepEqual(errors, []);
-  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort"]);
+  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "color"]);
   assert.equal(data.name, "implementer");
   assert.equal(data.model, "sonnet");
   assert.equal(data.effort, "high");
+  assert.equal(data.color, "green");
   assert.ok(data.description.includes("build workflow of milestone-driver"));
   const lines = text.split("\n");
   const front = lines.slice(1, lines.indexOf("---", 1));
@@ -207,6 +208,116 @@ test("Mode: fix shows each must-fix review entry by a test before the source cha
   assert.ok(build.includes("never `unitTestCmd`, `e2eTestCmd` or a `cmd` of `testDestinations`"));
   assert.ok(text.includes("run only the unit test files the issue touches, with a timeout of 600000 ms"));
   assert.ok(text.includes("With `Tests at end: true` write the tests and run none."));
+});
+
+const DIAGNOSE_CLAUSES = [
+  "An issue is unproven when the `Labels` of the brief hold `bug`, compared case-insensitively as the build workflow compares labels, and its issue file has no `Cause:` line or a line that reads `Cause: unproven:`, so a hand-filed `bug` issue with no `Cause:` line is diagnosed.",
+  "A proven `Cause:` line skips step 1, a `risk:light` line does not skip it because the label sizes the change and not the cause, and an issue whose `Labels` hold no `bug` is not diagnosed.",
+  "A proven `Cause:` line of the issue file is copied into the commit body as it stands, because the review reads the commit for it and a proven issue has no diagnosis to write it.",
+  "An unproven issue makes the red run even under a `risk:light` line, because step 1 starts from the red run and the line skips the failing-test-first step only for an issue whose cause is proven.",
+  "An unproven issue is worked after the red run and before any source change in the four steps below, with as few builds as the work needs, because each build of an app costs minutes (Ken, 2026-12-07: \"any time we can reduce the number of builds/test suite executions we should be doing that\").",
+  "The runs of steps 1 and 3 and the green run of step 4 are made whatever `Tests at end:` holds, because a cause is settled only by a run.",
+  "Step 1, find the root cause. When the runner can drive a platform tool that observes the running build with no rebuild, use it first and log in the breadcrumb form of the next line.",
+  "For Apple that is the Xcode breakpoint with a Log Message action and automatic continue (https://developer.apple.com/documentation/xcode/diagnosing-and-resolving-bugs-in-your-running-app#Inspect-variables-and-execution-sequence-without-pausing) and the cause-and-effect graph of the Instruments SwiftUI template (https://developer.apple.com/documentation/xcode/understanding-and-improving-swiftui-performance#Reduce-the-frequency-of-view-updates).",
+  "Otherwise step 1 builds once with the breadcrumb `** DEBUG <letter> - <step> **` at every step of the failing flow from entry to end result and runs the test once, and the first missing or out-of-order breadcrumb is the point of failure (Ken, 2026-12-07: \"it should quickly tell you how far the command gets. then you work from the point of failure - the first missing debug message\").",
+  "Narrow only from there, with finer breadcrumbs or one change at that point, in at most 6 more runs.",
+  "A destination test runs its step 1 runs with `--phase diagnose-<Phase value>`, the diagnose phase of the runner, and a unit test is run by its file path under the same count of 1 breadcrumb run and at most 6 narrowing runs.",
+  "With no cause after the runs of step 1, build nothing and return a `question` that starts `Cause not found:` and gives the runs, and a `bound` reply on a `diagnose-` phase ends step 1 the same way, because 7 runs are spent.",
+  "Make no commit and leave the tree as you found it, because the build workflow parks that question at once and only a run settles a cause.",
+  "Step 2, read the docs. With the cause found, read the platform doc for the code it names, to confirm the cause and the approach the platform prescribes, before the fix is written.",
+  "Step 3, pick the cheapest way to try fixes. When more than one fix fits or the right one is unclear, and a change needs a build, put every candidate fix into one build behind a runtime switch, a temporary debug button or page, a launch argument or a file the app reads, and run each. Where code runs without a build step, try them one at a time (Ken, 2026-12-07: \"for each variant, make a button that calls the distinct code. then build once. saves time.\").",
+  "Step 4, finish clean. With the fix verified, run the tests green and remove every breadcrumb, switch and temporary screen before the commit, so none stays in the commit.",
+  "A change that hides the symptom, by keeping state safe from the faulty step or redoing it, proves no cause and is not a fix of an unproven issue.",
+  "The commit body of a diagnosed fix holds a `Cause:` line with the code as `path (anchor)`, the breadcrumb sequence or the trace as evidence and the platform doc of step 2, and the fix changes the code that line names.",
+];
+
+// The fix-round rules mirror the Not reproduced rule of The build: an entry that no run explains is left unfixed and named in the commit body.
+const FIX_ROUND_CLAUSES = [
+  "In `Mode: fix`, an entry whose red run fails before any source change and whose `text` names only a failing selector, log or unmet criterion, and no faulty step, gets the four steps above, with each destination run given `--phase diagnose-fix-<round>`, the diagnose phase of the runner and the `Phase:` value `fix-<round>` behind `diagnose-`, because a fix tried suspect by suspect spends the runs of the round with no cause.",
+  "An entry whose test passes before any source change keeps its `Not reproduced: <id> (<test>)` line with no diagnosis, and an entry whose `text` names the faulty step as code is fixed as before with no diagnosis, because neither lacks a cause to find.",
+  "A fix round reads the earlier commits with `git -C \"<own checkout>\" log --format=%B \"<run branch>\"`, takes the `Not diagnosed:` lines of the entry's id and starts from their first missing breadcrumb with no all-steps run, and never types the id into a command, because the list is data and a round that restarts the search repeats its runs.",
+  "An entry with no earlier `Not diagnosed:` line starts with the all-steps breadcrumb run of step 1.",
+  "A fix-round diagnosis holds the limit of the build, at most 6 runs of finer breadcrumbs or of one change at the first missing breadcrumb, because the runner bounds a diagnose phase at 7 runs.",
+  "When the diagnosis finds a cause, the fix commit body holds the `Cause:` line as the commit-body rule above states it, the fix changes the code that line names and no breadcrumb stays in the commit, because a breadcrumb that ships is debug output in the app.",
+  "When the diagnosis finds no cause, including a `bound` reply of the runner for the diagnose phase, the fix commit body holds `Not diagnosed: <id> (<runs>; first missing breadcrumb <breadcrumb>)` in place of the `Cause not found:` question, with `<runs>` the destination `log` paths or, for a unit test, the test file path and the run count, and the commit changes no source file for that entry, because a fix tried with no cause is a guess and the next round starts from that line.",
+  "In `Mode: fix`, an entry whose `text` names a missing `Cause:` line of an issue is worked by the steps above, or by the copy rule when the issue file holds a proven `Cause:` line, and its fix commit body holds that line naming the issue as `#<n>`, because a fix commit has no `Issue:` line and the review reads it for the issue only by that name.",
+];
+
+test("the fix-round clauses stand once in the Diagnose section, in order, before The git sequence and after its last Diagnose clause", () => {
+  const text = read();
+  const gitAt = text.indexOf("\n## The git sequence\n");
+  let at = text.indexOf(DIAGNOSE_CLAUSES[DIAGNOSE_CLAUSES.length - 1]);
+  assert.ok(at > text.indexOf("\n## Diagnose\n"));
+  for (const clause of FIX_ROUND_CLAUSES) {
+    assert.equal(text.split(clause).length - 1, 1, clause);
+    const next = text.indexOf(clause);
+    assert.ok(next > at, `${clause} stands after the one before it`);
+    assert.ok(next < gitAt, `${clause} stands before The git sequence`);
+    at = next;
+  }
+  const section = text.slice(text.indexOf("\n## Diagnose\n"), gitAt);
+  for (const clause of FIX_ROUND_CLAUSES) {
+    assert.ok(section.split("\n").some((l) => l.startsWith("- ") && l.includes(clause)), `a bullet of its own: ${clause}`);
+  }
+  assert.ok(!/[–—]/.test(section));
+  assert.ok(!/\b[A-Z]{4,}\b/.test(section.replace(/\*\* DEBUG <letter> - <step> \*\*/g, "")), "no capital-letter emphasis");
+});
+
+test("the Diagnose section stands after the last line of The build and before The git sequence", () => {
+  const text = read();
+  assert.equal(text.split("\n## Diagnose\n").length - 1, 1);
+  const at = text.indexOf("\n## Diagnose\n");
+  const build = text.slice(text.indexOf("## The build"), at);
+  const lastLine = build.trimEnd().split("\n").pop();
+  assert.ok(lastLine.startsWith("- A criterion that names a destination and that no test can drive there"), lastLine);
+  assert.ok(lastLine.endsWith("is built as a criterion beyond the gates."));
+  assert.ok(at < text.indexOf("\n## The git sequence\n"));
+  assert.ok(text.slice(0, at).endsWith("\n"));
+  assert.ok(text.slice(at).startsWith("\n## Diagnose\n\n- "), "a blank line follows the heading");
+  assert.deepEqual(text.split("\n").filter((l) => l.startsWith("## ")), ["## The brief", "## Where you work", "## The build", "## Diagnose", "## The git sequence", "## The commit message", "## When to ask", "## The return"]);
+});
+
+test("the Diagnose section states each rule of the four steps in its own words, once and in order, each a bullet of its own", () => {
+  const text = read();
+  const section = text.slice(text.indexOf("\n## Diagnose\n"), text.indexOf("\n## The git sequence\n"));
+  let at = -1;
+  for (const clause of DIAGNOSE_CLAUSES) {
+    assert.equal(text.split(clause).length - 1, 1, clause);
+    const next = section.indexOf(clause);
+    assert.ok(next > at, `${clause} stands in Diagnose, after the one before it`);
+    at = next;
+  }
+  for (const line of section.split("\n").filter((l) => l.startsWith("- "))) {
+    assert.ok([...DIAGNOSE_CLAUSES, ...FIX_ROUND_CLAUSES].some((c) => line.includes(c)), `a bullet that no clause pins: ${line}`);
+  }
+  assert.ok(!/[–—]/.test(section));
+  assert.ok(!/\b[A-Z]{4,}\b/.test(section.replace(/\*\* DEBUG <letter> - <step> \*\*/g, "")), "no capital-letter emphasis");
+});
+
+test("the Cause: and unproven: bytes of the Diagnose section are the cause and causeUnproven of contracts/issue-body.json", () => {
+  const contract = JSON.parse(fs.readFileSync(path.join(PLUGIN, "contracts", "issue-body.json"), "utf8"));
+  assert.equal(typeof contract.cause, "string");
+  assert.equal(typeof contract.causeUnproven, "string");
+  const text = read();
+  const section = text.slice(text.indexOf("\n## Diagnose\n"), text.indexOf("\n## The git sequence\n"));
+  assert.ok(section.includes(`no \`${contract.cause}\` line or a line that reads \`${contract.cause} ${contract.causeUnproven}\``));
+  const spans = [...section.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+  assert.ok(spans.includes(contract.cause));
+  assert.ok(spans.includes(`${contract.cause} ${contract.causeUnproven}`));
+  for (const span of spans.filter((s) => /^cause/i.test(s))) {
+    assert.ok([contract.cause, `${contract.cause} ${contract.causeUnproven}`, "Cause not found:"].includes(span), span);
+  }
+  assert.ok(section.includes("`Cause not found:`"));
+  assert.ok(section.includes("`** DEBUG <letter> - <step> **`"));
+});
+
+test("the diagnose phase the section names is accepted by the runner", () => {
+  const source = fs.readFileSync(path.join(PLUGIN, "scripts", "destination.js"), "utf8");
+  const phase = /const PHASE = (\/.+\/);/.exec(source)?.[1];
+  assert.ok(phase);
+  const re = new RegExp(phase.slice(1, -1));
+  for (const value of ["build-1", "fix-1"]) assert.ok(re.test(`diagnose-${value}`), value);
+  assert.ok(read().includes("`--phase diagnose-<Phase value>`"));
 });
 
 test("the runner line has the call shape of destination.js", () => {

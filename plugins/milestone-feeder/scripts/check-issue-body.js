@@ -2,13 +2,13 @@
 
 // check-issue-body.js <body-file> <repo-root> [--invariants <file>] [--sections <file>] [--mode plan|bug] [--edges <file>] [--surface ui|logic]
 // Positionals come first, each flag at most once. Exit 0 is a pass with no output, 1 is findings on stdout one per line in stage order, 2 is a usage or input error as one stderr line.
-// Stages: sections, invariants, citations, sites searched, vocabulary, platform source, controls, edges, edits.
+// Stages: sections, invariants, citations, sites searched, vocabulary, platform source, cause, controls, edges, edits.
 // The checker reads files only under the repo root it is given and follows no link there.
 
 const fs = require("node:fs");
 const path = require("node:path");
 const { fenceMask } = require("./lib/markdown.js");
-const { stripBom, readText, readJson } = require("./lib/text.js");
+const { stripBom, readText, readJson, contract: readContract } = require("./lib/text.js");
 
 const USAGE =
   "usage: check-issue-body <body-file> <repo-root> [--invariants <file>] [--sections <file>] [--mode plan|bug] [--edges <file>] [--surface ui|logic]";
@@ -28,12 +28,20 @@ const WORDS = [
 const AC_HEADING = "## Acceptance criteria";
 const DESIGN_HEADING = "## Design (recorded, consistent)";
 const DEPENDENCIES_HEADING = "## Dependencies";
-const PLATFORM_LABEL = "Platform source:";
 const QUOTED_SPAN = /"[^"]*"|“[^”]*”/g;
 const PATH_GUARD = /^[/~]|\.\.|\\|:/;
 const DOC_HEAD = "/documentation/";
 
 class InputError extends Error {}
+
+// The labels live once, in the contract file this plugin carries. They are read on first use, so a missing or malformed file ends the run as an internal error and never at load.
+function labels() {
+  const contract = readContract("issue-body.json");
+  for (const key of ["platformSource", "cause", "causeUnproven"]) {
+    if (typeof contract[key] !== "string" || contract[key] === "") throw new Error(`contracts/issue-body.json holds no ${key}`);
+  }
+  return { platform: contract.platformSource, cause: contract.cause, unproven: contract.causeUnproven };
+}
 
 // ---- input
 
@@ -165,21 +173,28 @@ function lineLabel(line) {
 }
 
 // The label of each line a check reads, with the prefix its findings carry. A "* " bullet in front of one would make that check skip the line, so it is a finding.
-const BULLET_LABELS = {
-  "Edits:": "Edits",
-  "Sites searched:": "sites searched",
-  [PLATFORM_LABEL]: "platform source",
-  "Controls:": "controls",
-  "Depends on ": "edges",
-};
+// The Cause label counts only in bug mode, because plan mode reads no such line.
+function bulletLabels(mode) {
+  const { platform, cause } = labels();
+  const found = {
+    "Edits:": "Edits",
+    "Sites searched:": "sites searched",
+    [platform]: "platform source",
+    "Controls:": "controls",
+    "Depends on ": "edges",
+  };
+  if (mode === "bug") found[cause] = "cause";
+  return found;
+}
 
 function checkBullets(ctx) {
   const { lines, inFence } = ctx.doc;
+  const known = Object.entries(bulletLabels(ctx.mode));
   for (let i = 0; i < lines.length; i += 1) {
     if (inFence[i]) continue;
     const s = lines[i].replace(/^[ \t]+/, "");
     if (!s.startsWith("* ")) continue;
-    for (const [label, prefix] of Object.entries(BULLET_LABELS)) {
+    for (const [label, prefix] of known) {
       if (s.slice(2).startsWith(label)) ctx.add(`${prefix}: expected a "- " bullet, found "* " on line ${i + 1}`);
     }
   }
@@ -301,9 +316,10 @@ function hasHeading(doc, heading) {
 
 function checkCitations(ctx) {
   const { lines, inFence } = ctx.doc;
+  const { platform } = labels();
   for (let i = 0; i < lines.length; i += 1) {
     if (inFence[i]) continue;
-    const platformLine = lineLabel(lines[i]).startsWith(PLATFORM_LABEL);
+    const platformLine = lineLabel(lines[i]).startsWith(platform);
     for (const span of lineSpans(lines[i])) {
       const cite = classify(span, platformLine);
       if (cite === null) continue;
@@ -516,9 +532,10 @@ const foldAscii = (s) => s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCo
 // Per line, each invariant value is removed byte for byte, then each double-quoted span, and what is left is scanned. A line starting with ">" and a "Platform source:" line are skipped whole.
 function checkVocabulary(ctx) {
   const { lines, inFence } = ctx.doc;
+  const { platform } = labels();
   for (let i = 0; i < lines.length; i += 1) {
     if (inFence[i]) continue;
-    if (/^[ \t]*>/.test(lines[i]) || lineLabel(lines[i]).startsWith(PLATFORM_LABEL)) continue;
+    if (/^[ \t]*>/.test(lines[i]) || lineLabel(lines[i]).startsWith(platform)) continue;
     let text = lines[i];
     for (const v of ctx.invariants) {
       if (v !== "") text = text.split(v).join("");
@@ -543,11 +560,23 @@ function labelValues(ctx, label) {
 
 function checkPlatformSource(ctx) {
   if (ctx.mode !== "bug" && ctx.surface !== "ui") return;
-  const values = labelValues(ctx, PLATFORM_LABEL);
+  const { platform } = labels();
+  const values = labelValues(ctx, platform);
   if (values.length === 0) {
-    ctx.add('platform source: expected a "Platform source:" line, found none');
+    ctx.add(`platform source: expected a "${platform}" line, found none`);
   } else if (values.some((v) => v === "" || v === "none found:")) {
-    ctx.add('platform source: expected text after "Platform source:", found none');
+    ctx.add(`platform source: expected text after "${platform}", found none`);
+  }
+}
+
+function checkCause(ctx) {
+  if (ctx.mode !== "bug") return;
+  const { cause, unproven } = labels();
+  const values = labelValues(ctx, cause);
+  if (values.length === 0) {
+    ctx.add(`cause: expected a "${cause}" line, found none`);
+  } else if (values.some((v) => v === "" || v === unproven)) {
+    ctx.add(`cause: expected text after "${cause}", found none`);
   }
 }
 
@@ -781,6 +810,7 @@ function check(argv) {
       checkSitesSearched,
       checkVocabulary,
       checkPlatformSource,
+      checkCause,
       checkControls,
       checkEdges,
       checkEdits,
