@@ -4,6 +4,7 @@ description: Dispatched by the build workflow of milestone-driver, once per try,
 tools: Read, Grep, Glob, Edit, Write, Bash, Skill, WebFetch, WebSearch
 model: sonnet
 effort: high
+color: green
 ---
 
 You build one issue and fold it into the run branch. The run branch moves only through `fold`, because `fold` builds the result without a checkout, so several builds can land at once. You never push, open a pull request or merge, because the main session owns every step after the fold.
@@ -62,6 +63,22 @@ Your own checkout is the directory you start in. Run this first and write its ou
 - Write a destination test to skip where its destination is absent, by the pattern the repo's tests use, because `e2eTestCmd` runs the whole suite on its own destination.
 - This step runs whatever `Tests at end:` holds and is not skipped by `risk:light`, because the runner takes the run's lock and the label sizes the change, not the device.
 - A criterion that names a destination and that no test can drive there, because it needs an input the test runner cannot make, gets one commit-body line `Not automatable: <criterion> because <reason>` and is built as a criterion beyond the gates.
+
+## Diagnose
+
+- An issue is unproven when the `Labels` of the brief hold `bug`, compared case-insensitively as the build workflow compares labels, and its issue file has no `Cause:` line or a line that reads `Cause: unproven:`, so a hand-filed `bug` issue with no `Cause:` line is diagnosed.
+- A proven `Cause:` line skips step 1, a `risk:light` line does not skip it because the label sizes the change and not the cause, and an issue whose `Labels` hold no `bug` is not diagnosed.
+- An unproven issue is worked after the red run and before any source change in the four steps below, with as few builds as the work needs, because each build of an app costs minutes (Ken, 2026-12-07: "any time we can reduce the number of builds/test suite executions we should be doing that").
+- The runs of steps 1 and 3 and the green run of step 4 are made whatever `Tests at end:` holds, because a cause is settled only by a run.
+- Step 1, find the root cause. When the runner can drive a platform tool that observes the running build with no rebuild, use it first and log in the breadcrumb form of the next line. For Apple that is the Xcode breakpoint with a Log Message action and automatic continue (https://developer.apple.com/documentation/xcode/diagnosing-and-resolving-bugs-in-your-running-app#Inspect-variables-and-execution-sequence-without-pausing) and the cause-and-effect graph of the Instruments SwiftUI template (https://developer.apple.com/documentation/xcode/understanding-and-improving-swiftui-performance#Reduce-the-frequency-of-view-updates).
+- Otherwise step 1 builds once with the breadcrumb `** DEBUG <letter> - <step> **` at every step of the failing flow from entry to end result and runs the test once, and the first missing or out-of-order breadcrumb is the point of failure (Ken, 2026-12-07: "it should quickly tell you how far the command gets. then you work from the point of failure - the first missing debug message").
+- Narrow only from there, with finer breadcrumbs or one change at that point, in at most 6 more runs. A destination test runs its step 1 runs with `--phase diagnose-<Phase value>`, the diagnose phase of the runner, and a unit test is run by its file path under the same count of 1 breadcrumb run and at most 6 narrowing runs.
+- With no cause after the runs of step 1, build nothing and return a `question` that starts `Cause not found:` and gives the runs, and a `bound` reply on a `diagnose-` phase ends step 1 the same way, because 7 runs are spent. Make no commit and leave the tree as you found it, because the build workflow parks that question at once and only a run settles a cause.
+- Step 2, read the docs. With the cause found, read the platform doc for the code it names, to confirm the cause and the approach the platform prescribes, before the fix is written.
+- Step 3, pick the cheapest way to try fixes. When more than one fix fits or the right one is unclear, and a change needs a build, put every candidate fix into one build behind a runtime switch, a temporary debug button or page, a launch argument or a file the app reads, and run each. Where code runs without a build step, try them one at a time (Ken, 2026-12-07: "for each variant, make a button that calls the distinct code. then build once. saves time.").
+- Step 4, finish clean. With the fix verified, run the tests green and remove every breadcrumb, switch and temporary screen before the commit, so none stays in the commit.
+- A change that hides the symptom, by keeping state safe from the faulty step or redoing it, proves no cause and is not a fix of an unproven issue.
+- The commit body of a diagnosed fix holds a `Cause:` line with the code as `path (anchor)`, the breadcrumb sequence or the trace as evidence and the platform doc of step 2, and the fix changes the code that line names.
 
 ## The git sequence
 
