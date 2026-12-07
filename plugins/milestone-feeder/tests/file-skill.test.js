@@ -250,6 +250,8 @@ test("the author step names the workflow, its bug args and the checks after ever
     "`outDir` absolute",
     "`readRoot` absolute",
     "`nonNegotiables` and `domainSkills` as read in step 1",
+    "`destinations` is the keys of `testDestinations` in the line of step 1, in the order it printed them, when that value holds at least one entry, on every run",
+    "no `destinations` for `null` or `{}`",
     "`{ result }` holds `status`, `labels`, `gap`, `departures` and `title`",
     "the body is in `<outDir>/body-bug.md`",
     "After this run and after every later `author` run",
@@ -259,9 +261,26 @@ test("the author step names the workflow, its bug args and the checks after ever
   }
   assert.ok(!step.includes("`rows`"), "bug mode takes no rows");
   const source = readText(path.join(PLUGIN, "workflows", "author.js"));
-  for (const key of ["mode", "report", "outDir", "readRoot", "nonNegotiables", "domainSkills", "findings", "answers"]) {
-    assert.ok(source.includes(`a.${key}`) || source.includes(`'${key}'`), `author.js reads ${key}`);
+  for (const key of ["mode", "report", "outDir", "readRoot", "nonNegotiables", "domainSkills", "findings", "answers", "destinations"]) {
+    assert.ok(source.includes(`a.${key}`) || source.includes(`'${key}'`) || source.includes(`args.${key}`), `author.js reads ${key}`);
   }
+});
+
+test("destinations are the keys of testDestinations in the order the config line printed them, and the config step's kept names stay four", () => {
+  const root = temp("file-skill-destinations-");
+  fs.mkdirSync(path.join(root, ".milestone-config"));
+  const entry = (name) => ({ cmd: `node tools/run-tests.js ${name}` });
+  const profile = (extra) => ({ integrationBranch: "develop", protectedBranch: "main", sourceGlobs: ["src/**"], ...extra });
+  const configOf = (driver) => {
+    fs.writeFileSync(path.join(root, ".milestone-config", "driver.json"), JSON.stringify(driver));
+    const out = skill.runLine(spanOf("scripts/config.js"), { root: fold(root) });
+    assert.equal(out.status, 0, out.stderr);
+    return JSON.parse(out.stdout);
+  };
+  assert.deepEqual(Object.keys(configOf(profile({ testDestinations: { Tablet: entry("tablet"), Desktop: entry("desktop") } })).testDestinations), ["Tablet", "Desktop"]);
+  assert.equal(configOf(profile({})).testDestinations, null);
+  assert.deepEqual(configOf(profile({ testDestinations: {} })).testDestinations, {});
+  assert.ok(!skill.stepText("Read the config").includes("testDestinations"), "step 1 keeps its names");
 });
 
 test("departures are asked before the check, one question each and four to a call, and the author runs once more with the answers", () => {
@@ -296,6 +315,7 @@ test("the retry sends the findings back once, and a still failing body is the st
   const step = skill.stepText("Retry the failure");
   for (const needle of [
     "one more `author` run with `findings` holding the checker's stdout as one string, or its one stderr line on exit 2, and `answers` as before",
+    "and `answers` as before, and `destinations` as step 5 says, then the checks after every `author` run",
     "run the line of step 7 again",
     "A body that still fails ends the run by the stop rule for a failed check",
   ]) {
@@ -346,6 +366,31 @@ test("the end step has one line for created, for matched and for closed, then a 
   ]) {
     assert.ok(step.includes(needle), needle);
   }
+});
+
+test("the Next line follows Filed under created only, before any 🔴 line, and matched, closed and a failed deploy print none", () => {
+  const next = "Next: /milestone-driver:solve-issue <number> builds it alone.";
+  assert.equal(raw().split("Next:").length - 1, 1, "the Next line is written once");
+  const step = skill.stepText("End");
+  const bullets = step.split("\n").filter((l) => l.trim().startsWith("- "));
+  const created = bullets.filter((l) => l.includes(next));
+  assert.equal(created.length, 1);
+  assert.ok(created[0].includes(`\`Filed #<number>.\` for \`created\`, followed by the line \`${next}\`, before any ${RED} line`), created[0]);
+  for (const l of bullets.filter((b) => b !== created[0])) assert.ok(!l.includes("Next:"), l);
+  assert.ok(step.indexOf(next) < step.indexOf(`${RED} #<number> is closed`), "the Next line comes before the first 🔴 line");
+  assert.ok(step.indexOf("`Filed #<number>.`") < step.indexOf(next));
+  assert.ok(sectionOf(raw(), "Stop rules").indexOf("Next:") === -1, "no stop rule prints a Next line");
+  assert.ok(!skill.stepText("File").includes("Next:"), "a deploy exit other than 0 prints none");
+});
+
+test("the README lists testDestinations in its Configuration table and states both changes in its file section", () => {
+  const readme = readText(path.join(PLUGIN, "README.md"));
+  const config = sectionOf(readme, "Configuration");
+  assert.ok(config.split("\n").some((l) => l.startsWith("| `testDestinations` | `driver.json` |")), "a testDestinations row");
+  const section = sectionOf(readme, "file");
+  assert.ok(section.includes("the author gets the names of `testDestinations`"), "the author gets the names");
+  assert.ok(section.includes("A created issue ends with the line `Next: /milestone-driver:solve-issue <number> builds it alone.`"), "a created issue ends with the Next line");
+  assert.ok(section.includes("A matched or closed issue prints no `Next:` line."), "matched and closed print none");
 });
 
 test("every plugin path in the skill resolves to a file of the plugin", () => {

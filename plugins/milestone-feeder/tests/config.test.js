@@ -51,7 +51,7 @@ function assertRejected(res, line) {
   assert.equal(res.stderr, `${line}\n`);
 }
 
-test("all three files present print the nine keys as the files set them", () => {
+test("all three files present print the ten keys as the files set them", () => {
   const repo = repoWith({
     feeder: { versioning: "semver", autoHandoff: "off" },
     designer: { designDocsDir: "design/out" },
@@ -60,6 +60,7 @@ test("all three files present print the nine keys as the files set them", () => 
       uiSurfaceGlobs: ["app/**"],
       nonNegotiables: ["Node 22"],
       domainSkills: ["a:b"],
+      testDestinations: { Tablet: { cmd: "node tools/run-tests.js tablet" } },
       integrations: {
         trello: {
           boardId: "b1",
@@ -83,6 +84,7 @@ test("all three files present print the nine keys as the files set them", () => 
     integrationBranch: "develop",
     nonNegotiables: ["Node 22"],
     domainSkills: ["a:b"],
+    testDestinations: { Tablet: { cmd: "node tools/run-tests.js tablet" } },
     integrations: {
       trello: {
         boardId: "b1",
@@ -92,6 +94,10 @@ test("all three files present print the nine keys as the files set them", () => 
       },
     },
   });
+  assert.match(
+    res.stdout,
+    /"domainSkills":\["a:b"\],"testDestinations":\{"Tablet":\{"cmd":"node tools\/run-tests\.js tablet"\}\},"integrations":/,
+  );
 });
 
 test("an absent feeder.json and designer.json print the schema defaults and create no file", () => {
@@ -109,7 +115,8 @@ test("an absent feeder.json and designer.json print the schema defaults and crea
     [out.uiSurfaceGlobs, out.nonNegotiables, out.domainSkills],
     [[], [], []],
   );
-  assert.match(res.stdout, /"uiSurfaceGlobs":\[\],"integrationBranch":"[^"]*","nonNegotiables":\[\],"domainSkills":\[\]/);
+  assert.match(res.stdout, /"uiSurfaceGlobs":\[\],"integrationBranch":"[^"]*","nonNegotiables":\[\],"domainSkills":\[\],"testDestinations":null,"integrations":/);
+  assert.equal(out.testDestinations, schema("driver").testDestinations.default);
   assert.deepEqual(out.integrations, {
     trello: {
       boardId: null,
@@ -173,6 +180,10 @@ test("a value of the wrong type exits 3 and names the file and the key", () => {
       { driver: { ...REQUIRED, integrations: [] } },
       "driver.json: integrations must be an object",
     ],
+    ...[null, [], "Tablet", 7, true].map((value) => [
+      { driver: { ...REQUIRED, testDestinations: value } },
+      "driver.json: testDestinations must be an object",
+    ]),
     [
       { driver: { ...REQUIRED, integrations: { trello: { boardId: 7 } } } },
       "driver.json: integrations.trello.boardId must be a string",
@@ -256,8 +267,34 @@ test("an unknown key is ignored and a value outside an enum prints as written", 
     "integrationBranch",
     "nonNegotiables",
     "domainSkills",
+    "testDestinations",
     "integrations",
   ]);
+});
+
+test("testDestinations prints as the file sets it, null when the key is absent and {} when the file sets {}", () => {
+  const printed = (testDestinations) => {
+    const driver = { ...REQUIRED };
+    if (testDestinations !== undefined) driver.testDestinations = testDestinations;
+    const res = read(repoWith({ driver }));
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stderr, "");
+    return res.stdout;
+  };
+  const entries = {
+    Tablet: { cmd: "node tools/run-tests.js tablet" },
+    Desktop: { cmd: "node tools/run-tests.js desktop", env: { A: "1" }, timeoutSeconds: 60 },
+  };
+  assert.deepEqual(JSON.parse(printed(entries)).testDestinations, entries);
+  assert.deepEqual(Object.keys(JSON.parse(printed(entries)).testDestinations), ["Tablet", "Desktop"]);
+  assert.match(printed(undefined), /"testDestinations":null,/);
+  assert.match(printed({}), /"testDestinations":\{\},/);
+});
+
+test("an entry of testDestinations is printed unchecked, because the driver's read-config.js owns that check", () => {
+  const res = read(repoWith({ driver: { ...REQUIRED, testDestinations: { "bad name": 5, Tablet: [] } } }));
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(JSON.parse(res.stdout).testDestinations, { "bad name": 5, Tablet: [] });
 });
 
 test("a trello block holds the keys the file sets and the default of each list name", () => {
