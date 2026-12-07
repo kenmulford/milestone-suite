@@ -17,7 +17,7 @@ const {
   foldPath: fold,
   isObject,
   readText,
-  readJson,
+  contract,
   writeAtomic,
 } = require("./text.js");
 
@@ -369,13 +369,6 @@ const findTags = (text, tags) => scan(text, tags, new Map()).found;
 function closedWarning(n, text, tags) {
   const left = findTags(text, tags)[0];
   return left === undefined ? "" : `deploy: issue #${n} is closed and still holds plan tag ${left.tag}\n`;
-}
-
-// The contracts are read once per run.
-const contracts = new Map();
-function contract(name) {
-  if (!contracts.has(name)) contracts.set(name, readJson(path.join(__dirname, "..", "..", "contracts", name)));
-  return contracts.get(name);
 }
 
 const backLinkTemplate = () => contract("trello.json").backLink;

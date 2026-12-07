@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { fenceMask } = require("./lib/markdown.js");
-const { stripBom, readText, readJson } = require("./lib/text.js");
+const { stripBom, readText, readJson, contract: readContract } = require("./lib/text.js");
 
 const USAGE =
   "usage: check-issue-body <body-file> <repo-root> [--invariants <file>] [--sections <file>] [--mode plan|bug] [--edges <file>] [--surface ui|logic]";
@@ -28,7 +28,6 @@ const WORDS = [
 const AC_HEADING = "## Acceptance criteria";
 const DESIGN_HEADING = "## Design (recorded, consistent)";
 const DEPENDENCIES_HEADING = "## Dependencies";
-const CONTRACT = path.join(__dirname, "..", "contracts", "issue-body.json");
 const QUOTED_SPAN = /"[^"]*"|“[^”]*”/g;
 const PATH_GUARD = /^[/~]|\.\.|\\|:/;
 const DOC_HEAD = "/documentation/";
@@ -36,17 +35,12 @@ const DOC_HEAD = "/documentation/";
 class InputError extends Error {}
 
 // The labels live once, in the contract file this plugin carries. They are read on first use, so a missing or malformed file ends the run as an internal error and never at load.
-let labelCache = null;
-
 function labels() {
-  if (labelCache === null) {
-    const contract = readJson(CONTRACT);
-    for (const key of ["platformSource", "cause", "causeUnproven"]) {
-      if (typeof contract[key] !== "string" || contract[key] === "") throw new Error(`${CONTRACT} holds no ${key}`);
-    }
-    labelCache = { platform: contract.platformSource, cause: contract.cause, unproven: contract.causeUnproven };
+  const contract = readContract("issue-body.json");
+  for (const key of ["platformSource", "cause", "causeUnproven"]) {
+    if (typeof contract[key] !== "string" || contract[key] === "") throw new Error(`contracts/issue-body.json holds no ${key}`);
   }
-  return labelCache;
+  return { platform: contract.platformSource, cause: contract.cause, unproven: contract.causeUnproven };
 }
 
 // ---- input

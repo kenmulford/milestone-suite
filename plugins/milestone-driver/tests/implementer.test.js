@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "0030c8c2b9be47b832df3d1bc9c3cfaf5c11562b56790ef0e73fde52e0ef21a9";
+const DIGEST = "5e0a94dcc9fdec51b5c5bd974b3800d4e3ab165bae44f5aeb061b44deb79888a";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -213,6 +213,8 @@ test("Mode: fix shows each must-fix review entry by a test before the source cha
 const DIAGNOSE_CLAUSES = [
   "An issue is unproven when the `Labels` of the brief hold `bug`, compared case-insensitively as the build workflow compares labels, and its issue file has no `Cause:` line or a line that reads `Cause: unproven:`, so a hand-filed `bug` issue with no `Cause:` line is diagnosed.",
   "A proven `Cause:` line skips step 1, a `risk:light` line does not skip it because the label sizes the change and not the cause, and an issue whose `Labels` hold no `bug` is not diagnosed.",
+  "A proven `Cause:` line of the issue file is copied into the commit body as it stands, because the review reads the commit for it and a proven issue has no diagnosis to write it.",
+  "An unproven issue makes the red run even under a `risk:light` line, because step 1 starts from the red run and the line skips the failing-test-first step only for an issue whose cause is proven.",
   "An unproven issue is worked after the red run and before any source change in the four steps below, with as few builds as the work needs, because each build of an app costs minutes (Ken, 2026-12-07: \"any time we can reduce the number of builds/test suite executions we should be doing that\").",
   "The runs of steps 1 and 3 and the green run of step 4 are made whatever `Tests at end:` holds, because a cause is settled only by a run.",
   "Step 1, find the root cause. When the runner can drive a platform tool that observes the running build with no rebuild, use it first and log in the breadcrumb form of the next line.",
@@ -238,6 +240,7 @@ const FIX_ROUND_CLAUSES = [
   "A fix-round diagnosis holds the limit of the build, at most 6 runs of finer breadcrumbs or of one change at the first missing breadcrumb, because the runner bounds a diagnose phase at 7 runs.",
   "When the diagnosis finds a cause, the fix commit body holds the `Cause:` line as the commit-body rule above states it, the fix changes the code that line names and no breadcrumb stays in the commit, because a breadcrumb that ships is debug output in the app.",
   "When the diagnosis finds no cause, including a `bound` reply of the runner for the diagnose phase, the fix commit body holds `Not diagnosed: <id> (<runs>; first missing breadcrumb <breadcrumb>)` in place of the `Cause not found:` question, with `<runs>` the destination `log` paths or, for a unit test, the test file path and the run count, and the commit changes no source file for that entry, because a fix tried with no cause is a guess and the next round starts from that line.",
+  "In `Mode: fix`, an entry whose `text` names a missing `Cause:` line of an issue is worked by the steps above, or by the copy rule when the issue file holds a proven `Cause:` line, and its fix commit body holds that line naming the issue as `#<n>`, because a fix commit has no `Issue:` line and the review reads it for the issue only by that name.",
 ];
 
 test("the fix-round clauses stand once in the Diagnose section, in order, before The git sequence and after its last Diagnose clause", () => {

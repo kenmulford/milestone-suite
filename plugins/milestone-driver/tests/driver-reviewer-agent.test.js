@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "57a5e353360d0b55a150937e1789cf3ad33f6e59fe81179b13ecd6bcb8fdfb4b";
+const DIGEST = "cc2ee09c0354659de8f14c961f8963d187212b69fa9646ee922b479fae94131f";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -112,9 +112,23 @@ test("reviewer: verify mode answers an entry named in a Not diagnosed line of th
   assert.ok(paragraph.indexOf(clause) < paragraph.indexOf("the reply is the schema object"));
 });
 
+const VERIFY_CAUSE_CLAUSE =
+  "An entry that names a missing `Cause:` line of an issue, or a missing change to the code that line names, is answered `fixed` only when a fix-round commit of the range holds a proven `Cause:` line that names the issue as `#<n>` and a hunk of the range falls in the code that line names, and `open` otherwise, because the line stands in a commit body and the code alone cannot show it.";
+
+test("reviewer: verify mode judges an entry about a missing Cause line by the fix-round commits, after the Not diagnosed rule and inside the one paragraph", () => {
+  const text = read();
+  const section = text.slice(text.indexOf("## Verify mode"), text.indexOf("## What you refuse"));
+  assert.equal(text.split(VERIFY_CAUSE_CLAUSE).length - 1, 1, VERIFY_CAUSE_CLAUSE);
+  const paragraph = section.trim().split("\n\n")[1];
+  assert.ok(paragraph.includes(VERIFY_CAUSE_CLAUSE), "the rule stands inside the one paragraph of the section");
+  assert.ok(paragraph.indexOf("fixed nothing.") < paragraph.indexOf(VERIFY_CAUSE_CLAUSE));
+  assert.ok(paragraph.indexOf(VERIFY_CAUSE_CLAUSE) < paragraph.indexOf("the reply is the schema object"));
+});
+
 const BUG_CLAUSES = [
   "An issue whose `Labels:` line in its issue file holds `bug`, compared case-insensitively as `gate.js` compares `ui`, is returned in the criteria array as `important` when its commit, the commit of the range whose body holds `Issue: #<n>`, has no `Cause:` line, because a bug fixed with no named cause is a guess.",
   "A `Cause: unproven:` commit line counts as no `Cause:` line.",
+  "A commit of the range whose subject starts with `fix:` and whose body holds no `Issue:` line is a fix-round commit, and it counts as the commit of the issue when its `Cause:` line names the issue as `#<n>`, because a fix round commits with no `Issue:` line and its diagnosis stands in that commit.",
   "That issue is also returned as `important` when no hunk of `git diff <range>` falls in the code that a `path (anchor)` of its `Cause:` line names, because a cause that the fix leaves untouched is not the cause fixed.",
   "Each such entry has the issue file path with the anchor `## Acceptance criteria` as its `where`, and its `text` names which of the two is missing, the `Cause:` line or the change to the code it names.",
   "A `bug` issue whose commit holds a proven `Cause:` line and whose range changes the named code gets no such entry, and neither does an issue whose `Labels:` line holds no `bug` or is a bare `Labels:`.",
