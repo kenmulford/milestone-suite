@@ -163,9 +163,42 @@ test("a writer's edit of a folded issue's body rewrites its file, records the ne
   const recorded = JSON.parse(read(folder, "bodies.json"));
   assert.equal(recorded["5"], hashOf("a person's edit\n"));
   assert.notEqual(recorded["5"], hash);
+  assert.deepEqual(JSON.parse(read(folder, "restated.json")), [5]);
   const again = ok(w, { ...BASIC, comments, edit: editedBy(user("writer")) });
-  assert.deepEqual(again.restated, []);
+  assert.deepEqual(again.restated, [5]);
   assert.equal(read(folder, "issue-5.md"), text);
+  fs.rmSync(path.join(folder, "restated.json"));
+  assert.deepEqual(ok(w, { ...BASIC, comments, edit: editedBy(user("writer")) }).restated, []);
+});
+
+test("a restated issue stays in restated, whatever later briefs read, until finish.js update --record removes restated.json", T, () => {
+  const w = world();
+  const issues = [issue(5), issue(7)];
+  const perms = { writer: "write" };
+  const editOf = (n, body) => ({ [n]: { body, lastEditedAt: "2026-01-05T00:00:00Z", editor: user("writer") } });
+  const folder = ok(w, { issues }).runFolder;
+  S.plantLocal(w, BASE, ["built\n\nIssue: #5\n", "built\n\nIssue: #7\n"], "origin/main");
+  assert.deepEqual(ok(w, { issues, perms, edit: editOf(5, "five") }).restated, [5]);
+  assert.deepEqual(ok(w, { issues, perms }).restated, [5]);
+  assert.deepEqual(ok(w, { issues, perms, edit: editOf(7, "seven") }).restated, [5, 7]);
+  assert.deepEqual(JSON.parse(read(folder, "restated.json")), [5, 7]);
+});
+
+test("a number of restated.json that is no longer an open folded issue is not listed, and a file that is not an array of numbers is read as empty", T, () => {
+  const { w, folder } = foldedFive();
+  fs.writeFileSync(path.join(folder, "restated.json"), "[5, 9]\n");
+  assert.deepEqual(ok(w, BASIC).restated, [5]);
+  for (const bad of ["{}", "[\"5\"]", "not json", "[5.5]"]) {
+    fs.writeFileSync(path.join(folder, "restated.json"), `${bad}\n`);
+    assert.deepEqual(ok(w, BASIC).restated, [], bad);
+  }
+});
+
+test("a brief with no restated issue writes no restated.json", T, () => {
+  const w = world();
+  const out = ok(w, BASIC);
+  assert.ok(!fs.existsSync(path.join(out.runFolder, "restated.json")));
+  assert.ok(!fs.existsSync(path.join(foldedFive().folder, "restated.json")));
 });
 
 test("restated holds the numbers ascending, right after changed", T, () => {

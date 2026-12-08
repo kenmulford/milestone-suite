@@ -15,9 +15,11 @@ const newRepo = repoPool();
 const temp = tempPool();
 const repo = newRepo();
 const REAL = fs.realpathSync(repo.root);
-const PROFILE = { integrationBranch: "main", protectedBranch: "production", sourceGlobs: ["src/**", "*.js"] };
+const PROFILE = { integrationBranch: "main", protectedBranch: "production", sourceGlobs: ["src/**", "*.js"], testDestinations: { Tablet: { cmd: "node -v" } } };
 fs.mkdirSync(path.join(REAL, ".milestone-config"), { recursive: true });
 fs.writeFileSync(path.join(REAL, ".milestone-config", "driver.json"), JSON.stringify(PROFILE));
+// The run branch log is read as origin/<integrationBranch>..<run branch>.
+repo.git(["update-ref", "refs/remotes/origin/main", "main"]);
 const COHERENCE_DIR = path.join(REAL, ".milestone-config", ".runtime", "coherence");
 
 function finish(...args) {
@@ -823,8 +825,11 @@ test("update: sets each answered state, appends each introduced entry, moves rou
   assert.equal(bytes(s), STAMPED(s.unit, headSha(), treeSha(), "\n"));
 });
 
+const conflictCommit = (id, n = 12) => repo.git(["commit", "--allow-empty", "-m", `fix: round\n\nConflict: ${id} (#${n} "the criterion words")`]);
+
 test("update: a decision answer is written as the state decision, keeps mustFix, and a finish.json that holds one is read again", () => {
   const s = scenario();
+  conflictCommit("review-1");
   putFinish(s, FILE([FIND("review-1"), FIND("review-2")]));
   put(s, STAMPED(s.unit, "a".repeat(40), "b".repeat(40), "\n"));
   const r = update(s, [{ id: "review-1", state: "decision" }, { id: "review-2", state: "fixed" }], []);
@@ -835,6 +840,31 @@ test("update: a decision answer is written as the state decision, keeps mustFix,
   const again = update(s, [{ id: "review-2", state: "open" }], [], 3);
   assert.equal(again.status, 0, again.stdout + again.stderr);
   assert.deepEqual(JSON.parse(finishText(s)).findings.map((f) => f.state), ["decision", "open"]);
+});
+
+test("update: a decision answer whose id has no Conflict: line in the run branch log is written open, and a line of another id or another run branch does not count", () => {
+  const s = scenario();
+  conflictCommit("review-2");
+  const other = scenario();
+  conflictCommit("review-1");
+  repo.git(["switch", s.branch]);
+  putFinish(s, FILE([FIND("review-1"), FIND("review-2"), FIND("review-3")]));
+  const r = update(s, [{ id: "review-1", state: "decision" }, { id: "review-2", state: "decision" }, { id: "review-3", state: "fixed" }], []);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.json.answered, 3);
+  assert.deepEqual(JSON.parse(finishText(s)).findings.map((f) => [f.id, f.state, f.mustFix]), [["review-1", "open", true], ["review-2", "decision", true], ["review-3", "fixed", true]]);
+  assert.ok(other.branch !== s.branch);
+});
+
+test("update: a Conflict: line written before the fix round, by an earlier commit of the run branch, counts", () => {
+  const s = scenario();
+  conflictCommit("review-1", 3);
+  fs.writeFileSync(path.join(REAL, `g${s.n}.txt`), "g\n");
+  repo.git(["add", `g${s.n}.txt`]);
+  repo.git(["commit", "-m", "later"]);
+  putFinish(s, FILE([FIND("review-1")]));
+  assert.equal(update(s, [{ id: "review-1", state: "decision" }], []).status, 0);
+  assert.equal(JSON.parse(finishText(s)).findings[0].state, "decision");
 });
 
 test("update: a second run on one input leaves both files byte-identical, and an empty answer and introduced list only moves the head", () => {
@@ -1094,6 +1124,11 @@ test("update: a run folder that is missing is a stop", () => {
 // ---- update --record
 
 const issueAt = (s, n = 12, tail = "") => `${path.join(s.folder, `issue-${n}.md`)}${tail}`;
+const OLD_WORDS = "old words of the criterion";
+// A finding about a criterion whose opening words were OLD_WORDS, in an issue file whose criterion now reads differently.
+const heldAt = (s, n = 12, anchor = OLD_WORDS) => issueAt(s, n, ` (${anchor})`);
+const issueBody = (s, n = 12, text = `# #${n} t\n\n## Acceptance criteria\n- [ ] the new words of the criterion\n`) => fs.writeFileSync(issueAt(s, n), text);
+const restatedAt = (s) => path.join(s.folder, "restated.json");
 const record = (s, answers, round = 1, extra = []) =>
   finish("update", "--record", "--run", s.branch, "--round", String(round), "--answers", inFile("answers.json", answers), "--repo", REAL, ...extra);
 
@@ -1110,7 +1145,8 @@ function recordStops(s, answers, pattern, round = 1, extra = []) {
 test("update --record: a fixed answer on an issue-file finding sets it fixed and leaves commit, tree, round, coherence, notices, every other finding and the write-up as they were", () => {
   const s = scenario();
   const coherence = { findings: [], proposals: [] };
-  const file = FILE([FIND("review-1", { where: issueAt(s, 12, " AC 3") }), FIND("criteria-1", { source: "criteria", where: issueAt(s) }), FIND("review-2")], { coherence });
+  const file = FILE([FIND("review-1", { where: heldAt(s, 12, "AC 3 words") }), FIND("criteria-1", { source: "criteria", where: heldAt(s) }), FIND("review-2")], { coherence });
+  issueBody(s);
   putFinish(s, file);
   put(s, STAMPED(s.unit, "a".repeat(40), "b".repeat(40), "\n"));
   const written = bytes(s);
@@ -1129,7 +1165,8 @@ test("update --record: a fixed answer on an issue-file finding sets it fixed and
 
 test("update --record: commit and tree stay those of finish.json, because no git HEAD is read, even after a later commit or on another branch", () => {
   const s = scenario();
-  putFinish(s, FILE([FIND("review-1", { where: issueAt(s) })]));
+  issueBody(s);
+  putFinish(s, FILE([FIND("review-1", { where: heldAt(s) })]));
   fs.writeFileSync(path.join(REAL, `later${s.n}.txt`), "later\n");
   repo.git(["add", `later${s.n}.txt`]);
   repo.git(["commit", "-m", "later"]);
@@ -1166,7 +1203,8 @@ test("update --record: an empty answers array leaves finish.json byte-identical 
 
 test("update --record: it is a bare flag in any place, and a value, a second one, or a flag that is not update's is a usage error that writes nothing", () => {
   const s = scenario();
-  putFinish(s, FILE([FIND("review-1", { where: issueAt(s) })]));
+  issueBody(s);
+  putFinish(s, FILE([FIND("review-1", { where: heldAt(s) })]));
   const answers = inFile("answers.json", [{ id: "review-1", state: "fixed" }]);
   const base = ["--run", s.branch, "--round", "1", "--answers", answers, "--repo", REAL];
   const before = picture(s);
@@ -1221,6 +1259,55 @@ test("update --record: a fixed answer for a finding whose where is not an issue-
   wheres.forEach((_, i) => recordStops(s, [{ id: `review-${i + 1}`, state: "fixed" }], /issue file/));
 });
 
+test("update --record: a fixed answer closes a finding only when the opening words of its criterion are gone from the issue file", () => {
+  const s = scenario();
+  putFinish(s, FILE([FIND("review-1", { where: heldAt(s) }), FIND("review-2", { where: heldAt(s, 12, "AC 4 stays") })]));
+  issueBody(s, 12, "# #12 t\n\n## Acceptance criteria\n- [ ] AC 4 stays, and a typo is fixed\n- [ ] the new words\n");
+  recordStops(s, [{ id: "review-2", state: "fixed" }], /review-2, whose criterion still opens with "AC 4 stays" in issue-12\.md/);
+  recordStops(s, [{ id: "review-1", state: "fixed" }, { id: "review-2", state: "fixed" }], /review-2/);
+  assert.equal(record(s, [{ id: "review-1", state: "fixed" }]).status, 0);
+  assert.deepEqual(JSON.parse(finishText(s)).findings.map((f) => f.state), ["fixed", "open"]);
+});
+
+test("update --record: a where with no words after the issue file, a missing issue file and the heading of the criteria section close nothing", () => {
+  const s = scenario();
+  putFinish(s, FILE([FIND("review-1", { where: issueAt(s) }), FIND("review-2", { where: issueAt(s, 13, ` (${OLD_WORDS})`) }), FIND("review-3", { where: heldAt(s, 12, "## Acceptance criteria") }), FIND("review-4", { where: issueAt(s, 12, " ()") })]));
+  issueBody(s);
+  recordStops(s, [{ id: "review-1", state: "fixed" }], /review-1, whose where names no criterion after the issue file/);
+  recordStops(s, [{ id: "review-2", state: "fixed" }], /review-2, whose issue-13\.md is missing/);
+  recordStops(s, [{ id: "review-3", state: "fixed" }], /review-3, a finding about a Cause: line or a destination run/);
+  recordStops(s, [{ id: "review-4", state: "fixed" }], /review-4, whose where names no criterion after the issue file/);
+});
+
+test("update --record: a finding that names a destination of the profile is never closed, and one that names no destination and a criterion that is gone is", () => {
+  const s = scenario();
+  issueBody(s);
+  putFinish(s, FILE([
+    FIND("criteria-1", { source: "criteria", where: heldAt(s), text: "The criterion names Tablet and no run of it passed" }),
+    FIND("criteria-2", { source: "criteria", where: heldAt(s), text: "The criterion needs a Cause: line in the commit" }),
+    FIND("criteria-3", { source: "criteria", where: heldAt(s), text: "The criterion names a table and the branch lacks it" }),
+  ]));
+  recordStops(s, [{ id: "criteria-1", state: "fixed" }], /criteria-1, a finding about a Cause: line or a destination run/);
+  recordStops(s, [{ id: "criteria-2", state: "fixed" }], /criteria-2, a finding about a Cause: line or a destination run/);
+  assert.equal(record(s, [{ id: "criteria-3", state: "fixed" }]).status, 0);
+  assert.deepEqual(JSON.parse(finishText(s)).findings.map((f) => f.state), ["open", "open", "fixed"]);
+});
+
+test("update --record: restated.json is removed after the answers are written, also for an empty answers array, and stays when the call stops", () => {
+  const s = scenario();
+  issueBody(s);
+  putFinish(s, FILE([FIND("review-1", { where: heldAt(s) }), FIND("review-2")]));
+  fs.writeFileSync(restatedAt(s), "[12]\n");
+  recordStops(s, [{ id: "review-2", state: "fixed" }], /issue file/);
+  assert.equal(fs.readFileSync(restatedAt(s), "utf8"), "[12]\n");
+  assert.equal(record(s, [{ id: "review-1", state: "fixed" }]).status, 0);
+  assert.ok(!fs.existsSync(restatedAt(s)));
+  fs.writeFileSync(restatedAt(s), "[12]\n");
+  assert.equal(record(s, []).status, 0);
+  assert.ok(!fs.existsSync(restatedAt(s)));
+  assert.equal(record(s, []).status, 0);
+});
+
 test("update --record: an open answer for a finding that is not in state decision is a stop, so a second run of one open answer stops", () => {
   const s = scenario();
   putFinish(s, FILE([FIND("review-1", { state: "decision" }), FIND("review-2"), FIND("review-3", { state: "fixed" })]));
@@ -1248,7 +1335,8 @@ test("update --record: a decision answer, a gate-, merge- or ci- id, an unknown 
 
 test("update --record: --introduced given is a stop before any input file is read, and a --round other than that of finish.json is a stop", () => {
   const s = scenario();
-  putFinish(s, FILE([FIND("review-1", { where: issueAt(s) })], { round: 3 }));
+  issueBody(s);
+  putFinish(s, FILE([FIND("review-1", { where: heldAt(s) })], { round: 3 }));
   const answers = [{ id: "review-1", state: "fixed" }];
   recordStops(s, answers, /--introduced cannot be given with --record/, 3, ["--introduced", inFile("introduced.json", [])]);
   const before = picture(s);
@@ -1265,7 +1353,8 @@ test("update --record: --introduced given is a stop before any input file is rea
 
 test("update --record: one bad answer in a list leaves finish.json and the write-up unchanged", () => {
   const s = scenario();
-  putFinish(s, FILE([FIND("review-1", { where: issueAt(s) }), FIND("review-2"), FIND("review-3", { state: "decision" })], { coherence: { findings: [], proposals: [] } }));
+  issueBody(s);
+  putFinish(s, FILE([FIND("review-1", { where: heldAt(s) }), FIND("review-2"), FIND("review-3", { state: "decision" })], { coherence: { findings: [], proposals: [] } }));
   put(s, STAMPED(s.unit, "a".repeat(40), "b".repeat(40), "\n"));
   recordStops(s, [{ id: "review-1", state: "fixed" }, { id: "review-3", state: "open" }, { id: "review-2", state: "fixed" }], /issue file/);
   recordStops(s, [{ id: "review-1", state: "fixed" }, { id: "review-2", state: "open" }], /decision/);

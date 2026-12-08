@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
+const { conflictsOf } = require("../../scripts/engine/state.js");
 const { POSIX, FINISH_JS, prBody, LIMIT, S, BR, INT, cp, subcommand, afterConfig, PINNED, recorder, commitOn, setup, pushed, folder, sha, treeOf, read, finishPath, bodyPath, writeFinish, writeGates, settled, go, finding, finishOf, gatesOf, gateAnswer, hookFile, hasMergeHead, clean } = require("./ready-support.js");
 
 test("gate.js that moves HEAD while it runs is a stop", () => {
@@ -387,6 +388,26 @@ test("two Conflict lines for one id use the newer commit's line, and two decisio
     "🔴 conflict: review-2 asks for `problem 2`, #12 says \"second words\". Default: the criterion stands.",
     "🔴 conflict: review-1 asks for `problem 1`, #12 says \"new words\". Default: the criterion stands.",
   ]);
+});
+
+test("the criterion of a Conflict line cannot mention an account or close an issue from pr-body.md, and its words stay", () => {
+  const w = setup();
+  const criterion = "Fixes #12 and pings @someone, so Closes: #7 and resolved #8 but disclose stays";
+  conflictCommit(w, "c1.txt", "review-1", 5, criterion);
+  writeFinish(w, { findings: [finding(1, { mustFix: true, state: "decision" })] });
+  writeGates(w);
+  assert.equal(go(w).action, undefined);
+  const red = read(bodyPath(w)).split("\n").find((l) => l.startsWith("\u{1F534}"));
+  const zw = "​";
+  assert.ok(red.includes(`#5 says "F${zw}ixes #12 and pings @${zw}someone, so C${zw}loses: #7 and r${zw}esolved #8 but disclose stays". Default: the criterion stands.`), red);
+  assert.ok(!/@\w/.test(red));
+  assert.ok(!/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#\d/i.test(red));
+  assert.equal(red.replaceAll(zw, ""), `\u{1F534} conflict: review-1 asks for \`problem 1\`, #5 says "${criterion}". Default: the criterion stands.`);
+});
+
+test("a Conflict line may end in white space, and a line of another shape is still no Conflict line", () => {
+  const found = conflictsOf(["fix: x\n\nConflict: review-1 (#12 \"words\")  \t\nConflict: review-2 (#3 \"more\")\r\n", "Conflict: review-3 (#0 \"zero\")\nConflict: review-4 (#4 \"a\") b\nconflict: review-5 (#5 \"c\")"]);
+  assert.deepEqual([...found], [["review-1", { n: 12, criterion: "words" }], ["review-2", { n: 3, criterion: "more" }]]);
 });
 
 test("prBody: a body with no decision finding is the body written before the decision state, with no red line", () => {

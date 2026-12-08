@@ -827,14 +827,14 @@ test("step 9 item 5a runs the brief line, answers fixed and open from restated, 
   const a = nine.slice(start, end);
   assert.deepEqual(spansOf(a), [RECORD]);
   ascending(a, [
-    "Run the brief line of item 1 and read `restated` of its output, because a writer can edit a folded issue's body while the review and the gate run",
-    "With `restated` empty, or with no entry or finding below that matches, write no `record-<round>.json`, run no `finish.js update` and go on to item 6",
+    "Run the brief line of item 1 and read `restated` of its output, because a writer can edit a folded issue's body while the review and the gate run, and `brief` lists a restated issue in `restated` until `--record` answers it",
+    "With `restated` empty, go on to item 6",
     "Read `<round>`, the `round` of `<run folder>/finish.json`, with the Read tool",
-    "`fixed` for each open entry of the fix list with `mustFix` true whose `where` starts with the absolute path of the `issue-<n>.md` file of the run folder followed by a space or the end, for an `<n>` that `restated` lists, because the finding judged the code against a criterion the person has since changed",
+    "`fixed` for each open entry of the fix list with `mustFix` true whose `where` starts with the absolute path of the `issue-<n>.md` file of the run folder followed by a space and the opening words of a criterion, for an `<n>` that `restated` lists, when those words are no longer in the issue file, read with the Read tool, because the finding judged the code against a criterion the person has since changed or removed",
     "`open` for each finding in the state `decision` of `<run folder>/finish.json` whose `Conflict:` line in the output of the log line of item 3 names an issue that `restated` lists, because the person changed the criterion and the next round builds what the finding asked for",
     "`Conflict: <id> (#<n> \"<opening words of the criterion>\")`",
-    "An entry whose `where` names a source file or a gate command, and a `decision` finding whose `Conflict:` line names an issue outside `restated`, are left as they are, because `--record` closes only a finding about a criterion the person changed",
-    "to `<run folder>/record-<round>.json` with the Write tool and record them in one call, because `--record` takes no `--introduced` and needs `<round>`",
+    "An entry whose `where` names a source file or a gate command, an entry about a missing `Cause:` line or a destination run, an entry whose opening words the issue file still holds, and a `decision` finding whose `Conflict:` line names an issue outside `restated`, are left as they are, because `--record` closes only a finding about a criterion the person changed or removed, and an edit that leaves the criterion alone, a typo fix included, answers none",
+    "to `<run folder>/record-<round>.json` with the Write tool, an empty array when none matches, and record them in one call, because `--record` takes no `--introduced`, needs `<round>` and removes the `restated` list that `brief` keeps, so a later brief lists no issue this round has answered",
     "A call that exits with a code other than 0 is one red line holding its `stop`, `error` or stderr text, and the run ends with nothing pushed",
     `\`${RECORD}\``,
     "build the list again by item 5",
@@ -846,7 +846,7 @@ test("step 9 item 5a runs the brief line, answers fixed and open from restated, 
 
 test("the red lines list the conflict line of prBody byte for byte, and the board prints it from pr-body.md only for a run that reached ready", () => {
   assert.ok(redLines(M.body).includes(CONFLICT_RED));
-  assert.ok(read(path.join(PLUGIN, "scripts", "engine", "ready.js")).includes('`\u{1F534} conflict: ${f.id} asks for ${span(f.text)}, #${c.n} says "${c.criterion}". Default: the criterion stands.\\n`'));
+  assert.ok(read(path.join(PLUGIN, "scripts", "engine", "ready.js")).includes('`\u{1F534} conflict: ${f.id} asks for ${span(f.text)}, #${c.n} says "${quoted(c.criterion)}". Default: the criterion stands.\\n`'));
   const board = sectionOf(M.body, "Final board");
   const bullets = board.split("\n").filter((l) => l.startsWith("- "));
   const at = bullets.findIndex((b) => b.includes("One red line for every parked question"));

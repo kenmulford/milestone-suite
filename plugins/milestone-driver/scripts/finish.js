@@ -5,7 +5,7 @@
 //   write --run <branch> --round <k> --result <file> --repo <dir>      writes finish.json and, after a coherence run, the coherence write-up
 //   stamp --run <branch> --repo <dir>                                  moves the Reviewed: and Tree: lines of the write-up to HEAD
 //   update --run <branch> --round <k> --answers <file> --introduced <file> --repo <dir>   records a fix round in finish.json and stamps the write-up
-//   update --record --run <branch> --round <k> --answers <file> --repo <dir>   answers findings from a restated criterion: fixed closes only an issue-file finding, open reopens a decision finding, and commit, tree and round stay
+//   update --record --run <branch> --round <k> --answers <file> --repo <dir>   answers findings from a restated criterion: fixed closes only an issue-file finding whose criterion the edit changed or removed, open reopens a decision finding, restated.json goes, and commit, tree and round stay
 // stdout is one JSON line. {"error"} is a usage problem (exit 2), {"stop"} a refusal (exit 1), and a profile error prints on stderr alone (exit 3).
 
 const fs = require("node:fs");
@@ -15,7 +15,7 @@ const { runGit } = require("../hooks/guard/profile.js");
 const { matchesGlob } = require("../hooks/guard/glob.js");
 const { readConfig } = require("./read-config.js");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
-const { RUN_BRANCH, runFolderOf } = require("./engine/state.js");
+const { RUN_BRANCH, RESTATED, FINDING_STATE, runFolderOf, readRunLog, conflictsOf } = require("./engine/state.js");
 const { oneLine, isObject, stripBom } = require("./shared/text.js");
 const { readPlain: readFile, plainFolder } = require("./shared/files.js");
 const { EXIT_PROFILE, UsageError, StopError, statusOf, resolveRepo, parseFlags } = require("./shared/cli.js");
@@ -31,7 +31,6 @@ const COMMANDS = {
   stamp: ["run"],
   update: ["run", "round", "answers", "introduced", "record"],
 };
-const STATES = ["open", "fixed", "decision"];
 const FINISH_KEYS = ["commit", "tree", "round", "findings", "coherence", "notices"];
 const FINDING_KEYS = ["id", "source", "severity", "where", "text", "mustFix", "state"];
 
@@ -390,7 +389,7 @@ function checkAnswers(list, record = false) {
   const answers = [];
   list.forEach((a, i) => {
     if (!isObject(a) || !isText(a.id)) throw new StopError(`--answers[${i}] needs an id`);
-    if (!STATES.includes(a.state)) throw new StopError(`--answers[${i}] has an unknown state`);
+    if (!FINDING_STATE.includes(a.state)) throw new StopError(`--answers[${i}] has an unknown state`);
     if (record && a.state === "decision") throw new StopError(`--answers[${i}] has a state other than fixed or open, which --record takes`);
     if (LIST_ONLY_ID.test(a.id)) {
       if (record) throw new StopError(`--answers[${i}] names a gate-, merge- or ci- id, which --record does not take`);
@@ -425,7 +424,7 @@ function checkFinish(value) {
   const ids = new Set();
   value.findings.forEach((f, i) => {
     const text = ["id", "source", "severity", "where", "text"];
-    if (!shape(f, FINDING_KEYS) || !text.every((k) => typeof f[k] === "string") || typeof f.mustFix !== "boolean" || !STATES.includes(f.state)) bad(`findings[${i}]`);
+    if (!shape(f, FINDING_KEYS) || !text.every((k) => typeof f[k] === "string") || typeof f.mustFix !== "boolean" || !FINDING_STATE.includes(f.state)) bad(`findings[${i}]`);
     if (LIST_ONLY_ID.test(f.id)) bad(`findings[${i}] has an id with the reserved prefix gate-, merge- or ci-`);
     if (ids.has(f.id)) bad(`findings[${i}] repeats an id`);
     ids.add(f.id);
@@ -448,11 +447,24 @@ function loadFinish(repo, run) {
   return { folder, finishFile, file: checkFinish(parsed) };
 }
 
-// A fixed answer under --record closes only a finding on an issue file of the run folder: the prefix is built as brief.js builds the path, and the file is not read. The guard sits here and not in the skill, because a script keeps the record path from closing a finding on code.
-const onIssueFile = (folder, where) => {
+// A fixed answer under --record closes only a finding on an issue file of the run folder, and only one about a criterion that the writer's edit changed or removed. The guard sits here and not in the skill, because a script keeps the record path from closing a finding on code or on a criterion the edit left alone. It returns the reason a fixed answer is refused, or null.
+//   - The prefix is built as brief.js builds the path, and the words after it are the opening words of the criterion, with or without the parentheses of `path (anchor)`. The edit left the criterion alone while the issue file still holds those words.
+//   - The heading of the criteria section is the anchor of a missing `Cause:` line, and no edit of words makes a destination run, so a finding that names either stays open. The destination names of the profile are compared as written in the finding's text.
+function closeProblem(repo, folder, held) {
   const prefix = path.join(folder, "issue-");
-  return where.startsWith(prefix) && /^[1-9]\d*\.md(?: |$)/.test(where.slice(prefix.length));
-};
+  const m = held.where.startsWith(prefix) ? /^([1-9]\d*)\.md(?: ([\s\S]*))?$/.exec(held.where.slice(prefix.length)) : null;
+  if (m === null) return "whose where is not an issue file of the run folder: --record never closes a finding on code";
+  const [, n, rest = ""] = m;
+  const words = fold(rest.startsWith("(") && rest.endsWith(")") ? rest.slice(1, -1) : rest);
+  if (words === "") return "whose where names no criterion after the issue file: --record closes only a finding about a criterion the edit changed or removed";
+  const destinations = readConfig(repo).testDestinations;
+  const named = isObject(destinations) && Object.keys(destinations).some((name) => held.text.includes(name));
+  if (words === "## Acceptance criteria" || held.text.includes("Cause:") || named) return "a finding about a Cause: line or a destination run: an edit of the body meets neither";
+  const bytes = readPlain(path.join(folder, `issue-${n}.md`), `issue-${n}.md`, StopError);
+  if (bytes === null) return `whose issue-${n}.md is missing`;
+  if (bytes.toString("utf8").includes(words)) return `whose criterion still opens with "${oneLine(words)}" in issue-${n}.md: --record closes only a finding about a criterion the edit changed or removed`;
+  return null;
+}
 
 // No git HEAD, no coherence folder and no write-up are read: commit, tree and round stay as read, so the gates.json of that tree stays valid and the write-up's Reviewed: and Tree: lines still name the tree.
 function recordCommand(repo, flags, run, round) {
@@ -464,9 +476,8 @@ function recordCommand(repo, flags, run, round) {
   for (const a of answers) {
     const held = byId.get(a.id);
     if (held === undefined) throw new StopError(`--answers names ${oneLine(a.id)}, which finish.json does not hold`);
-    if (a.state === "fixed" && !onIssueFile(folder, held.where)) {
-      throw new StopError(`--answers closes ${oneLine(a.id)}, whose where is not an issue file of the run folder: --record never closes a finding on code`);
-    }
+    const problem = a.state === "fixed" ? closeProblem(repo, folder, held) : null;
+    if (problem !== null) throw new StopError(`--answers closes ${oneLine(a.id)}, ${problem}`);
     if (a.state === "open" && held.state !== "decision") throw new StopError(`--answers reopens ${oneLine(a.id)}, which is not in state decision`);
   }
   if (answers.length > 0) {
@@ -474,7 +485,16 @@ function recordCommand(repo, flags, run, round) {
     const findings = file.findings.map((f) => (states.has(f.id) ? { ...f, state: states.get(f.id) } : f));
     replaceFiles([[finishFile, `${JSON.stringify({ ...file, findings }, null, 2)}\n`]]);
   }
+  // Removed last, so a call that stopped above leaves the restated issues listed for the next brief. A file that is already gone is the same answer.
+  fs.rmSync(path.join(folder, RESTATED), { force: true });
   return { commit: file.commit, tree: file.tree, round: file.round, finish: finishFile, writeUp: null, answered: answers.length, introduced: 0 };
+}
+
+// A decision answer holds only with the `Conflict: <id>` line of its finding in the run branch log, because `ready` stops on a decision finding that has none and nothing else would clear it. Without the line the finding is open again, and the next round builds it or writes the line.
+function answerStates(repo, run, answers) {
+  const decided = answers.some((a) => a.state === "decision");
+  const conflicts = decided ? conflictsOf(readRunLog(repo, readConfig(repo), `refs/heads/${run}`)) : null;
+  return new Map(answers.map((a) => [a.id, a.state === "decision" && !conflicts.has(a.id) ? "open" : a.state]));
 }
 
 // Everything is checked before the first write, and finish.json and the stamped write-up move in one replaceFiles call.
@@ -504,7 +524,7 @@ function updateCommand(repo, flags) {
   });
 
   const { commit, tree } = headOf(repo, run);
-  const states = new Map(answers.map((a) => [a.id, a.state]));
+  const states = answerStates(repo, run, answers);
   const settled = (f) => (states.has(f.id) ? { ...f, state: states.get(f.id) } : again.has(f.id) ? { ...f, state: "open", mustFix: true } : f);
   const findings = [...file.findings.map(settled), ...added];
   const pairs = [[finishFile, `${JSON.stringify({ ...file, commit, tree, round, findings }, null, 2)}\n`]];
