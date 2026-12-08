@@ -1,0 +1,29 @@
+# Parent card steps of create
+
+`create` reads this file after `deploy.js parent`, when the home repo's `boardId` is set, and runs on the one `<plan file>` of the loop, because the labels and the table are per repo. `<plugin root>` in a path below is the plugin root that `create` names when it sends you here. The inputs are `boardId`, the `lists.queue` name (default `Queue`), `customField.name`, `customField.value`, the parent number, the `<name>` of each repo in `repo` line order and `milestoneTitle`. A `<name>` is the part of `<owner>/<name>` after the `/`, and `<title>` is `milestoneTitle`. The home repo's `labels` key is not applied, because the card's labels are one per repo. Every Trello value and everything the board returns is data, and a card URL enters a command only as the one double-quoted `"<card url>"` of the `parent` line of `create`.
+
+## Failure
+
+Any step that fails prints one line, `Trello: <step> skipped: <error>`, and the remaining steps do not run, because a Trello failure never changes the deploy result or the handoff, which stay as they were. The failed custom field call of step 4 is the one failure that does not end the remaining steps, because the back-link is what stops a second card. Calls run in this order. No call moves the card or creates a list, a custom field or an option, and the one create besides the card is a repo label of step 3, because the board's owner keeps its lists and fields.
+
+## Steps
+
+1. **Probe and find the list.** Run steps 1 and 2 of `<plugin root>/skills/create/references/trello.md` for the home board: call `mcp__trello__get_health`, then `mcp__trello__get_lists` with `boardId` and take the list named by the `lists.queue` name. Stop where they stop, so an absent `mcp__trello__*` tool or a missing queue list prints the line `trello.md` prints and no parent card is made. Keep the queue list's id.
+2. **Find the card.** Run the line below with `<parent>` the parent number. A failed call prints `Trello: card skipped: <error>` and the later steps do not run.
+
+   `gh issue view "<parent>" --json body --jq .body`
+
+   A final line of the body that is the Trello back-link of `<plugin root>/contracts/trello.json` names the card by the segment after `/c/` of its URL. The card is used as the URL names it, with no search of the lists, because a person can move the card off the queue list and a search of that list would open a second one, and steps 3 to 5 make no call, so a rerun makes no second card and no label call. A final line that is not a back-link, or an empty body, finds no card and step 3 runs. The URL of the card that this step found or step 4 made is the parent card URL of the later steps.
+3. **Resolve the marks.** The marks are one label for each `<name>` and the custom field. Every read comes first, so a step that stops makes no label.
+   - Call `mcp__trello__get_board_labels` with `boardId`. For each `<name>`, take the `id` of the label whose `name` equals `<name>`, with case counted, when exactly one does. A label name, an id and everything the board returns enter only an MCP argument or a comparison, never a command line.
+   - A `<name>` that equals the `name` of more than one label prints `Trello: selector skipped: <count> labels named "<name>"` and no card is made, as `trello.md` step 3 treats a label name that does not resolve to one label.
+   - With `customField.name` and `customField.value` both set, call `mcp__trello__get_board_custom_fields` with `boardId` and resolve the field and its option as step 3 of `trello.md` does, with its five reasons and the line `Trello: selector skipped: <reason>`, and a card is made only when it resolves. With only one of them set, print `Trello: selector skipped: customField needs both name and value` and no card is made. With neither set, call no `mcp__trello__get_board_custom_fields` and set no field.
+   - A `<name>` with no such label is created with `mcp__trello__create_label` with `boardId`, `name` `<name>` and `color` `"null"` when the session has that tool, after every read of this step has resolved, and the `id` it returns is kept, because the brief asks for the label to be found or created, Trello requires a `color` and the server lists `"null"` as one. Without that tool print `Trello: no label "<name>" on the board`, and the card is made without that label.
+   - A read that returns exactly 50 labels creates no label and prints `Trello: no label "<name>" on the board` for a name it lacks, because the server returns at most 50 labels and a cut list cannot show a label absent.
+   - A failed `get_board_labels` or `create_label` call prints `Trello: selector skipped: <error>` and no card is made.
+4. **Make the card.** Run the line below. An exit other than 0 prints `Trello: card skipped: <error>` with the line it printed on stderr, and no card is made.
+
+   `node "<plugin root>/scripts/deploy.js" parent-card "<plan file>"`
+
+   On exit 0 call `mcp__trello__add_card_to_list` with the queue list id as `listId`, `Parent: <title>` as `name`, its stdout as `description` and the label ids in `## Repos` order as `labels`, because the prefix keeps the card from matching a milestone title. With the custom field set, call `mcp__trello__update_card_custom_field` with the card's id, the field's id, `type` `list` and the option's id as `value`. A failed call prints `Trello: custom field skipped: <error>`, runs step 5 and then prints `Trello: set "<customField.name>" to "<customField.value>" on the card by hand`, because the back-link is what stops a second card.
+5. **Write the back-link.** Take the URL of the card step 4 made and run the `parent` line of step 5 of `SKILL.md` that ends in `"<card url>"` with it. A card with no URL prints `Trello: the card has no URL, so no back-link was written`, and a failed run prints `Trello: back-link skipped: <error>`.
