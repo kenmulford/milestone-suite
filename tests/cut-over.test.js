@@ -25,11 +25,11 @@ const PLUGINS = Object.keys(DESCRIPTIONS);
 
 // The release of the version files and Node 26 milestone; the next release moves these values.
 const VERSIONS = {
-  "milestone-bootstrapper": "1.4.0",
-  "milestone-designer": "1.0.5",
-  "milestone-feeder": "2.3.2",
-  "milestone-driver": "2.7.0",
-  "milestone-coherence-reviewer": "1.1.2",
+  "milestone-bootstrapper": "1.4.1",
+  "milestone-designer": "1.0.6",
+  "milestone-feeder": "2.3.3",
+  "milestone-driver": "2.7.1",
+  "milestone-coherence-reviewer": "1.1.3",
 };
 
 function readJson(...parts) {
