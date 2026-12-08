@@ -2,7 +2,7 @@
 
 Checks that a built change fits how the rest of the app is already built, and reports where it does not. It saves a write-up, files each finding as a GitHub issue and proposes a pattern the app repeats as one pull request to `.project/conventions.md`. It edits no source and starts no driver or feeder run.
 
-Needs Claude Code 2.1.299 or later and Node 22 or later.
+Needs Claude Code 2.1.299 or later and Node 26 or later.
 
     /plugin install milestone-coherence-reviewer --marketplace kenmulford/milestone-suite
 

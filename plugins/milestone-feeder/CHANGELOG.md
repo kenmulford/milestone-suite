@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.2
+
+- The `driver.schema.json` copy follows the contract, because the contract gained `versionFiles`.
+- Existing users: needs Node 26 or later.
+
 ## 2.3.1
 
 - The `driver.schema.json` copy follows the contract, because the contract's `quickIssueGate` meaning changed.

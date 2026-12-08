@@ -25,7 +25,7 @@
     "plugin-dev:agent-development"
   ],
   "nonNegotiables": [
-    "Every hook and script runs on Node 22 built-ins only, with no package to install (CLAUDE.md)",
+    "Every hook and script runs on Node 26 built-ins only, with no package to install (CLAUDE.md)",
     "plugin.json has no engines key, because older clients reject the manifest (CLAUDE.md)"
   ],
   "stack": "plugin",

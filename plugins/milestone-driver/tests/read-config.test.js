@@ -557,6 +557,274 @@ test("a quickIssueGate that is not a boolean exits 3 with the one line", () => {
   }
 });
 
+const VF = "driver.json: versionFiles";
+const VF_PATH = "must be a relative path with no .. segment";
+const VF_CHARS = "must hold only letters, digits, spaces and . _ - / @ +";
+const VF_ONE_OF ="must be an object with exactly one of json and pattern";
+const VF_JSON =
+  "must be an object whose json is a non-empty array of strings starting with /";
+const VF_PATTERN =
+  "must be an object whose pattern compiles with flags gm and has exactly one capturing group";
+const REQUIRED_TEXT =
+  '"integrationBranch":"develop","protectedBranch":"main","sourceGlobs":["src/**"]';
+
+function withVersionFiles(versionFiles) {
+  return repoWithProfile({ ...REQUIRED, versionFiles });
+}
+
+function withVersionFilesText(entries) {
+  return repoWith(`{${REQUIRED_TEXT},"versionFiles":${entries}}`);
+}
+
+test("a valid versionFiles prints after versioning and before permissionRules, in file order, whatever order the file holds its keys in", () => {
+  const entries =
+    '{"package.json":{"json":["/version","/other"]},"Sample/Info.plist":{"pattern":"<string>([^<]*)</string>"},"a/b.json":{"json":["/v"]}}';
+  const printed =
+    '"versioning":true,"versionFiles":{"package.json":{"json":["/version","/other"]},"Sample/Info.plist":{"pattern":"<string>([^<]*)</string>"},"a/b.json":{"json":["/v"]}},"permissionRules":"declined"}';
+  const first = read(
+    repoWith(
+      `{${REQUIRED_TEXT},"versioning":true,"versionFiles":${entries},"permissionRules":"declined"}`,
+    ),
+  );
+  const second = read(
+    repoWith(
+      `{"permissionRules":"declined","versionFiles":${entries},"versioning":true,${REQUIRED_TEXT}}`,
+    ),
+  );
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(first.stderr, "");
+  assert.ok(first.stdout.endsWith(`${printed}\n`), first.stdout);
+  assert.equal(second.stdout, first.stdout);
+});
+
+test("a profile with versioning false and a valid versionFiles prints both keys", () => {
+  const res = read(
+    repoWithProfile({
+      ...REQUIRED,
+      versioning: false,
+      versionFiles: { "package.json": { json: ["/version"] } },
+    }),
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(
+    res.stdout.includes(
+      '"versioning":false,"versionFiles":{"package.json":{"json":["/version"]}}',
+    ),
+    res.stdout,
+  );
+});
+
+test("a versionFiles of {} prints no key, and a profile without the key prints the bytes it printed before", () => {
+  const without = read(repoWithProfile({ ...REQUIRED, versioning: true }));
+  const empty = read(
+    repoWithProfile({ ...REQUIRED, versioning: true, versionFiles: {} }),
+  );
+  assert.equal(without.status, 0, without.stderr);
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.equal(
+    without.stdout,
+    `${JSON.stringify({ ...REQUIRED, versioning: true })}\n`,
+  );
+  assert.equal(empty.stdout, without.stdout);
+});
+
+test("capturing groups are counted as the regular expression engine counts them", () => {
+  for (const pattern of ["(?:a)(b)", "(?<v>a)", "[(](a)", "\\((a)\\)"]) {
+    const res = read(withVersionFiles({ "v.txt": { pattern } }));
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(JSON.parse(res.stdout).versionFiles, {
+      "v.txt": { pattern },
+    });
+  }
+  for (const pattern of ["(a)(b)", "(?:a)", "", "(", "(?<v>a)(b)"]) {
+    assertLine(
+      read(withVersionFiles({ "v.txt": { pattern } })),
+      `${VF}.v.txt ${VF_PATTERN}`,
+    );
+  }
+});
+
+test("a versionFiles that is not an object exits 3 with the one line and no stdout", () => {
+  for (const bad of [[], null, "package.json", 5, true]) {
+    assertLine(
+      read(withVersionFiles(bad)),
+      "driver.json: versionFiles must be an object",
+    );
+  }
+});
+
+test("a path that is empty, absolute or holds a .. segment exits 3 with the path line", () => {
+  const bad = [
+    "",
+    "/etc/package.json",
+    "C:\\Sample\\package.json",
+    "C:/Sample/package.json",
+    "\\\\server\\share\\package.json",
+    "\\package.json",
+    "..",
+    "../package.json",
+    "a/../package.json",
+    "a\\..\\package.json",
+    "a/b/..",
+  ];
+  for (const path of bad) {
+    assertLine(
+      read(withVersionFiles({ [path]: { json: ["/version"] } })),
+      `${VF}.${path} ${VF_PATH}`,
+    );
+  }
+  for (const path of ["a..b/package.json", "...", ".hidden/x", "a/./b.json"]) {
+    const res = read(withVersionFiles({ [path]: { json: ["/version"] } }));
+    assert.equal(res.status, 0, res.stderr);
+  }
+});
+
+test("a path with a character a double-quoted shell line would read exits 3 with the character line", () => {
+  for (const path of ['a".json', "a$b.json", "a`b.json", "a$(x).json", "a'b.json", "a\\b.json", "a\nb.json", "a;b.json", "a&b.json", "a!b.json", "a*.json", "a|b.json", "a<b.json"]) {
+    assertLine(
+      read(withVersionFiles({ [path]: { json: ["/version"] } })),
+      `${VF}.${path.replace(/[\u0000-\u001f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)} ${VF_CHARS}`,
+    );
+  }
+  for (const path of ["My App/Info.plist", "Sample@2x/package.json", "a+b/c-d_e.json", "Ünïcode/x.json", "-lead.json"]) {
+    const res = read(withVersionFiles({ [path]: { json: ["/version"] } }));
+    assert.equal(res.status, 0, res.stderr);
+  }
+});
+
+test("a value that is not an object exits 3 naming its path", () => {
+  for (const bad of ["/version", 5, true, null, [{ json: ["/version"] }]]) {
+    assertLine(
+      read(withVersionFiles({ "package.json": bad })),
+      `${VF}.package.json must be an object`,
+    );
+  }
+});
+
+test("a value holding both json and pattern, or neither, exits 3 with the one-of line", () => {
+  for (const bad of [
+    { json: ["/version"], pattern: "(a)" },
+    {},
+    { note: "x" },
+    { json: null, pattern: null },
+  ]) {
+    assertLine(
+      read(withVersionFiles({ "package.json": bad })),
+      `${VF}.package.json ${VF_ONE_OF}`,
+    );
+  }
+});
+
+test("a json value that is not a non-empty array of strings starting with / exits 3 with the json line", () => {
+  for (const json of [
+    [],
+    [""],
+    ["version"],
+    "/version",
+    null,
+    5,
+    {},
+    [1],
+    ["/a", "b"],
+    ["/a", 5],
+  ]) {
+    assertLine(
+      read(withVersionFiles({ "package.json": { json } })),
+      `${VF}.package.json ${VF_JSON}`,
+    );
+  }
+});
+
+test("a pattern that is not a string, does not compile with gm or holds no or several groups exits 3 with the pattern line", () => {
+  for (const pattern of [5, null, ["(a)"], {}, "(", "[", "*", "(a", "(a)(b)", "(?:a)", ""]) {
+    assertLine(
+      read(withVersionFiles({ "v.txt": { pattern } })),
+      `${VF}.v.txt ${VF_PATTERN}`,
+    );
+  }
+});
+
+test("a versionFiles with several faults reports the first of the order", () => {
+  assertLine(
+    read(withVersionFiles({ "/abs": 5 })),
+    `${VF}./abs ${VF_PATH}`,
+  );
+  assertLine(
+    read(withVersionFiles({ "a.json": { json: [], pattern: "(" } })),
+    `${VF}.a.json ${VF_ONE_OF}`,
+  );
+  assertLine(
+    read(withVersionFiles({ "a.json": { json: [""] }, "../b": 5 })),
+    `${VF}.a.json ${VF_JSON}`,
+  );
+  assertLine(
+    read(withVersionFiles({ "a.json": 5, "b.json": {} })),
+    `${VF}.a.json must be an object`,
+  );
+  assertLine(
+    read(withVersionFiles({ "a.json": {}, "../b": 5 })),
+    `${VF}.a.json ${VF_ONE_OF}`,
+  );
+  assertLine(
+    read(withVersionFiles({ "a.txt": { pattern: "(a)" }, "b.txt": { pattern: "(" }, "../c": 1 })),
+    `${VF}.b.txt ${VF_PATTERN}`,
+  );
+});
+
+test("a control character in a path is printed as \\u and four hex digits on one stderr line", () => {
+  assertLine(
+    read(withVersionFiles({ "a\nb": 5 })),
+    `${VF}.a\\u000ab must be an object`,
+  );
+  assertLine(
+    read(withVersionFiles({ "a\u0007/../b\u007f": { json: ["/v"] } })),
+    `${VF}.a\\u0007/../b\\u007f ${VF_PATH}`,
+  );
+  assertLine(
+    read(withVersionFiles({ "a\rb": {} })),
+    `${VF}.a\\u000db ${VF_ONE_OF}`,
+  );
+});
+
+test("a value that holds json or pattern beside another key prints only the held edit key", () => {
+  const res = read(
+    withVersionFiles({
+      "package.json": { note: "x", json: ["/version"], extra: [1] },
+      "v.txt": { pattern: "(a)", note: "y" },
+    }),
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(
+    res.stdout.includes(
+      '"versionFiles":{"package.json":{"json":["/version"]},"v.txt":{"pattern":"(a)"}}',
+    ),
+    res.stdout,
+  );
+});
+
+test("the paths __proto__ and constructor read and print as written in file order", () => {
+  const res = read(
+    withVersionFilesText(
+      '{"zeta.json":{"json":["/z"]},"__proto__":{"json":["/p"]},"constructor":{"pattern":"(c)"},"toString":{"json":["/t"]}}',
+    ),
+  );
+  assert.equal(res.status, 0, res.stderr);
+  const out = JSON.parse(res.stdout).versionFiles;
+  assert.deepEqual(Object.keys(out), [
+    "zeta.json",
+    "__proto__",
+    "constructor",
+    "toString",
+  ]);
+  assert.equal(Object.getPrototypeOf(out), Object.prototype);
+  assert.ok(
+    res.stdout.includes(
+      '"versionFiles":{"zeta.json":{"json":["/z"]},"__proto__":{"json":["/p"]},"constructor":{"pattern":"(c)"},"toString":{"json":["/t"]}}',
+    ),
+    res.stdout,
+  );
+});
+
 test("a node of integrations that is not an object exits 3 and names that node", () => {
   const cases = [
     [{ integrations: "x" }, "integrations"],

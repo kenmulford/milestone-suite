@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 26
       - name: Run the unit tests
         shell: bash
         run: node --test --test-shard=${{ matrix.shard }}/4 "plugins/*/tests/**/*.test.js" "tests/**/*.test.js"
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 26
       - name: Install Claude Code
         shell: bash
         run: curl -fsSL https://claude.ai/install.sh | bash -s 2.1.332

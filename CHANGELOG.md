@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Version files and Node 26
+
+- Add the `versionFiles` key to the driver schema and its five copies (#288)
+- Read and validate `versionFiles` in `read-config.js` (#289)
+- Set every `versionFiles` target in `version.js` and record `version.json` (#290)
+- Commit every version file at step 8 and stop the run when the version cannot be set (#291)
+- Stop `ready` when a version file disagrees with `version.json` (#292)
+- Propose `versionFiles` from the repo's stack in the bootstrapper plan (#293)
+- Move the suite to Node 26 (#294)
+- Release milestone-driver 2.7.0, milestone-bootstrapper 1.4.0, milestone-feeder 2.3.2, milestone-designer 1.0.5 and milestone-coherence-reviewer 1.1.2 (#295)
+
 ## Record answers
 
 - Rewrite a built issue's file when a writer edits its body, and print `restated` (#272)

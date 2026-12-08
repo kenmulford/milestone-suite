@@ -38,7 +38,7 @@ test("README holds 40 words, the version needs and the install line", () => {
   if (words < 40) problems.push(`${REL}/README.md: ${words} words, need 40`);
   for (const text of [
     "Claude Code 2.1.299",
-    "Node 22",
+    "Node 26",
     "/plugin install milestone-feeder --marketplace kenmulford/milestone-suite",
   ]) {
     if (!readme.includes(text))

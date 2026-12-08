@@ -176,7 +176,7 @@ test("each install and turn-off command names one of the five plugins", () => {
     );
   }
   assert.match(readme, /Claude Code 2\.1\.299 or later/);
-  assert.match(readme, /Node 22 or later/);
+  assert.match(readme, /Node 26 or later/);
 });
 
 test("the install section keeps a marketplace install and its update command", () => {

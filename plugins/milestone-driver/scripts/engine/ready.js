@@ -1,7 +1,7 @@
 "use strict";
 
 // engine.js ready --run <branch>: the last check before a push.
-// It merges what the remote run branch and the integration branch hold and the run branch lacks, confirms that finish.json and gates.json describe the tree to push, and writes pr-body.md.
+// It merges what the remote run branch and the integration branch hold and the run branch lacks, confirms that finish.json and gates.json describe the tree to push and that every version file holds the version step 8 resolved, and writes pr-body.md.
 // A result prints {commit, tree, merged} (exit 0). Anything else prints {stop, action} (exit 1) with action `stop`, `fix` or `step9`, because the main session branches on it.
 
 const childProcess = require("node:child_process");
@@ -10,7 +10,9 @@ const path = require("node:path");
 
 const { readConfig } = require("../read-config.js");
 const { flat, oneLine, isObject, firstLine } = require("../shared/text.js");
-const { plainFolder } = require("../shared/files.js");
+const { lstatOrNull, plainFolder } = require("../shared/files.js");
+const { StopError } = require("../shared/cli.js");
+const { readTargets } = require("../version.js");
 const { HEX, text, engineEnv, start, must, verify } = require("../shared/git.js");
 const { ProbeError, RUN_BRANCH, SAFE_NAME, GATE_NAMES, GATE_STATUS, runCanaries, readRunFile, readRunLog, conflictsOf, runFolderOf, issuesOf, openMustFix, FINDING_STATE } = require("./state.js");
 const { trackedChanges, UNFINISHED } = require("./save.js");
@@ -51,6 +53,8 @@ const validFinish = (v) =>
   v.findings.every(
     (f) => isObject(f) && ["id", "source", "severity", "where", "text"].every((k) => typeof f[k] === "string") && typeof f.mustFix === "boolean" && FINDING_STATE.includes(f.state),
   );
+
+const validVersion = (v) => isObject(v) && typeof v.to === "string" && v.to !== "" && Array.isArray(v.files) && v.files.every((f) => typeof f === "string");
 
 // ---- pr-body.md
 
@@ -233,6 +237,30 @@ function writeAtomic(file, data) {
   }
 }
 
+// ---- the version
+
+// version.json is what the last step 8 resolved, so a run without one has nothing to check against. The files are read from the tree as it will be pushed, with the edit type of the profile alone, because a path that version.json supplies names no edit type and is never opened.
+function versionProblem(repo, folder, config) {
+  if (lstatOrNull(path.join(folder, "version.json")) === null) return null;
+  const record = readRunFile(repo, folder, "version.json", validVersion);
+  if (record === null) return "version: version.json is unreadable";
+  let targets;
+  try {
+    targets = readTargets(repo, config);
+  } catch (err) {
+    if (err instanceof StopError) return `version: ${err.message}`;
+    throw err;
+  }
+  for (const file of record.files) {
+    const target = targets.find((t) => t.path === file);
+    if (target === undefined) return `version: ${file} is not a version file of the profile`;
+    // Every span must hold `to`: a pattern or a second pointer can read a lower value beside the highest, such as an extension target of a pbxproj that a merge brought in.
+    const off = target.value !== record.to ? target.value : target.values.find((v) => v !== record.to);
+    if (off !== undefined) return `version: ${file} holds ${off}, the title names ${record.to}`;
+  }
+  return null;
+}
+
 // ---- the call
 
 function ready(options) {
@@ -329,6 +357,9 @@ function check(ctx, branch, canaries, stop) {
   const reviewed = rewrite ?? finish;
   const open = openMustFix(reviewed.findings);
   if (open.length > 0) return step9(`${open.length} must-fix findings are open: review again`);
+
+  const wrongVersion = versionProblem(repo, folder, config);
+  if (wrongVersion !== null) return stop(wrongVersion);
 
   let gates = readRunFile(repo, folder, "gates.json", validGates);
   // A deferred gate holds no result, and the push needs every gate's, so the gate runs again now that no must-fix finding is open.

@@ -54,6 +54,7 @@ const FIXED_RED = [
   "\u{1F534} The title of milestone <number> holds a line break or a control character, so it cannot stand in a command line, a heading or a pull request title.",
   "\u{1F534} Tracked changes remain after save: <files>. They are a person's, so the run stops before the switch.",
   "\u{1F534} git switch of <run branch> failed: <first line of its error>",
+  "\u{1F534} Version not set: <reason>",
   "\u{1F534} Milestone <number> halted before the PR (cap spent): <items>",
   "\u{1F534} Build halted: three null returns in a row, last issue #<n>",
   "\u{1F534} build refused its arguments: <error>",
@@ -151,7 +152,7 @@ const ROW_PINS = {
   7: [["`\u{1F534} Blocked - `", "`needs decision`", "each issue of `failed`"], ["Nothing folded: end, no push"]],
   8: [
     ["`engine.js save`", "`git switch <run branch>`", "CHANGELOG commit"],
-    ["Tracked changes left after `save`: name them in one red line and stop before the switch", "Failed switch: one red line, stop", "Failed commit: restore `CHANGELOG.md`, one line, go on"],
+    ["Tracked changes left after `save`: name them in one red line and stop before the switch", "Failed switch: one red line, stop", "Failed commit: restore `CHANGELOG.md`, one line, go on", "A version that cannot be set or committed: the version line of the red lines, stop"],
   ],
   9: [["`gate.js` in the background and `review`, in one turn"], ["At the bound: `fold --halt`, one red line, no push, no pull request", "skip steps 10 to 14, push nothing, open no pull request and run step 15"]],
   10: [
@@ -345,7 +346,7 @@ test("steps 8, 11, 12, 14 and 15 run their commands in the brief's order and wit
   assert.ok(sectionOf(M.body, "End and stop rules").includes("It sets no version but the one of step 8 and creates no tag, release or `--admin` or `--auto` merge"));
 });
 
-test("step 8 runs version.js after the CHANGELOG commit lines, commits a set version with the status check and restore, and reports each other result as one board line", () => {
+test("step 8 runs version.js after the CHANGELOG commit lines, commits every file a set version wrote with the status check and restore, and ends the run on a version that is not set", () => {
   const eight = stepOf(M.body, 8);
   const spans = spansOf(eight);
   const STATUS = 'git -C "<root>" status --porcelain --untracked-files=no';
@@ -355,22 +356,37 @@ test("step 8 runs version.js after the CHANGELOG commit lines, commits a set ver
   assert.deepEqual(spans.slice(spans.indexOf(CHANGELOG_RESTORE)), [
     CHANGELOG_RESTORE,
     VERSION,
-    'git -C "<root>" add -- ".claude-plugin/plugin.json"',
+    'git -C "<root>" add -- <files>',
     'git -C "<root>" commit -m "Set the version to <to>"',
-    'git -C "<root>" restore --staged --worktree --source=HEAD -- ".claude-plugin/plugin.json"',
+    'git -C "<root>" restore --staged --worktree --source=HEAD -- <files>',
   ]);
   assert.equal(spans.filter((s) => s === STATUS).length, 1, "the status line is reused, not repeated");
+  const intro = eight.slice(eight.indexOf("The version commit comes next."), eight.indexOf("scripts/version.js"));
+  contains(intro, ["every `versionFiles` target of the profile"]);
+  assert.ok(!intro.includes(".claude-plugin/plugin.json"), "the intro names no root manifest, because version.js sets every target");
   const after = eight.slice(eight.indexOf("scripts/version.js"));
   contains(after, [
     "`action` `set`",
+    "`<files>` is each path of the result's `files` in double quotes joined by one space, because one `set` can write several files",
     "`<to>` enters the message as it is, because the extractor allows only digits, letters, `.`, `-` and `+`",
     "then run the status line again",
     "A line of output means the commit did not land",
-    "print `The version commit failed, so .claude-plugin/plugin.json was restored.` and go on",
-    "`unchanged` and `skipped` without a `note` make no commit and print nothing",
+    "restore the files with the last line below, with the same `<files>`",
+    "`unchanged` and `skipped` without a `note` make no commit and print nothing, a profile with `versioning: false` included, so the return from step 9 item 9 makes no second version commit",
     "`skipped` with a `note` prints `Notice: no version set: <note>.` and commits nothing",
-    "An exit other than 0 prints `Version skipped: <line>` as one line and goes on",
+    "A `stop`, an exit other than 0 or a commit that does not land prints `\u{1F534} Version not set: <reason>`",
+    "the run ends before step 9 by the End and stop rules, because the run branch keeps its commits and a rerun reaches step 8 again through `state`",
+    "`<reason>` is the `stop` text, the `error` text or the stderr line folded to one line by the End and stop rules, and `the version commit did not land` for a commit that does not land",
+    "A `stop` or an exit other than 0 has no restore line, because `version.js` writes nothing then",
   ]);
+  contains(intro, ["`<run folder>/version.json` holding `{\"to\": \"<version>\", \"files\": [<every target path>]}` after `set` and `unchanged`, which `ready` checks before the pull request"]);
+  for (const gone of ["because the version is not a gate", "because the version is no gate", "Version skipped", "The version commit failed, so", ".claude-plugin/plugin.json"]) {
+    assert.ok(!eight.includes(gone), `step 8 still holds ${gone}`);
+  }
+  assert.ok(!M.body.includes("the version is no gate") && !M.body.includes("Version skipped"));
+  const reds = redLines(M.body);
+  assert.ok(reds.includes("\u{1F534} Version not set: <reason>"));
+  assert.ok(reds.indexOf("\u{1F534} Version not set: <reason>") === reds.indexOf("\u{1F534} git switch of <run branch> failed: <first line of its error>") + 1, "the version line follows the switch line");
   assert.ok(eight.indexOf("scripts/changelog.js") < eight.indexOf("scripts/version.js"));
   assert.ok(!sectionOf(M.body, "Steps").replace(eight, "").includes("version.js"), "only step 8 runs version.js");
 });

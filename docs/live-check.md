@@ -95,7 +95,7 @@ Steps 20 to 27 are one run on one throwaway public repo.
 
 ## milestone-driver
 
-`<clone>` is the absolute path of a clone of this repo. You need `gh` signed in with the `delete_repo` scope, `git`, Node 22 and `sleep`. Steps 1 to 7 make the throwaway repo and steps 8 to 12 are one run on it. Nothing else has to be open.
+`<clone>` is the absolute path of a clone of this repo. You need `gh` signed in with the `delete_repo` scope, `git`, Node 26 and `sleep`. Steps 1 to 7 make the throwaway repo and steps 8 to 12 are one run on it. Nothing else has to be open.
 
 1. Make the repo: `mkdir driver-live-check`, then `cd driver-live-check`, `git init -b develop` and `mkdir -p src test .milestone-config .claude`.
 2. Write the code. `src/index.js` holds the one line `module.exports = {};`. `package.json` holds `{"name": "driver-live-check", "private": true}`. `test/index.test.js` holds a passing test: it requires `../src/index.js` with `node:test` and asserts that the export is an object.

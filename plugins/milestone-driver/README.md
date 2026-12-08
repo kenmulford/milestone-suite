@@ -2,7 +2,7 @@
 
 Drives a GitHub milestone from triage to a merged pull request with nobody present. It checks each issue for gaps, builds the buildable ones with a test-first implementer agent, gates and reviews the result, opens one pull request into your integration branch and merges it when CI is green. An issue it cannot build is parked with a question and a default, and the run goes on with the rest.
 
-Needs Claude Code 2.1.299 or later and Node 22 or later.
+Needs Claude Code 2.1.299 or later and Node 26 or later.
 
     /plugin install milestone-driver --marketplace kenmulford/milestone-suite
 
@@ -18,7 +18,7 @@ The driver reads `.milestone-config/driver.json`, which `/milestone-bootstrapper
 
 `triage` reads its argument by one rule. A number is an issue number and any other text is an exact milestone title. It takes no run lock and applies no label, branch or commit.
 
-A milestone run works on the branch `milestone-<number>-<slug>`. Git, GitHub and two files in the run folder, `gates.json` and `finish.json`, are the only state it keeps. The run folder is `.milestone-config/.runtime/driver/<run branch>/`, with each `/` of the branch written `-`.
+A milestone run works on the branch `milestone-<number>-<slug>`. Git, GitHub and three files in the run folder, `gates.json`, `finish.json` and `version.json`, are the only state it keeps. The run folder is `.milestone-config/.runtime/driver/<run branch>/`, with each `/` of the branch written `-`.
 
 ## Auto mode
 

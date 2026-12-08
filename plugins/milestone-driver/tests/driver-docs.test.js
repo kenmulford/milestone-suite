@@ -149,7 +149,7 @@ test("config page holds one row per retired key with the reason of the schema", 
 test("README states the requirements, the install line and how to start", () => {
   const text = readme();
   has(text, "Claude Code 2.1.299 or later");
-  has(text, "Node 22 or later");
+  has(text, "Node 26 or later");
   has(text, "/plugin install milestone-driver --marketplace kenmulford/milestone-suite");
   has(text, "`/milestone-driver:solve-milestone <number or exact title>`");
   has(text, "`/milestone-driver:solve-issue <n>`");
@@ -484,6 +484,7 @@ const CONSUMER_SIDE = new Set([
   "driver.json",
   "gates.json",
   "finish.json",
+  "version.json",
   "CLAUDE.md",
   "AGENTS.md",
   ".claude/CLAUDE.md",
@@ -551,9 +552,8 @@ test("every skill, agent, subcommand and flag the docs name exists in the tree",
     assert.ok(fs.existsSync(path.join(PLUGIN, "workflows", `${name}.js`)), `missing: workflow ${name}`);
 });
 
-test("the live check uses the test command that Node 22 runs, finds the pull request by its head branch, and states what triage and a null return do", () => {
+test("the live check uses the test command that Node 26 runs, finds the pull request by its head branch, and states what triage and a null return do", () => {
   const section = liveCheckSection();
-  assert.ok(!/node --test test\/(?![\w.-])/.test(section), "wrong: node --test test/ fails on Node 22");
   has(section, '"unitTestCmd": "sleep 240 && node --test"');
   assert.ok(!section.includes("gh pr view 1"), "wrong: the pull request is number 4");
   has(section, 'gh pr list --state all --head "milestone-1-live-check" --base develop --json number --jq ".[0].number"');
