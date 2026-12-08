@@ -5,6 +5,30 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Cross-repo issues v2.8.0
+
+- Parse a brief's `## Repos` section with a new `repos.js` script (#305)
+- Accept cross-repo `Depends on` lines in `check-issue-body.js` (#306)
+- Group plan-file rows under one heading per repo (#307)
+- Deploy each repo's rows into that repo with a per-repo deploy record (#308)
+- Rewrite cross-repo `Depends on` lines to the deployed numbers (#309)
+- Create the parent issue in the home repo and link every deployed issue (#310)
+- Print the parent card description from the deploy record (#311)
+- Let the architect read several repos and tag each candidate with its repo (#312)
+- Let the issue author write cross-repo `Depends on` lines (#313)
+- Pass every repo to the architect from the breakdown workflow (#314)
+- Carry each candidate's repo into the author workflow's prompt (#315)
+- Clone and read each listed repo in plan (#316)
+- Break down, author, check and render a cross-repo plan per repo (#317)
+- Deploy per repo, then the parent, and hand off per repo in create (#318)
+- Make the parent Trello card with every repo's label (#319)
+- Comment the parent card URL on the planning card once (#320)
+- Skip `Parent:` cards when create finds a milestone card (#321)
+- Read cross-repo `Depends on` edges and their state in the driver's brief (#322)
+- Hold an issue whose cross-repo dependency is open or unreadable (#323)
+- Describe cross-repo briefs in the feeder and driver READMEs (#324)
+- Release milestone-feeder 2.4.0 and milestone-driver 2.8.0 (#325)
+
 ## Patch: version patterns and docs in driver 2.7.1
 
 - Anchor the gem, xcconfig and pbxproj version patterns so each capture holds only the version (#298)
