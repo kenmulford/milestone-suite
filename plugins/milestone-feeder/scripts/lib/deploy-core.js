@@ -22,7 +22,7 @@ const {
 } = require("./text.js");
 
 const USAGE =
-  "usage: deploy.js deploy <plan file | roadmap manifest> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [--repo <owner>/<name>] [<card url>] | deploy.js read-body <n> <file> [--comments <file>] | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file> | deploy.js file --body <path> --title-file <path> --milestone <number> [--label <name>]...";
+  "usage: deploy.js deploy <plan file | roadmap manifest> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [--repo <owner>/<name>] [<card url>] | deploy.js read-body <n> <file> [--comments <file>] | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file> | deploy.js parent <plan file> [<card url>] | deploy.js file --body <path> --title-file <path> --milestone <number> [--label <name>]...";
 const FEEDER_DIR = ".milestone-feeder";
 const API = "repos/{owner}/{repo}/";
 // A login enters an API path only in GitHub's own form: letters, digits and hyphens, with the `[bot]` ending of an app.
@@ -469,8 +469,10 @@ const validEntry = (r) =>
       (e.title === undefined || typeof e.title === "string"),
   );
 
+// `parent` is the number of the cross-repo parent issue; a record written before it existed has none, and a run that rebuilds the record from its own keys can drop it.
 const validRecord = (r) =>
   isObject(r) &&
+  (!Object.hasOwn(r, "parent") || (Number.isSafeInteger(r.parent) && r.parent > 0)) &&
   (Object.hasOwn(r, "repos")
     ? isObject(r.repos) && Object.entries(r.repos).every(([repo, e]) => REPO_PATTERN.test(repo) && validEntry(e))
     : validEntry(r));
@@ -524,6 +526,9 @@ function createMilestone(plan) {
 // GitHub's own default for `bug`, because contracts/labels.json holds no `bug` entry.
 const BUG_LABEL = { name: "bug", color: "d73a4a", description: "Something isn't working" };
 
+// Kept out of contracts/labels.json, which holds the ten labels every consumer repo gets; only the home repo of a cross-repo plan has this one.
+const CROSS_REPO_LABEL = { name: "md-cross-repo", color: "FBCA04", description: "Cross-repo parent issue" };
+
 function createLabel(entry) {
   const r = spawnTool("gh", inScope(["label", "create", entry.name, "--color", entry.color, "--description", entry.description]));
   if (!r.ok) throw new DeployError(4, `deploy: label create ${entry.name}: ${oneLine(r.problem)}`);
@@ -537,7 +542,10 @@ function missingLabels(names) {
 }
 
 const ensureLabels = (names) =>
-  names.forEach((name) => createLabel(name === BUG_LABEL.name ? BUG_LABEL : contract("labels.json").find((l) => l.name === name)));
+  names.forEach((name) => {
+    const own = [BUG_LABEL, CROSS_REPO_LABEL].find((l) => l.name === name);
+    createLabel(own ?? contract("labels.json").find((l) => l.name === name));
+  });
 
 // The applied labels some row of `rows` carries.
 const labelsOf = (rows) => APPLIED.filter((name) => rows.some((r) => appliedLabels(r).includes(name)));
@@ -709,6 +717,7 @@ module.exports = {
   REPO_PATTERN,
   QUERY,
   BUG_LABEL,
+  CROSS_REPO_LABEL,
   DeployError,
   sha256,
   parseFlags,
@@ -753,6 +762,7 @@ module.exports = {
   sortRows,
   planSlug,
   checkConfig,
+  checkRepoGroups,
   loadPlan,
   resolveMilestone,
   isUndeployed,

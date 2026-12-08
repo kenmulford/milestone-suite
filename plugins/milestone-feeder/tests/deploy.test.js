@@ -1972,3 +1972,380 @@ test("a plan with no repo groups leaves a cross-repo reference as written, with 
   assert.equal(bodyOf(callsTo(stub, "issues", "POST")[0]).body, "Needs o/a#A and o/a#B.\n");
   assert.equal(callsTo(stub, "issues/11", "PATCH").length, 0);
 });
+
+// ---- parent
+
+const HOME = RA;
+const PARENT = 900;
+const CROSS_LABEL = "md-cross-repo";
+const issueUrl = (repo, n) => `https://github.com/${repo}/issues/${n}`;
+const ALL_URLS = [issueUrl(RA, 11), issueUrl(RA, 12), issueUrl(RB, 21)];
+const PARENT_BODY = `Test goal\n\n## Repos\n\n- ${RA}\n- ${RB}`;
+const CARD_LINE = `<!-- trello: ${CARD} -->`;
+const PARENT_ROWS = [
+  { tag: "#A", title: "First thing", repo: RA, body: "Plain.\n" },
+  { tag: "#P", title: "Parked thing", repo: RA, marker: "parked", body: "" },
+  { tag: "#S", title: "Held thing", repo: RA, body: "Needs it.\n\n## Dependencies\n\n- Depends on #P - needs it.\n" },
+  { tag: "#D", title: "Fourth thing", repo: RB, body: "Plain.\n" },
+  { tag: "#Q", title: "Other parked thing", repo: RB, marker: "parked", body: "" },
+];
+
+const parentJson = (p) => ({
+  number: p.number,
+  id: 1000 + p.number,
+  state: p.state ?? "open",
+  title: p.title ?? TITLE,
+  user: { login: p.author ?? "ken" },
+  created_at: "2026-01-01T00:00:00Z",
+});
+
+// The home repo's side of a parent run: the parents the label lists (`unlisted` keeps one out of that list, so only the record key finds it), the labels the repo has and the failures. A write row comes before the read row whose argv is its prefix.
+function parentWorld(w = {}) {
+  const parents = w.parents ?? [];
+  const made = w.created ?? PARENT;
+  const rows = [];
+  for (const p of parents) rows.push({ match: write(`issues/${p.number}`, "PATCH"), stdout: "{}" });
+  rows.push({
+    match: write("issues", "POST"),
+    ...(w.createFail ? { status: 1, stderr: "HTTP 422: create refused\n" } : { stdout: JSON.stringify({ number: made }) }),
+  });
+  rows.push({ match: ["api", `${API}labels?per_page=100`, "--paginate", "--slurp"], stdout: pages((w.labels ?? [CROSS_LABEL]).map((name) => ({ name }))) });
+  rows.push({ match: ["label", "create"], stdout: "" });
+  rows.push({
+    match: ["api", `${API}issues?labels=${CROSS_LABEL}&state=all&per_page=100`, "--paginate", "--slurp"],
+    stdout: pages(parents.filter((p) => !p.unlisted).map(parentJson)),
+  });
+  for (const p of parents) {
+    rows.push({ match: ["api", `${API}issues/${p.number}`], stdout: JSON.stringify(parentJson(p)) });
+    rows.push(...factsRows(parentJson(p), { body: p.body ?? "", author: p.author }));
+    rows.push({ match: ["api", `${API}issues/${p.number}/sub_issues?per_page=100`, "--paginate", "--slurp"], stdout: pages((p.subs ?? []).map((html_url) => ({ html_url }))) });
+  }
+  rows.push(...permissionRows({ ken: "write", stranger: "none" }));
+  for (const url of w.linkFail ?? [])
+    rows.push({ match: ["issue", "edit", String(w.linkParent ?? made), "--repo", HOME, "--add-sub-issue", url], status: 1, stderr: "HTTP 422: refused\n" });
+  rows.push({ match: ["issue", "edit"], stdout: "" });
+  return scoped(HOME, rows);
+}
+
+const liveParent = (over = {}) => ({ number: PARENT, body: PARENT_BODY, subs: ALL_URLS, ...over });
+const linkArgv = (parent, repo, n) => ["issue", "edit", String(parent), "--repo", HOME, "--add-sub-issue", issueUrl(repo, n)];
+const subLinks = (stub) => stub.argv().filter((a) => a[0] === "issue" && a[1] === "edit");
+const parentWrites = (stub) => stub.argv().filter((a) => isWrite(a) || (a[0] === "issue" && a[1] === "edit"));
+const parentRun = (stub, repo, args = []) => stub.run(process.execPath, [SCRIPT, "parent", repo.planPath, ...args], { cwd: repo.dir });
+const parentScratch = (record = GROUP_RECORD, rows = GROUP_ROWS, over) => groupScratch(rows, { record, over });
+const patchesOf = (stub, n = PARENT) => callsIn(stub, HOME, `issues/${n}`, "PATCH");
+
+test("parent creates one issue in the home repo with the goal and the repo list, links each deployed issue and records the parent number", { skip }, () => {
+  const repo = parentScratch();
+  const stub = newStub(parentWorld());
+  const out = parentRun(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `parent\t${PARENT}\tcreated\nclean\n`);
+  assert.equal(out.stderr, "");
+  const created = callsIn(stub, HOME, "issues", "POST");
+  assert.equal(created.length, 1);
+  assert.deepEqual(bodyOf(created[0]), { title: TITLE, body: PARENT_BODY, labels: [CROSS_LABEL] });
+  assert.deepEqual(subLinks(stub), [linkArgv(PARENT, RA, 11), linkArgv(PARENT, RA, 12), linkArgv(PARENT, RB, 21)]);
+  assert.deepEqual(recordOf(repo), { ...GROUP_RECORD, parent: PARENT });
+});
+
+test("parent creates the label md-cross-repo before the parent when the home repo has none, from a constant that leaves labels.json alone", { skip }, () => {
+  const { CROSS_REPO_LABEL } = require("../scripts/lib/deploy-core.js");
+  const epic = LABELS.find((l) => l.name === "md-epic");
+  assert.deepEqual(CROSS_REPO_LABEL, { name: CROSS_LABEL, color: epic.color, description: "Cross-repo parent issue" });
+  assert.equal(LABELS.length, 10);
+  assert.ok(!LABELS.some((l) => l.name === CROSS_LABEL));
+
+  const repo = parentScratch();
+  const stub = newStub(parentWorld({ labels: [] }));
+  const out = parentRun(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  const writes = parentWrites(stub);
+  assert.deepEqual(writes[0], ["label", "create", CROSS_LABEL, "--color", "FBCA04", "--description", "Cross-repo parent issue", "--repo", HOME]);
+  assert.deepEqual(writes[1], wr(HOME, "issues", "POST"));
+  const present = newStub(parentWorld());
+  assert.equal(parentRun(present, parentScratch()).status, 0);
+  assert.equal(present.argv().filter((a) => a[0] === "label").length, 0);
+});
+
+test("parent body is the goal and one line per repo in the order of the plan's repos, and each repo's issues are linked in record order", { skip }, () => {
+  const over = {
+    repos: [
+      { repo: RB, role: "service", waves: "- Wave 1: #C\n" },
+      { repo: RA, role: "app", waves: "- Wave 1: #A, #B\n" },
+    ],
+  };
+  const record = {
+    repos: {
+      [RA]: { milestone: 7, clean: true, issues: { "#B": { number: 12, body: "x\n", title: "Second thing" }, "#A": { number: 11, body: "x\n", title: "First thing" } } },
+      [RB]: GROUP_RECORD.repos[RB],
+    },
+  };
+  const repo = parentScratch(record, GROUP_ROWS, over);
+  const stub = newStub(parentWorld());
+  const out = parentRun(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(bodyOf(callsIn(stub, HOME, "issues", "POST")[0]).body, `Test goal\n\n## Repos\n\n- ${RB}\n- ${RA}`);
+  assert.deepEqual(subLinks(stub), [linkArgv(PARENT, RB, 21), linkArgv(PARENT, RA, 12), linkArgv(PARENT, RA, 11)]);
+});
+
+test("parent never links a parked or skipped row, whose record entry only holds its issue", { skip }, () => {
+  const over = {
+    repos: [
+      { repo: RA, role: "app", waves: "- Wave 1: #A, #P, #S\n" },
+      { repo: RB, role: "service", waves: "- Wave 1: #D, #Q\n" },
+    ],
+  };
+  const entry = (n, title) => ({ number: n, body: "x\n", title });
+  const record = {
+    repos: {
+      [RA]: { milestone: 7, clean: true, issues: { "#A": entry(11, "First thing"), "#P": entry(12, "Parked thing"), "#S": entry(13, "Held thing") } },
+      [RB]: { milestone: 3, clean: true, issues: { "#D": entry(21, "Fourth thing"), "#Q": entry(22, "Other parked thing") } },
+    },
+  };
+  const repo = parentScratch(record, PARENT_ROWS, over);
+  const stub = newStub(parentWorld());
+  const out = parentRun(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(subLinks(stub), [linkArgv(PARENT, RA, 11), linkArgv(PARENT, RB, 21)]);
+});
+
+test("every gh call of parent is scoped to the home repo: api paths name it and every other call takes --repo", { skip }, () => {
+  const repo = parentScratch();
+  const stub = newStub(parentWorld({ labels: [] }));
+  const out = parentRun(stub, repo, [CARD]);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.ok(noPlaceholder(stub), "no argument holds {owner} or {repo}");
+  assert.ok(stub.argv().length > 5);
+  for (const argv of stub.argv()) {
+    if (argv[0] === "api") {
+      if (argv[1] === "graphql") assert.ok(argv.includes("owner=o") && argv.includes("repo=a"), JSON.stringify(argv));
+      else assert.ok(argv[1].startsWith(`repos/${HOME}/`), JSON.stringify(argv));
+    } else {
+      assert.equal(argv[argv.indexOf("--repo") + 1], HOME, JSON.stringify(argv));
+    }
+  }
+  assert.deepEqual(subLinks(stub)[0].slice(0, 5), ["issue", "edit", String(PARENT), "--repo", HOME]);
+});
+
+test("a rerun matches the parent by the record key, even when the label lists none, and writes nothing when the body is equal and every issue is linked", { skip }, () => {
+  const record = { ...GROUP_RECORD, parent: PARENT };
+  const repo = parentScratch(record);
+  const listed = newStub(parentWorld({ parents: [liveParent()] }));
+  const out = parentRun(listed, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `parent\t${PARENT}\tmatched\nclean\n`);
+  assert.deepEqual(parentWrites(listed), []);
+  assert.deepEqual(recordOf(repo), record);
+
+  const kept = newStub(parentWorld({ parents: [liveParent({ unlisted: true })] }));
+  const byKey = parentRun(kept, repo);
+  assert.equal(byKey.status, 0, byKey.stdout + byKey.stderr);
+  assert.equal(byKey.stdout, `parent\t${PARENT}\tmatched\nclean\n`);
+  assert.deepEqual(parentWrites(kept), []);
+});
+
+test("a rerun adds only the issues the parent's sub-issues do not list by html_url", { skip }, () => {
+  const repo = parentScratch({ ...GROUP_RECORD, parent: PARENT });
+  const stub = newStub(parentWorld({ parents: [liveParent({ subs: [issueUrl(RA, 11)] })] }));
+  const out = parentRun(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `parent\t${PARENT}\tmatched\nclean\n`);
+  assert.deepEqual(subLinks(stub), [linkArgv(PARENT, RA, 12), linkArgv(PARENT, RB, 21)]);
+  assert.equal(stub.argv().filter((a) => a[1] === `repos/${HOME}/issues/${PARENT}/sub_issues?per_page=100`).length, 1);
+  assert.deepEqual(patchesOf(stub), []);
+});
+
+test("a record without the key parent still finds the parent by the label and the exact title, so no second parent is made", { skip }, () => {
+  const repo = parentScratch(GROUP_RECORD);
+  const other = { number: 880, title: "Another plan", body: "Other.\n", subs: [] };
+  const stub = newStub(parentWorld({ parents: [other, liveParent()] }));
+  const out = parentRun(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `parent\t${PARENT}\tmatched\nclean\n`);
+  assert.equal(callsIn(stub, HOME, "issues", "POST").length, 0);
+  assert.deepEqual(parentWrites(stub), []);
+  assert.equal(recordOf(repo).parent, PARENT);
+
+  // The deploy and backlink subcommands read a record that holds the key and keep it.
+  const keyed = parentScratch({ ...GROUP_RECORD, parent: PARENT });
+  const second = deploy(newStub(groupTable(...GROUP_LIVE)), keyed);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.equal(second.stdout, `repo\t${RA}\n#A\t11\tmatched\n#B\t12\tmatched\nrepo\t${RB}\n#C\t21\tmatched\nclean\n`);
+  assert.deepEqual(recordOf(keyed), { ...GROUP_RECORD, parent: PARENT });
+  const link = backlink(newStub(scoped(RA, backlinkWorld({ description: `- Wave 1: #11, #12\n\n${CARD_LINE}\n` }))), keyed, ["--repo", RA]);
+  assert.equal(link.status, 0, link.stdout + link.stderr);
+  assert.equal(link.stdout, `${CARD}\n`);
+});
+
+test("a labelled issue with the exact title from an account without write access is not matched, so a new parent is created", { skip }, () => {
+  const repo = parentScratch(GROUP_RECORD);
+  const outsider = { number: PARENT, author: "stranger", body: "Planted.\n", subs: [] };
+  const stub = newStub(parentWorld({ parents: [outsider], created: 901 }));
+  const out = parentRun(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `parent\t901\tcreated\nclean\n`);
+  assert.deepEqual(patchesOf(stub), []);
+  assert.deepEqual(subLinks(stub), [linkArgv(901, RA, 11), linkArgv(901, RA, 12), linkArgv(901, RB, 21)]);
+  assert.equal(recordOf(repo).parent, 901);
+});
+
+test("a matched parent whose body differs gets one body write that keeps its final back-link line", { skip }, () => {
+  const repo = parentScratch({ ...GROUP_RECORD, parent: PARENT });
+  const stub = newStub(parentWorld({ parents: [liveParent({ body: `Old text.\n\n${CARD_LINE}\n` })] }));
+  const out = parentRun(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(patchesOf(stub).length, 1);
+  assert.deepEqual(bodyOf(patchesOf(stub)[0]), { body: `${PARENT_BODY}\n\n${CARD_LINE}` });
+  assert.equal(parentWrites(stub).length, 1);
+
+  const plain = newStub(parentWorld({ parents: [liveParent({ body: "Old text.\n" })] }));
+  assert.equal(parentRun(plain, repo).status, 0);
+  assert.deepEqual(bodyOf(patchesOf(plain)[0]), { body: PARENT_BODY });
+  assert.equal(parentWrites(plain).length, 1);
+
+  const same = newStub(parentWorld({ parents: [liveParent({ body: `${PARENT_BODY}\n\n${CARD_LINE}\n` })] }));
+  assert.equal(parentRun(same, repo).status, 0);
+  assert.deepEqual(parentWrites(same), []);
+});
+
+test("at most 100 issues are linked, counting those the parent lists, and the rest are left out before the parent line", { skip }, () => {
+  const repo = parentScratch({ ...GROUP_RECORD, parent: PARENT });
+  const foreign = Array.from({ length: 99 }, (_, i) => issueUrl("o/c", 1000 + i));
+  const stub = newStub(parentWorld({ parents: [liveParent({ subs: foreign })] }));
+  const out = parentRun(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `2 left out\nparent\t${PARENT}\tmatched\nclean\n`);
+  assert.deepEqual(subLinks(stub), [linkArgv(PARENT, RA, 11)]);
+
+  const full = newStub(parentWorld({ parents: [liveParent({ subs: [...foreign, issueUrl("o/c", 2000)] })] }));
+  const none = parentRun(full, repo);
+  assert.equal(none.stdout, `3 left out\nparent\t${PARENT}\tmatched\nclean\n`);
+  assert.deepEqual(subLinks(full), []);
+});
+
+test("a record whose repo entries hold no built issue still creates the parent, links nothing and prints no left out line", { skip }, () => {
+  const record = { repos: { [RA]: { milestone: 7, clean: false, issues: {} }, [RB]: { milestone: 3, clean: false, issues: {} } } };
+  const repo = parentScratch(record);
+  const stub = newStub(parentWorld());
+  const out = parentRun(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `parent\t${PARENT}\tcreated\nclean\n`);
+  assert.deepEqual(subLinks(stub), []);
+  assert.equal(recordOf(repo).parent, PARENT);
+});
+
+test("a closed parent prints closed, exits 4 and makes no write", { skip }, () => {
+  const repo = parentScratch({ ...GROUP_RECORD, parent: PARENT });
+  const stub = newStub(parentWorld({ parents: [liveParent({ state: "closed", body: "Old.\n" })] }));
+  const out = parentRun(stub, repo, [CARD]);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.equal(out.stdout, `parent\t${PARENT}\tclosed\n`);
+  assert.equal(out.stderr, `deploy: parent #${PARENT} is closed; it is not reopened and gets no write\n`);
+  assert.deepEqual(parentWrites(stub), []);
+});
+
+test("a card URL ends the body of a new parent with the back-link line and appends it to a matched parent that has none", { skip }, () => {
+  const created = newStub(parentWorld());
+  const repo = parentScratch();
+  const out = parentRun(created, repo, [CARD]);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(bodyOf(callsIn(created, HOME, "issues", "POST")[0]).body, `${PARENT_BODY}\n\n${CARD_LINE}`);
+
+  const matched = newStub(parentWorld({ parents: [liveParent()] }));
+  const second = parentRun(matched, parentScratch({ ...GROUP_RECORD, parent: PARENT }), [CARD]);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.equal(second.stdout, `parent\t${PARENT}\tmatched\nclean\n`);
+  assert.deepEqual(bodyOf(patchesOf(matched)[0]), { body: `${PARENT_BODY}\n\n${CARD_LINE}` });
+  assert.equal(parentWrites(matched).length, 1);
+});
+
+test("a final back-link line on a matched parent is left as it is, whether or not a card URL is given", { skip }, () => {
+  const repo = parentScratch({ ...GROUP_RECORD, parent: PARENT });
+  const other = "<!-- trello: https://trello.com/c/other1 -->";
+  for (const args of [[], [CARD]]) {
+    const stub = newStub(parentWorld({ parents: [liveParent({ body: `${PARENT_BODY}\n\n${other}\n` })] }));
+    const out = parentRun(stub, repo, args);
+    assert.equal(out.status, 0, out.stdout + out.stderr);
+    assert.equal(out.stdout, `parent\t${PARENT}\tmatched\nclean\n`);
+    assert.deepEqual(parentWrites(stub), []);
+  }
+});
+
+test("a card URL that is not a Trello card exits 2 before any gh call", { skip }, () => {
+  const repo = parentScratch();
+  const stub = newStub([]);
+  for (const url of ["http://trello.com/c/abc123", "https://example.com/c/abc123", `${CARD}?x=1`, "not a url"]) {
+    const out = parentRun(stub, repo, [url]);
+    assert.equal(out.status, 2, out.stdout + out.stderr);
+    assert.equal(out.stderr, `deploy: not a Trello card URL: ${url}\n`);
+  }
+  assert.deepEqual(stub.calls(), []);
+});
+
+test("a plan with no repo groups and a missing or empty deploy record each exit 2 before any gh call, with the text of that case", { skip }, () => {
+  const stub = newStub([]);
+  const plain = scratch(AB, { record: doneRecord(["#A", "#B"]) });
+  const none = parentRun(stub, plain);
+  assert.equal(none.status, 2, none.stdout + none.stderr);
+  assert.equal(none.stderr, `deploy: ${plain.planPath} has no repo groups\n`);
+
+  const missing = groupScratch();
+  const absent = parentRun(stub, missing);
+  assert.equal(absent.status, 2, absent.stdout + absent.stderr);
+  assert.equal(absent.stderr, `deploy: no deployed repos in the deploy record of ${missing.planPath}\n`);
+  const empty = parentScratch({ repos: {} });
+  const noEntry = parentRun(stub, empty);
+  assert.equal(noEntry.status, 2, noEntry.stdout + noEntry.stderr);
+  assert.equal(noEntry.stderr, `deploy: no deployed repos in the deploy record of ${empty.planPath}\n`);
+  assert.deepEqual(stub.calls(), []);
+});
+
+test("a failed gh call exits 4 with its message, the record keeps the parent number and the next run adds only the missing links", { skip }, () => {
+  const repo = parentScratch();
+  const failing = newStub(parentWorld({ linkFail: [issueUrl(RA, 12)] }));
+  const out = parentRun(failing, repo);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.match(out.stderr, /^deploy: .*HTTP 422: refused\n$/);
+  assert.deepEqual(subLinks(failing), [linkArgv(PARENT, RA, 11), linkArgv(PARENT, RA, 12)]);
+  assert.equal(recordOf(repo).parent, PARENT);
+
+  const resumed = newStub(parentWorld({ parents: [liveParent({ subs: [issueUrl(RA, 11)] })] }));
+  const again = parentRun(resumed, repo);
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.equal(again.stdout, `parent\t${PARENT}\tmatched\nclean\n`);
+  assert.deepEqual(subLinks(resumed), [linkArgv(PARENT, RA, 12), linkArgv(PARENT, RB, 21)]);
+
+  const refused = parentScratch();
+  const noParent = parentRun(newStub(parentWorld({ createFail: true })), refused);
+  assert.equal(noParent.status, 4, noParent.stdout + noParent.stderr);
+  assert.match(noParent.stderr, /^deploy: parent create: HTTP 422: create refused\n$/);
+  assert.equal(Object.hasOwn(recordOf(refused), "parent"), false);
+});
+
+test("a record without the key parent reads as a deploy record, a bad parent value does not, and a wrong argument count exits 2 with the usage line", { skip }, () => {
+  const stub = newStub(parentWorld());
+  assert.equal(parentRun(stub, parentScratch()).status, 0);
+  for (const bad of [0, -1, 1.5, "9", null]) {
+    const repo = parentScratch({ ...GROUP_RECORD, parent: bad });
+    const out = parentRun(newStub([]), repo);
+    assert.equal(out.status, 2, `${bad}: ${out.stdout}${out.stderr}`);
+    assert.match(out.stderr, /is not a deploy record/);
+  }
+  const repo = parentScratch();
+  const calls = newStub([]);
+  const run = (args) => calls.run(process.execPath, [SCRIPT, "parent", ...args], { cwd: repo.dir });
+  for (const args of [[], [repo.planPath, CARD, "extra"], [""]]) {
+    const out = run(args);
+    assert.equal(out.status, 2, out.stdout + out.stderr);
+    assert.ok(out.stderr.startsWith("usage: deploy.js"), out.stderr);
+    assert.ok(out.stderr.includes("deploy.js parent <plan file> [<card url>]"), out.stderr);
+  }
+  assert.deepEqual(calls.calls(), []);
+});
+
+test("the deploy scripts require only node: modules and files of the plugin", () => {
+  const required = [...SOURCE.matchAll(/require\("([^"]+)"\)/g)].map((m) => m[1]);
+  assert.ok(required.length > 10);
+  for (const name of required) assert.ok(name.startsWith("node:") || name.startsWith("."), name);
+});

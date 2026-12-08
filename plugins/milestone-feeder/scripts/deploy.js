@@ -16,17 +16,21 @@ const {
   REPO_PATTERN,
   QUERY,
   BUG_LABEL,
+  CROSS_REPO_LABEL,
   sha256,
   parseFlags,
   nonEmpty,
   withRepo,
   gh,
   ghWrite,
+  ghPages,
   atIssue,
   writeArgs,
   validMilestone,
+  validIssue,
   readMilestones,
   readIssues,
+  readIssue,
   loadFacts,
   examine,
   examiner,
@@ -50,13 +54,16 @@ const {
   missingLabels,
   ensureLabels,
   labelsOf,
+  parsePlanFile,
+  sortRows,
   planSlug,
+  checkRepoGroups,
   loadPlan,
   resolveMilestone,
   isUndeployed,
 } = require("./lib/deploy-core.js");
 const { spawnTool } = require("./lib/spawn.js");
-const { stripBom, normBody: norm, CARD_URL, CONTROL, oneLine, foldPath: fold, readText } = require("./lib/text.js");
+const { stripBom, normBody: norm, CARD_URL, CONTROL, oneLine, foldPath: fold, isObject, readText } = require("./lib/text.js");
 
 const NO_QUESTION = "no question recorded";
 
@@ -474,6 +481,118 @@ function runBacklink(args) {
   return repo === undefined ? run() : withRepo(repo, run);
 }
 
+// ---- parent
+
+// The sub-issues endpoint refuses a parent's hundred-and-first link.
+const PARENT_LINK_CAP = 100;
+
+const issueUrl = (repo, n) => `https://github.com/${repo}/issues/${n}`;
+
+// The goal, then the repos in `## Repos` order.
+const parentBody = (plan) => `${plan.goal}\n\n## Repos\n\n${plan.repos.map((r) => `- ${r.repo}`).join("\n")}`;
+
+// The computed body, then one blank line and the live final line when that is a Trello back-link, else the line of the card URL when one is given, so a body write never drops a back-link.
+function parentTarget(body, live, card) {
+  const last = norm(live).split("\n").at(-1);
+  if (backLinkPattern().test(last)) return `${body}\n\n${last}`;
+  return card === undefined ? body : `${body}\n\n${backLinkTemplate().replace("<card-url>", () => card)}`;
+}
+
+// The URL of each deployed issue, repos in `## Repos` order and each repo's issues in record order. A parked or skipped row keeps its record entry to stay held, and is no child.
+function parentLinks(plan, record) {
+  const built = new Set(sortRows(plan).rows.map((r) => `${r.repo}${r.tag}`));
+  const urls = plan.repos.flatMap(({ repo }) => {
+    const issues = Object.hasOwn(record.repos, repo) ? record.repos[repo].issues : {};
+    return Object.entries(issues)
+      .filter(([tag]) => built.has(`${repo}${tag}`))
+      .map(([, e]) => issueUrl(repo, e.number));
+  });
+  return [...new Set(urls)];
+}
+
+// The issue the record's `parent` names, else the one with the label and the exact title. The record can lose the key when a run rebuilds it, and the label and title find the same parent then. An issue an account without write access wrote is never matched, and a 404 on the number is a deleted parent.
+function findCrossParent(receipt, title) {
+  const listed = ghPages(`issues?labels=${CROSS_REPO_LABEL.name}&state=all`, validIssue, `gh api issues ${CROSS_REPO_LABEL.name}`).filter(
+    (i) => i.pull_request === undefined,
+  );
+  let candidates = listed;
+  if (receipt !== undefined && !listed.some((i) => i.number === receipt)) {
+    const item = readIssue(receipt, true);
+    if (item !== null && item.pull_request === undefined) candidates = [...listed, item];
+  }
+  const recorded = receipt === undefined ? {} : { parent: { number: receipt, receipt: true } };
+  const found = matchRows([{ tag: "parent", title }], recorded, candidates, examiner(Object.create(null))).get("parent");
+  return found === undefined ? null : { number: found.candidate.number, state: found.candidate.state, body: found.facts.body };
+}
+
+// `html_url` is the form the issue URLs of the plan are written in.
+const linkedUrls = (n) =>
+  new Set(ghPages(`issues/${n}/sub_issues`, (i) => isObject(i) && typeof i.html_url === "string", `gh api issues/${n}/sub_issues`).map((i) => i.html_url));
+
+function addSubIssue(parent, url, home) {
+  const r = spawnTool("gh", ["issue", "edit", String(parent), "--repo", home, "--add-sub-issue", url]);
+  if (!r.ok) throw new DeployError(4, `deploy: link ${url} to parent #${parent}: ${oneLine(r.problem)}`);
+}
+
+// Every read finishes before the first write. The record keeps `parent` as soon as the issue exists, so a failed link leaves a rerun that adds only the links it lacks, and a closed parent is never reopened or written.
+function runParent(args) {
+  const { positionals } = parseFlags(args, {});
+  if (positionals.length < 1 || positionals.length > 2 || positionals[0] === "") throw new DeployError(2, USAGE);
+  const [file, card] = positionals;
+  if (card !== undefined && !CARD_URL.test(card)) throw new DeployError(2, `deploy: not a Trello card URL: ${oneLine(card)}`);
+  const recordFile = recordPath(planSlug(file));
+  const plan = parsePlanFile(file);
+  if (plan.repos === undefined) throw new DeployError(2, `deploy: ${fold(file)} has no repo groups`);
+  checkRepoGroups(file, plan, { repoGroups: true });
+  const record = readRecord(recordFile);
+  if (record === null || !Object.hasOwn(record, "repos") || Object.keys(record.repos).length === 0)
+    throw new DeployError(2, `deploy: no deployed repos in the deploy record of ${fold(file)}`);
+  const links = parentLinks(plan, record);
+  const body = parentBody(plan);
+
+  return withRepo(plan.home, () => {
+    const found = findCrossParent(record.parent, plan.milestoneTitle);
+    if (found !== null && found.state === "closed") {
+      process.stdout.write(`parent\t${found.number}\tclosed\n`);
+      throw new DeployError(4, `deploy: parent #${found.number} is closed; it is not reopened and gets no write`);
+    }
+    const listed = found === null ? new Set() : linkedUrls(found.number);
+    const missing = found === null ? missingLabels([CROSS_REPO_LABEL.name]) : [];
+
+    let parent;
+    let status;
+    if (found === null) {
+      ensureLabels(missing);
+      const fields = { title: plan.milestoneTitle, body: parentTarget(body, "", card), labels: [CROSS_REPO_LABEL.name] };
+      parent = createIssue(fields, "parent create").number;
+      status = "created";
+    } else {
+      parent = found.number;
+      status = "matched";
+      const target = parentTarget(body, found.body, card);
+      if (norm(found.body) !== norm(target)) ghWrite(writeArgs(`issues/${parent}`, "PATCH"), { body: target }, `parent body (issue #${parent})`);
+    }
+    if (record.parent !== parent) {
+      record.parent = parent;
+      writeRecord(recordFile, record);
+    }
+
+    let count = listed.size;
+    let left = 0;
+    for (const url of links) {
+      if (listed.has(url)) continue;
+      if (count >= PARENT_LINK_CAP) {
+        left++;
+        continue;
+      }
+      addSubIssue(parent, url, plan.home);
+      count++;
+    }
+    process.stdout.write(`${left > 0 ? `${left} left out\n` : ""}parent\t${parent}\t${status}\nclean\n`);
+    return 0;
+  });
+}
+
 // ---- file
 
 const FILE_FLAGS = ["--body", "--title-file", "--milestone"];
@@ -546,6 +665,7 @@ const SUBCOMMANDS = {
   deploy: runDeploy,
   pending: runPending,
   backlink: runBacklink,
+  parent: runParent,
   "read-body": runReadBody,
   "apply-body": runApplyBody,
   file: runFile,
