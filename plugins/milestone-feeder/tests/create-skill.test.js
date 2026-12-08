@@ -4,14 +4,16 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { skillLines, assertSkillFile, readText, sectionOf, has } = require("../../../tests/helpers/skill-lines.js");
+const { skillLines, assertSkillFile, readText, sectionOf, has, once, ascending } = require("../../../tests/helpers/skill-lines.js");
 const { tempPool } = require("../../../tests/helpers/temp.js");
+const { stubPool, skip } = require("../../../tests/helpers/gh.js");
 const { renderPlan } = require("../scripts/plan-file.js");
 
 const PLUGIN = path.join(__dirname, "..");
 const SKILL_FILE = path.join(PLUGIN, "skills", "create", "SKILL.md");
 const OLD_TRELLO_FILE = path.join(PLUGIN, "skills", "create", "trello.md");
 const TRELLO_FILE = path.join(PLUGIN, "skills", "create", "references", "trello.md");
+const PARENT_CARD_FILE = path.join(PLUGIN, "skills", "create", "references", "parent-card.md");
 const README_FILE = path.join(PLUGIN, "README.md");
 const DESCRIPTION_OPENING = "This skill should be used when the user types /milestone-feeder:create or asks to deploy the approved plan.";
 const MARKS = ["customField.name", "customField.value", "labels"];
@@ -19,6 +21,7 @@ const RED = "🔴";
 const FIRST = 150;
 
 const temp = tempPool();
+const newStub = stubPool();
 const raw = () => readText(SKILL_FILE);
 const skill = skillLines(SKILL_FILE);
 const head = () => raw().split("\n").slice(0, FIRST).join("\n");
@@ -43,10 +46,12 @@ function plan(dir, name) {
   );
 }
 
-test("SKILL.md and trello.md hold no BOM, no CR, no dash glyph and end in a newline; SKILL.md is under 500 lines and trello.md under 60", () => {
+test("SKILL.md, trello.md and parent-card.md hold no BOM, no CR, no dash glyph and end in a newline; SKILL.md is under 500 lines and the two others under 60", () => {
   assertSkillFile(SKILL_FILE);
-  assertSkillFile(TRELLO_FILE, { maxLines: 60 });
-  assert.ok(!readText(TRELLO_FILE).includes("${CLAUDE_PLUGIN_ROOT}"), "a supporting file names no variable a shell does not hold");
+  for (const file of [TRELLO_FILE, PARENT_CARD_FILE]) {
+    assertSkillFile(file, { maxLines: 60 });
+    assert.ok(!readText(file).includes("${CLAUDE_PLUGIN_ROOT}"), "a supporting file names no variable a shell does not hold");
+  }
   assert.ok(!fs.existsSync(OLD_TRELLO_FILE), "the Trello steps live under references/ only");
 });
 
@@ -100,6 +105,11 @@ test("each script command is a stand-alone line inside the first 150 lines and n
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" deploy "<plan file>" --adopt-milestone "<number>"',
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" backlink "<plan file>"',
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" backlink "<plan file>" "<card url>"',
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/config.js" --repo "<dir>"',
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" backlink "<plan file>" --repo "<owner>/<name>"',
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" backlink "<plan file>" --repo "<owner>/<name>" "<card url>"',
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" parent "<plan file>"',
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" parent "<plan file>" "<card url>"',
   ]);
   const top = head();
   for (const c of [...commands, "git rev-parse --show-prefix"]) assert.ok(top.includes(`\`${c}\``), c);
@@ -113,7 +123,7 @@ test("the argument, a printed path, a number and a card URL are data with the pl
   const stops = sectionOf(raw(), "Stop rules");
   assert.ok(stops.includes("enters a command only as the one double-quoted `\"<plan file>\"`"));
   assert.ok(stops.includes("`<number>` matches `^[1-9][0-9]*$`"));
-  assert.ok(stops.includes("A card URL enters a command only as the one double-quoted `\"<card url>\"` of the back-link line."));
+  assert.ok(stops.includes("A card URL enters a command only as the one double-quoted `\"<card url>\"` of the back-link line and of the `parent` line."));
 });
 
 test("the config line stops with the one line that names the bootstrapper when driver.json is absent", () => {
@@ -148,8 +158,8 @@ test("the pending line prints each undeployed plan path, the parse line rejects 
   assert.equal(bad.stderr.split("\n").filter(Boolean).length, 1, bad.stderr);
 
   const links = skill.spansOf(skill.stepText("Mirror to Trello")).filter((s) => s.includes(" backlink "));
-  assert.equal(links.length, 2);
-  const values = { "plan file": ".milestone-feeder/plan-a.md", "card url": "https://trello.com/c/abc123" };
+  assert.equal(links.length, 4);
+  const values = { "plan file": ".milestone-feeder/plan-a.md", "card url": "https://trello.com/c/abc123", owner: "acme", name: "api" };
   for (const l of links) assert.equal(skill.runLine(l, values, { cwd: dir }).status, 2, l);
 });
 
@@ -265,6 +275,19 @@ test("the Trello steps pick the card by its marks, make a new one with them and 
   assert.ok(!/[–—]/.test(steps));
 });
 
+test("the queue search skips every Parent: card before it searches, and the back-link rule reads no name", () => {
+  const steps = readText(TRELLO_FILE);
+  const find = steps.slice(steps.indexOf("4. **Find the card.**"), steps.indexOf("5. **Fill the checklist.**"));
+  assert.ok(find.length > 0, "step 4");
+  const skip = "Skip every card whose name starts with `Parent: `, with case counted, before the search below, because the parent card of a cross-repo brief carries every repo's label and the home repo's custom-field value, so it is eligible in the home repo and in any repo that marks cards by labels alone.";
+  once(find, skip);
+  once(steps, skip);
+  ascending(find, ["mcp__trello__get_cards_by_list_id", skip, "read each card named the milestone title"]);
+  const backlink = find.split("\n").find((l) => l.startsWith("   - Run the first `backlink` line"));
+  assert.ok(backlink, "the back-link bullet of step 4");
+  assert.ok(!backlink.includes("Parent: "), "the back-link rule reads no name");
+});
+
 test("the README Trello paragraph and key row state the three keys, the every-mark rule and the server version", () => {
   const readme = readText(README_FILE);
   const para = readme.split("\n").find((l) => l.startsWith("With `integrations.trello.boardId` set, `create`"));
@@ -279,11 +302,12 @@ test("the README Trello paragraph and key row state the three keys, the every-ma
   for (const name of ["`boardId`", "`lists.queue`", "`customField`", "`labels`"]) assert.ok(row.includes(name), name);
 });
 
-test("the plugin root is stated as CLAUDE_PLUGIN_ROOT for the printed adopt command and for trello.md", () => {
+test("the plugin root is stated as CLAUDE_PLUGIN_ROOT for the printed adopt command, for trello.md and for parent-card.md", () => {
   const sentence =
-    "`<plugin root>` in the printed command of an exit 3 line and in `trello.md` is `${CLAUDE_PLUGIN_ROOT}`, which the skill puts in its place, because only this file is substituted.";
+    "`<plugin root>` in the printed command of an exit 3 line and in `trello.md` and `parent-card.md` is `${CLAUDE_PLUGIN_ROOT}`, which the skill puts in its place, because only this file is substituted.";
   assert.equal(raw().split(sentence).length - 1, 1);
   assert.ok(sectionOf(raw(), "Stop rules").includes(sentence));
+  assert.ok(readText(PARENT_CARD_FILE).includes('node "<plugin root>/scripts/deploy.js" parent-card "<plan file>"'), "parent-card.md names the script by <plugin root>, as roadmap.md does");
 });
 
 test("on a manifest the handoff starts solve-issue with the number of the parent row, Trello runs once per milestone line and an exit 3 names the plan file to adopt first", () => {
@@ -297,4 +321,409 @@ test("on a manifest the handoff starts solve-issue with the number of the parent
   assert.ok(stops.includes(`With no answer the last message is the same \`${RED} Milestone #<number> (<state>) has the plan's exact title.`));
   assert.ok(stops.includes("A manifest `.milestone-feeder/roadmap-<slug>.md` takes the place of the plan file in that same position."));
   assert.ok(stops.includes("`^\\.milestone-feeder/(plan|roadmap)-[a-z0-9]+(-[a-z0-9]+)*\\.md$`"));
+});
+
+// Each paragraph that opens `On a plan with repo groups` runs to the end of its step, so a test reads what differs from the plain step there.
+function groupText(step) {
+  const text = skill.stepText(step);
+  const at = text.indexOf("On a plan with repo groups");
+  assert.ok(at >= 0, `the repo group text of ${step}`);
+  return text.slice(at);
+}
+
+const spanIn = (step, needle) => skill.stepLine((s) => s.includes(needle), needle, step);
+
+function groupedPlan(dir, name) {
+  fs.mkdirSync(path.join(dir, ".milestone-feeder"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, ".milestone-feeder", name),
+    renderPlan({
+      goal: "Test goal",
+      milestoneTitle: "v1 - Test milestone",
+      versionProvenance: "explicit",
+      sourceBrief: "inline",
+      originalBrief: "Brief.\n",
+      waves: "",
+      home: "acme/api",
+      planningCard: "https://trello.com/c/abc123",
+      repos: [
+        { repo: "acme/api", role: "Serves the data", waves: "- Wave 1: #A\n" },
+        { repo: "acme/app", role: "Shows the data", waves: "- Wave 1: #B\n" },
+      ],
+      issues: [
+        { tag: "#A", title: "First thing", labels: ["logic"], marker: "", body: "Body.\n", repo: "acme/api" },
+        { tag: "#B", title: "Second thing", labels: ["logic"], marker: "", body: "Body.\n", repo: "acme/app" },
+      ],
+      grounding: "- Degradations: none\n",
+      needsHumanInput: "none\n",
+    }),
+  );
+}
+
+test("the first paragraph says create writes no file itself except the clones of step 5, because gh repo clone is the only way to read another repo's feeder.json", () => {
+  const first = raw().split("\n\n").find((p) => p.startsWith("`create` deploys"));
+  assert.ok(first, "first paragraph");
+  has(first, "writes no file itself except the clones of step 5, because `gh repo clone` is the only way to read another repo's `feeder.json`.");
+});
+
+test("step 3 keeps repos, home and planningCard of a plan with repo groups, and a parse line with none of them runs steps 3 to 6 as before", () => {
+  const dir = temp("create-grouped-parse-");
+  groupedPlan(dir, "plan-g.md");
+  plan(dir, "plan-p.md");
+  const parse = skill.stepLine((s) => s.includes("plan-file.js"), "the parse line", "Check the plan file");
+  const grouped = skill.runLine(parse, { "plan file": ".milestone-feeder/plan-g.md" }, { cwd: dir });
+  assert.equal(grouped.status, 0, grouped.stdout + grouped.stderr);
+  const line = JSON.parse(grouped.stdout);
+  assert.deepEqual(line.repos.map((r) => r.repo), ["acme/api", "acme/app"]);
+  assert.equal(line.home, "acme/api");
+  assert.equal(line.planningCard, "https://trello.com/c/abc123");
+  assert.deepEqual(line.issues.map((i) => [i.tag, i.repo]), [["#A", "acme/api"], ["#B", "acme/app"]]);
+  const plain = JSON.parse(skill.runLine(parse, { "plan file": ".milestone-feeder/plan-p.md" }, { cwd: dir }).stdout);
+  for (const key of ["repos", "home", "planningCard"]) assert.equal(key in plain, false, key);
+
+  const step = skill.stepText("Check the plan file");
+  has(step, "On a plan with repo groups, which the parse line shows by a `repos` key, also keep `repos` (each `repo`), `home` and `planningCard` (null when absent)");
+  has(step, "A parse line with none of these keys runs steps 3 to 6 as written without them, with no clone, no `--repo` line, no `deploy.js parent` and no `Run` line.");
+});
+
+test("step 4 reads the repo line before each repo's rows, so a row takes the repo above it and its title from issues by tag, and a non-zero exit stops everything after it", () => {
+  const para = groupText("Deploy");
+  has(para, "the stdout holds the line `repo\\t<owner>/<name>` before each repo's rows");
+  has(para, "A row belongs to the repo of the nearest `repo` line above it and takes its title from `issues` by its `tag`.");
+  has(para, "A non-zero exit follows the stop rules above, so no Trello call, no `deploy.js parent` and no driver start follow it, because the milestones are not whole.");
+});
+
+test("step 5 runs the run-folder lines and then one clone line for each repo other than home, and the clone line reaches gh as the invariant argv", { skip }, () => {
+  const folder = spanIn("Mirror to Trello", "contracts/runtime-dir.js");
+  assert.equal(folder, 'node "${CLAUDE_PLUGIN_ROOT}/contracts/runtime-dir.js" feeder');
+  const stamp = spanIn("Mirror to Trello", "date -u");
+  assert.equal(stamp, "date -u +%Y%m%dT%H%M%SZ");
+  assert.match(skill.runLine(stamp, {}).stdout, /^\d{8}T\d{6}Z\n$/);
+  const clone = spanIn("Mirror to Trello", "gh repo clone");
+  assert.equal(clone, "gh repo clone <owner>/<name> <dir> -- --depth 1");
+  const argv = ["repo", "clone", "acme/app", "/run/repos/app", "--", "--depth", "1"];
+  const stub = newStub([{ match: argv }]);
+  const out = skill.runLine(clone, { owner: "acme", name: "app", dir: "/run/repos/app" }, { cwd: temp("create-clone-"), gh: stub });
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(stub.argv(), [argv]);
+  const para = groupText("Mirror to Trello");
+  ascending(para, [folder, stamp, clone, "scripts/config.js"]);
+  has(para, "the first line below prints the feeder folder and the second the UTC stamp, both stand-alone lines as in step 4 of `plan`");
+  has(para, "`<outDir>` is the printed folder, a `/` and the stamp, because the stamp keeps a rerun from meeting an existing clone folder");
+  has(para, "Every other repo is cloned once with the line below");
+  has(para, "`<dir>` as `<outDir>/repos/<name>`");
+  has(para, "The home repo is never cloned");
+});
+
+test("step 5 reads each clone with config.js and keeps its integrations.trello, the home repo takes it from step 1 and autoHandoff comes from step 1 alone", () => {
+  const read = spanIn("Mirror to Trello", "scripts/config.js");
+  assert.equal(read, 'node "${CLAUDE_PLUGIN_ROOT}/scripts/config.js" --repo "<dir>"');
+  const dir = temp("create-clone-config-");
+  const out = skill.runLine(read, { dir }, { cwd: dir });
+  assert.equal(out.status, 3, out.stdout + out.stderr);
+  assert.match(out.stderr.split("\n").filter(Boolean)[0], /\/milestone-bootstrapper:plan/);
+  const para = groupText("Mirror to Trello");
+  has(para, "takes its `integrations.trello` from the step 1 read of `<root>`");
+  has(para, "keeps its `integrations.trello` and nothing else, because `autoHandoff` comes from step 1 alone and the session of the home repo is the one that hands off");
+});
+
+test("step 5 makes each repo's milestone card in repo line order from that repo's own Trello values", () => {
+  const para = groupText("Mirror to Trello");
+  has(para, "Then take each repo of `repos` in `repo` line order.");
+  has(para, "following `${CLAUDE_PLUGIN_ROOT}/skills/create/references/trello.md` with that repo's own `boardId`, `lists.queue`, `customField.name`, `customField.value`, `labels`, the `milestoneTitle` and the `<n>` and `<issue title>` pairs of that repo's rows, in plan order");
+});
+
+test("step 5 holds the two --repo backlink lines and names them the first and second backlink line of trello.md, which stays as it is", () => {
+  const first = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" backlink "<plan file>" --repo "<owner>/<name>"';
+  const second = `${first} "<card url>"`;
+  const para = groupText("Mirror to Trello");
+  const spans = skill.spansOf(para);
+  assert.ok(spans.includes(first), first);
+  assert.ok(spans.includes(second), second);
+  has(para, "the two lines below are the first and second `backlink` line that `trello.md` names, because `trello.md` stays as it is");
+  ascending(para, ["the first and second `backlink` line", first, second]);
+  const argv = skill.argvOf(second, { "plan file": "p.md", owner: "acme", name: "app", "card url": "https://trello.com/c/abc123" });
+  assert.deepEqual(argv.slice(2), ["backlink", "p.md", "--repo", "acme/app", "https://trello.com/c/abc123"]);
+  assert.ok(!readText(TRELLO_FILE).includes("--repo"), "trello.md stays as it is");
+  const dir = temp("create-repo-links-");
+  plan(dir, "plan-a.md");
+  const values = { "plan file": ".milestone-feeder/plan-a.md", "card url": "https://trello.com/c/abc123", owner: "acme", name: "app" };
+  for (const l of [first, second]) {
+    const out = skill.runLine(l, values, { cwd: dir });
+    assert.equal(out.status, 2, l + out.stdout + out.stderr);
+    assert.equal(out.stderr.split("\n").filter(Boolean).length, 1, out.stderr);
+  }
+});
+
+test("a repo whose boardId is null prints nothing, and with every boardId null step 5 prints no Trello line and still runs deploy.js parent", () => {
+  const para = groupText("Mirror to Trello");
+  has(para, "A repo whose `boardId` is null prints nothing and makes no Trello call.");
+  has(para, "When every repo's `boardId` is null this paragraph prints no Trello line and still runs the `deploy.js parent` line below.");
+});
+
+test("a repo whose clone or config.js read fails prints one Trello line with the first stderr line, and the next repo, the parent and the handoff still run", () => {
+  const para = groupText("Mirror to Trello");
+  has(para, "A repo whose clone or `config.js` read fails, an absent `driver.json` included, prints `Trello: <owner>/<name> skipped: <error>` with the first line of stderr as `<error>` and makes no card for that repo");
+  has(para, "and the next repo, `deploy.js parent` and the handoff still run, because `trello.md#Failure` says a Trello failure never changes the deploy result or the handoff");
+  has(readText(TRELLO_FILE), "a Trello failure never changes the deploy result or the handoff");
+});
+
+test("deploy.js parent runs after the last repo, its row holds the parent number, and both parent lines stop with one line on a plan with no record", () => {
+  const first = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" parent "<plan file>"';
+  const second = `${first} "<card url>"`;
+  const para = groupText("Mirror to Trello");
+  ascending(para, ["After the last repo run the line below", first, "parent-card.md", second]);
+  has(para, "Its row `parent\\t<n>\\t<created|matched>` holds an `<n>` that matches `^[1-9][0-9]*$`, the parent number.");
+  const dir = temp("create-parent-lines-");
+  plan(dir, "plan-a.md");
+  const values = { "plan file": ".milestone-feeder/plan-a.md", "card url": "https://trello.com/c/abc123" };
+  const lines = skill.spansOf(para).filter((s) => / parent "/.test(s));
+  assert.deepEqual(lines, [first, second]);
+  for (const l of lines) {
+    const out = skill.runLine(l, values, { cwd: dir });
+    assert.equal(out.status, 2, l + out.stdout + out.stderr);
+    assert.equal(out.stderr.split("\n").filter(Boolean).length, 1, out.stderr);
+  }
+  assert.deepEqual(skill.argvOf(second, values).slice(2), ["parent", ".milestone-feeder/plan-a.md", "https://trello.com/c/abc123"]);
+});
+
+test("the parent card step follows parent-card.md with the parent number and the repos, and runs no step with boardId null", () => {
+  const para = groupText("Mirror to Trello");
+  once(para, "${CLAUDE_PLUGIN_ROOT}/skills/create/references/parent-card.md");
+  has(para, "With the home repo's `boardId` set, then read `${CLAUDE_PLUGIN_ROOT}/skills/create/references/parent-card.md` and follow it with `boardId`, the `lists.queue` name, `customField.name`, `customField.value`, the parent number, the `repo` of each entry of `repos` in order, `planningCard` (null when absent) and `milestoneTitle`.");
+  has(para, "With `boardId` null it runs no parent card step and prints no Trello line.");
+});
+
+test("the parent card URL line stands alone, and a card URL enters a command only as its one double-quoted value", () => {
+  has(groupText("Mirror to Trello"), "it stands alone because `${CLAUDE_PLUGIN_ROOT}` is substituted only in this file, and a card URL enters a command only as that one double-quoted `\"<card url>\"`");
+  has(sectionOf(raw(), "Stop rules"), "A card URL enters a command only as the one double-quoted `\"<card url>\"` of the back-link line and of the `parent` line.");
+});
+
+test("a rerun over a clean record makes no card, because each card is found by its --repo back-link and parent prints matched", () => {
+  has(groupText("Mirror to Trello"), "A rerun over a clean record makes no new card, because step 4 writes nothing, each card is found by its `--repo` back-link and `deploy.js parent` prints `matched`.");
+});
+
+test("a non-zero exit of deploy.js parent prints its output, then one red line, and runs no parent card step and no driver while the repo cards stay", () => {
+  const stops = sectionOf(raw(), "Stop rules");
+  has(stops, `A non-zero exit of \`deploy.js parent\`, a closed parent included, prints what the script printed on stdout and stderr, then \`${RED} deploy parent exited <code>; fix what it printed and run /milestone-feeder:create "<plan file>" again\`, and runs no parent card step and starts no driver, because the parent is not whole, while the repo cards already made stay.`);
+  ascending(stops, ["Any other non-zero exit of `deploy.js deploy`", "A non-zero exit of `deploy.js parent`", "The argument, a printed path"]);
+});
+
+test("an exit 3 on a plan with repo groups names the repo on each line, in the question and in the no-answer line", () => {
+  const stops = sectionOf(raw(), "Stop rules");
+  has(stops, "An exit 3 of `deploy.js deploy` on a plan with repo groups prints each line with its `<owner>/<name>:` first, because every repo of the plan can hold a milestone of that title.");
+  has(stops, "The `AskUserQuestion` of the rule above names that repo");
+  has(stops, `\`${RED} <owner>/<name>: Milestone #<number> (<state>) has the plan's exact title. Adopt it with: node "<plugin root>/scripts/deploy.js" deploy "<plan file>" --adopt-milestone <number>\``);
+  ascending(stops, ["An exit 3 of `deploy.js deploy` is a question, never a retry", "An exit 3 of `deploy.js deploy` on a plan with repo groups", "An exit 3 of `deploy.js deploy` on a manifest"]);
+});
+
+test("a repo read from a repo line matches the owner and name pattern, or the run ends before any clone", () => {
+  const stops = sectionOf(raw(), "Stop rules");
+  const rule = `A \`<owner>/<name>\` read from a \`repo\` line matches \`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$\` with a \`<name>\` that is neither \`.\` nor \`..\`, or the run ends with \`${RED} deploy.js printed a repo that is not <owner>/<name>: <repo>\` before any clone, because the value enters a command line and a folder path.`;
+  has(stops, rule);
+  const pattern = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/;
+  const ok = (r) => pattern.test(r) && ![".", ".."].includes(r.split("/")[1]);
+  for (const good of ["acme/app", "acme/app.v2", "a-b/c_d"]) assert.ok(ok(good), good);
+  for (const bad of ["acme/..", "acme/.", "-acme/app", "acme/app x", 'acme/"app', "acme/$(x)", "acme/app\nb", "acme"]) assert.ok(!ok(bad), JSON.stringify(bad));
+  ascending(stops, ["every Trello value are data", rule]);
+});
+
+test("the handoff on a plan with repo groups prints a Run line per other repo with rows, then calls solve-milestone when home has rows", () => {
+  const para = groupText("Hand off");
+  has(para, "the same conditions hold over the rows of every repo");
+  has(para, "Print, for each repo other than the home repo that has rows, in `repo` line order, `Run /milestone-driver:solve-milestone \"<title>\" in <owner>/<name>.` with the exact `milestoneTitle`");
+  has(para, "and then, when the home repo has rows, call the Skill tool with the skill `milestone-driver:solve-milestone` and the exact `milestoneTitle` as its argument, in double quotes, because that call runs the home milestone to its end and the driver works in the repo of its session.");
+  ascending(para, ["Print, for each repo", "call the Skill tool"]);
+});
+
+test("the handoff gives a home repo with no rows no Skill call, a repo with no rows no Run line, and an unresolved driver still prints the Run lines", () => {
+  const para = groupText("Hand off");
+  has(para, "A home repo with no rows gets no Skill call and a repo with no rows gets no `Run` line.");
+  has(para, "A skill that does not resolve prints the existing line `The driver is not installed here, so nothing started.` with its `Run` suffix, and the `Run` lines of the other repos still print, because each names a command for later.");
+});
+
+test("a parked or skipped row in any repo or autoHandoff off starts nothing, and the title check runs before the first Run line", () => {
+  const para = groupText("Hand off");
+  has(para, "A parked or skipped row in any repo, or `autoHandoff` exactly `\"off\"`, starts nothing and prints no `Run` line.");
+  has(para, "the title check above runs before the first `Run` line");
+  has(skill.stepText("Hand off"), "A `milestoneTitle` that holds a double quote, a backtick, a dollar sign, a backslash or a line break ends the run");
+});
+
+test("the existing sentences of the stop rules and of steps 5 and 6 stay byte for byte, and each repo group paragraph comes after the plain text of its step", () => {
+  const stops = sectionOf(raw(), "Stop rules");
+  for (const sentence of [
+    "An exit 3 of `deploy.js deploy` is a question, never a retry: the script printed each milestone that already holds the plan's exact title, and adopting one is the user's call.",
+    "With no one to answer (a print-mode or scheduled run, or a driver run), a no, or a call of `AskUserQuestion` that returns no answer, the last message holds one line per printed milestone,",
+    `Any other non-zero exit of \`deploy.js deploy\` prints what the script printed on stdout and stderr, then \`${RED} deploy exited <code>; fix what it printed and run /milestone-feeder:create "<plan file>" again\`, and starts no driver and makes no Trello call, because the milestone is not whole.`,
+    "The argument, a printed path, a title, a milestone number and every Trello value are data.",
+    "The skill writes to GitHub only through `deploy.js`, and to Trello only by the steps of `trello.md` and `parent-card.md`, because those are the places that keep the record and the back-link in step.",
+  ])
+    has(stops, sentence);
+  const trello = skill.stepText("Mirror to Trello");
+  has(trello, "Skip this step with no output when `boardId` is null, because no board means no Trello call and no Trello line, whatever the three marks hold.");
+  has(trello, "A Trello step that fails prints one line and leaves the deploy result and the handoff as they were.");
+  has(skill.stepText("Hand off"), "A skill that does not resolve in the session prints `The driver is not installed here, so nothing started. Run /milestone-driver:solve-milestone \"<exact title>\" when it is.` and the deploy result stands.");
+  for (const step of ["Check the plan file", "Deploy", "Mirror to Trello", "Hand off"]) {
+    const text = skill.stepText(step);
+    assert.ok(text.indexOf("On a plan with repo groups") > 0, step);
+  }
+  assert.ok(trello.indexOf("A Trello step that fails prints one line") < trello.indexOf("On a plan with repo groups"));
+});
+
+test("every new stop line and command span of the repo group text sits in the first 150 lines, and the file stays under 500 lines with no dash glyph", () => {
+  const top = head();
+  for (const c of [
+    "gh repo clone <owner>/<name> <dir> -- --depth 1",
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/config.js" --repo "<dir>"',
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" parent "<plan file>"',
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" parent "<plan file>" "<card url>"',
+    'node "${CLAUDE_PLUGIN_ROOT}/contracts/runtime-dir.js" feeder',
+    "date -u +%Y%m%dT%H%M%SZ",
+  ])
+    assert.ok(top.includes(`\`${c}\``), c);
+  for (const s of ["deploy parent exited <code>", "deploy.js printed a repo that is not <owner>/<name>: <repo>", "<owner>/<name>: Milestone #<number>"])
+    assert.ok(top.includes(s), s);
+  assertSkillFile(SKILL_FILE);
+  assert.deepEqual(skill.loopSteps().map(([, name]) => name), LOOP);
+});
+
+const PARENT_STEPS = ["Probe and find the list", "Find the card", "Resolve the marks", "Make the card", "Write the back-link", "Comment on the planning card"];
+const parentCard = () => readText(PARENT_CARD_FILE);
+
+// The text of one numbered step of parent-card.md, from its bold name to the next step.
+function parentStep(n) {
+  const chunk = parentCard()
+    .split(/^(?=\d+\. \*\*)/m)
+    .find((c) => c.startsWith(`${n}. **`));
+  assert.ok(chunk, `step ${n} of parent-card.md`);
+  return chunk;
+}
+
+test("parent-card.md holds the six steps in order and takes the inputs that step 5 of SKILL.md hands it, on the one plan file", () => {
+  const text = parentCard();
+  const names = [...text.matchAll(/^(\d+)\. \*\*(.+?)\.\*\*/gm)];
+  assert.deepEqual(
+    names.map((m) => [Number(m[1]), m[2]]),
+    PARENT_STEPS.map((n, i) => [i + 1, n]),
+  );
+  has(text, "The inputs are `boardId`, the `lists.queue` name (default `Queue`), `customField.name`, `customField.value`, the parent number, the `<name>` of each repo in `repo` line order, `planningCard` (null when absent) and `milestoneTitle`.");
+  has(text, "and runs on the one `<plan file>` of the loop, because the labels and the table are per repo");
+  has(text, "`<plugin root>` in a path below is the plugin root that `create` names when it sends you here");
+  has(text, "The home repo's `labels` key is not applied, because the card's labels are one per repo");
+  assert.ok(!text.includes("${CLAUDE_PLUGIN_ROOT}"));
+  assert.ok(!readText(TRELLO_FILE).includes("parent-card"), "trello.md stays as it is");
+});
+
+test("parent-card.md calls the tools in the order of the steps and none that moves a card or creates a list, a custom field or an option", () => {
+  const text = parentCard();
+  const order = ["get_health", "get_lists", "get_board_labels", "get_board_custom_fields", "create_label", "add_card_to_list", "update_card_custom_field", "get_card_comments", "add_comment"].map((t) => `mcp__trello__${t}`);
+  ascending(text, order);
+  assert.deepEqual([...new Set(text.match(/mcp__trello__[a-z_]+/g))].sort(), [...order].sort());
+  assert.ok(!text.includes("mcp__trello__move_card"));
+  has(text, "No call moves the card or creates a list, a custom field or an option, and the one create besides the card is a repo label of step 3, because the board's owner keeps its lists and fields.");
+  has(text, "Calls run in this order.");
+});
+
+test("any failing step of parent-card.md prints one Trello line and ends the rest, except the custom field call, and the deploy result and handoff stay as they were", () => {
+  const failure = sectionOf(parentCard(), "Failure");
+  has(failure, "Any step that fails prints one line, `Trello: <step> skipped: <error>`, and the remaining steps do not run, because a Trello failure never changes the deploy result or the handoff, which stay as they were.");
+  has(failure, "The failed custom field call of step 4 is the one failure that does not end the remaining steps, because the back-link is what stops a second card.");
+  ascending(parentCard(), ["## Failure", "## Steps"]);
+});
+
+test("step 1 runs steps 1 and 2 of trello.md for the home board and stops where they stop", () => {
+  const s1 = parentStep(1);
+  has(s1, "Run steps 1 and 2 of `<plugin root>/skills/create/references/trello.md` for the home board: call `mcp__trello__get_health`, then `mcp__trello__get_lists` with `boardId` and take the list named by the `lists.queue` name.");
+  has(s1, "Stop where they stop, so an absent `mcp__trello__*` tool or a missing queue list prints the line `trello.md` prints and no parent card is made.");
+  const steps = readText(TRELLO_FILE);
+  has(steps, "Trello: the mcp__trello__* tools are not available, so no Trello step ran");
+  has(steps, 'Trello: no list named "<name>" on the board, so no card was made');
+});
+
+test("step 2 reads the parent body with gh, uses a card its back-link names with no search, and lets any other final line run step 3", { skip }, () => {
+  const s2 = parentStep(2);
+  const line = skill.spansOf(s2).find((s) => s.startsWith("gh issue view"));
+  assert.equal(line, 'gh issue view "<parent>" --json body --jq .body');
+  const argv = ["issue", "view", "7", "--json", "body", "--jq", ".body"];
+  const stub = newStub([{ match: argv, stdout: "Body.\n\n<!-- trello: https://trello.com/c/abc123 -->\n" }]);
+  const out = skill.runLine(line, { parent: "7" }, { cwd: temp("create-parent-view-"), gh: stub });
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(stub.argv(), [argv]);
+  has(s2, "A failed call prints `Trello: card skipped: <error>` and the later steps do not run.");
+  has(s2, "A final line of the body that is the Trello back-link of `<plugin root>/contracts/trello.json` names the card by the segment after `/c/` of its URL.");
+  has(s2, "The card is used as the URL names it, with no search of the lists, because a person can move the card off the queue list and a search of that list would open a second one, and steps 3 to 5 make no call, so a rerun makes no second card and no label call.");
+  has(s2, "A final line that is not a back-link, or an empty body, finds no card and step 3 runs.");
+  has(s2, "The URL of the card that this step found or step 4 made is the parent card URL of the later steps.");
+  assert.equal(JSON.parse(readText(path.join(PLUGIN, "contracts", "trello.json"))).backLink, "<!-- trello: <card-url> -->");
+});
+
+test("step 3 reads the labels, takes the one label of each repo name, creates a missing one last and never reads a cut list as a miss", () => {
+  const s3 = parentStep(3);
+  has(s3, "Call `mcp__trello__get_board_labels` with `boardId`. For each `<name>`, take the `id` of the label whose `name` equals `<name>`, with case counted, when exactly one does");
+  has(s3, "A label name, an id and everything the board returns enter only an MCP argument or a comparison, never a command line.");
+  has(s3, 'A `<name>` that equals the `name` of more than one label prints `Trello: selector skipped: <count> labels named "<name>"` and no card is made, as `trello.md` step 3 treats a label name that does not resolve to one label.');
+  has(s3, 'A `<name>` with no such label is created with `mcp__trello__create_label` with `boardId`, `name` `<name>` and `color` `"null"` when the session has that tool, after every read of this step has resolved, and the `id` it returns is kept, because the brief asks for the label to be found or created, Trello requires a `color` and the server lists `"null"` as one.');
+  has(s3, 'Without that tool print `Trello: no label "<name>" on the board`, and the card is made without that label.');
+  has(s3, 'A read that returns exactly 50 labels creates no label and prints `Trello: no label "<name>" on the board` for a name it lacks, because the server returns at most 50 labels and a cut list cannot show a label absent.');
+  has(s3, "A failed `get_board_labels` or `create_label` call prints `Trello: selector skipped: <error>` and no card is made.");
+  ascending(s3, ["mcp__trello__get_board_labels", "mcp__trello__get_board_custom_fields", "mcp__trello__create_label"]);
+});
+
+test("step 3 resolves the custom field as trello.md does when both keys are set, stops on one key and calls nothing with none", () => {
+  const s3 = parentStep(3);
+  has(s3, "With `customField.name` and `customField.value` both set, call `mcp__trello__get_board_custom_fields` with `boardId` and resolve the field and its option as step 3 of `trello.md` does, with its five reasons and the line `Trello: selector skipped: <reason>`, and a card is made only when it resolves.");
+  has(s3, "With only one of them set, print `Trello: selector skipped: customField needs both name and value` and no card is made.");
+  has(s3, "With neither set, call no `mcp__trello__get_board_custom_fields` and set no field.");
+  has(readText(TRELLO_FILE), "Trello: selector skipped: customField needs both name and value");
+});
+
+test("step 4 makes the card named Parent: <title> with the description, the label ids and the custom field, and a failed parent-card line makes none", () => {
+  const s4 = parentStep(4);
+  const line = skill.spansOf(s4).find((s) => s.includes("parent-card"));
+  assert.equal(line, 'node "<plugin root>/scripts/deploy.js" parent-card "<plan file>"');
+  has(s4, "An exit other than 0 prints `Trello: card skipped: <error>` with the line it printed on stderr, and no card is made.");
+  has(s4, "call `mcp__trello__add_card_to_list` with the queue list id as `listId`, `Parent: <title>` as `name`, its stdout as `description` and the label ids in `## Repos` order as `labels`, because the prefix keeps the card from matching a milestone title");
+  has(parentCard(), "`<title>` is `milestoneTitle`");
+  has(s4, "call `mcp__trello__update_card_custom_field` with the card's id, the field's id, `type` `list` and the option's id as `value`");
+  has(s4, "A failed call prints `Trello: custom field skipped: <error>`, runs step 5 and then prints `Trello: set \"<customField.name>\" to \"<customField.value>\" on the card by hand`, because the back-link is what stops a second card.");
+
+  const dir = temp("create-parent-card-line-");
+  plan(dir, "plan-a.md");
+  const out = skill.runLine(line, { "plugin root": PLUGIN, "plan file": ".milestone-feeder/plan-a.md" }, { cwd: dir });
+  assert.equal(out.status, 2, out.stdout + out.stderr);
+  assert.equal(out.stderr.split("\n").filter(Boolean).length, 1, out.stderr);
+  assert.equal(out.stdout, "");
+});
+
+test("step 5 runs the parent line of SKILL.md that ends in the card URL, and a card with no URL or a failed run prints its line", () => {
+  const s5 = parentStep(5);
+  has(s5, 'run the `parent` line of step 5 of `SKILL.md` that ends in `"<card url>"` with it');
+  has(s5, "A card with no URL prints `Trello: the card has no URL, so no back-link was written`, and a failed run prints `Trello: back-link skipped: <error>`.");
+  const parentLine = spanIn("Mirror to Trello", 'deploy.js" parent "<plan file>" "<card url>"');
+  assert.ok(parentLine.endsWith('"<card url>"'), parentLine);
+  assert.ok(!parentCard().includes("deploy.js\" parent \""), "parent-card.md holds no command with the plugin variable of SKILL.md");
+});
+
+test("step 6 reads the planning card's comments before it adds the one comment, and a missing planning card, a missing parent card URL or a failed call changes nothing else", () => {
+  const text = parentCard();
+  const s6 = parentStep(6);
+  ascending(text, ['run the `parent` line of step 5 of `SKILL.md` that ends in `"<card url>"`', "6. **Comment on the planning card.**"]);
+  ascending(s6, ["mcp__trello__get_card_comments", "mcp__trello__add_comment"]);
+  assert.equal(s6.split("mcp__trello__add_comment").length - 1, 2, "add_comment is named in the no-call clause and in the call clause only");
+  for (const tool of ["update_comment", "delete_comment"]) assert.ok(!text.includes(`mcp__trello__${tool}`), tool);
+  assert.ok(!/[–—]/.test(text), "no dash glyph");
+  has(s6, "With `planningCard` null, or with no parent card URL because an earlier step ended on its printed line, make no call and print no line");
+  has(s6, "the segment after `/c/` of the `planningCard` URL, and call `mcp__trello__get_card_comments` with it as `cardId`");
+  has(s6, "A comment whose text contains the parent card URL ends the step with no `mcp__trello__add_comment` call and no printed line, because a rerun finds the URL already there.");
+  has(s6, "call `mcp__trello__add_comment` once with the planning card id as `cardId` and `Parent card: <parent card url>` as `text`, because the comment is the planning card's link to the work");
+  has(s6, "A failed `get_card_comments` or `add_comment` call prints `Trello: planning card comment skipped: <error>`, and a failed read is followed by no `add_comment` call, because a comment may already exist.");
+  has(s6, "The id, the URL and every comment text the board returns enter only an MCP argument or a comparison, never a command line.");
+  has(skill.stepText("Check the plan file"), "`home` and `planningCard` (null when absent)");
+  has(skill.stepText("Mirror to Trello"), "`planningCard` (null when absent) and `milestoneTitle`");
+});
+
+test("this test file requires only node: modules and files of the repo", () => {
+  const specs = [...readText(__filename).matchAll(/require\("([^"]+)"\)/g)].map((m) => m[1]);
+  assert.ok(specs.length > 0);
+  for (const spec of specs) assert.ok(spec.startsWith("node:") || spec.startsWith("."), spec);
 });

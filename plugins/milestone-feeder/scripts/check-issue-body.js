@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { fenceMask } = require("./lib/markdown.js");
-const { stripBom, readText, readJson, contract: readContract } = require("./lib/text.js");
+const { stripBom, REPO_NAME, readText, readJson, contract: readContract } = require("./lib/text.js");
 
 const USAGE =
   "usage: check-issue-body <body-file> <repo-root> [--invariants <file>] [--sections <file>] [--mode plan|bug] [--edges <file>] [--surface ui|logic]";
@@ -135,10 +135,12 @@ function validate(args) {
     for (const raw of fileLines(file) || []) {
       const line = raw.replace(/^[ \t\r]+|[ \t\r]+$/g, "");
       if (line === "") continue;
-      if (!/^#[A-Za-z0-9]+$/.test(line)) {
+      const ref = /^([A-Za-z0-9._/-]*)#([A-Za-z0-9]+)$/.exec(line);
+      const repo = ref === null || ref[1] === "" ? "" : repoOf(ref[1]);
+      if (ref === null || repo === null) {
         throw new InputError(`edges file holds a line that is not a tag: ${line}`);
       }
-      edgeTags.push(line.slice(1));
+      edgeTags.push(refKey({ repo, tag: ref[2] }));
     }
   }
   return { bodyFile, repoRoot, mode, surface, invariants, sections, edgeTags };
@@ -689,16 +691,36 @@ function checkControls(ctx) {
   }
 }
 
-// A dependency line is "Depends on #<tag>"; any other "#<tag>" under the section is a stray one.
-function firstTag(text) {
-  let rest = text;
+// A reference is "#<tag>" or "<owner>/<name>#<tag>", the repo form read only when the run of name characters before the "#" holds exactly one "/" and both parts are valid repo names. Any other run is not a repo, so the reference stays a bare "#<tag>", which keeps a body with no repo reference at the findings it had. References compare byte for byte.
+function repoOf(run) {
+  return REPO_NAME.test(run) ? run : null;
+}
+
+const refKey = ({ repo, tag }) => `${repo}#${tag}`;
+
+// The first "#<tag>" of the text with the repo that directly precedes it, "" for a bare one.
+function firstRef(text) {
+  let from = 0;
   for (;;) {
-    const i = rest.indexOf("#");
-    if (i < 0) return "";
-    rest = rest.slice(i + 1);
-    const m = /^[A-Za-z0-9]+/.exec(rest);
-    if (m !== null) return m[0];
+    const i = text.indexOf("#", from);
+    if (i < 0) return null;
+    const m = /^[A-Za-z0-9]+/.exec(text.slice(i + 1));
+    if (m !== null) {
+      const run = /[A-Za-z0-9._/-]*$/.exec(text.slice(0, i))[0];
+      return { repo: run === "" ? "" : repoOf(run) || "", tag: m[0] };
+    }
+    from = i + 1;
   }
+}
+
+// A dependency line is "Depends on #<tag>" or "Depends on <owner>/<name>#<tag>"; any other reference under the section is a stray one.
+function dependsRef(label) {
+  const head = "Depends on ";
+  if (!label.startsWith(head)) return null;
+  const m = /^([A-Za-z0-9._/-]*)#([A-Za-z0-9]+)/.exec(label.slice(head.length));
+  if (m === null) return null;
+  const repo = m[1] === "" ? "" : repoOf(m[1]);
+  return repo === null ? null : { repo, tag: m[2] };
 }
 
 function checkEdges(ctx) {
@@ -709,34 +731,23 @@ function checkEdges(ctx) {
   for (let i = start + 1; i < end; i += 1) {
     if (inFence[i]) continue;
     const label = lineLabel(lines[i]);
-    let tag = "";
-    let kind = "S";
-    if (label.startsWith("Depends on #")) {
-      const m = /^[A-Za-z0-9]+/.exec(label.slice("Depends on #".length));
-      if (m !== null) {
-        tag = m[0];
-        kind = "D";
-      }
-    }
-    if (tag === "") {
-      tag = firstTag(label);
-      kind = "S";
-    }
-    if (tag !== "") found.push({ kind, tag, line: i + 1 });
+    const dep = dependsRef(label);
+    const ref = dep !== null ? dep : firstRef(label);
+    if (ref !== null) found.push({ kind: dep !== null ? "D" : "S", key: refKey(ref), line: i + 1 });
   }
   const listed = [...new Set(ctx.edgeTags)];
-  for (const tag of listed) {
-    if (!found.some((e) => e.kind === "D" && e.tag === tag)) {
-      ctx.add(`edges: expected a "Depends on #${tag}" line under "${DEPENDENCIES_HEADING}", found none`);
+  for (const key of listed) {
+    if (!found.some((e) => e.kind === "D" && e.key === key)) {
+      ctx.add(`edges: expected a "Depends on ${key}" line under "${DEPENDENCIES_HEADING}", found none`);
     }
   }
   for (const e of found) {
     if (e.kind === "D") {
-      if (!listed.includes(e.tag)) {
-        ctx.add(`edges: expected no "Depends on #${e.tag}" line under "${DEPENDENCIES_HEADING}", found one`);
+      if (!listed.includes(e.key)) {
+        ctx.add(`edges: expected no "Depends on ${e.key}" line under "${DEPENDENCIES_HEADING}", found one`);
       }
     } else {
-      ctx.add(`edges: expected no "#${e.tag}" under "${DEPENDENCIES_HEADING}" outside a "Depends on" line, found it on line ${e.line}`);
+      ctx.add(`edges: expected no "${e.key}" under "${DEPENDENCIES_HEADING}" outside a "Depends on" line, found it on line ${e.line}`);
     }
   }
 }

@@ -339,3 +339,282 @@ test("render input with a missing or mistyped field exits 2 naming it", () => {
   assertExit2(cli(["render", put(dir, "arr.json", "[]")]));
   assertExit2(cli(["render", path.join(dir, "absent.json")]));
 });
+
+const REPOS = [
+  { repo: "acme/api", role: "Serves the data", waves: "- Wave 1: #A, #D\n" },
+  { repo: "acme/app", role: "Shows the data", waves: "- Wave 1: #B\n- Wave 2: #C, #E\n" },
+];
+
+const GROUPED = {
+  waves: "",
+  milestoneNumber: 12,
+  home: "acme/api",
+  planningCard: "https://trello.com/c/abc123",
+  repos: REPOS,
+  issues: [
+    { tag: "#B", title: "Second", labels: [], body: "Body B\n", repo: "acme/app" },
+    { tag: "#A", title: "First", labels: ["ui"], body: "Body A\n", repo: "acme/api" },
+    { tag: "#C", title: "Third", labels: ["risk:light"], body: "Body C\n", repo: "acme/app" },
+    { tag: "#D", title: "Blocked", marker: "parked", repo: "acme/api" },
+    { tag: "#E", title: "Waits", marker: "dropped - depends on parked #D", repo: "acme/app" },
+  ],
+};
+
+const rendered = (extra) => {
+  const { res } = renderInput(extra);
+  assert.equal(res.status, 0, res.stderr);
+  return res.stdout;
+};
+
+function parseText(text) {
+  return cli(["parse", put(temp("plan-file-"), "plan.md", text)]);
+}
+
+// Render of the parse output must give the file back, so the grouping survives a plan round trip.
+function planRoundTrip(text) {
+  const dir = temp("plan-file-");
+  const parsed = cli(["parse", put(dir, "plan.md", text)]);
+  assert.equal(parsed.status, 0, parsed.stderr);
+  const again = cli(["render", put(dir, "in.json", parsed.stdout)]);
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(again.stdout, text);
+  return JSON.parse(parsed.stdout);
+}
+
+test("render groups the rows and the Wave lines under one heading per repo, in repos order", () => {
+  const text = rendered(GROUPED);
+  const head = text.slice(0, text.indexOf("## Project-docs grounding"));
+  assert.equal(
+    head,
+    [
+      "# Milestone plan: Ship the thing",
+      "",
+      "Milestone title (exact): v1.0.0 - Thing",
+      "Version provenance: explicit",
+      "Source brief: inline",
+      "Milestone number (GitHub): 12",
+      "Home repo: acme/api",
+      "Planning card: https://trello.com/c/abc123",
+      "",
+      "## Original brief",
+      "Brief text",
+      "## End original brief",
+      "",
+      "## Milestone description (Wave order)",
+      "### Repo: acme/api",
+      "- Wave 1: #A, #D",
+      "",
+      "### Repo: acme/app",
+      "- Wave 1: #B",
+      "- Wave 2: #C, #E",
+      "",
+      "## Issues",
+      "### Repo: acme/api",
+      "Role: Serves the data",
+      "",
+      "### #A - First   [ui]",
+      "Body A",
+      "",
+      "### #D - Blocked   [parked - needs product input]",
+      "",
+      "### Repo: acme/app",
+      "Role: Shows the data",
+      "",
+      "### #B - Second   [logic]",
+      "Body B",
+      "",
+      "### #C - Third   [logic, risk:light]",
+      "Body C",
+      "",
+      "### #E - Waits   [dropped - depends on parked #D]",
+      "",
+      "",
+    ].join("\n"),
+  );
+});
+
+test("render writes the planning card line only when planningCard is given, after the receipt and home lines", () => {
+  const text = rendered({ ...GROUPED, planningCard: undefined, milestoneNumber: undefined });
+  assert.ok(text.includes("Source brief: inline\nHome repo: acme/api\n\n## Original brief\n"));
+  assert.equal(text.includes("Planning card:"), false);
+});
+
+test("parse of a grouped plan returns the repos, the home, the card and a repo on every issue", () => {
+  const parsed = planRoundTrip(rendered(GROUPED));
+  assert.deepEqual(parsed.repos, REPOS);
+  assert.equal(parsed.home, "acme/api");
+  assert.equal(parsed.planningCard, "https://trello.com/c/abc123");
+  assert.equal(parsed.waves, "");
+  assert.deepEqual(
+    parsed.issues.map((i) => [i.tag, i.repo, i.marker]),
+    [
+      ["#A", "acme/api", ""],
+      ["#D", "acme/api", "parked"],
+      ["#B", "acme/app", ""],
+      ["#C", "acme/app", ""],
+      ["#E", "acme/app", "dropped - depends on parked #D"],
+    ],
+  );
+});
+
+test("a repo heading starts no issue, so grouped rows parse to the tags, titles, labels, markers and bodies of ungrouped rows", () => {
+  const order = ["#A", "#D", "#B", "#C", "#E"];
+  const plain = order.map((tag) => {
+    const { repo, ...rest } = GROUPED.issues.find((i) => i.tag === tag);
+    return rest;
+  });
+  const ungrouped = JSON.parse(parseText(rendered({ issues: plain })).stdout).issues;
+  const grouped = JSON.parse(parseText(rendered(GROUPED)).stdout).issues.map(({ repo, ...rest }) => rest);
+  assert.deepEqual(grouped, ungrouped);
+});
+
+test("a repo with no issue and an empty waves renders its headings with no row and parses back", () => {
+  const empty = { repo: "acme/docs", role: "Writes the docs", waves: "" };
+  const last = rendered({ ...GROUPED, repos: [...REPOS, empty] });
+  assert.ok(last.includes("- Wave 2: #C, #E\n\n### Repo: acme/docs\n\n## Issues\n"));
+  assert.ok(last.includes("### Repo: acme/docs\nRole: Writes the docs\n\n## Project-docs grounding\n"));
+  const parsedLast = planRoundTrip(last);
+  assert.deepEqual(parsedLast.repos[2], empty);
+  assert.equal(parsedLast.issues.some((i) => i.repo === "acme/docs"), false);
+
+  const first = rendered({ ...GROUPED, repos: [empty, ...REPOS] });
+  assert.ok(first.includes("### Repo: acme/docs\nRole: Writes the docs\n\n### Repo: acme/api\n"));
+  assert.deepEqual(planRoundTrip(first).repos[0], empty);
+});
+
+test("a repo heading inside a code fence of an issue body or of a Wave text starts no group", () => {
+  const fence = "```\n### Repo: not valid\n### Repo: acme/other\n```\n";
+  const issues = GROUPED.issues.map((i) => (i.tag === "#A" ? { ...i, body: `Body A\n${fence}` } : i));
+  const repos = [{ ...REPOS[0], waves: `- Wave 1: #A, #D\n${fence}` }, REPOS[1]];
+  const parsed = planRoundTrip(rendered({ ...GROUPED, issues, repos }));
+  assert.deepEqual(parsed.repos.map((r) => r.repo), ["acme/api", "acme/app"]);
+  assert.equal(parsed.issues.find((i) => i.tag === "#A").body, `Body A\n${fence}`);
+  assert.equal(parsed.repos[0].waves, `- Wave 1: #A, #D\n${fence}`);
+});
+
+test("a render input with no repos, or an empty repos, writes the plan file it always wrote", () => {
+  const plain = rendered({});
+  assert.equal(rendered({ repos: [] }), plain);
+  assert.equal(rendered({ repos: null }), plain);
+  assert.equal(plain.includes("### Repo:"), false);
+  assert.equal(plain.includes("Home repo:"), false);
+  for (const name of ["full.md", "minimal.md"]) {
+    const { parsed, text } = roundTrip(name);
+    assert.equal(text, fixture(name));
+    for (const key of ["repos", "home", "planningCard"]) assert.equal(key in parsed, false, `${name} ${key}`);
+    assert.equal(parsed.issues.some((i) => "repo" in i), false, name);
+  }
+});
+
+test("plan-file.js requires Node built-ins and its own modules only", () => {
+  const source = fs.readFileSync(SCRIPT, "utf8");
+  const required = [...source.matchAll(/require\("([^"]+)"\)/g)].map((m) => m[1]);
+  assert.ok(required.length > 0);
+  for (const name of required) assert.match(name, /^(node:|\.\.?\/)/, name);
+});
+
+test("render of a bad repos, home, planningCard or top-level waves exits 2 naming the field and writes no file", () => {
+  const cases = [
+    [{ repos: "acme/api" }, "repos must be an array"],
+    [{ repos: [REPOS[0], "x"] }, "repos[1] must be an object"],
+    ...["acme", "-acme/api", "acme/a pi", "acme/api/x", "ac_me/api", "acme/", "/api"].map((repo) => [
+      { repos: [{ ...REPOS[0], repo }], home: repo, issues: [] },
+      "repos[0].repo",
+    ]),
+    [{ repos: [{ ...REPOS[0], repo: 3 }] }, "repos[0].repo"],
+    [{ repos: [REPOS[0], REPOS[1], { ...REPOS[1], role: "again" }] }, "repos[2].repo"],
+    [{ repos: [{ ...REPOS[0], role: "" }, REPOS[1]] }, "repos[0].role"],
+    [{ repos: [REPOS[0], { ...REPOS[1], role: "two\nlines" }] }, "repos[1].role"],
+    [{ repos: [{ ...REPOS[0], role: undefined }, REPOS[1]] }, "repos[0].role"],
+    [{ repos: [{ ...REPOS[0], waves: 3 }, REPOS[1]] }, "repos[0].waves"],
+    [{ repos: [REPOS[0], { repo: "acme/app", role: "Shows" }] }, "repos[1].waves"],
+    [{ waves: "- Wave 1: #A\n" }, "waves must be empty"],
+    [{ waves: 3 }, "waves"],
+    [{ home: undefined }, "home"],
+    [{ home: "acme/other" }, "home"],
+    [{ home: 3 }, "home"],
+    [{ planningCard: "" }, "planningCard"],
+    [{ planningCard: "https://a\nhttps://b" }, "planningCard"],
+    [{ planningCard: 3 }, "planningCard"],
+  ];
+  const outDir = path.join(temp("plan-file-"), "out");
+  for (const [extra, needle] of cases) {
+    const { res } = renderInput({ ...GROUPED, ...extra }, ["--out-dir", outDir]);
+    assertExit2(res, needle);
+    assert.equal(fs.existsSync(outDir), false, needle);
+  }
+});
+
+test("render exits 2 naming issues[<i>].repo for an issue with no repo or a repo outside repos", () => {
+  const outDir = path.join(temp("plan-file-"), "out");
+  const [first, ...rest] = GROUPED.issues;
+  const cases = [
+    [{ issues: [{ ...first, repo: undefined }, ...rest] }, "issues[0].repo"],
+    [{ issues: [first, { ...rest[0], repo: "acme/other" }, ...rest.slice(1)] }, "issues[1].repo"],
+    [{ issues: [first, { ...rest[0], repo: 3 }, ...rest.slice(1)] }, "issues[1].repo"],
+  ];
+  for (const [extra, needle] of cases) {
+    const { res } = renderInput({ ...GROUPED, ...extra }, ["--out-dir", outDir]);
+    assertExit2(res, needle);
+    assert.equal(fs.existsSync(outDir), false, needle);
+  }
+});
+
+test("render exits 2 for an issue repo, a home or a planning card when repos is absent or empty", () => {
+  const outDir = path.join(temp("plan-file-"), "out");
+  const withRepo = [{ ...BASE.issues[0], repo: "acme/api" }];
+  const cases = [
+    [{ issues: withRepo }, "issues[0].repo"],
+    [{ issues: withRepo, repos: [] }, "issues[0].repo"],
+    [{ home: "acme/api" }, "home"],
+    [{ home: "acme/api", repos: [] }, "home"],
+    [{ planningCard: "https://trello.com/c/abc123" }, "planningCard"],
+    [{ planningCard: "https://trello.com/c/abc123", repos: [] }, "planningCard"],
+  ];
+  for (const [extra, needle] of cases) {
+    const { res } = renderInput(extra, ["--out-dir", outDir]);
+    assertExit2(res, needle);
+    assert.equal(fs.existsSync(outDir), false, needle);
+  }
+});
+
+test("parse of a malformed grouped plan exits 2 naming the line or the heading", () => {
+  const text = rendered(GROUPED);
+  const at = text.indexOf("\n## Issues\n") + 1;
+  const wavesAt = text.indexOf("## Milestone description (Wave order)\n");
+  const inIssues = (from, to) => {
+    assert.ok(text.slice(at).includes(from), from);
+    return text.slice(0, at) + text.slice(at).replace(from, to);
+  };
+  const inWaves = (from, to) => {
+    assert.ok(text.slice(wavesAt, at).includes(from), from);
+    return text.slice(0, wavesAt) + text.slice(wavesAt, at).replace(from, to) + text.slice(at);
+  };
+  const app = "### Repo: acme/app\n";
+  const role = "Role: Shows the data\n";
+  const header = "Source brief: inline\n";
+  const cases = [
+    [inIssues(app, "### Repo: acme app\n"), "### Repo: acme app"],
+    [inWaves(app, "### Repo: acme app\n"), "### Repo: acme app"],
+    [inIssues(role, ""), "### Repo: acme/app"],
+    [inIssues(`${app}${role}`, `${app}${role}\n${app}${role}`), "repeated repo heading"],
+    [inWaves(app, `${app}\n${app}`), "repeated repo heading"],
+    [inWaves(app, "### Repo: acme/other\n"), "repo groups"],
+    [inIssues(app, "### Repo: acme/other\n"), "repo groups"],
+    [text.replace(/### Repo: acme\/app\n- Wave 1[\s\S]*?\n\n(?=## Issues)/, ""), "repo groups"],
+    [text.replace("## Issues\n", "## Issues\nstray\n"), "before the first repo heading"],
+    [text.replace("(Wave order)\n", "(Wave order)\nstray\n"), "before the first repo heading"],
+    [inIssues(role, `${role}stray\n`), "before its first issue"],
+    [text.replace("Home repo: acme/api\n", ""), "Home repo:"],
+    [text.replace("Home repo: acme/api\n", "Home repo: acme/other\n"), "Home repo"],
+  ];
+  for (const [damaged, needle] of cases) {
+    assert.notEqual(damaged, text, needle);
+    assertExit2(parseText(damaged), needle);
+  }
+  const plain = rendered({});
+  assert.ok(plain.includes(header));
+  for (const line of ["Home repo: acme/api", "Planning card: https://trello.com/c/abc123"]) {
+    assertExit2(parseText(plain.replace(header, `${header}${line}\n`)), line.split(":")[0]);
+  }
+});

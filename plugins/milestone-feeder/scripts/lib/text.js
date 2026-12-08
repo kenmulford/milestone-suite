@@ -17,6 +17,13 @@ const oneLine = (text) => String(text).replace(CONTROL, " ").trim();
 const foldPath = (text) => String(text).replace(/\\/g, "/");
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
+// A card URL is written into a milestone description as the contract's comment line, so it cannot hold a space, a query or the comment's own closing.
+const CARD_URL = /^https:\/\/trello\.com\/c\/[A-Za-z0-9]+(?:\/[A-Za-z0-9._~%-]*)?$/;
+
+// GitHub's `<owner>/<name>` form. A reader of text, such as the plan file parser and the body checker, tests this alone, so a dot name reaches the command that uses it and is refused there with that command's own message; `isRepoName` is the test for a repo that enters an API path, a command line or a folder name, where `..` would climb out of it.
+const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/;
+const isRepoName = (repo) => typeof repo === "string" && REPO_NAME.test(repo) && ![".", ".."].includes(repo.split("/")[1]);
+
 const readText = (file) => fs.readFileSync(file, "utf8");
 const readJson = (file) => JSON.parse(stripBom(readText(file)));
 
@@ -62,6 +69,9 @@ module.exports = {
   oneLine,
   foldPath,
   isObject,
+  CARD_URL,
+  REPO_NAME,
+  isRepoName,
   readText,
   readJson,
   contract,

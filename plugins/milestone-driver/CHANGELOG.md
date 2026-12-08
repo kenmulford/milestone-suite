@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.0
+
+- `parseEdges` reads `Depends on <owner>/<name>#<n>` as a cross-repo edge, and `brief` returns `waits` with the state of each, read with `gh api repos/<owner>/<name>/issues/<n> --jq .state`, because earlier versions dropped such a line silently.
+- Step 5 of `solve-milestone` holds an issue whose cross-repo dependency is open or cannot be read, with the board notices `Notice: #<n> waits on <owner>/<name>#<m>, which is open.` and `Notice: #<n> waits on <owner>/<name>#<m>, whose state could not be read.`, because building ahead of an unknown dependency can ship a client before its API, and `solve-issue` follows the same steps.
+- The README describes the hold and its two notices, because a person reading the board needs to know why an issue did not start.
+- Existing users: an issue whose body holds `Depends on <owner>/<name>#<n>` waits until that issue is closed, and an issue with no such line builds as before.
+
 ## 2.7.1
 
 - The versioning paragraph of the README names every target of `versionFiles`, the `🔴 Version not set: <reason>` stop of step 8 and the `ready` stop on a disagreeing version file, because it still said the version commit sets only a root `.claude-plugin/plugin.json`.

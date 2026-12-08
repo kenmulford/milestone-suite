@@ -242,3 +242,133 @@ test("issue-author: the Destinations line is no input of plan mode, and the hand
     ),
   );
 });
+
+const countOf = (haystack, clause) => haystack.split(clause).length - 1;
+const bodySection = () => {
+  const text = agentText();
+  return text.slice(text.indexOf("## The body\n"), text.indexOf("## The contract\n"));
+};
+const inputLine = (key) => {
+  const text = agentText();
+  const inputs = text.slice(text.indexOf("## What you receive\n"), text.indexOf("## The output\n"));
+  return inputs.split("\n").find((line) => line.startsWith(`- \`${key}\`:`)) ?? "";
+};
+
+test("issue-author: the Candidate bullet lists repo among the optional keys", () => {
+  const line = inputLine("Candidate");
+  assert.ok(line, "a Candidate bullet");
+  assert.equal(countOf(line, "and optional `disposition`, `layer`, `edits` and `repo`."), 1);
+});
+
+test("issue-author: the Siblings bullet names repo, as <owner>/<name>, as the last key of a sibling that has one", () => {
+  const line = inputLine("Siblings");
+  assert.ok(line, "a Siblings bullet");
+  assert.equal(
+    countOf(line, "`repo`, as `<owner>/<name>`, is the last key of a sibling that has one, so you can tell which sibling sits in another repo."),
+    1,
+  );
+});
+
+test("issue-author: a row with an edge to a repo earlier in the plan gets the cross-repo line (invariant, byte for byte, once)", () => {
+  const clause =
+    "Each row with an edge to a row of a repo earlier in `## Repos` gets `Depends on <owner>/<name>#<tag>` in its `## Dependencies`, which `create` rewrites to the deployed number.";
+  assert.equal(countOf(agentText(), clause), 1);
+});
+
+test("issue-author: an edge whose target sibling has another repo is written with that sibling's repo", () => {
+  const clause =
+    "An edge whose target sibling has another `repo` is written `Depends on <owner>/<name>#<tag> - <reason>` with that sibling's `repo`, so `create` has the repo that owns the number.";
+  assert.equal(countOf(bodySection(), clause), 1);
+});
+
+test("issue-author: an edge whose target sibling has the candidate's repo keeps the local form, and the tags-stay-local paragraph names the cross-repo form", () => {
+  const body = bodySection();
+  assert.equal(countOf(body, "An edge whose target sibling has the candidate's `repo` is written `Depends on #<tag> - <reason>`."), 1);
+  const paragraph = body.split("\n\n").find((p) => p.includes("Tags stay local"));
+  assert.ok(paragraph, "a tags-stay-local paragraph");
+  assert.equal(
+    countOf(paragraph, "Tags stay local (`#A`, or `<owner>/<name>#A` for an edge across repos), because the deploy step rewrites them."),
+    1,
+  );
+});
+
+test("issue-author: a brief with no repo keeps every edge as Depends on #<tag> - <reason>", () => {
+  const body = bodySection();
+  assert.equal(countOf(body, "A brief with no `## Repos` section plans one repo exactly as today."), 1);
+  assert.equal(
+    countOf(
+      body,
+      "With no `repo` on the candidate and no `repo` on the target sibling, every edge is written as `Depends on #<tag> - <reason>`, so a single-repo body is unchanged.",
+    ),
+    1,
+  );
+});
+
+test("issue-author: a cross-repo edge is never written as a bare tag, because the deploy step would resolve it in the candidate's repo", () => {
+  const clause =
+    "A cross-repo edge is never written as `Depends on #<tag>`, because the deploy step would resolve a bare tag in the candidate's own repo and name the wrong issue.";
+  assert.equal(countOf(bodySection(), clause), 1);
+});
+
+test("issue-author: mixed edges get one Depends on line per edge, each in its own form, in the order handed in", () => {
+  const clause =
+    "A candidate with edges to a same-repo sibling and to a sibling of another repo gets one `Depends on` line per edge, each in its own form, in the order the edges are handed in.";
+  assert.equal(countOf(bodySection(), clause), 1);
+});
+
+test("issue-author: the template line, the None rule, contract rule 4 and the bug mode section keep their bytes", () => {
+  const text = agentText();
+  assert.equal(countOf(text, "## Dependencies\n\n- Depends on #<tag> - <the exact reference>\n\n## Hand checks"), 1);
+  assert.equal(countOf(text, "`Dependencies` lists the handed-in edges as `Depends on #<tag> - <reason>`, and holds `None` when there are none."), 1);
+  assert.equal(
+    countOf(
+      text,
+      "**4. Dependencies.** Each handed-in edge becomes a `Depends on` line with its exact reference. An edge you were not handed is not yours to add, and a Wave order is not yours to change.",
+    ),
+    1,
+  );
+  const bug = bugSection();
+  assert.ok(bug.includes("`Dependencies` holds `None`"));
+  assert.ok(!bug.includes("<owner>/<name>"));
+  assert.ok(!bug.includes("`repo`"));
+});
+
+test("issue-author: the description opens with Use this agent when, names its three triggers and ends with the pointer sentence", () => {
+  const { data, errors } = parseFrontmatter(agentText());
+  assert.deepEqual(errors, []);
+  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "color"]);
+  assert.equal(data.tools, TOOLS);
+  const { description } = data;
+  assert.ok(description.startsWith("Use this agent when"));
+  assert.ok(description.includes("author workflow"));
+  for (const trigger of ["plan row", "rerun on findings", "bug report"]) assert.equal(countOf(description, trigger), 1, trigger);
+  assert.ok(description.endsWith('See "When to invoke" in the agent body for worked scenarios.'));
+});
+
+test("issue-author: a When to invoke section sits between the opening paragraph and What you receive, with three led bullets", () => {
+  const text = agentText();
+  const start = text.indexOf("## When to invoke\n");
+  assert.ok(start > 0, "a When to invoke section");
+  assert.equal(countOf(text, "## When to invoke\n"), 1);
+  assert.ok(start < text.indexOf("## What you receive\n"));
+  const between = text.slice(text.indexOf("\n---\n", 4) + 5, start).trim();
+  assert.ok(between.startsWith("You write one GitHub issue's full specification"), "the opening paragraph precedes it");
+  assert.ok(!between.includes("\n## "), "no section between the opening paragraph and it");
+  const section = text.slice(start, text.indexOf("## What you receive\n"));
+  const bullets = section.split("\n").filter((line) => line.startsWith("- "));
+  assert.equal(bullets.length, 3);
+  assert.ok(bullets[0].startsWith("- **Plan row.** "));
+  assert.ok(bullets[1].startsWith("- **Rerun on findings.** "));
+  assert.ok(bullets[2].startsWith("- **Bug report.** "));
+  assert.ok(bullets[0].includes("output path"));
+  assert.ok(bullets[1].includes("output path"));
+  assert.ok(bullets[2].includes("`body-bug.md`"));
+  const rest = text.replace(section, "");
+  const sentences = section
+    .slice("## When to invoke\n".length)
+    .split(/(?<=\.)\s+/)
+    .map((s) => s.replace(/^- \*\*[^*]+\*\* /, "").trim())
+    .filter(Boolean);
+  assert.ok(sentences.length >= 3);
+  for (const sentence of sentences) assert.equal(countOf(rest, sentence), 0, `restated: ${sentence}`);
+});

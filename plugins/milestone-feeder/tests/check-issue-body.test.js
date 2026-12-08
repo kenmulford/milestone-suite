@@ -327,6 +327,102 @@ test("a Hand checks section after Dependencies passes with the edges stage, and 
   assert.deepEqual(defaults(without + section), pass);
 });
 
+// The body is a Dependencies section holding `deps` from line 3, so the first line of `deps` is line 3 of the body.
+function edgesRun(deps, edgesText) {
+  const edges = path.join(tmp("cib-edges-"), "edges.txt");
+  fs.writeFileSync(edges, edgesText);
+  return runBody(`## Dependencies\n\n${deps}`, ["--edges", edges]);
+}
+
+const missing = (ref) => `edges: expected a "Depends on ${ref}" line under "## Dependencies", found none`;
+const unexpected = (ref) => `edges: expected no "Depends on ${ref}" line under "## Dependencies", found one`;
+const stray = (ref, line) => `edges: expected no "${ref}" under "## Dependencies" outside a "Depends on" line, found it on line ${line}`;
+
+test("an edges entry acme/api#B is met by a Depends on acme/api#B line and exits 0 with no output", () => {
+  const run = edgesRun("- Depends on acme/api#B - the shared export\n", "acme/api#B\n");
+  assert.deepEqual(run, { status: 0, lines: [], err: "" });
+});
+
+test("entries #B and acme/api#B need a Depends on line each, and a section holding both exits 0", () => {
+  const edges = "#B\nacme/api#B\n";
+  assert.deepEqual(edgesRun("- Depends on #B\n- Depends on acme/api#B\n", edges), { status: 0, lines: [], err: "" });
+  assert.deepEqual(edgesRun("- Depends on #B\n", edges).lines, [missing("acme/api#B")]);
+  assert.deepEqual(edgesRun("- Depends on acme/api#B\n", edges).lines, [missing("#B")]);
+});
+
+test("an edges entry with no matching line is reported, missing entries in edges-file order and then the body lines in body order", () => {
+  const run = edgesRun("- Depends on #D\n- Depends on acme/api#E\n", "acme/api#B\n#C\nacme/api#B\n");
+  assert.equal(run.status, 1);
+  assert.deepEqual(run.lines, [missing("acme/api#B"), missing("#C"), unexpected("#D"), unexpected("acme/api#E")]);
+});
+
+test("a Depends on acme/api#C line with no matching entry is reported as an unexpected line", () => {
+  const run = edgesRun("- Depends on acme/api#C\n", "");
+  assert.equal(run.status, 1);
+  assert.deepEqual(run.lines, [unexpected("acme/api#C")]);
+});
+
+test("a Depends on #B line does not satisfy the entry acme/api#B", () => {
+  const run = edgesRun("- Depends on #B\n", "acme/api#B\n");
+  assert.equal(run.status, 1);
+  assert.deepEqual(run.lines, [missing("acme/api#B"), unexpected("#B")]);
+});
+
+test("a reference on a line that is not a Depends on line is a stray, cross-repo or bare", () => {
+  const run = edgesRun("- Blocked by acme/api#B\n- Blocked by #B\n- see (acme/api#C) first\n", "");
+  assert.equal(run.status, 1);
+  assert.deepEqual(run.lines, [stray("acme/api#B", 3), stray("#B", 4), stray("acme/api#C", 5)]);
+});
+
+test("a reference is the owner/name run before the tag only when the run holds one slash and both parts match", () => {
+  const read = (line) => edgesRun(`${line}\n`, "").lines;
+  assert.deepEqual(read("- Depends on acme/my_api.v2#B"), [unexpected("acme/my_api.v2#B")]);
+  assert.deepEqual(read("- Depends on acme/api#B2x, then more"), [unexpected("acme/api#B2x")]);
+  assert.deepEqual(read("- Depends on 9acme/api#B"), [unexpected("9acme/api#B")]);
+  assert.deepEqual(read("- Depends on a/b/c#B"), [stray("#B", 3)]);
+  assert.deepEqual(read("- Depends on acme#B"), [stray("#B", 3)]);
+  assert.deepEqual(read("- Depends on -acme/api#B"), [stray("#B", 3)]);
+  assert.deepEqual(read("- Depends on my_org/api#B"), [stray("#B", 3)]);
+  assert.deepEqual(read("- Depends on acme//api#B"), [stray("#B", 3)]);
+  assert.deepEqual(read("- see x/acme/api#B"), [stray("#B", 3)]);
+});
+
+test("references compare byte for byte, so Depends on Acme/api#B does not satisfy the entry acme/api#B", () => {
+  const run = edgesRun("- Depends on Acme/api#B\n", "acme/api#B\n");
+  assert.equal(run.status, 1);
+  assert.deepEqual(run.lines, [missing("acme/api#B"), unexpected("Acme/api#B")]);
+});
+
+test("an edges-file line that is neither #tag nor owner/name#tag exits 2 with one stderr line", () => {
+  for (const line of ["acme#B", "acme/api#", "acme/api", "a/b/c#B", "-acme/api#B", "acme/api#B-2", "#"]) {
+    const run = edgesRun("- Depends on #A\n", `#A\n${line}\n`);
+    assert.equal(run.status, 2, line);
+    assert.deepEqual(run.lines, [], line);
+    assert.equal(run.err, `check-issue-body: edges file holds a line that is not a tag: ${line}\n`, line);
+  }
+});
+
+test("surrounding spaces, tabs and blank lines of the edges file are skipped around an owner/name#tag line", () => {
+  const run = edgesRun("- Depends on acme/api#B\n", "\n  \t acme/api#B \t \n\n");
+  assert.deepEqual(run, { status: 0, lines: [], err: "" });
+});
+
+test("an empty edges file against a Dependencies section with no Depends on line exits 0 with no output", () => {
+  assert.deepEqual(edgesRun("None\n", ""), { status: 0, lines: [], err: "" });
+});
+
+test("without --edges a Depends on acme/api#B line raises no edges finding", () => {
+  const run = runBody("## Dependencies\n\n- Depends on acme/api#B\n", []);
+  assert.deepEqual(run, { status: 0, lines: [], err: "" });
+});
+
+test("a Depends on acme/api#B line inside a code fence or under Hand checks is not read", () => {
+  const fenced = edgesRun("```\nDepends on acme/api#B\n```\n", "");
+  assert.deepEqual(fenced, { status: 0, lines: [], err: "" });
+  const hand = edgesRun("- Depends on acme/api#A\n\n## Hand checks\n\n- Depends on acme/api#B\n", "acme/api#A\n");
+  assert.deepEqual(hand, { status: 0, lines: [], err: "" });
+});
+
 test("an unreadable body, a bad --mode and a missing flag value exit 2 with one stderr line", () => {
   const root = tmp("cib-usage-");
   const bodyFile = path.join(root, "body.md");

@@ -6,6 +6,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { parseFrontmatter } = require("../../../scripts/frontmatter.js");
+const { sectionOf } = require("../../../tests/helpers/skill-lines.js");
 
 const PLUGIN = path.resolve(__dirname, "..");
 const AGENT = path.join(PLUGIN, "agents", "architect.md");
@@ -124,6 +125,62 @@ test("architect: a designSet is read at dir, grounds the ui candidates, parks a 
   ]) {
     assert.ok(text.includes(clause), `missing: ${clause}`);
   }
+});
+
+test("architect: the Repos input follows designSet and holds one entry per repo, and no Repos input reads readRoot alone", () => {
+  const text = agentText();
+  const inputs = sectionOf(text, "The brief");
+  const bullet = "- `Repos`: present only for a cross-repo brief, one `{ repo, readRoot, sourceGlobs, uiSurfaceGlobs, nonNegotiables, domainSkills }` per repo, with `repo` as `<owner>/<name>`";
+  assert.ok(inputs.includes(bullet), `missing: ${bullet}`);
+  assert.ok(inputs.indexOf("- `designSet`:") < inputs.indexOf("- `Repos`:"), "Repos follows designSet");
+  assert.ok(
+    inputs.includes("A prompt with no `Repos` input reads `readRoot` alone and returns no `repo` on any candidate."),
+    "the no-Repos sentence"
+  );
+});
+
+test("architect: the Repos rule holds once, after Layer, with per-repo reading, per-repo skills, the split and the layer-edge limit", () => {
+  const text = agentText();
+  assert.equal(text.split("**Repos.**").length - 1, 1, "**Repos.** appears once");
+  const rules = sectionOf(text, "Rules");
+  assert.ok(rules.indexOf("**Layer.**") < rules.indexOf("**Repos.**"), "Repos follows Layer");
+  assert.ok(rules.indexOf("**Repos.**") < rules.indexOf("**Invariants.**"), "Repos precedes Invariants");
+  for (const clause of [
+    "With a `Repos` input, every `readRoot`, `sourceGlobs`, `uiSurfaceGlobs`, `nonNegotiables` and `domainSkills` that another rule names, the overlay and `.project/` are those of the candidate's repo, because each repo's docs, driver and checks are its own.",
+    "Invoke each repo's `domainSkills` with the Skill tool before the first file of that repo is read.",
+    "read under `readRoot` and the one file at `impliedSurfacesPath`, and resolve every citation under `readRoot`",
+    "A file under another listed repo's `readRoot` may be read to learn what a candidate calls and is never cited by a candidate of another repo.",
+    "Each candidate names the one repo it changes in `repo`, as `<owner>/<name>`.",
+    "Work in two repos is returned as two candidates, one per repo, as the Layer rule splits layers, each with its own tag, the original's `disposition` and only that repo's work.",
+    "A layer edge orders candidates of one repo only, because the order between repos is the order of the brief's `## Repos` section.",
+    "A departure of a component is compared only with the `domainSkills` of the repo that holds the component, with its `path` under that repo's `readRoot`.",
+    "A `nonNegotiables` entry of one repo binds only that repo's candidates.",
+  ]) {
+    assert.ok(rules.includes(clause), `missing: ${clause}`);
+  }
+});
+
+test("architect: the candidate keys list an optional repo, and the reading refusal is per call", () => {
+  const text = agentText();
+  const returns = sectionOf(text, "What you return");
+  assert.ok(returns.includes("and optional `disposition`, `layer`, `edits` and `repo`"), "optional repo key");
+  const refuse = sectionOf(text, "What you refuse");
+  for (const clause of [
+    "Reading above a `readRoot`, running `find`, `grep` or `ls` against `/`, `~` or any directory above a `readRoot`, or searching for a file that is under no `readRoot` of the call.",
+    "A file not found under a repo's `readRoot` is reported as not found, and a candidate cites no file under another repo's `readRoot`, because that citation does not resolve in its repo.",
+  ]) {
+    assert.ok(refuse.includes(clause), `missing: ${clause}`);
+  }
+  assert.ok(!refuse.includes("or searching for a file that is not under it"), "the old single-root wording is gone");
+});
+
+test("architect: with Repos the tools line stays Read, Grep, Glob, Skill and the model stays opus at medium effort", () => {
+  const text = agentText();
+  const lines = text.split("\n");
+  const head = lines.slice(1, lines.indexOf("---", 1));
+  assert.ok(head.includes("tools: Read, Grep, Glob, Skill"));
+  assert.ok(head.includes("model: opus"));
+  assert.ok(head.includes("effort: medium"));
 });
 
 test("implied-surfaces reference: LF only, no BOM, ends with one newline, no dash sentence breaks", () => {
