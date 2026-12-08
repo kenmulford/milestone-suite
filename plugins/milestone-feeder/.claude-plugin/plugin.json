@@ -1,6 +1,6 @@
 {
   "name": "milestone-feeder",
-  "version": "2.3.1",
+  "version": "2.3.2",
   "description": "Turns a brief into a milestone and its issues.",
   "author": { "name": "Ken Mulford" },
   "license": "MIT",

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.0
+
+- `driver.json` gains `versionFiles`, the files the version commit sets, with the default `.claude-plugin/plugin.json`, and `read-config.js` checks that every key is a relative path with no `..` segment and every entry names its version by exactly one of `json` and `pattern`, because a repo that keeps its version outside `.claude-plugin/plugin.json` had no way to name it.
+- `version.js` sets the version in every `versionFiles` target and stops on a read failure before it writes any file, because a run that set one target and failed on the next left the targets disagreeing.
+- Step 8 of `solve-milestone` commits every file `version.js` lists and ends the run with `🔴 Version not set: <reason>` before step 9 when the version cannot be set, because a run used to reach the review with a version it never set.
+- `ready` stops before the pull request when a version file disagrees with the version in the milestone title, because the pull request would otherwise ship a release whose files name another version.
+- Existing users: a repo that keeps its version outside `.claude-plugin/plugin.json` adds `versionFiles` to `driver.json` or runs `/milestone-bootstrapper:plan`, and the run sets those files in its version commit.
+- Existing users: a version that cannot be set now ends the run before the review, and a mismatched version file stops `ready` before the pull request.
+- Existing users: needs Node 26 or later.
+
 ## 2.6.1
 
 - The two `tests/destination.test.js` tests that kill a command at its timeout, and the one that joins a worker whose word expires, wait on the state they assert instead of a wall-clock window, because they failed on loaded machines and on the Windows CI runner.

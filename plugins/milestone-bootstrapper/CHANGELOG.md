@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0
+
+- `plan` proposes `versionFiles` from the repo's stack through the new row of `entries.md` after `versioning` and writes it with `write-config.js`, and a repo whose version comes from git tags or a build tool gets no entry, because the driver sets only the files `driver.json` names.
+- Existing users: needs Node 26 or later.
+
 ## 1.3.1
 
 - The `driver.schema.json` copy follows the contract, because the contract's `quickIssueGate` meaning changed.
