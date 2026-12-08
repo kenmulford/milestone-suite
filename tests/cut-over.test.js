@@ -23,7 +23,7 @@ const DESCRIPTIONS = {
 };
 const PLUGINS = Object.keys(DESCRIPTIONS);
 
-// The release of the version files and Node 26 milestone; the next release moves these values.
+// The release of the version patterns and docs patch in driver 2.7.1; the next release moves these values.
 const VERSIONS = {
   "milestone-bootstrapper": "1.4.1",
   "milestone-designer": "1.0.6",

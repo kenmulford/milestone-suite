@@ -731,6 +731,29 @@ test("a capture stays a version in full when a comment and trailing spaces follo
   }
 });
 
+// The three sources as they stood before the anchoring, so the confounder fixtures are shown to fail against them.
+const OLD_SOURCES = new Map([
+  [XCCONFIG, "^MARKETING_VERSION = (.*)$"],
+  [PBXPROJ, "MARKETING_VERSION = ([^;]*);"],
+  [GEM, String.raw`VERSION = "([^"]*)"`],
+]);
+
+test("the confounder fixtures fail against the sources before the anchoring", () => {
+  const targets = patternTargets().filter((t) => OLD_SOURCES.has(t.pattern));
+  assert.equal(targets.length, OLD_SOURCES.size);
+  for (const t of targets) {
+    const old = capturesOf(OLD_SOURCES.get(t.pattern), t.files[t.file]);
+    assert.notDeepEqual(old, t.captures, `${t.name}: the old source captured ${t.captures}`);
+    assert.deepEqual(capturesOf(t.pattern, t.files[t.file]), t.captures, t.name);
+  }
+  const unreadable = UNREADABLE.filter((u) => OLD_SOURCES.has(u.source));
+  assert.equal(unreadable.length, 2);
+  for (const u of unreadable) {
+    assert.notDeepEqual(capturesOf(OLD_SOURCES.get(u.source), u.text), [], u.name);
+    assert.deepEqual(capturesOf(u.source, u.text), [], u.name);
+  }
+});
+
 test("the decoys stay uncaptured and a file the edit type cannot read matches nothing", () => {
   const all = Object.assign({}, ...VERSION_CASES.map((c) => c.files));
   const captured = patternTargets().flatMap((t) =>
