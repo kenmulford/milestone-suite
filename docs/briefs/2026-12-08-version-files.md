@@ -22,7 +22,7 @@ One milestone. It ships as milestone-driver 2.7.0 and milestone-bootstrapper 1.4
 
 - `contracts/driver.schema.json` gains `versionFiles`, type `object`, default null, after `versioning`. Each key is a repo-relative path. Each value holds exactly one of these two keys:
   - `json`: an array of JSON Pointers ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)). A pointer is used because the version inside `package-lock.json` sits under the empty key `""` (`/packages//version`), which a dotted path cannot name.
-  - `pattern`: a JavaScript regular expression source with exactly one capturing group, compiled with the flags `gm`. Every match's group is the version. XML, plist, TOML, Ruby and xcconfig files use `pattern`, because Node 22 has no built-in parser for XML, plist or TOML (CLAUDE.md: built-ins only).
+  - `pattern`: a JavaScript regular expression source with exactly one capturing group, compiled with the flags `gm`. Every match's group is the version. XML, plist, TOML, Ruby and xcconfig files use `pattern`, because a pattern works on any text format and the suite adds no parser package (CLAUDE.md: built-ins only).
 - Without `versionFiles`, the targets are `{".claude-plugin/plugin.json": {"json": ["/version"]}}` when that file exists, and none otherwise. Plugin repos therefore keep today's behavior. A `versionFiles` value replaces the default entirely.
 - `versioning` keeps its key and its type:
   - `false` sets nothing.
@@ -79,6 +79,22 @@ One milestone. It ships as milestone-driver 2.7.0 and milestone-bootstrapper 1.4
 - `plan` writes the value through `write-config.js driver --set versionFiles=<json>`, which already accepts an object.
 - `.project/conventions.md` `## Versioning` stays a human-written heading. `plan` reads it as evidence and never writes it.
 
+## 5. The suite runs on Node 26
+
+Ken, 2026-12-08: "we should be using node 26, not 22." Node 26 entered LTS in October 2026 and reaches end of life in April 2029 ([Node.js release schedule](https://nodejs.org/en/blog/announcements/evolving-the-nodejs-release-schedule)). Node 22 is in maintenance until 2027-04-30 ([NodeSource](https://nodesource.com/blog/nodejs-versions-lts-eol-outdated-release-risks)). The development Mac runs v26.12.1.
+
+- `.github/workflows/ci.yml`: both `node-version: 22` become `26`. The README floor states only what CI tests.
+- These lines say Node 26 in place of Node 22:
+  - the built-ins line of CLAUDE.md
+  - `.project/environment.md`
+  - both lines of `.project/library-manifest.md`
+  - the matching lines of `.milestone-config/bootstrap-plan.md`
+  - the `nonNegotiables` line of `.milestone-config/driver.json`
+  - `docs/live-check.md`
+- "Node 22 or later" becomes "Node 26 or later" in the root README and the five plugin READMEs.
+- The `node --test test/` check in `driver-docs.test.js` is run on Node 26. Its message names the version it fails on there. The section it reads changes if the command now passes.
+- These stay as they are: profile values in test fixtures such as `"Node 22 only"`, the `Node 22` example of the bootstrapper's `check` skill, CHANGELOG history and older briefs. They are data or a record, not a pin.
+
 ## Tests
 
 - `plugins/milestone-driver/tests/read-config.test.js`: each exit 3 case of section 1, and a valid value printed in key order.
@@ -91,6 +107,7 @@ One milestone. It ships as milestone-driver 2.7.0 and milestone-bootstrapper 1.4
 - `plugins/milestone-driver/tests/engine/ready.test.js`: a file that differs from `version.json` returns `stop` before any gate runs. A missing `version.json` checks nothing.
 - `plugins/milestone-driver/tests/run-skills.test.js`: step 8's red line, its quoted-files add and restore lines, and the removed "no gate" sentence.
 - `tests/schemas.test.js`: `versionFiles` joins the driver keys.
+- `tests/ci-workflow.test.js` pins `node-version: 26` and names Node 26 in its test title. The README tests of the five plugins (`skeleton.test.js`, `docs.test.js`, `driver-docs.test.js`) pin "Node 26 or later".
 - Bootstrapper `entries.test.js`: the row and its order. A fixture per table row proves the proposed pattern matches the intended value and nothing else, including a `pyproject.toml` that also holds `[tool.poetry] version`.
 
 ## Release
@@ -108,6 +125,7 @@ One milestone. It ships as milestone-driver 2.7.0 and milestone-bootstrapper 1.4
 - The driver entry holds two `Existing users:` lines:
   - A repo that keeps its version outside `.claude-plugin/plugin.json` adds `versionFiles` to `driver.json`, or runs `/milestone-bootstrapper:plan`, and the run sets those files in its version commit.
   - A version that cannot be set now ends the run before the review, and a mismatched version file stops `ready` before the pull request.
+- Every plugin's entry holds `Existing users: needs Node 26 or later.`
 
 ## Names consumer repos will hold
 
