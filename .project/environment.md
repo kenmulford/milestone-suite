@@ -24,7 +24,7 @@ GitHub, through the `gh` CLI and the GitHub MCP tools. Trello is optional, throu
 
 ## Runtime & hosting
 Pin the runtime and language versions the app needs and the regions it runs in.
-Node 22 inside Claude Code. CI installs Claude Code for `preflight`.
+Node 26 inside Claude Code. CI installs Claude Code for `preflight`.
 
 ## Deployment targets
 Pin where the app is deployed and who hosts it.

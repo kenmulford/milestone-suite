@@ -2,7 +2,7 @@
 
 Turns one brief into one reviewed plan file, then deploys exactly those issues and their milestone to GitHub. A rerun never duplicates, reopens or overwrites what it did not write. Agents judge, and scripts render, check and write.
 
-Needs Claude Code 2.1.299 or later and Node 22 or later.
+Needs Claude Code 2.1.299 or later and Node 26 or later.
 
     /plugin install milestone-feeder --marketplace kenmulford/milestone-suite
 

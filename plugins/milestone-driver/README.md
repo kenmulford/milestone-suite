@@ -2,7 +2,7 @@
 
 Drives a GitHub milestone from triage to a merged pull request with nobody present. It checks each issue for gaps, builds the buildable ones with a test-first implementer agent, gates and reviews the result, opens one pull request into your integration branch and merges it when CI is green. An issue it cannot build is parked with a question and a default, and the run goes on with the rest.
 
-Needs Claude Code 2.1.299 or later and Node 22 or later.
+Needs Claude Code 2.1.299 or later and Node 26 or later.
 
     /plugin install milestone-driver --marketplace kenmulford/milestone-suite
 
