@@ -23,12 +23,12 @@ const DESCRIPTIONS = {
 };
 const PLUGINS = Object.keys(DESCRIPTIONS);
 
-// The release of the shorter-runs milestone; the next release moves these values.
+// The release of the record-answers milestone; the next release moves these values.
 const VERSIONS = {
   "milestone-bootstrapper": "1.3.1",
   "milestone-designer": "1.0.4",
   "milestone-feeder": "2.3.1",
-  "milestone-driver": "2.5.0",
+  "milestone-driver": "2.6.0",
   "milestone-coherence-reviewer": "1.1.1",
 };
 

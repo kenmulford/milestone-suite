@@ -73,6 +73,7 @@ const FIXED_RED = [
   "\u{1F534} #<n> parked: <question> Default: <default>",
   "\u{1F534} #<n> blocked after <tries> of 3 tries: <failure> Default: the issue stays open and the next run builds it again.",
   "\u{1F534} #<n> departure: <departure line> Default: the framework's own answer is kept and the existing component is not touched.",
+  "\u{1F534} conflict: <id> asks for <text>, #<n> says \"<criterion>\". Default: the criterion stands.",
 ];
 
 const MERGE = 'gh pr merge "<pr>" --squash --delete-branch --match-head-commit "<sha>"';
@@ -300,7 +301,7 @@ test("step 9 runs the brief, the range, the gate and the review in one turn, the
   const nine = stepOf(M.body, 9);
   const spans = spansOf(nine);
   const at = (needle) => spans.findIndex((s) => s.includes(needle));
-  const order = ["engine.js\" brief --run", "finish.js\" range", "gate.js\" --run", "finish.js\" write", "engine.js\" fold --fix", "finish.js\" update", "engine.js\" fold --redesign", "engine.js\" fold --halt"];
+  const order = ["engine.js\" brief --run", "finish.js\" range", "gate.js\" --run", "finish.js\" write", "engine.js\" fold --fix", "finish.js\" update --run \"<run branch>\" --round \"<k>\"", "engine.js\" fold --redesign", "engine.js\" fold --halt"];
   const found = order.map(at);
   assert.ok(found.every((i) => i >= 0), JSON.stringify(found));
   assert.deepEqual([...found].sort((a, b) => a - b), found);
@@ -813,4 +814,49 @@ test("each skill that reads another skill says what the plugin-root variable sta
 test("a refused redesign names bound, and a Write to an existing file is read first", () => {
   contains(itemOf(stepOf(M.body, 9), 7), ["A redesign refused with `bound` changes nothing, and the loop goes on, and any other exit 1 is the red line of item 8"]);
   contains(sectionOf(M.body, "Values"), ["Before a Write to a file that exists, Read it once first, because the Write tool refuses to overwrite an unread file"]);
+});
+
+const RECORD = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/finish.js" update --run "<run branch>" --record --round "<round>" --answers "<run folder>/record-<round>.json" --repo "<root>"';
+const CONFLICT_RED = "\u{1F534} conflict: <id> asks for <text>, #<n> says \"<criterion>\". Default: the criterion stands.";
+
+test("step 9 item 5a runs the brief line, answers fixed and open from restated, records them in one call and goes to ready with no review", () => {
+  const nine = stepOf(M.body, 9);
+  const start = nine.indexOf("\n5a. ");
+  const end = nine.indexOf("\n6. ");
+  assert.ok(start > nine.indexOf("\n5. ") && end > start, "item 5a stands between item 5 and item 6");
+  const a = nine.slice(start, end);
+  assert.deepEqual(spansOf(a), [RECORD]);
+  ascending(a, [
+    "Run the brief line of item 1 and read `restated` of its output, because a writer can edit a folded issue's body while the review and the gate run",
+    "With `restated` empty, or with no entry or finding below that matches, write no `record-<round>.json`, run no `finish.js update` and go on to item 6",
+    "Read `<round>`, the `round` of `<run folder>/finish.json`, with the Read tool",
+    "`fixed` for each open entry of the fix list with `mustFix` true whose `where` starts with the absolute path of the `issue-<n>.md` file of the run folder followed by a space or the end, for an `<n>` that `restated` lists, because the finding judged the code against a criterion the person has since changed",
+    "`open` for each finding in the state `decision` of `<run folder>/finish.json` whose `Conflict:` line in the output of the log line of item 3 names an issue that `restated` lists, because the person changed the criterion and the next round builds what the finding asked for",
+    "`Conflict: <id> (#<n> \"<opening words of the criterion>\")`",
+    "An entry whose `where` names a source file or a gate command, and a `decision` finding whose `Conflict:` line names an issue outside `restated`, are left as they are, because `--record` closes only a finding about a criterion the person changed",
+    "to `<run folder>/record-<round>.json` with the Write tool and record them in one call, because `--record` takes no `--introduced` and needs `<round>`",
+    "A call that exits with a code other than 0 is one red line holding its `stop`, `error` or stderr text, and the run ends with nothing pushed",
+    `\`${RECORD}\``,
+    "build the list again by item 5",
+    "A list with no entry whose `mustFix` is true goes to step 10 by item 9 with no review between `--record` and `ready`, because the person who restates a criterion vouches the code meets it",
+    "The main session edits a folded issue's body only to write a person's words from this session, quoted with their date in the edit, because otherwise a run could rewrite a criterion to fit its code and close its own finding",
+  ]);
+  assert.ok(!a.includes("--introduced \""), "the record line gives no --introduced");
+});
+
+test("the red lines list the conflict line of prBody byte for byte, and the board prints it from pr-body.md only for a run that reached ready", () => {
+  assert.ok(redLines(M.body).includes(CONFLICT_RED));
+  assert.ok(read(path.join(PLUGIN, "scripts", "engine", "ready.js")).includes('`\u{1F534} conflict: ${f.id} asks for ${span(f.text)}, #${c.n} says "${c.criterion}". Default: the criterion stands.\\n`'));
+  const board = sectionOf(M.body, "Final board");
+  const bullets = board.split("\n").filter((l) => l.startsWith("- "));
+  const at = bullets.findIndex((b) => b.includes("One red line for every parked question"));
+  assert.ok(at >= 0 && bullets.length === at + 2, "one bullet after the parked-question bullet");
+  const bullet = bullets[at + 1];
+  contains(bullet, [
+    "`<run folder>/pr-body.md` with the Read tool",
+    "each line of it that is the conflict line of the red lines as one red line, folded to one line",
+    "Only when `ready` exited 0 in this run or the run entered at 13 or 15",
+    "because a run folder outlives a run and a `pr-body.md` of an earlier run on the same branch holds that run's lines",
+    "prints nothing when `pr-body.md` is missing or holds no conflict line, and nothing for a run that did not reach `ready`",
+  ]);
 });
