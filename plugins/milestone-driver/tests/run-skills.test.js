@@ -784,6 +784,33 @@ test("the brief before build holds a changed issue, drops an outside one and an 
   ]);
 });
 
+test("the launch of step 5 leaves out an issue whose cross-repo dependency is open or unreadable, with one notice per entry, and solve-issue holds neither notice", () => {
+  const five = stepOf(M.body, 5);
+  const OPEN = "`Notice: #<n> waits on <owner>/<name>#<m>, which is open.`";
+  const UNREAD = "`Notice: #<n> waits on <owner>/<name>#<m>, whose state could not be read.`";
+  const HOLD = "The launch also leaves out each issue that an entry of `waits` lists with a `state` other than `closed`, held as an issue of `changed` is, and an issue whose `waits` entries are all `closed` stays in the launch, because building ahead of a dependency that is open or unread can ship a client before its API.";
+  contains(five, [
+    HOLD,
+    `Each \`waits\` entry whose \`state\` is \`open\` prints ${OPEN}`,
+    `each whose \`state\` is \`unknown\`, or any value other than \`open\` and \`closed\`, prints ${UNREAD}, because the hold fails closed`,
+    "with `<n>` the `issue`, `<owner>/<name>` the `repo` and `<m>` the `number` of the entry",
+    "once per entry, so an issue with two such entries prints two notices and is left out once",
+    "An issue in `changed` and in `waits` prints both notices, because each names its own reason",
+    "An entry whose `issue` the `folded` list holds prints nothing, because that issue is built already and `build` refuses it, and an empty `waits` holds no issue and prints no notice",
+    "The hold reads `waits` alone and never `edges` or `dependsOn`, because the existing `dependsOn` rule holds same-repo dependents",
+    "A waiting issue is still triaged, remediated and parked as before, and only the `build` launch leaves it out, because the hold is a board notice and the run never waits on a person",
+    "the final board lists each held issue as `#<n> not built.`",
+  ]);
+  const changedEnd = five.indexOf("`Notice: #<n> changed after its triage, so it was not built in this run.` and an issue the brief no longer lists is dropped.");
+  const ends = five.indexOf("With no such issue and nothing folded the run ends.");
+  assert.ok(changedEnd >= 0 && ends > changedEnd, "the existing sentences keep their order");
+  for (const s of [HOLD, OPEN, UNREAD]) {
+    const at = five.indexOf(s);
+    assert.ok(at > changedEnd && at < ends, `${s} stands after the changed notice sentence and before the end sentence`);
+  }
+  for (const s of [OPEN, UNREAD, "waits on <owner>"]) assert.ok(!I.body.includes(s), `solve-issue holds no ${s}`);
+});
+
 test("an entry runs the profile steps first, an entry at 8 and 10 runs the brief, and the sha at 13 and 14 is read from finish.json", () => {
   const entries = sectionOf(M.body, "Entries");
   contains(entries, [
