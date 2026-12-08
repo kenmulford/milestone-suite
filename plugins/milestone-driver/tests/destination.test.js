@@ -614,7 +614,7 @@ test("a call that joined a worker whose word expires meanwhile ends with a refus
   for (const status of ["running", "waiting"]) {
     const w = world();
     profile(w, { Tablet: { cmd: counted(w, "t") } });
-    strayWord(w, status, Date.now() + 400);
+    strayWord(w, status, Date.now() + 3000);
     const started = Date.now();
     refused(await inproc(w, {}, { waitMs: 20000 }), 2, /ended without a result/);
     assert.ok(Date.now() - started < 10000, status);
@@ -739,9 +739,11 @@ test("the lock files are gone after a pass, a fail, a timeout, a missing shell a
 test("a command that outlasts the timeout is killed with its children and recorded as timeout with exit 1", { ...POSIX, timeout: 60000 }, async () => {
   const w = world();
   profile(w, { Tablet: { cmd: cmd(w, "hold", w.file("pid")) } });
-  const r = await inproc(w, {}, { timeoutMs: 400 });
+  // The timer starts at spawn, so a loaded probe needs a window that outlasts its boot before the pid file exists.
+  const r = await inproc(w, {}, { timeoutMs: 5000 });
   assert.deepEqual(ok(r, 1), { status: "timeout", exitCode: 1, log: logPath(w, 7, 1), left: 5 });
   assert.deepEqual(readRuns(w).runs[0], { issue: 7, destination: "Tablet", phase: "build-1", tests: TESTS, status: "timeout", exitCode: 1, log: logPath(w, 7, 1) });
+  await waitFor(() => fs.existsSync(w.file("pid")) && fs.readFileSync(w.file("pid"), "utf8") !== "");
   await waitFor(() => !alive(Number(fs.readFileSync(w.file("pid"), "utf8"))));
   lockGone(w);
 });
@@ -750,10 +752,12 @@ test("a command that ignores SIGTERM is killed with SIGKILL after 2000 ms", { ..
   const w = world();
   profile(w, { Tablet: { cmd: cmd(w, "stubborn", w.file("pid")) } });
   const started = Date.now();
-  const r = await inproc(w, {}, { timeoutMs: 400 });
+  const r = await inproc(w, {}, { timeoutMs: 5000 });
   assert.equal(ok(r, 1).status, "timeout");
-  assert.ok(Date.now() - started >= 2300, `${Date.now() - started} ms`);
-  assert.ok(!alive(Number(fs.readFileSync(w.file("pid"), "utf8"))));
+  assert.ok(Date.now() - started >= 6900, `${Date.now() - started} ms`);
+  await waitFor(() => fs.existsSync(w.file("pid")) && fs.readFileSync(w.file("pid"), "utf8") !== "");
+  // A killed grandchild can still exist until init reaps it.
+  await waitFor(() => !alive(Number(fs.readFileSync(w.file("pid"), "utf8"))));
   lockGone(w);
 });
 
