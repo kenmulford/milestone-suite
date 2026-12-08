@@ -740,7 +740,7 @@ test("a command that outlasts the timeout is killed with its children and record
   const w = world();
   profile(w, { Tablet: { cmd: cmd(w, "hold", w.file("pid")) } });
   // The timer starts at spawn, so a loaded probe needs a window that outlasts its boot before the pid file exists.
-  const r = await inproc(w, {}, { timeoutMs: 5000 });
+  const r = await inproc(w, {}, { timeoutMs: 5000, waitMs: 20000 });
   assert.deepEqual(ok(r, 1), { status: "timeout", exitCode: 1, log: logPath(w, 7, 1), left: 5 });
   assert.deepEqual(readRuns(w).runs[0], { issue: 7, destination: "Tablet", phase: "build-1", tests: TESTS, status: "timeout", exitCode: 1, log: logPath(w, 7, 1) });
   await waitFor(() => fs.existsSync(w.file("pid")) && fs.readFileSync(w.file("pid"), "utf8") !== "");
@@ -752,7 +752,7 @@ test("a command that ignores SIGTERM is killed with SIGKILL after 2000 ms", { ..
   const w = world();
   profile(w, { Tablet: { cmd: cmd(w, "stubborn", w.file("pid")) } });
   const started = Date.now();
-  const r = await inproc(w, {}, { timeoutMs: 5000 });
+  const r = await inproc(w, {}, { timeoutMs: 5000, waitMs: 20000 });
   assert.equal(ok(r, 1).status, "timeout");
   assert.ok(Date.now() - started >= 6900, `${Date.now() - started} ms`);
   await waitFor(() => fs.existsSync(w.file("pid")) && fs.readFileSync(w.file("pid"), "utf8") !== "");
