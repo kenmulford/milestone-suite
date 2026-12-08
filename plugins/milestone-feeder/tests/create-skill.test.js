@@ -587,7 +587,7 @@ test("every new stop line and command span of the repo group text sits in the fi
   assert.deepEqual(skill.loopSteps().map(([, name]) => name), LOOP);
 });
 
-const PARENT_STEPS = ["Probe and find the list", "Find the card", "Resolve the marks", "Make the card", "Write the back-link"];
+const PARENT_STEPS = ["Probe and find the list", "Find the card", "Resolve the marks", "Make the card", "Write the back-link", "Comment on the planning card"];
 const parentCard = () => readText(PARENT_CARD_FILE);
 
 // The text of one numbered step of parent-card.md, from its bold name to the next step.
@@ -599,14 +599,14 @@ function parentStep(n) {
   return chunk;
 }
 
-test("parent-card.md holds the five steps in order and takes the inputs that step 5 of SKILL.md hands it, on the one plan file", () => {
+test("parent-card.md holds the six steps in order and takes the inputs that step 5 of SKILL.md hands it, on the one plan file", () => {
   const text = parentCard();
   const names = [...text.matchAll(/^(\d+)\. \*\*(.+?)\.\*\*/gm)];
   assert.deepEqual(
     names.map((m) => [Number(m[1]), m[2]]),
     PARENT_STEPS.map((n, i) => [i + 1, n]),
   );
-  has(text, "The inputs are `boardId`, the `lists.queue` name (default `Queue`), `customField.name`, `customField.value`, the parent number, the `<name>` of each repo in `repo` line order and `milestoneTitle`.");
+  has(text, "The inputs are `boardId`, the `lists.queue` name (default `Queue`), `customField.name`, `customField.value`, the parent number, the `<name>` of each repo in `repo` line order, `planningCard` (null when absent) and `milestoneTitle`.");
   has(text, "and runs on the one `<plan file>` of the loop, because the labels and the table are per repo");
   has(text, "`<plugin root>` in a path below is the plugin root that `create` names when it sends you here");
   has(text, "The home repo's `labels` key is not applied, because the card's labels are one per repo");
@@ -616,7 +616,7 @@ test("parent-card.md holds the five steps in order and takes the inputs that ste
 
 test("parent-card.md calls the tools in the order of the steps and none that moves a card or creates a list, a custom field or an option", () => {
   const text = parentCard();
-  const order = ["get_health", "get_lists", "get_board_labels", "get_board_custom_fields", "create_label", "add_card_to_list", "update_card_custom_field"].map((t) => `mcp__trello__${t}`);
+  const order = ["get_health", "get_lists", "get_board_labels", "get_board_custom_fields", "create_label", "add_card_to_list", "update_card_custom_field", "get_card_comments", "add_comment"].map((t) => `mcp__trello__${t}`);
   ascending(text, order);
   assert.deepEqual([...new Set(text.match(/mcp__trello__[a-z_]+/g))].sort(), [...order].sort());
   assert.ok(!text.includes("mcp__trello__move_card"));
@@ -702,6 +702,24 @@ test("step 5 runs the parent line of SKILL.md that ends in the card URL, and a c
   const parentLine = spanIn("Mirror to Trello", 'deploy.js" parent "<plan file>" "<card url>"');
   assert.ok(parentLine.endsWith('"<card url>"'), parentLine);
   assert.ok(!parentCard().includes("deploy.js\" parent \""), "parent-card.md holds no command with the plugin variable of SKILL.md");
+});
+
+test("step 6 reads the planning card's comments before it adds the one comment, and a missing planning card, a missing parent card URL or a failed call changes nothing else", () => {
+  const text = parentCard();
+  const s6 = parentStep(6);
+  ascending(text, ['run the `parent` line of step 5 of `SKILL.md` that ends in `"<card url>"`', "6. **Comment on the planning card.**"]);
+  ascending(s6, ["mcp__trello__get_card_comments", "mcp__trello__add_comment"]);
+  assert.equal(s6.split("mcp__trello__add_comment").length - 1, 2, "add_comment is named in the no-call clause and in the call clause only");
+  for (const tool of ["update_comment", "delete_comment"]) assert.ok(!text.includes(`mcp__trello__${tool}`), tool);
+  assert.ok(!/[–—]/.test(text), "no dash glyph");
+  has(s6, "With `planningCard` null, or with no parent card URL because an earlier step ended on its printed line, make no call and print no line");
+  has(s6, "the segment after `/c/` of the `planningCard` URL, and call `mcp__trello__get_card_comments` with it as `cardId`");
+  has(s6, "A comment whose text contains the parent card URL ends the step with no `mcp__trello__add_comment` call and no printed line, because a rerun finds the URL already there.");
+  has(s6, "call `mcp__trello__add_comment` once with the planning card id as `cardId` and `Parent card: <parent card url>` as `text`, because the comment is the planning card's link to the work");
+  has(s6, "A failed `get_card_comments` or `add_comment` call prints `Trello: planning card comment skipped: <error>`, and a failed read is followed by no `add_comment` call, because a comment may already exist.");
+  has(s6, "The id, the URL and every comment text the board returns enter only an MCP argument or a comparison, never a command line.");
+  has(skill.stepText("Check the plan file"), "`home` and `planningCard` (null when absent)");
+  has(skill.stepText("Mirror to Trello"), "`planningCard` (null when absent) and `milestoneTitle`");
 });
 
 test("this test file requires only node: modules and files of the repo", () => {
