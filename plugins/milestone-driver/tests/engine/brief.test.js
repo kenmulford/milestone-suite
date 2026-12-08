@@ -43,7 +43,7 @@ test("run mode writes the three files and prints the line with every field", T, 
     5: [comment("ken", "c1\r\nline"), comment("outsider", "bad"), comment("weird", "no lookup"), comment("a b", "bad login"), comment(null, "ghost"), comment("writer", "w1", "2026-01-04T00:00:00Z")],
   };
   const out = ok(w, { ...BASIC, comments });
-  assert.deepEqual(Object.keys(out), ["runFolder", "mode", "files", "issues", "folded", "edges", "changed", "outside", "omitted"]);
+  assert.deepEqual(Object.keys(out), ["runFolder", "mode", "files", "issues", "folded", "edges", "changed", "restated", "outside", "omitted"]);
   assert.equal(out.runFolder, folderOf(w));
   assert.equal(out.mode, "run");
   assert.deepEqual(names(out), ["issue-5.md", "issue-6.md", "milestone.md", "range.diff"]);
@@ -52,6 +52,7 @@ test("run mode writes the three files and prints the line with every field", T, 
   assert.deepEqual(out.folded, []);
   assert.deepEqual(out.edges, [{ issue: 6, dependsOn: [5] }]);
   assert.deepEqual(out.changed, []);
+  assert.deepEqual(out.restated, []);
   assert.deepEqual(out.outside, [{ number: 6, login: "stranger" }]);
   assert.equal(out.omitted, 4);
   assert.equal(
@@ -138,6 +139,103 @@ test("a folded issue keeps its file and its recorded hash; a folded outside issu
   assert.ok(read(inside.runFolder, "issue-5.md").includes("## Body\nBody text"));
 });
 
+// Issue 5 is briefed once, then folded: the state a second brief of the run finds.
+function foldedFive() {
+  const w = world();
+  const first = ok(w, BASIC);
+  S.plantLocal(w, BASE, ["built\n\nIssue: #5"], "origin/main");
+  return { w, folder: first.runFolder, kept: read(first.runFolder, "issue-5.md"), hash: JSON.parse(read(first.runFolder, "bodies.json"))["5"] };
+}
+const editedBy = (editor, body = "a person's edit\n") => ({ 5: { body, lastEditedAt: "2026-01-05T00:00:00Z", editor } });
+const user = (login) => ({ __typename: "User", login });
+
+test("a writer's edit of a folded issue's body rewrites its file, records the new hash and lists the issue in restated", T, () => {
+  const { w, folder, kept, hash } = foldedFive();
+  const comments = { 5: [comment("writer", "after the edit", "2026-01-06T00:00:00Z"), comment("outsider", "never shown")] };
+  const out = ok(w, { ...BASIC, comments, edit: editedBy(user("writer")) });
+  assert.deepEqual(out.folded, [5]);
+  assert.deepEqual(out.restated, [5]);
+  assert.deepEqual(out.changed, []);
+  assert.ok(names(out).includes("issue-5.md"));
+  const text = read(folder, "issue-5.md");
+  assert.notEqual(text, kept);
+  assert.equal(text, "# #5 Five\n\nLabels: a, b\n\n## Body\na person's edit\n\n\n## Comments\n\n### writer 2026-01-06T00:00:00Z\nafter the edit\n");
+  const recorded = JSON.parse(read(folder, "bodies.json"));
+  assert.equal(recorded["5"], hashOf("a person's edit\n"));
+  assert.notEqual(recorded["5"], hash);
+  const again = ok(w, { ...BASIC, comments, edit: editedBy(user("writer")) });
+  assert.deepEqual(again.restated, []);
+  assert.equal(read(folder, "issue-5.md"), text);
+});
+
+test("restated holds the numbers ascending, right after changed", T, () => {
+  const w = world();
+  const issues = [issue(7), issue(5), issue(6)];
+  ok(w, { issues });
+  S.plantLocal(w, BASE, ["built\n\nIssue: #7\n", "built\n\nIssue: #5\n"], "origin/main");
+  const edit = { 7: { body: "seven", lastEditedAt: "2026-01-05T00:00:00Z", editor: user("writer") }, 5: { body: "five", lastEditedAt: "2026-01-05T00:00:00Z", editor: user("writer") } };
+  const out = ok(w, { issues, edit, perms: { writer: "write" } });
+  assert.deepEqual(out.restated, [5, 7]);
+  const keys = Object.keys(out);
+  assert.equal(keys[keys.indexOf("changed") + 1], "restated");
+});
+
+test("an edit by an account without write access, a deleted account or a failed permission read keeps the file and the hash of a folded issue", T, () => {
+  for (const [name, editor] of [["no write access", user("stranger")], ["deleted account", null], ["failed permission read", user("unlisted")]]) {
+    const { w, folder, kept, hash } = foldedFive();
+    const out = ok(w, { ...BASIC, edit: editedBy(editor) });
+    assert.deepEqual(out.restated, [], name);
+    assert.ok(!names(out).includes("issue-5.md"), name);
+    assert.equal(read(folder, "issue-5.md"), kept, name);
+    assert.equal(JSON.parse(read(folder, "bodies.json"))["5"], hash, name);
+  }
+  const { w, folder, kept } = foldedFive();
+  const out = ok(w, { ...BASIC, comments: { 5: [comment("writer", "seen it", "2026-01-06T00:00:00Z")] }, edit: editedBy(user("stranger")) });
+  assert.deepEqual(out.outside.filter((o) => o.number === 5), []);
+  assert.deepEqual(out.restated, []);
+  assert.equal(read(folder, "issue-5.md"), kept);
+});
+
+test("a folded issue whose body hash is unchanged, with no recorded hash, whose comments alone changed or that is outside keeps its file and is not restated", T, () => {
+  const { w, folder, kept } = foldedFive();
+  assert.deepEqual(ok(w, BASIC).restated, []);
+  assert.deepEqual(ok(w, { ...BASIC, comments: { 5: [comment("writer", "new note", "2026-01-06T00:00:00Z")] }, edit: { 5: { lastEditedAt: "2026-01-05T00:00:00Z", editor: user("writer") } } }).restated, []);
+  assert.equal(read(folder, "issue-5.md"), kept);
+
+  fs.writeFileSync(path.join(folder, "bodies.json"), "{}\n");
+  assert.deepEqual(ok(w, { ...BASIC, edit: editedBy(user("writer")) }).restated, []);
+  assert.equal(read(folder, "issue-5.md"), kept);
+  assert.equal(JSON.parse(read(folder, "bodies.json"))["5"], undefined);
+
+  const out = foldedFive();
+  const events = { 5: [{ event: "renamed", actor: { login: "stranger" }, created_at: "2026-01-09T00:00:00Z" }] };
+  const renamed = ok(out.w, { ...BASIC, events, edit: editedBy(user("writer")) });
+  assert.deepEqual(renamed.outside, [{ number: 5, login: "stranger" }, { number: 6, login: "stranger" }]);
+  assert.deepEqual(renamed.restated, []);
+  assert.equal(read(out.folder, "issue-5.md"), out.kept);
+  assert.equal(JSON.parse(read(out.folder, "bodies.json"))["5"], out.hash);
+});
+
+test("restated is empty for a brief with no open issue and an unfolded issue is never restated", T, () => {
+  const w = world();
+  assert.deepEqual(ok(w, { issues: [issue(5, { state: "closed" })] }).restated, []);
+  ok(w, { issues: [FIVE] });
+  const out = ok(w, { issues: [FIVE], edit: editedBy(user("writer")), perms: { writer: "write" } });
+  assert.deepEqual(out.changed, [5]);
+  assert.deepEqual(out.restated, []);
+});
+
+test("a rewritten file of a folded issue is written through the link check", POSIX, () => {
+  const { w, folder, hash } = foldedFive();
+  const real = path.join(w.home, "real.md");
+  fs.writeFileSync(real, "keep\n");
+  fs.rmSync(path.join(folder, "issue-5.md"));
+  fs.symlinkSync(real, path.join(folder, "issue-5.md"));
+  S.stopped(brief(w, { ...BASIC, edit: editedBy(user("writer")) }).r, /issue-5\.md/);
+  assert.equal(fs.readFileSync(real, "utf8"), "keep\n");
+  assert.equal(JSON.parse(read(folder, "bodies.json"))["5"], hash);
+});
+
 test("--milestone and --issue write into triage-<number>, no range.diff, read no run branch and fold nothing", T, () => {
   const w = world({ branch: false });
   const viaMilestone = ok(w, BASIC, ["--milestone", "6"]);
@@ -196,7 +294,7 @@ test("a milestone with no open issue writes milestone.md and an empty range.diff
   const w = world();
   const out = ok(w, { issues: [issue(5, { state: "closed" })], description: "d" });
   assert.deepEqual(names(out), ["milestone.md", "range.diff"]);
-  assert.deepEqual([out.issues, out.folded, out.edges, out.changed, out.outside, out.omitted], [[], [], [], [], [], 0]);
+  assert.deepEqual([out.issues, out.folded, out.edges, out.changed, out.restated, out.outside, out.omitted], [[], [], [], [], [], [], 0]);
   assert.equal(read(out.runFolder, "range.diff"), "");
   assert.equal(read(out.runFolder, "milestone.md"), "d");
 });

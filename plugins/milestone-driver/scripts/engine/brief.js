@@ -181,7 +181,8 @@ function brief(repo, config, args) {
     const { f, isOut, login, writes } = examine(repo, item, permissions);
     const shown = f.comments.filter((c) => writes(c.author));
     omitted += f.comments.length - shown.length;
-    facts.set(item.number, { shown, isOut, title: f.title, body: f.body });
+    // `examine` read the editor's permission already, so this adds no gh call.
+    facts.set(item.number, { shown, isOut, title: f.title, body: f.body, editorWrites: writes(f.editor) });
     if (isOut) outside.push({ number: item.number, login });
     const dependsOn = parseEdges(item.number, f.body);
     if (dependsOn.length > 0) edges.push({ issue: item.number, dependsOn });
@@ -192,15 +193,20 @@ function brief(repo, config, args) {
   const recorded = readRunFile(repo, folder, BODIES);
   const bodies = isObject(recorded) ? { ...recorded } : {};
   const changed = [];
+  const restated = [];
   const writesList = [{ file: path.join(folder, "milestone.md"), text: description }];
   if (diff !== null) writesList.push({ file: path.join(folder, "range.diff"), text: diff });
   for (const item of open) {
     const file = path.join(folder, `issue-${item.number}.md`);
     const had = lstatOrNull(file) !== null;
-    const { shown, isOut, title, body } = facts.get(item.number);
+    const { shown, isOut, title, body, editorWrites } = facts.get(item.number);
     const hash = sha256(body);
     if (folded.has(item.number)) {
-      if (had) continue;
+      if (had) {
+        // `isOut` is not enough: a writer's comment after an outsider's edit makes the issue not outside, yet the edited text is still the outsider's.
+        if (isOut || !editorWrites || typeof bodies[item.number] !== "string" || bodies[item.number] === hash) continue;
+        restated.push(item.number);
+      }
       if (isOut) {
         writesList.push({ file, text: `# #${item.number} ${fold(title)}\n` });
         continue;
@@ -234,6 +240,7 @@ function brief(repo, config, args) {
     folded: [...folded].sort(byNumber),
     edges,
     changed,
+    restated: restated.sort(byNumber),
     outside,
     omitted,
   };
