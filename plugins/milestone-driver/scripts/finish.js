@@ -5,6 +5,7 @@
 //   write --run <branch> --round <k> --result <file> --repo <dir>      writes finish.json and, after a coherence run, the coherence write-up
 //   stamp --run <branch> --repo <dir>                                  moves the Reviewed: and Tree: lines of the write-up to HEAD
 //   update --run <branch> --round <k> --answers <file> --introduced <file> --repo <dir>   records a fix round in finish.json and stamps the write-up
+//   update --record --run <branch> --round <k> --answers <file> --repo <dir>   answers findings from a restated criterion: fixed closes only an issue-file finding, open reopens a decision finding, and commit, tree and round stay
 // stdout is one JSON line. {"error"} is a usage problem (exit 2), {"stop"} a refusal (exit 1), and a profile error prints on stderr alone (exit 3).
 
 const fs = require("node:fs");
@@ -28,7 +29,7 @@ const COMMANDS = {
   range: ["run"],
   write: ["run", "round", "result"],
   stamp: ["run"],
-  update: ["run", "round", "answers", "introduced"],
+  update: ["run", "round", "answers", "introduced", "record"],
 };
 const STATES = ["open", "fixed", "decision"];
 const FINISH_KEYS = ["commit", "tree", "round", "findings", "coherence", "notices"];
@@ -382,14 +383,19 @@ function inputFile(flags, name) {
 // A gate answer names no finding because gates.json holds the gates, a merge answer names none because a merge conflict of `ready` enters the fix list as merge-<k>, and a ci answer names none because red checks enter the fix list as ci-<pr>, so each is skipped after its shape is checked. checkFinish refuses a finding with such an id, so a skipped answer never hides a real one.
 const LIST_ONLY_ID = /^(?:gate|merge|ci)-/;
 
-function checkAnswers(list) {
+// Under --record an answer is fixed or open and names a finding, so a decision answer and a list-only id are stops: the record path has no fix round to settle either.
+function checkAnswers(list, record = false) {
   if (!Array.isArray(list)) throw new StopError("--answers must hold a JSON array");
   const seen = new Set();
   const answers = [];
   list.forEach((a, i) => {
     if (!isObject(a) || !isText(a.id)) throw new StopError(`--answers[${i}] needs an id`);
     if (!STATES.includes(a.state)) throw new StopError(`--answers[${i}] has an unknown state`);
-    if (LIST_ONLY_ID.test(a.id)) return;
+    if (record && a.state === "decision") throw new StopError(`--answers[${i}] has a state other than fixed or open, which --record takes`);
+    if (LIST_ONLY_ID.test(a.id)) {
+      if (record) throw new StopError(`--answers[${i}] names a gate-, merge- or ci- id, which --record does not take`);
+      return;
+    }
     if (seen.has(a.id)) throw new StopError(`--answers holds two answers for ${oneLine(a.id)}`);
     seen.add(a.id);
     answers.push({ id: a.id, state: a.state });
@@ -427,12 +433,7 @@ function checkFinish(value) {
   return value;
 }
 
-// Everything is checked before the first write, and finish.json and the stamped write-up move in one replaceFiles call.
-function updateCommand(repo, flags) {
-  const run = runOf(flags);
-  const round = roundOf(flags);
-  const answers = checkAnswers(inputFile(flags, "answers"));
-  const introduced = checkIntroduced(inputFile(flags, "introduced"));
+function loadFinish(repo, run) {
   const folder = runFolderOf(repo, run);
   if (!plainFolder(repo, folder)) throw new StopError("the run folder is missing or holds a link");
   const finishFile = path.join(folder, "finish.json");
@@ -444,7 +445,46 @@ function updateCommand(repo, flags) {
   } catch {
     throw new StopError("finish.json is not JSON");
   }
-  const file = checkFinish(parsed);
+  return { folder, finishFile, file: checkFinish(parsed) };
+}
+
+// A fixed answer under --record closes only a finding on an issue file of the run folder: the prefix is built as brief.js builds the path, and the file is not read. The guard sits here and not in the skill, because a script keeps the record path from closing a finding on code.
+const onIssueFile = (folder, where) => {
+  const prefix = path.join(folder, "issue-");
+  return where.startsWith(prefix) && /^[1-9]\d*\.md(?: |$)/.test(where.slice(prefix.length));
+};
+
+// No git HEAD, no coherence folder and no write-up are read: commit, tree and round stay as read, so the gates.json of that tree stays valid and the write-up's Reviewed: and Tree: lines still name the tree.
+function recordCommand(repo, flags, run, round) {
+  if (Object.hasOwn(flags, "introduced")) throw new StopError("--introduced cannot be given with --record, because --record adds no finding");
+  const answers = checkAnswers(inputFile(flags, "answers"), true);
+  const { folder, finishFile, file } = loadFinish(repo, run);
+  if (round !== file.round) throw new StopError(`--round ${round} is not the round ${file.round} of finish.json: the record answers the round the finding was made in`);
+  const byId = new Map(file.findings.map((f) => [f.id, f]));
+  for (const a of answers) {
+    const held = byId.get(a.id);
+    if (held === undefined) throw new StopError(`--answers names ${oneLine(a.id)}, which finish.json does not hold`);
+    if (a.state === "fixed" && !onIssueFile(folder, held.where)) {
+      throw new StopError(`--answers closes ${oneLine(a.id)}, whose where is not an issue file of the run folder: --record never closes a finding on code`);
+    }
+    if (a.state === "open" && held.state !== "decision") throw new StopError(`--answers reopens ${oneLine(a.id)}, which is not in state decision`);
+  }
+  if (answers.length > 0) {
+    const states = new Map(answers.map((a) => [a.id, a.state]));
+    const findings = file.findings.map((f) => (states.has(f.id) ? { ...f, state: states.get(f.id) } : f));
+    replaceFiles([[finishFile, `${JSON.stringify({ ...file, findings }, null, 2)}\n`]]);
+  }
+  return { commit: file.commit, tree: file.tree, round: file.round, finish: finishFile, writeUp: null, answered: answers.length, introduced: 0 };
+}
+
+// Everything is checked before the first write, and finish.json and the stamped write-up move in one replaceFiles call.
+function updateCommand(repo, flags) {
+  const run = runOf(flags);
+  const round = roundOf(flags);
+  if (flags.record) return recordCommand(repo, flags, run, round);
+  const answers = checkAnswers(inputFile(flags, "answers"));
+  const introduced = checkIntroduced(inputFile(flags, "introduced"));
+  const { finishFile, file } = loadFinish(repo, run);
   if (round < file.round) throw new StopError(`--round ${round} is below the round ${file.round} of finish.json: the input is stale`);
   const byId = new Map(file.findings.map((f) => [f.id, f]));
   for (const a of answers) if (!byId.has(a.id)) throw new StopError(`--answers names ${oneLine(a.id)}, which finish.json does not hold`);
@@ -477,10 +517,21 @@ function updateCommand(repo, flags) {
 
 // ---- entry
 
+// --record takes no value, but parseFlags demands one for every name it lists, so the token leaves argv before parseFlags runs. A value or a second token is a usage error, because a half-read flag must not answer findings.
+function takeRecord(rest) {
+  const at = rest.flatMap((arg, i) => (arg === "--record" || arg.startsWith("--record=") ? [i] : []));
+  if (at.length === 0) return { rest, record: false };
+  if (at.length > 1) throw new UsageError("--record given twice");
+  if (rest[at[0]] !== "--record") throw new UsageError("--record takes no value");
+  return { rest: rest.filter((_, i) => i !== at[0]), record: true };
+}
+
 function dispatch(argv) {
   const name = argv[0];
   if (typeof name !== "string" || !Object.hasOwn(COMMANDS, name)) throw new UsageError(`unknown subcommand ${oneLine(name ?? "")}`);
-  const flags = parseFlags(argv.slice(1), [...COMMANDS[name], "repo"]);
+  const taken = name === "update" ? takeRecord(argv.slice(1)) : { rest: argv.slice(1), record: false };
+  const flags = parseFlags(taken.rest, [...COMMANDS[name], "repo"]);
+  if (taken.record) flags.record = true;
   const repo = resolveRepo(flags.repo);
   if (name === "range") return rangeCommand(repo, flags);
   if (name === "write") return writeCommand(repo, flags);

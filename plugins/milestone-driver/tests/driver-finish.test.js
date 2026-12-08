@@ -1091,6 +1091,216 @@ test("update: a run folder that is missing is a stop", () => {
   assert.match(r.json.stop, /run folder/);
 });
 
+// ---- update --record
+
+const issueAt = (s, n = 12, tail = "") => `${path.join(s.folder, `issue-${n}.md`)}${tail}`;
+const record = (s, answers, round = 1, extra = []) =>
+  finish("update", "--record", "--run", s.branch, "--round", String(round), "--answers", inFile("answers.json", answers), "--repo", REAL, ...extra);
+
+function recordStops(s, answers, pattern, round = 1, extra = []) {
+  const before = picture(s);
+  const r = record(s, answers, round, extra);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.deepEqual(Object.keys(r.json), ["stop"]);
+  assert.match(r.json.stop, pattern);
+  assert.ok(!/[\r\n]/.test(r.json.stop));
+  assert.deepEqual(picture(s), before);
+}
+
+test("update --record: a fixed answer on an issue-file finding sets it fixed and leaves commit, tree, round, coherence, notices, every other finding and the write-up as they were", () => {
+  const s = scenario();
+  const coherence = { findings: [], proposals: [] };
+  const file = FILE([FIND("review-1", { where: issueAt(s, 12, " AC 3") }), FIND("criteria-1", { source: "criteria", where: issueAt(s) }), FIND("review-2")], { coherence });
+  putFinish(s, file);
+  put(s, STAMPED(s.unit, "a".repeat(40), "b".repeat(40), "\n"));
+  const written = bytes(s);
+  const r = record(s, [{ id: "review-1", state: "fixed" }, { id: "criteria-1", state: "fixed" }]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(r.json, { commit: file.commit, tree: file.tree, round: 1, finish: finishPath(s), writeUp: null, answered: 2, introduced: 0 });
+  const want = { ...file, findings: [{ ...file.findings[0], state: "fixed" }, { ...file.findings[1], state: "fixed" }, file.findings[2]] };
+  assert.equal(finishText(s), `${JSON.stringify(want, null, 2)}\n`);
+  assert.equal(bytes(s), written);
+
+  const again = picture(s);
+  const second = record(s, [{ id: "review-1", state: "fixed" }, { id: "criteria-1", state: "fixed" }]);
+  assert.equal(second.stdout, r.stdout);
+  assert.deepEqual(picture(s), again);
+});
+
+test("update --record: commit and tree stay those of finish.json, because no git HEAD is read, even after a later commit or on another branch", () => {
+  const s = scenario();
+  putFinish(s, FILE([FIND("review-1", { where: issueAt(s) })]));
+  fs.writeFileSync(path.join(REAL, `later${s.n}.txt`), "later\n");
+  repo.git(["add", `later${s.n}.txt`]);
+  repo.git(["commit", "-m", "later"]);
+  repo.git(["switch", "--detach"]);
+  const r = record(s, [{ id: "review-1", state: "fixed" }]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.json.commit, "a".repeat(40));
+  assert.equal(r.json.tree, "b".repeat(40));
+  assert.notEqual(r.json.commit, headSha());
+  repo.git(["switch", s.branch]);
+});
+
+test("update --record: an open answer sets a decision finding open whatever its where and changes no other key", () => {
+  const s = scenario();
+  const file = FILE([FIND("review-1", { state: "decision", mustFix: false }), FIND("review-2", { state: "decision", where: issueAt(s) }), FIND("review-3", { state: "decision" })]);
+  putFinish(s, file);
+  const r = record(s, [{ id: "review-1", state: "open" }, { id: "review-2", state: "open" }]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.json.answered, 2);
+  const want = { ...file, findings: [{ ...file.findings[0], state: "open" }, { ...file.findings[1], state: "open" }, file.findings[2]] };
+  assert.equal(finishText(s), `${JSON.stringify(want, null, 2)}\n`);
+});
+
+test("update --record: an empty answers array leaves finish.json byte-identical and answers 0", () => {
+  const s = scenario();
+  putFinish(s, JSON.stringify(FILE([FIND("review-1")])));
+  const before = picture(s);
+  const r = record(s, []);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.json.answered, 0);
+  assert.equal(r.json.introduced, 0);
+  assert.deepEqual(picture(s), before);
+});
+
+test("update --record: it is a bare flag in any place, and a value, a second one, or a flag that is not update's is a usage error that writes nothing", () => {
+  const s = scenario();
+  putFinish(s, FILE([FIND("review-1", { where: issueAt(s) })]));
+  const answers = inFile("answers.json", [{ id: "review-1", state: "fixed" }]);
+  const base = ["--run", s.branch, "--round", "1", "--answers", answers, "--repo", REAL];
+  const before = picture(s);
+  for (const bad of [
+    ["update", "--record=1", ...base],
+    ["update", "--record=", ...base],
+    ["update", "--record", ...base, "--record"],
+    ["update", "--record", "--record", ...base],
+    ["update", "--record", ...base, "--record=x"],
+    ["range", "--record", "--run", s.branch, "--repo", REAL],
+    ["write", "--record", "--run", s.branch, "--round", "1", "--result", answers, "--repo", REAL],
+    ["stamp", "--record", "--run", s.branch, "--repo", REAL],
+  ]) {
+    const r = finish(...bad);
+    assert.equal(r.status, 2, bad.join(" "));
+    assert.deepEqual(Object.keys(r.json), ["error"], bad.join(" "));
+    assert.ok(!/[\r\n]/.test(r.json.error));
+  }
+  assert.match(finish("range", "--record", "--run", s.branch, "--repo", REAL).json.error, /unknown argument/);
+  assert.deepEqual(picture(s), before);
+  for (const argv of [
+    ["update", ...base, "--record"],
+    ["update", "--run", s.branch, "--record", "--round", "1", "--answers", answers, "--repo", REAL],
+  ]) {
+    const r = finish(...argv);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  }
+  assert.equal(JSON.parse(finishText(s)).findings[0].state, "fixed");
+});
+
+test("update --record: a fixed answer for a finding whose where is not an issue-<n>.md file of the run folder, followed by a space or the end, is a stop", () => {
+  const s = scenario();
+  const other = path.join(REAL, ".milestone-config", ".runtime", "driver", "milestone-1-other", "issue-12.md");
+  const wheres = [
+    "src/a.js",
+    "src/a.js:4",
+    other,
+    path.join(s.folder, "finish.json"),
+    path.join(s.folder, "sub", "issue-12.md"),
+    issueAt(s, 12, ":3"),
+    issueAt(s, 12, ".bak"),
+    issueAt(s, 12, "x"),
+    issueAt(s, 12, "\n"),
+    path.join(s.folder, "issue-0.md"),
+    path.join(s.folder, "issue-012.md"),
+    path.join(s.folder, "issue-x.md"),
+    path.join(s.folder, "issue-.md"),
+    `x${issueAt(s)}`,
+    `issue-12.md`,
+  ];
+  putFinish(s, FILE(wheres.map((where, i) => FIND(`review-${i + 1}`, { where }))));
+  wheres.forEach((_, i) => recordStops(s, [{ id: `review-${i + 1}`, state: "fixed" }], /issue file/));
+});
+
+test("update --record: an open answer for a finding that is not in state decision is a stop, so a second run of one open answer stops", () => {
+  const s = scenario();
+  putFinish(s, FILE([FIND("review-1", { state: "decision" }), FIND("review-2"), FIND("review-3", { state: "fixed" })]));
+  recordStops(s, [{ id: "review-2", state: "open" }], /decision/);
+  recordStops(s, [{ id: "review-3", state: "open" }], /decision/);
+  assert.equal(record(s, [{ id: "review-1", state: "open" }]).status, 0);
+  recordStops(s, [{ id: "review-1", state: "open" }], /decision/);
+});
+
+test("update --record: a decision answer, a gate-, merge- or ci- id, an unknown id and two answers for one id are each a stop", () => {
+  const s = scenario();
+  putFinish(s, FILE([FIND("review-1", { where: issueAt(s) }), FIND("review-2", { state: "decision" })]));
+  recordStops(s, [{ id: "review-1", state: "decision" }], /fixed or open/);
+  for (const id of ["gate-unit", "merge-1", "ci-12"]) {
+    recordStops(s, [{ id, state: "fixed" }], /gate-, merge- or ci-/);
+    recordStops(s, [{ id, state: "open" }], /gate-, merge- or ci-/);
+  }
+  recordStops(s, [{ id: "review-9", state: "fixed" }], /review-9, which finish.json does not hold/);
+  recordStops(s, [{ id: "review-1", state: "fixed" }, { id: "review-1", state: "fixed" }], /two answers for review-1/);
+  recordStops(s, [{ id: "review-2", state: "open" }, { id: "review-2", state: "open" }], /two answers for review-2/);
+  recordStops(s, [{ id: "review-1", state: "done" }], /unknown state/);
+  recordStops(s, [{ id: "", state: "fixed" }], /needs an id/);
+  recordStops(s, { id: "review-1", state: "fixed" }, /JSON array/);
+});
+
+test("update --record: --introduced given is a stop before any input file is read, and a --round other than that of finish.json is a stop", () => {
+  const s = scenario();
+  putFinish(s, FILE([FIND("review-1", { where: issueAt(s) })], { round: 3 }));
+  const answers = [{ id: "review-1", state: "fixed" }];
+  recordStops(s, answers, /--introduced cannot be given with --record/, 3, ["--introduced", inFile("introduced.json", [])]);
+  const before = picture(s);
+  const missing = path.join(temp("finish-none-"), "none.json");
+  const r = finish("update", "--record", "--run", s.branch, "--round", "3", "--answers", inFile("a.json", answers), "--introduced", missing, "--repo", REAL);
+  assert.equal(r.status, 1);
+  assert.match(r.json.stop, /--introduced cannot be given with --record/);
+  assert.deepEqual(picture(s), before);
+  recordStops(s, answers, /round/, 4);
+  recordStops(s, answers, /round/, 2);
+  recordStops(s, answers, /round/, 1);
+  assert.equal(record(s, answers, 3).status, 0);
+});
+
+test("update --record: one bad answer in a list leaves finish.json and the write-up unchanged", () => {
+  const s = scenario();
+  putFinish(s, FILE([FIND("review-1", { where: issueAt(s) }), FIND("review-2"), FIND("review-3", { state: "decision" })], { coherence: { findings: [], proposals: [] } }));
+  put(s, STAMPED(s.unit, "a".repeat(40), "b".repeat(40), "\n"));
+  recordStops(s, [{ id: "review-1", state: "fixed" }, { id: "review-3", state: "open" }, { id: "review-2", state: "fixed" }], /issue file/);
+  recordStops(s, [{ id: "review-1", state: "fixed" }, { id: "review-2", state: "open" }], /decision/);
+  recordStops(s, [{ id: "review-3", state: "open" }, { id: "review-9", state: "fixed" }], /review-9/);
+});
+
+test("update --record: a finish.json that is missing, not JSON or not the known shape, and a run folder that is missing, each stop", () => {
+  const s = scenario();
+  putFinish(s, "not json");
+  recordStops(s, [], /finish.json is not JSON/);
+  putFinish(s, { ...FILE([FIND("review-1")]), extra: 1 });
+  recordStops(s, [], /known shape/);
+  fs.unlinkSync(finishPath(s));
+  recordStops(s, [], /finish.json is missing/);
+  fs.rmSync(s.folder, { recursive: true });
+  const r = record(s, []);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.json.stop, /run folder/);
+});
+
+test("update --record: a finish.json that is a link stops", LINK, () => {
+  const s = scenario();
+  const real = path.join(temp("finish-link-"), "finish.json");
+  fs.writeFileSync(real, `${JSON.stringify(FILE([FIND("review-1", { where: issueAt(s) })]), null, 2)}\n`);
+  fs.symlinkSync(real, finishPath(s));
+  recordStops(s, [{ id: "review-1", state: "fixed" }], /not a regular file/);
+});
+
+test("update --record: the usage comment lists it with its flags and COMMANDS.update names record", () => {
+  const text = fs.readFileSync(FINISH, "utf8");
+  const head = text.slice(0, text.indexOf('const fs = require("node:fs")'));
+  assert.match(head, /update --record --run <branch> --round <k> --answers <file> --repo <dir>/);
+  assert.match(text, /update: \[[^\]]*"record"[^\]]*\]/);
+});
+
 test("the script is Node on built-ins only, exports its entry points and sets process.exitCode under require.main", () => {
   const text = fs.readFileSync(FINISH, "utf8");
   assert.ok(text.startsWith('"use strict";\n'));
