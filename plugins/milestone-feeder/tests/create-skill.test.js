@@ -275,6 +275,19 @@ test("the Trello steps pick the card by its marks, make a new one with them and 
   assert.ok(!/[–—]/.test(steps));
 });
 
+test("the queue search skips every Parent: card before it searches, and the back-link rule reads no name", () => {
+  const steps = readText(TRELLO_FILE);
+  const find = steps.slice(steps.indexOf("4. **Find the card.**"), steps.indexOf("5. **Fill the checklist.**"));
+  assert.ok(find.length > 0, "step 4");
+  const skip = "Skip every card whose name starts with `Parent: `, with case counted, before the search below, because the parent card of a cross-repo brief carries every repo's label and the home repo's custom-field value, so it is eligible in the home repo and in any repo that marks cards by labels alone.";
+  once(find, skip);
+  once(steps, skip);
+  ascending(find, ["mcp__trello__get_cards_by_list_id", skip, "read each card named the milestone title"]);
+  const backlink = find.split("\n").find((l) => l.startsWith("   - Run the first `backlink` line"));
+  assert.ok(backlink, "the back-link bullet of step 4");
+  assert.ok(!backlink.includes("Parent: "), "the back-link rule reads no name");
+});
+
 test("the README Trello paragraph and key row state the three keys, the every-mark rule and the server version", () => {
   const readme = readText(README_FILE);
   const para = readme.split("\n").find((l) => l.startsWith("With `integrations.trello.boardId` set, `create`"));
