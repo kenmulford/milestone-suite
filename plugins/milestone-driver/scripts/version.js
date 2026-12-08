@@ -1,24 +1,31 @@
 "use strict";
 
 // version.js --repo <dir> --run <branch> --title <milestone title>
-// Sets the version of the root .claude-plugin/plugin.json to the version the milestone title names and writes that file only, so the main session makes the commit.
+// Sets the version the milestone title names in every file of `versionFiles` (the root .claude-plugin/plugin.json when the key is absent) and writes those files only, so the main session makes the commit.
+// It reads every target before it writes any, and records what it resolved in <run folder>/version.json for `ready`.
 // stdout is one JSON line. {"ok", "action"} is a result (exit 0), {"stop"} a refusal (exit 1), {"error"} a usage problem (exit 2), and a profile error prints on stderr alone (exit 3).
 
 const childProcess = require("node:child_process");
+const fs = require("node:fs");
 const path = require("node:path");
 
 const { readConfig } = require("./read-config.js");
 const { rangeHoldsChange, writeAtomic } = require("./changelog.js");
-const { RUN_BRANCH } = require("./engine/state.js");
+const { RUN_BRANCH, runFolderOf } = require("./engine/state.js");
 const { oneLine, isObject, stripBom } = require("./shared/text.js");
-const { lstatOrNull, plainFolder, readPlain } = require("./shared/files.js");
+const { lstatOrNull, plainFolder, readPlain, writeAtomic: writeText } = require("./shared/files.js");
 const { EXIT_PROFILE, UsageError, StopError, statusOf, resolveRepo, parseFlags } = require("./shared/cli.js");
 
 const FLAGS = ["repo", "run", "title"];
 const MANIFEST = ".claude-plugin/plugin.json";
-// The file is held as latin1 beside its parsed form, so the bytes outside the version value stay as they are.
+const DEFAULT_TARGET = [MANIFEST, { json: ["/version"] }];
+const RECORD = "version.json";
+const NO_FILES = "no version files: set versionFiles in driver.json";
+// A JSON file is held as latin1 beside its parsed form, so the bytes outside a version value stay as they are.
 const BOM = "ï»¿";
 const BLANK = /[ \t\r\n]/;
+// A pattern target is decoded strictly and keeps its BOM, so the bytes it writes back are the bytes it read.
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 const skipped = (note) => (note === undefined ? { ok: true, action: "skipped" } : { ok: true, action: "skipped", note });
 
@@ -98,35 +105,127 @@ function endOfValue(s, i) {
 
 const utf8 = (latin1) => Buffer.from(latin1, "latin1").toString("utf8");
 
-// The span of the value of the last top-level "version" key, which is the one JSON.parse keeps, so a nested "version" and text inside a string are never matched. The text has parsed as a JSON object already.
-function versionSpan(s) {
-  let i = skipBlank(s, s.startsWith(BOM) ? BOM.length : 0) + 1;
-  let span = null;
-  for (;;) {
-    i = skipBlank(s, i);
-    if (s[i] === "}") return span;
+// The members of the object or the elements of the array at s[i], each as its key (an array element's index as a decimal string) and the start of its value. The text has parsed as JSON already.
+function children(s, i) {
+  const object = s[i] === "{";
+  const close = object ? "}" : "]";
+  const out = [];
+  i = skipBlank(s, i + 1);
+  while (s[i] !== close) {
     if (s[i] === ",") {
-      i++;
+      i = skipBlank(s, i + 1);
       continue;
     }
-    const keyEnd = endOfString(s, i);
-    const key = JSON.parse(utf8(s.slice(i, keyEnd)));
-    i = skipBlank(s, skipBlank(s, keyEnd) + 1);
-    const end = endOfValue(s, i);
-    if (key === "version") span = { start: i, end };
-    i = end;
+    let key = String(out.length);
+    if (object) {
+      const keyEnd = endOfString(s, i);
+      key = JSON.parse(utf8(s.slice(i, keyEnd)));
+      i = skipBlank(s, skipBlank(s, keyEnd) + 1);
+    }
+    out.push({ key, start: i });
+    i = skipBlank(s, endOfValue(s, i));
   }
+  return out;
 }
 
-function checkObject(bytes) {
+// The span of the value that the steps of a pointer name from the value at s[i]. Keys are matched as parsed, so a nested key and text inside a string are never matched, and the last of a repeated key is the one JSON.parse keeps.
+function spanAt(s, i, steps) {
+  if (steps.length === 0) return { start: i, end: endOfValue(s, i) };
+  if (s[i] !== "{" && s[i] !== "[") return null;
+  const hits = children(s, i).filter((c) => c.key === steps[0]);
+  return hits.length === 0 ? null : spanAt(s, hits[hits.length - 1].start, steps.slice(1));
+}
+
+// ---- the targets
+
+const stop = (file, reason) => new StopError(`${oneLine(file)}: ${reason}`);
+const stopNotVersion = (file, value) => stop(file, `${oneLine(JSON.stringify(value))} is not a version`);
+
+// Each reader returns the text it edited with the encoding to write it back in, and the span of every version in it: {start, end, value, wrap}, where wrap is the quote that a JSON string value keeps around the new one.
+function readJson(name, bytes, pointers) {
   let parsed;
   try {
     parsed = JSON.parse(stripBom(bytes.toString("utf8")));
   } catch {
-    throw new StopError(`${MANIFEST} is not valid JSON`);
+    throw stop(name, "is not valid JSON");
   }
-  if (!isObject(parsed)) throw new StopError(`${MANIFEST} is not a JSON object`);
+  if (!isObject(parsed)) throw stop(name, "is not a JSON object");
+  const text = bytes.toString("latin1");
+  const root = skipBlank(text, text.startsWith(BOM) ? BOM.length : 0);
+  const spans = [];
+  for (const pointer of pointers) {
+    // RFC 6901: ~1 is read before ~0, so ~01 is the two characters ~1.
+    const steps = pointer.slice(1).split("/").map((step) => step.replace(/~1/g, "/").replace(/~0/g, "~"));
+    const span = spanAt(text, root, steps);
+    if (span === null || text[span.start] !== '"') throw stop(name, `${oneLine(pointer)} holds no string`);
+    const value = JSON.parse(utf8(text.slice(span.start, span.end)));
+    if (!SPLIT.test(value)) throw stopNotVersion(name, value);
+    if (!spans.some((s) => s.start === span.start)) spans.push({ ...span, value, wrap: '"' });
+  }
+  return { text, encoding: "latin1", spans };
 }
+
+function readPattern(name, bytes, source) {
+  let text;
+  try {
+    text = UTF8.decode(bytes);
+  } catch {
+    throw stop(name, "is not valid UTF-8");
+  }
+  const spans = [];
+  // The d flag only adds the indices of each group to a match.
+  for (const m of text.matchAll(new RegExp(source, "gmd"))) {
+    const value = m[1] ?? "";
+    if (!SPLIT.test(value)) throw stopNotVersion(name, value);
+    const [start, end] = m.indices[1];
+    spans.push({ start, end, value, wrap: "" });
+  }
+  if (spans.length === 0) throw stop(name, "the pattern matches nothing");
+  return { text, encoding: "utf8", spans };
+}
+
+// `value` is the highest version the file holds, which is the one compared with the title's.
+function readTarget(repo, [name, edit]) {
+  const file = path.join(repo, name);
+  // readPlain guards the file and not its folder, and a write through a linked folder lands outside the repo.
+  if (!plainFolder(repo, path.dirname(file))) throw stop(name, "its folder is a link or no folder");
+  let read;
+  try {
+    read = readPlain(file, name, StopError);
+  } catch {
+    throw stop(name, "is a link, no regular file or cannot be read");
+  }
+  if (read === null) throw stop(name, "no such file");
+  const found = Object.hasOwn(edit, "json") ? readJson(name, read.bytes, edit.json) : readPattern(name, read.bytes, edit.pattern);
+  const value = found.spans.reduce((high, s) => (isBelow(high, s.value) ? s.value : high), found.spans[0].value);
+  return { name, file, mode: read.mode, bytes: read.bytes, ...found, value };
+}
+
+// A manifest whose folder is a link or no folder counts as present, so that it stops where it is read and does not pass for a repo with no targets.
+function targetsOf(repo, config) {
+  if (config.versionFiles != null) return Object.entries(config.versionFiles);
+  const file = path.join(repo, ".claude-plugin", "plugin.json");
+  const folder = path.dirname(file);
+  const present = lstatOrNull(file) !== null || (lstatOrNull(folder) !== null && !plainFolder(repo, folder));
+  return present ? [DEFAULT_TARGET] : [];
+}
+
+function readTargets(repo, config) {
+  return targetsOf(repo, config)
+    .map((target) => readTarget(repo, target))
+    .map(({ name, value }) => ({ path: name, value }));
+}
+
+// The spans are cut from the end, so each start stays valid while the ones before it are replaced. `to` holds only digits, letters, `.`, `-` and `+`, so it needs no escape inside the quotes.
+function rewrite(target, to) {
+  let text = target.text;
+  for (const s of [...target.spans].sort((a, b) => b.start - a.start)) {
+    if (s.value !== to) text = `${text.slice(0, s.start)}${s.wrap}${to}${s.wrap}${text.slice(s.end)}`;
+  }
+  return Buffer.from(text, target.encoding);
+}
+
+const relative = (repo, file) => path.relative(repo, file).split(path.sep).join("/");
 
 // ---- entry
 
@@ -139,14 +238,22 @@ function dispatch(argv, options) {
   const spawn = options.spawn ?? ((...args) => childProcess.spawnSync(...args));
 
   const config = readConfig(repo);
+
+  // A write or a delete through a linked folder lands outside the repo, so a run folder with a link in it is left alone. version.json goes first, so every result but a set and an unchanged leaves none.
+  const folder = runFolderOf(repo, flags.run);
+  const record = path.join(folder, RECORD);
+  const folderOk = plainFolder(repo, folder);
+  if (folderOk) {
+    try {
+      fs.rmSync(record, { force: true });
+    } catch {
+      throw stop(relative(repo, record), "cannot be removed");
+    }
+  }
+
   if (config.versioning === false) return skipped();
-  const file = path.join(repo, ".claude-plugin", "plugin.json");
-  // readPlain guards the file and not its folder, and a write through a linked folder lands outside the repo. A missing folder is left to readPlain, which skips.
-  const folder = path.dirname(file);
-  if (lstatOrNull(folder) !== null && !plainFolder(repo, folder)) throw new StopError(".claude-plugin is not a folder or is a link");
-  const read = readPlain(file, MANIFEST, StopError);
-  if (read === null) return skipped(config.versioning === true ? `no ${MANIFEST}` : undefined);
-  checkObject(read.bytes);
+  const entries = targetsOf(repo, config);
+  if (entries.length === 0) return skipped(config.versioning === true ? NO_FILES : undefined);
   if (!rangeHoldsChange(spawn, repo, config.integrationBranch, flags.run)) return skipped();
 
   const found = versionsOf(flags.title.replace(/^[ \t]+|[ \t]+$/g, ""));
@@ -154,16 +261,40 @@ function dispatch(argv, options) {
   if (found.length > 1) return skipped(`two versions in the title: ${found[0]}, ${found[1]}`);
   const to = found[0];
 
-  const text = read.bytes.toString("latin1");
-  const span = versionSpan(text);
-  if (span === null || text[span.start] !== '"') return skipped(`${MANIFEST} has no version`);
-  const from = JSON.parse(utf8(text.slice(span.start, span.end)));
-  if (from === to) return { ok: true, action: "unchanged", version: to };
-  if (isBelow(to, from)) return skipped(`${to} is below ${from}`);
+  // Every target is read before any is written, so a target that cannot be set stops the run with nothing changed.
+  const targets = entries.map((entry) => readTarget(repo, entry));
+  const ahead = targets.find((t) => isBelow(to, t.value));
+  if (ahead !== undefined) return skipped(`${to} is below ${ahead.value} in ${oneLine(ahead.name)}`);
+  if (!folderOk) throw new StopError("the run folder is missing or holds a link");
 
-  // `to` holds only digits, letters, `.`, `-` and `+`, so it needs no escape inside the quotes.
-  writeAtomic(file, Buffer.from(`${text.slice(0, span.start)}"${to}"${text.slice(span.end)}`, "latin1"), read.mode, MANIFEST);
-  return { ok: true, action: "set", from, to };
+  const differing = targets.filter((t) => t.spans.some((s) => s.value !== to));
+  const written = [];
+  try {
+    for (const t of differing) {
+      try {
+        writeAtomic(t.file, rewrite(t, to), t.mode, t.name);
+      } catch {
+        throw stop(t.name, "cannot be written");
+      }
+      written.push(t);
+    }
+    try {
+      writeText(record, `${JSON.stringify({ to, files: targets.map((t) => t.name) }, null, 2)}\n`, StopError);
+    } catch {
+      throw stop(relative(repo, record), "cannot be written");
+    }
+  } catch (err) {
+    // A target that cannot be put back keeps its new value, and the stop that follows still names the write that failed first.
+    for (const t of written.reverse()) {
+      try {
+        writeAtomic(t.file, t.bytes, t.mode, t.name);
+      } catch {
+        // kept as written, see above
+      }
+    }
+    throw err;
+  }
+  return differing.length === 0 ? { ok: true, action: "unchanged", version: to } : { ok: true, action: "set", to, files: differing.map((t) => t.name) };
 }
 
 // Exit 0 is a result, 1 a stop, 2 a usage error and 3 a profile error, which prints its message on stderr and nothing on stdout.
@@ -187,6 +318,6 @@ function main(argv) {
   process.exitCode = status;
 }
 
-module.exports = { main, execute };
+module.exports = { main, execute, readTargets };
 
 if (require.main === module) main(process.argv.slice(2));
