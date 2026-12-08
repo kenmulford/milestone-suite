@@ -48,6 +48,7 @@ const KEYS = [
   ["testsAtEnd", "boolean"],
   ["quickIssueGate", "boolean"],
   ["versioning", "boolean"],
+  ["versionFiles", "object", false, readVersionFiles],
   ["permissionRules", "declined"],
 ];
 
@@ -149,6 +150,13 @@ function readEnv(env) {
 }
 
 // The faults report in the order the checks run: the whole object first, then each entry in file order.
+// A key of the file is not validated, so a control character in it would split the one stderr line.
+const printable = (text) =>
+  text.replace(
+    /[\u0000-\u001f\u007f]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+
 function readDestinations(destinations) {
   const names = Object.keys(destinations);
   if (names.length === 0) return undefined;
@@ -178,9 +186,8 @@ function readDestinations(destinations) {
     );
     const unknown = Object.keys(entry).find((k) => !DESTINATION_KEYS.includes(k));
     if (unknown !== undefined)
-      // The key is not validated, so a control character in it would split the one stderr line.
       throw new ConfigError(
-        `driver.json: ${key}.${unknown.replace(/[\u0000-\u001f\u007f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)} is an unknown key`,
+        `driver.json: ${key}.${printable(unknown)} is an unknown key`,
       );
     out[name] = { cmd };
     const kept = env === undefined ? undefined : readEnv(env);
@@ -188,6 +195,65 @@ function readDestinations(destinations) {
     out[name].timeoutSeconds = timeout ?? DEFAULT_TIMEOUT_SECONDS;
   }
   return out;
+}
+
+// Both platforms' rules run on every host, so a Windows path fails the same on a POSIX CI runner.
+const isAbsolutePath = (p) => path.posix.isAbsolute(p) || path.win32.isAbsolute(p);
+
+// The engine counts the groups: a pattern with an empty alternative added always matches "", and its result holds one slot per group.
+const groupCount = (regex) => new RegExp(`${regex.source}|`, regex.flags).exec("").length - 1;
+
+function readPattern(source) {
+  if (typeof source !== "string") return undefined;
+  let regex;
+  try {
+    regex = new RegExp(source, "gm");
+  } catch {
+    return undefined;
+  }
+  return groupCount(regex) === 1 ? source : undefined;
+}
+
+// The faults report in the order the checks run: the whole object first, then each entry in file order, and in an entry the path, the object, the one-of-two rule and the held key.
+function readVersionFiles(versionFiles) {
+  const entries = [];
+  for (const file of Object.keys(versionFiles)) {
+    const key = `versionFiles.${printable(file)}`;
+    if (
+      file === "" ||
+      isAbsolutePath(file) ||
+      file.split(/[\\/]/).includes("..")
+    )
+      throw new ConfigError(
+        `driver.json: ${key} must be a relative path with no .. segment`,
+      );
+    const entry = check(key, versionFiles[file], "object");
+    if (has(entry, "json") === has(entry, "pattern"))
+      throw new ConfigError(
+        `driver.json: ${key} must be an object with exactly one of json and pattern`,
+      );
+    if (has(entry, "json")) {
+      const { json } = entry;
+      if (
+        !Array.isArray(json) ||
+        json.length === 0 ||
+        !json.every((p) => typeof p === "string" && p.startsWith("/"))
+      )
+        throw new ConfigError(
+          `driver.json: ${key} must be an object whose json is a non-empty array of strings starting with /`,
+        );
+      entries.push([file, { json }]);
+    } else {
+      const pattern = readPattern(entry.pattern);
+      if (pattern === undefined)
+        throw new ConfigError(
+          `driver.json: ${key} must be an object whose pattern compiles with flags gm and has exactly one capturing group`,
+        );
+      entries.push([file, { pattern }]);
+    }
+  }
+  // fromEntries defines each path as an own property, so __proto__ prints as a key instead of setting a prototype.
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
 }
 
 function readFile(repoDir) {
