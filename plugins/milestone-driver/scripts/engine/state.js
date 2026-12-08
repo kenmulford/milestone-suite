@@ -8,7 +8,7 @@ const childProcess = require("node:child_process");
 const { runGit, readProfile, denyText, gitEnv } = require("../../hooks/guard/profile.js");
 const { readConfig } = require("../read-config.js");
 const { hasWriteAccess } = require("../../contracts/outside.js");
-const { oneLine, isObject, stripBom } = require("../shared/text.js");
+const { flat, oneLine, isObject, stripBom } = require("../shared/text.js");
 const { lstatOrNull } = require("../shared/files.js");
 const { folderName } = require("../shared/run-folder.js");
 
@@ -16,6 +16,8 @@ const API = "repos/{owner}/{repo}/";
 // The preflightCmd value that leaves the decision to the pull request's own CI: gate.js skips the command, and ci.js leaves a pull request with no checks open.
 const DEFER_TO_CI = "github-ci";
 const LOCK = "milestone-driver.lock";
+// The restated issue numbers of the run folder that no `finish.js update --record` has answered yet.
+const RESTATED = "restated.json";
 // `commits` is not listed here: gh pr list would ask GitHub for every commit of every pull request and pass its 500,000-node limit.
 const PR_FIELDS = "number,headRefName,isCrossRepository,mergedAt,body";
 // A repo with more merged pull requests than this stops the probe, because the list may be cut.
@@ -33,7 +35,8 @@ const GATE_NAMES = ["unit", "preflight", "e2e", "destination"];
 const GATE_STATUS = ["pass", "fail", "n/a", "deferred"];
 // The command reads the selectors from a variable that a shell splits on spaces, and a selector that starts with `-` would be read as a flag.
 const SELECTOR = /^[A-Za-z0-9_][A-Za-z0-9_./:@-]{0,199}$/;
-const FINDING_STATE = ["open", "fixed"];
+// `decision` marks a fix that would break an acceptance criterion. It holds nothing: openMustFix counts only `open`, so the run pushes with the criterion met.
+const FINDING_STATE = ["open", "fixed", "decision"];
 // GitHub's login form: letters, digits and hyphens, with the `[bot]` ending of an app. Nothing else enters an API path.
 const LOGIN = /^[A-Za-z0-9-]+(?:\[bot\])?$/;
 const TRAILER = /^Issue: #([1-9]\d*)$/;
@@ -286,6 +289,21 @@ function readRunLog(repo, config, ref) {
   const messages = out.split("\0");
   if (messages[messages.length - 1] === "") messages.pop();
   return messages;
+}
+
+// The Conflict: line the implementer writes in a fix commit body when a review finding's only fix would break an acceptance criterion. Trailing white space is allowed, because an editor or a wrapped paste leaves it and the finding would stay a decision with no line.
+const CONFLICT = /^Conflict: (\S+) \(#([1-9]\d*) "(.*)"\)\s*$/;
+
+// messages come newest first, so the first match of an id is the newest. The criterion is agent text, so it is cut to one line.
+function conflictsOf(messages) {
+  const found = new Map();
+  for (const message of messages) {
+    for (const line of message.split(/\r?\n/)) {
+      const m = CONFLICT.exec(line);
+      if (m !== null && !found.has(m[1])) found.set(m[1], { n: Number(m[2]), criterion: flat(m[3]) });
+    }
+  }
+  return found;
 }
 
 function fixCount(messages) {
@@ -845,6 +863,7 @@ module.exports = {
   SELECTOR,
   validDestinationRuns,
   validFinish,
+  FINDING_STATE,
   ProbeError,
   run,
   runBranchName,
@@ -870,6 +889,8 @@ module.exports = {
   trailerIssues,
   issuesOf,
   readRunLog,
+  conflictsOf,
+  RESTATED,
   runFolderOf,
   RUN_BRANCH,
   PR_LIMIT,

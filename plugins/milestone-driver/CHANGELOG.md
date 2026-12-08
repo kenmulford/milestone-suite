@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.0
+
+- Step 9 of `solve-milestone` gains a record step, item 5a: it runs the brief line and reads `restated`, the folded issues whose body a writer edited, then answers `fixed` each open must-fix finding that judged the code against a criterion of such an issue that the edit changed or removed, never one about a `Cause:` line or a destination run, and `open` each `decision` finding whose `Conflict:` line names one, and records both in one `finish.js update --record` call with no review before `ready`, because a run opened a fix round against a criterion a person had since restated. `brief` keeps a restated issue in `restated` until that call answers it, so a failed call or a killed session loses none. A `decision` finding is a fix that would break a criterion: the pull request body prints its conflict line, with the criterion quoted so it cannot mention an account or close an issue, and the final board repeats it as a red line. `finish.js update` writes a `decision` answer as `open` when the run branch log holds no `Conflict:` line for its id.
+- Existing users: A writer's edit to a built issue's body now reaches the run's review.
+- Existing users: A finding about a criterion a person changed or removed closes with `finish.js update --record`, with no fix round, and a typo fix elsewhere in the body closes none.
+- Existing users: A fix that would break a criterion is a `decision` with a red line in the pull request, not another fix round.
+
 ## 2.5.0
 
 - Under `quickIssueGate`, `gate.js` skips the `e2e` gate on any run branch when each `ui` issue the run folded has a destination test, because the `destination` gate already runs that test on its device and the full suite then ran a second time.

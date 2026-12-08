@@ -19,7 +19,7 @@
 // Otherwise fix mode returns {dispatched, ran, verified, answers, introduced} and redesign mode returns {dispatched, ran, redesign}, or {error}.
 // ran is false when the implementer reply was null, empty, "Skill execution completed" or a throw (no verify call is made) and when the planner reply was unusable.
 // verified is true only when the verify call gave a usable reply, and a reply that gives no list id an answer is not usable. The implementer may have committed even when ran is false, so no review saw those commits then.
-// answers holds one {id, state} per list id in list order; state is "fixed" only on an unambiguous answer of the verify reply, else "open".
+// answers holds one {id, state} per list id in list order; state is "fixed" or "decision" only on an unambiguous answer of the verify reply, else "open", and an unverified result is never "decision".
 // introduced holds the {where, text} new must-fix problems of the verify reply, and a malformed entry makes the whole reply unusable, because a dropped finding is a lost finding.
 // With verified false, answers are all "open" and introduced holds one entry {where: args.range, text: "No review verified the commits of this range. Review them."},
 // because answers of gate, merge and ci ids name no finding, and without that entry finish.js update would move commit and tree to commits that no review saw.
@@ -38,7 +38,7 @@ const RUN_BRANCH = /^(?:milestone-[1-9]\d*|issue\/[1-9]\d*)(?:-[a-z0-9-]+)?$/;
 const SIDE = /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MODES = ['fix', 'redesign'];
-const STATES = ['fixed', 'open'];
+const STATES = ['fixed', 'open', 'decision'];
 const LIST_TEXT = ['source', 'severity', 'where', 'text'];
 const SKILL_DONE = /^Skill execution completed\.?$/;
 const LINE_BREAKS = new RegExp('[\\u0085\\u2028\\u2029]', 'g');

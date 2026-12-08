@@ -200,7 +200,7 @@ test("fix: the verify call holds Mode: verify, the list, the issue files and the
   assert.equal(schema.type, "object");
   assert.deepEqual(schema.required, ["answers", "introduced"]);
   assert.deepEqual(schema.properties.answers.items.required, ["id", "state"]);
-  assert.deepEqual(schema.properties.answers.items.properties.state.enum, ["fixed", "open"]);
+  assert.deepEqual(schema.properties.answers.items.properties.state.enum, ["fixed", "open", "decision"]);
   assert.deepEqual(schema.properties.introduced.items.required, ["where", "text"]);
 });
 
@@ -375,6 +375,59 @@ test("fix: answers hold one entry per list id in list order, and an unanswered i
     { id: "gate-unit", state: "open" },
     { id: "review-3", state: "fixed" },
   ]);
+});
+
+test("fix: a decision answer stays decision in answers, and the other ids keep their own answer", async () => {
+  const verify = { answers: [{ id: "review-1", state: "decision" }, { id: "gate-unit", state: "fixed" }], introduced: [] };
+  const { result, calls } = await go({}, { verify });
+  assert.equal(result.verified, true);
+  assert.deepEqual(result.answers, [
+    { id: "review-1", state: "decision" },
+    { id: "gate-unit", state: "fixed" },
+    { id: "review-3", state: "open" },
+  ]);
+  assert.deepEqual(logs(calls), []);
+  const only = await go({}, { verify: { answers: [{ id: "review-3", state: "decision" }], introduced: [] } });
+  assert.equal(only.result.verified, true);
+  assert.deepEqual(only.result.answers, [
+    { id: "review-1", state: "open" },
+    { id: "gate-unit", state: "open" },
+    { id: "review-3", state: "decision" },
+  ]);
+  assert.deepEqual(logs(only.calls), []);
+});
+
+test("fix: two different answers for one id with decision give open, decision twice gives decision, and another word gives open", async () => {
+  const pairs = [
+    [["decision", "fixed"], "open"],
+    [["fixed", "decision"], "open"],
+    [["decision", "open"], "open"],
+    [["open", "decision"], "open"],
+    [["decision", "decision"], "decision"],
+  ];
+  for (const [[first, second], expected] of pairs) {
+    const verify = { answers: [{ id: "review-1", state: first }, { id: "review-1", state: second }], introduced: [] };
+    const { result } = await go({}, { verify });
+    assert.equal(result.answers[0].state, expected, `${first} then ${second}`);
+  }
+  for (const state of ["Decision", " decision", "decision ", "DECISION", "done", 1, true, null, undefined, {}, ["decision"]]) {
+    const one = await go({}, { verify: { answers: [{ id: "review-1", state }], introduced: [] } });
+    assert.equal(one.result.answers[0].state, "open", String(state));
+  }
+});
+
+test("fix: an unverified result never holds decision", async () => {
+  const unusable = [null, "text", { answers: "x", introduced: [] }, { answers: [{ id: "review-1", state: "decision" }], introduced: [{ where: "" }] }, { answers: [{ id: "zzz", state: "decision" }], introduced: [] }];
+  for (const verify of unusable) {
+    const { result } = await go({}, { verify });
+    assert.equal(result.verified, false, JSON.stringify(verify));
+    assert.deepEqual(result.answers, allOpen(), JSON.stringify(verify));
+  }
+  const thrown = await go({}, { verify: () => { throw new Error("boom"); } });
+  assert.deepEqual(thrown.result.answers, allOpen());
+  const noRun = await go({}, { impl: null, verify: { answers: [{ id: "review-1", state: "decision" }], introduced: [] } });
+  assert.equal(noRun.result.ran, false);
+  assert.deepEqual(noRun.result.answers, allOpen());
 });
 
 test("fix: an id twice with different states, an id with another word and an id outside the list are handled", async () => {
@@ -749,6 +802,7 @@ test("the file opens with its meta literal, is LF only, calls neither Date.now n
   assert.ok(!/Date\.now|Math\.random|\bimport\(/.test(text));
   assert.ok(!/[–—]/.test(text));
   const top = text.slice(0, text.indexOf("export const meta"));
+  assert.ok(top.split("\n").some((l) => l.startsWith("// answers holds") && l.includes('"decision"')));
   for (const word of ["run", "runFolder", "mode", "list", "issues", "range", "redesign", "runner", "destinations", "round", "{dispatched, ran, verified, answers, introduced}", "{dispatched, ran, redesign}", "{dispatched: false}", "{error}"]) {
     assert.ok(top.includes(word), word);
   }

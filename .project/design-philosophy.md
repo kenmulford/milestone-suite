@@ -5,6 +5,7 @@
 ## Architectural stance
 State what kind of system this is and what it optimizes for.
 Five self-contained Claude Code plugins in one marketplace. No plugin declares a dependency on another or reads another's folder, because only the plugin directory is copied on install.
+`plugins/milestone-driver/skills/solve-milestone/SKILL.md` is kept as it is against the skills documentation (https://code.claude.com/docs/en/skills), because the person answered `keep` for this departure.
 
 ## Layering & boundaries
 State the layers and which may depend on which, including what must never depend on what.

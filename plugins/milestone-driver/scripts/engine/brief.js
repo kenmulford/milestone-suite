@@ -6,17 +6,15 @@ const path = require("node:path");
 
 const { readConfig } = require("../read-config.js");
 const { hasWriteAccess, isOutside } = require("../../contracts/outside.js");
-const { oneLine, isObject } = require("../shared/text.js");
+const { flat: fold, oneLine, isObject } = require("../shared/text.js");
 const { lstatOrNull } = require("../shared/files.js");
 const { folderName, ensureRunFolder } = require("../shared/run-folder.js");
-const { ProbeError, API, LOGIN, git, branchRef, ghJson, ghPages, resolveTarget, loadIssues, issuesOf, readRunLog, readRunFile, RUN_BRANCH } = require("./state.js");
+const { ProbeError, API, LOGIN, RESTATED, git, branchRef, ghJson, ghPages, resolveTarget, loadIssues, issuesOf, readRunLog, readRunFile, RUN_BRANCH } = require("./state.js");
 
 const RUN_TARGET = /^(?:milestone-([1-9]\d*)|issue\/([1-9]\d*))(?:-[a-z0-9-]+)?$/;
 const QUERY = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){issue(number:$number){title body lastEditedAt editor{__typename login}}}}";
 const BODIES = "bodies.json";
 
-// A title, label or login is one line: every control character, including a line break, becomes a space.
-const fold = (text) => String(text).replace(/[\p{Cc}\u{2028}\u{2029}]+/gu, " ").trim();
 const sha256 = (text) => crypto.createHash("sha256").update(text, "utf8").digest("hex");
 const byNumber = (a, b) => a - b;
 
@@ -181,7 +179,8 @@ function brief(repo, config, args) {
     const { f, isOut, login, writes } = examine(repo, item, permissions);
     const shown = f.comments.filter((c) => writes(c.author));
     omitted += f.comments.length - shown.length;
-    facts.set(item.number, { shown, isOut, title: f.title, body: f.body });
+    // `examine` read the editor's permission already, so this adds no gh call.
+    facts.set(item.number, { shown, isOut, title: f.title, body: f.body, editorWrites: writes(f.editor) });
     if (isOut) outside.push({ number: item.number, login });
     const dependsOn = parseEdges(item.number, f.body);
     if (dependsOn.length > 0) edges.push({ issue: item.number, dependsOn });
@@ -192,15 +191,22 @@ function brief(repo, config, args) {
   const recorded = readRunFile(repo, folder, BODIES);
   const bodies = isObject(recorded) ? { ...recorded } : {};
   const changed = [];
+  // The hash above is recorded by this call, so an issue restated now would never be seen again by a later brief. It stays listed in restated.json until `finish.js update --record` answers it, which a failed record call or a killed session leaves undone.
+  const pending = readRunFile(repo, folder, RESTATED, (v) => Array.isArray(v) && v.every((n) => Number.isSafeInteger(n)));
+  const restated = new Set((pending ?? []).filter((n) => folded.has(n)));
   const writesList = [{ file: path.join(folder, "milestone.md"), text: description }];
   if (diff !== null) writesList.push({ file: path.join(folder, "range.diff"), text: diff });
   for (const item of open) {
     const file = path.join(folder, `issue-${item.number}.md`);
     const had = lstatOrNull(file) !== null;
-    const { shown, isOut, title, body } = facts.get(item.number);
+    const { shown, isOut, title, body, editorWrites } = facts.get(item.number);
     const hash = sha256(body);
     if (folded.has(item.number)) {
-      if (had) continue;
+      if (had) {
+        // `isOut` is not enough: a writer's comment after an outsider's edit makes the issue not outside, yet the edited text is still the outsider's.
+        if (isOut || !editorWrites || typeof bodies[item.number] !== "string" || bodies[item.number] === hash) continue;
+        restated.add(item.number);
+      }
       if (isOut) {
         writesList.push({ file, text: `# #${item.number} ${fold(title)}\n` });
         continue;
@@ -210,7 +216,9 @@ function brief(repo, config, args) {
     writesList.push({ file, text: issueFile({ ...item, title, body }, shown) });
   }
   const sorted = Object.fromEntries(Object.keys(bodies).sort(byNumber).map((k) => [k, bodies[k]]));
+  const restatedList = [...restated].sort(byNumber);
   const all = [...writesList, { file: path.join(folder, BODIES), text: `${JSON.stringify(sorted, null, 2)}\n` }];
+  if (restatedList.length > 0) all.push({ file: path.join(folder, RESTATED), text: `${JSON.stringify(restatedList)}\n` });
   for (const { file } of all) {
     const s = lstatOrNull(file);
     if (s !== null && (s.isSymbolicLink() || !s.isFile())) return { stop: `${oneLine(file)} is a link or not a regular file, so no file was written` };
@@ -234,6 +242,7 @@ function brief(repo, config, args) {
     folded: [...folded].sort(byNumber),
     edges,
     changed,
+    restated: restatedList,
     outside,
     omitted,
   };
