@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.1
+
+- The two `tests/destination.test.js` tests that kill a command at its timeout, and the one that joins a worker whose word expires, wait on the state they assert instead of a wall-clock window, because they failed on loaded machines and on the Windows CI runner.
+
 ## 2.6.0
 
 - Step 9 of `solve-milestone` gains a record step, item 5a: it runs the brief line and reads `restated`, the folded issues whose body a writer edited, then answers `fixed` each open must-fix finding that judged the code against a criterion of such an issue that the edit changed or removed, never one about a `Cause:` line or a destination run, and `open` each `decision` finding whose `Conflict:` line names one, and records both in one `finish.js update --record` call with no review before `ready`, because a run opened a fix round against a criterion a person had since restated. `brief` keeps a restated issue in `restated` until that call answers it, so a failed call or a killed session loses none. A `decision` finding is a fix that would break a criterion: the pull request body prints its conflict line, with the criterion quoted so it cannot mention an account or close an issue, and the final board repeats it as a red line. `finish.js update` writes a `decision` answer as `open` when the run branch log holds no `Conflict:` line for its id.
