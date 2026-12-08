@@ -4,7 +4,7 @@
 
 - A brief whose last section is `## Repos` plans one milestone per listed repo, and `create` deploys each repo's rows into that repo and then one parent issue in the home repo that links every deployed issue as a sub-issue, because one piece of work spanning several repos had no way to place an issue in each.
 - A row with an edge to a row of an earlier repo carries `Depends on <owner>/<name>#<tag>`, which `create` rewrites to the number that repo's issue received, because a tag means nothing in another repo.
-- `## Repos` may end with a `Planning card:` line, and `create` makes one `Parent: <title>` Trello card with one label per repo, comments `Parent card: <parent card url>` on the planning card once and rewrites the card's description on every run, because the card is the one place that links the parent issue and each repo's milestone card.
+- `## Repos` may end with a `Planning card:` line, and `create` makes one `Parent: <title>` Trello card with one label per repo, comments `Parent card: <parent card url>` on the planning card once, because the card is the one place that links the parent issue and each repo's milestone card.
 - `create` skips a card whose name starts with `Parent: ` when it searches the queue by title, because the parent card carries every repo's label and the home repo's custom-field value, so it was eligible as a milestone card.
 - `create` prints `Run /milestone-driver:solve-milestone "<title>" in <owner>/<name>.` for each repo other than the home repo, because the driver works in the repo of its session.
 - Existing users: a brief with no `## Repos` section plans one repo as before, with the same plan file, deploy record and `gh` calls.

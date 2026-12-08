@@ -6,6 +6,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { parseFrontmatter } = require("../../../scripts/frontmatter.js");
+const { sectionOf } = require("../../../tests/helpers/skill-lines.js");
 
 const PLUGIN = path.resolve(__dirname, "..");
 const AGENT = path.join(PLUGIN, "agents", "architect.md");
@@ -126,12 +127,9 @@ test("architect: a designSet is read at dir, grounds the ui candidates, parks a 
   }
 });
 
-const section = (text, heading) => text.split(/^(?=## )/m).find((s) => s.startsWith(`${heading}\n`));
-
 test("architect: the Repos input follows designSet and holds one entry per repo, and no Repos input reads readRoot alone", () => {
   const text = agentText();
-  const inputs = section(text, "## The brief");
-  assert.ok(inputs, "a brief section");
+  const inputs = sectionOf(text, "The brief");
   const bullet = "- `Repos`: present only for a cross-repo brief, one `{ repo, readRoot, sourceGlobs, uiSurfaceGlobs, nonNegotiables, domainSkills }` per repo, with `repo` as `<owner>/<name>`";
   assert.ok(inputs.includes(bullet), `missing: ${bullet}`);
   assert.ok(inputs.indexOf("- `designSet`:") < inputs.indexOf("- `Repos`:"), "Repos follows designSet");
@@ -144,8 +142,7 @@ test("architect: the Repos input follows designSet and holds one entry per repo,
 test("architect: the Repos rule holds once, after Layer, with per-repo reading, per-repo skills, the split and the layer-edge limit", () => {
   const text = agentText();
   assert.equal(text.split("**Repos.**").length - 1, 1, "**Repos.** appears once");
-  const rules = section(text, "## Rules");
-  assert.ok(rules, "a Rules section");
+  const rules = sectionOf(text, "Rules");
   assert.ok(rules.indexOf("**Layer.**") < rules.indexOf("**Repos.**"), "Repos follows Layer");
   assert.ok(rules.indexOf("**Repos.**") < rules.indexOf("**Invariants.**"), "Repos precedes Invariants");
   for (const clause of [
@@ -165,11 +162,9 @@ test("architect: the Repos rule holds once, after Layer, with per-repo reading, 
 
 test("architect: the candidate keys list an optional repo, and the reading refusal is per call", () => {
   const text = agentText();
-  const returns = section(text, "## What you return");
-  assert.ok(returns, "a return section");
+  const returns = sectionOf(text, "What you return");
   assert.ok(returns.includes("and optional `disposition`, `layer`, `edits` and `repo`"), "optional repo key");
-  const refuse = section(text, "## What you refuse");
-  assert.ok(refuse, "a refusal section");
+  const refuse = sectionOf(text, "What you refuse");
   for (const clause of [
     "Reading above a `readRoot`, running `find`, `grep` or `ls` against `/`, `~` or any directory above a `readRoot`, or searching for a file that is under no `readRoot` of the call.",
     "A file not found under a repo's `readRoot` is reported as not found, and a candidate cites no file under another repo's `readRoot`, because that citation does not resolve in its repo.",

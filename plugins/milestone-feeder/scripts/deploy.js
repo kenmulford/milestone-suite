@@ -13,7 +13,7 @@ const {
   PLAN_NAME,
   APPLIED,
   POSITIVE_INT,
-  REPO_PATTERN,
+  LINK_CAP,
   QUERY,
   BUG_LABEL,
   CROSS_REPO_LABEL,
@@ -27,15 +27,14 @@ const {
   atIssue,
   writeArgs,
   validMilestone,
-  validIssue,
   readMilestones,
   readIssues,
-  readIssue,
   loadFacts,
   examine,
   examiner,
   readExamined,
   matchRows,
+  findLabeledParent,
   priorEntryFor,
   rewriteTags,
   findTags,
@@ -63,7 +62,7 @@ const {
   isUndeployed,
 } = require("./lib/deploy-core.js");
 const { spawnTool } = require("./lib/spawn.js");
-const { stripBom, normBody: norm, CARD_URL, CONTROL, oneLine, foldPath: fold, isObject, readText } = require("./lib/text.js");
+const { stripBom, normBody: norm, CARD_URL, CONTROL, oneLine, foldPath: fold, isObject, isRepoName, readText } = require("./lib/text.js");
 
 const NO_QUESTION = "no question recorded";
 
@@ -220,11 +219,11 @@ function deployRepos(loaded, adopt, warnings) {
   return { code: 0, out: `${out}clean\n`, err: warnings.join(""), adoptable: [], ids: new Map() };
 }
 
-// The cross-repo references `<owner>/<name>#<tag>` of one repo's rows: `keys` holds one for every built row of another repo, so a reference left in a text is found, and `numbers` the number the record of each earlier repo holds for its row, so a reference to a later repo or to a row with no number is left as written. Read after the earlier repos are saved, because the record is that repo's own entry.
+// The cross-repo references of one repo's rows: `keys` holds `<owner>/<name>#<tag>` and the bare tag for every built row of another repo, so a reference left in a text is found, and `numbers` the number the record of each earlier repo holds for its row, so a reference to a later repo or to a row with no number is left as written. The bare tag is only found, never rewritten, because `sortRows` already counts it as a dependency while the driver reads `#A` as no issue number. Read after the earlier repos are saved, because the record is that repo's own entry.
 function crossRefs(plan, earlier, record, unit) {
   const keys = plan.issues
     .filter((i) => i.repo !== unit.repo && !unit.parked.has(i.tag) && !unit.skipped.has(i.tag))
-    .map((i) => `${i.repo}${i.tag}`);
+    .flatMap((i) => [`${i.repo}${i.tag}`, i.tag]);
   const numbers = new Map();
   for (const e of earlier) {
     const issues = Object.hasOwn(record.repos, e.repo) ? record.repos[e.repo].issues : {};
@@ -455,7 +454,7 @@ function backlinkMilestone(record, file, repo) {
 }
 
 function runBacklink(args) {
-  const { flags, positionals } = parseFlags(args, { "--repo": { test: (v) => REPO_PATTERN.test(v) } });
+  const { flags, positionals } = parseFlags(args, { "--repo": { test: isRepoName } });
   if (positionals.length < 1 || positionals.length > 2) throw new DeployError(2, USAGE);
   const [file, url] = positionals;
   const repo = flags.get("--repo");
@@ -483,9 +482,6 @@ function runBacklink(args) {
 
 // ---- parent
 
-// The sub-issues endpoint refuses a parent's hundred-and-first link.
-const PARENT_LINK_CAP = 100;
-
 const issueUrl = (repo, n) => `https://github.com/${repo}/issues/${n}`;
 
 // The goal, then the repos in `## Repos` order.
@@ -510,24 +506,12 @@ function parentLinks(plan, record) {
   return [...new Set(urls)];
 }
 
-// The issue the record's `parent` names, else the one with the label and the exact title. The record can lose the key when a run rebuilds it, and the label and title find the same parent then. An issue an account without write access wrote is never matched, and a 404 on the number is a deleted parent.
-function findCrossParent(receipt, title) {
-  const listed = ghPages(`issues?labels=${CROSS_REPO_LABEL.name}&state=all`, validIssue, `gh api issues ${CROSS_REPO_LABEL.name}`).filter(
-    (i) => i.pull_request === undefined,
-  );
-  let candidates = listed;
-  if (receipt !== undefined && !listed.some((i) => i.number === receipt)) {
-    const item = readIssue(receipt, true);
-    if (item !== null && item.pull_request === undefined) candidates = [...listed, item];
-  }
-  const recorded = receipt === undefined ? {} : { parent: { number: receipt, receipt: true } };
-  const found = matchRows([{ tag: "parent", title }], recorded, candidates, examiner(Object.create(null))).get("parent");
-  return found === undefined ? null : { number: found.candidate.number, state: found.candidate.state, body: found.facts.body };
-}
-
-// `html_url` is the form the issue URLs of the plan are written in.
+// GitHub's names are case-insensitive and `html_url` carries the canonical case, while the plan writes a repo as the brief spells it, so both sides are compared in lower case; a link that looked missing would be added again and refused.
+const linkKey = (url) => url.toLowerCase();
 const linkedUrls = (n) =>
-  new Set(ghPages(`issues/${n}/sub_issues`, (i) => isObject(i) && typeof i.html_url === "string", `gh api issues/${n}/sub_issues`).map((i) => i.html_url));
+  new Set(
+    ghPages(`issues/${n}/sub_issues`, (i) => isObject(i) && typeof i.html_url === "string", `gh api issues/${n}/sub_issues`).map((i) => linkKey(i.html_url)),
+  );
 
 function addSubIssue(parent, url, home) {
   const r = spawnTool("gh", ["issue", "edit", String(parent), "--repo", home, "--add-sub-issue", url]);
@@ -551,7 +535,7 @@ function runParent(args) {
   const body = parentBody(plan);
 
   return withRepo(plan.home, () => {
-    const found = findCrossParent(record.parent, plan.milestoneTitle);
+    const found = findLabeledParent(CROSS_REPO_LABEL.name, record.parent, plan.milestoneTitle);
     if (found !== null && found.state === "closed") {
       process.stdout.write(`parent\t${found.number}\tclosed\n`);
       throw new DeployError(4, `deploy: parent #${found.number} is closed; it is not reopened and gets no write`);
@@ -580,8 +564,8 @@ function runParent(args) {
     let count = listed.size;
     let left = 0;
     for (const url of links) {
-      if (listed.has(url)) continue;
-      if (count >= PARENT_LINK_CAP) {
+      if (listed.has(linkKey(url))) continue;
+      if (count >= LINK_CAP) {
         left++;
         continue;
       }
@@ -597,12 +581,6 @@ function runParent(args) {
 
 // A cell ends at a bare pipe.
 const cell = (text) => text.replaceAll("|", "\\|");
-
-// Owner and name in GitHub's form, and never a dot name, because the repo enters an API path and `..` would climb out of it.
-function isRepoName(repo) {
-  if (typeof repo !== "string" || !REPO_PATTERN.test(repo)) return false;
-  return ![".", ".."].includes(repo.split("/")[1]);
-}
 
 // The card URL of a milestone, which is the final line of its description when that line is the Trello back-link.
 function milestoneCard(repo, n) {

@@ -1,11 +1,9 @@
 "use strict";
 
 const { fenceMask } = require("./lib/markdown.js");
-const { CARD_URL, foldBody, oneLine, readText } = require("./lib/text.js");
+const { CARD_URL, foldBody, isRepoName, oneLine, readText } = require("./lib/text.js");
 
 // Exit 0 is a cross-repo brief or a brief with no Repos section, 1 is a section that breaks a rule of the brief, and 2 is a file that cannot be read or another argument shape. Each is one JSON line on stdout and nothing is written to stderr.
-const OWNER = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
-const NAME = /^[A-Za-z0-9._-]+$/;
 const CARD_LINE = /^Planning card: (.+)$/;
 const USAGE = "usage: repos <brief file> --home <owner>/<name>";
 
@@ -13,10 +11,8 @@ class UsageError extends Error {}
 
 // The name `.` or `..` is refused because the plan skill uses the name as a folder under its out directory.
 function parseRepo(text) {
-  const parts = text.split("/");
-  if (parts.length !== 2) return null;
-  const [owner, name] = parts;
-  if (!OWNER.test(owner) || !NAME.test(name) || name === "." || name === "..") return null;
+  if (!isRepoName(text)) return null;
+  const [owner, name] = text.split("/");
   return { owner, name };
 }
 

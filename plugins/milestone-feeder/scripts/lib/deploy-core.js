@@ -16,6 +16,7 @@ const {
   oneLine,
   foldPath: fold,
   isObject,
+  isRepoName,
   readText,
   contract,
   writeAtomic,
@@ -29,8 +30,8 @@ const API = "repos/{owner}/{repo}/";
 const LOGIN = /^[A-Za-z0-9-]+(?:\[bot\])?$/;
 const PLAN_NAME = /^plan-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
 const DEPLOY_TAG = /^#[A-Za-z0-9]+$/;
-// A repo enters an API path and a command line, so it is only ever GitHub's own `<owner>/<name>` form.
-const REPO_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/;
+// The sub-issues endpoint refuses a parent's hundred-and-first link.
+const LINK_CAP = 100;
 const APPLIED = ["ui", "risk:light", "risk:heavy"];
 const POSITIVE_INT = /^[1-9]\d*$/;
 // The same query the driver's `loadFacts` reads, so one issue has one set of facts.
@@ -298,6 +299,19 @@ function priorEntryFor(row, recorded) {
   return same.length === 1 ? same[0] : undefined;
 }
 
+// The issue the receipt names, else the one with the label and the exact title, and null when none. The receipt can be lost when a run rebuilds its record, and the label and title find the same parent then. An issue an account without write access wrote is never matched, and a 404 on the receipt is a deleted parent.
+function findLabeledParent(label, receipt, title) {
+  const listed = ghPages(`issues?labels=${label}&state=all`, validIssue, `gh api issues ${label}`).filter((i) => i.pull_request === undefined);
+  let candidates = listed;
+  if (receipt !== undefined && !listed.some((i) => i.number === receipt)) {
+    const item = readIssue(receipt, true);
+    if (item !== null && item.pull_request === undefined) candidates = [...listed, item];
+  }
+  const recorded = receipt === undefined ? {} : { parent: { number: receipt, receipt: true } };
+  const found = matchRows([{ tag: "parent", title }], recorded, candidates, examiner(Object.create(null))).get("parent");
+  return found === undefined ? null : { number: found.candidate.number, state: found.candidate.state, body: found.facts.body };
+}
+
 // A row matches the issue its record entry names (`priorEntryFor`) when that issue is a candidate with the row's title or the entry's recorded title and not outside; else the lowest-numbered open candidate with the exact title, else the lowest-numbered closed one, never an issue another row already holds. `inspect` answers { facts, outside } for a candidate and is asked only for one recorded by number or titled like a row.
 function matchRows(rows, recorded, candidates, inspect) {
   const byNumber = new Map(candidates.map((c) => [c.number, c]));
@@ -474,7 +488,7 @@ const validRecord = (r) =>
   isObject(r) &&
   (!Object.hasOwn(r, "parent") || (Number.isSafeInteger(r.parent) && r.parent > 0)) &&
   (Object.hasOwn(r, "repos")
-    ? isObject(r.repos) && Object.entries(r.repos).every(([repo, e]) => REPO_PATTERN.test(repo) && validEntry(e))
+    ? isObject(r.repos) && Object.entries(r.repos).every(([repo, e]) => isRepoName(repo) && validEntry(e))
     : validEntry(r));
 
 function readRecord(file) {
@@ -607,7 +621,7 @@ function planUnit(plan, sorted, prior, owns = () => true) {
 function checkRepoGroups(file, plan, context) {
   if (context.repoGroups !== true) throw new DeployError(2, `deploy: ${fold(file)} has repo groups, and this command reads one repo's record`);
   const values = [...plan.repos.map((r) => r.repo), ...plan.issues.map((i) => i.repo)];
-  const at = values.findIndex((v) => typeof v !== "string" || !REPO_PATTERN.test(v));
+  const at = values.findIndex((v) => !isRepoName(v));
   if (at !== -1) throw new DeployError(2, `deploy: repo ${oneLine(values[at])} must match <owner>/<name>`);
   const stray = plan.issues.find((i) => !plan.repos.some((r) => r.repo === i.repo));
   if (stray !== undefined) throw new DeployError(2, `deploy: plan row ${oneLine(stray.tag)} names repo ${oneLine(stray.repo)}, which is none of the plan's repos`);
@@ -714,7 +728,7 @@ module.exports = {
   PLAN_NAME,
   APPLIED,
   POSITIVE_INT,
-  REPO_PATTERN,
+  LINK_CAP,
   QUERY,
   BUG_LABEL,
   CROSS_REPO_LABEL,
@@ -739,6 +753,7 @@ module.exports = {
   examiner,
   readExamined,
   matchRows,
+  findLabeledParent,
   priorEntryFor,
   rewriteTags,
   findTags,

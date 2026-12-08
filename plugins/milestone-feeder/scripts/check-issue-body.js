@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { fenceMask } = require("./lib/markdown.js");
-const { stripBom, readText, readJson, contract: readContract } = require("./lib/text.js");
+const { stripBom, REPO_NAME, readText, readJson, contract: readContract } = require("./lib/text.js");
 
 const USAGE =
   "usage: check-issue-body <body-file> <repo-root> [--invariants <file>] [--sections <file>] [--mode plan|bug] [--edges <file>] [--surface ui|logic]";
@@ -692,12 +692,8 @@ function checkControls(ctx) {
 }
 
 // A reference is "#<tag>" or "<owner>/<name>#<tag>", the repo form read only when the run of name characters before the "#" holds exactly one "/" and both parts are valid repo names. Any other run is not a repo, so the reference stays a bare "#<tag>", which keeps a body with no repo reference at the findings it had. References compare byte for byte.
-const REPO_OWNER = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
-const REPO_NAME = /^[A-Za-z0-9._-]+$/;
-
 function repoOf(run) {
-  const parts = run.split("/");
-  return parts.length === 2 && REPO_OWNER.test(parts[0]) && REPO_NAME.test(parts[1]) ? run : null;
+  return REPO_NAME.test(run) ? run : null;
 }
 
 const refKey = ({ repo, tag }) => `${repo}#${tag}`;

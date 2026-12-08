@@ -1920,6 +1920,21 @@ test("a cross-repo reference the rewrite leaves in a body or a hand-check commen
   assert.equal(recordOf(edited).repos[RB].clean, false);
 });
 
+test("a bare tag of another repo's row left in a body is named, ends the run with exit 4 and leaves the record unclean", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "First thing", repo: RA, body: "Plain.\n" },
+    { tag: "#C", title: "Third thing", repo: RB, body: "Needs #A and `#A`.\n" },
+  ];
+  const repo = xScratch(rows);
+  const stub = newStub(groupTable({ creates: [11] }, { creates: [21], milestoneCreate: 3 }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.equal(out.stderr, "deploy: plan tag #A is left in issue #21, line 1\n");
+  assert.equal(out.stdout, `repo\t${RA}\n#A\t11\tcreated\nrepo\t${RB}\n#C\t21\tcreated\n`);
+  assert.equal(recordOf(repo).repos[RB].clean, false);
+  assert.equal(callsIn(stub, RB, "issues/21", "PATCH").length, 0);
+});
+
 test("a cross-repo reference in a code span or a fence, to the row's own repo or to a repo or tag the plan does not hold is left as written and not reported", { skip }, () => {
   const body = [
     "Own `o/b#C`, own o/b#C, other repo o/z#A, other tag o/a#Z, longer o/a#AB.",
@@ -2154,6 +2169,15 @@ test("a rerun adds only the issues the parent's sub-issues do not list by html_u
   assert.deepEqual(subLinks(stub), [linkArgv(PARENT, RA, 12), linkArgv(PARENT, RB, 21)]);
   assert.equal(stub.argv().filter((a) => a[1] === `repos/${HOME}/issues/${PARENT}/sub_issues?per_page=100`).length, 1);
   assert.deepEqual(patchesOf(stub), []);
+});
+
+test("a rerun treats a sub-issue URL that GitHub lists in another letter case than the plan writes as linked", { skip }, () => {
+  const repo = parentScratch({ ...GROUP_RECORD, parent: PARENT });
+  const stub = newStub(parentWorld({ parents: [liveParent({ subs: ALL_URLS.map((u) => u.replace("/o/", "/O/")) })] }));
+  const out = parentRun(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `parent\t${PARENT}\tmatched\nclean\n`);
+  assert.deepEqual(subLinks(stub), []);
 });
 
 test("a record without the key parent still finds the parent by the label and the exact title, so no second parent is made", { skip }, () => {

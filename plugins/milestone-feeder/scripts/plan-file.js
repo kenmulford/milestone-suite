@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { slug } = require("../contracts/slug.js");
 const { fenceMask } = require("./lib/markdown.js");
-const { stripBom, lf, foldPath: fold, isObject, readText: readFile, writeAtomic: writeFileAtomic } = require("./lib/text.js");
+const { stripBom, lf, foldPath: fold, isObject, REPO_NAME, readText: readFile, writeAtomic: writeFileAtomic } = require("./lib/text.js");
 
 const USAGE =
   "usage: plan-file parse <file> | plan-file render <input.json> [--out <file> | --out-dir <dir>]";
@@ -14,7 +14,6 @@ const TAG_HEADING = /^### #\S* - /;
 const GROUP = /^(.*) {3}\[([^[\]]*)\]$/;
 // The `### Repo: ` prefix is tested on its own so a malformed name is refused, not read as body text.
 const REPO_HEADING = "### Repo: ";
-const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/;
 const ROLE = "Role: ";
 const IMPLIED = "implied - review / trim / augment";
 const PARKED = "parked - needs product input";
