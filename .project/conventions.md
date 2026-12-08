@@ -23,6 +23,7 @@ Pin the existing code to copy for each recurring kind of change.
 - `plugins/milestone-driver/scripts/engine.js` for a script.
 - `plugins/milestone-feeder/skills/file/SKILL.md` for a skill.
 - `plugins/milestone-feeder/agents/remediator.md` for a read-only agent.
+- `plugins/milestone-driver/agents/implementer.md` and `plugins/milestone-driver/agents/reviewer.md` keep their own description and body shape, which differs from the agent-development guide's `Use this agent when` description and `## When to invoke` section, because the workflows dispatch both by `agentType`.
 
 ## Commits & PRs
 State the commit message format and what a pull request must contain.
