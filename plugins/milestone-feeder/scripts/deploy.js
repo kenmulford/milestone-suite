@@ -593,6 +593,54 @@ function runParent(args) {
   });
 }
 
+// ---- parent-card
+
+// A cell ends at a bare pipe.
+const cell = (text) => text.replaceAll("|", "\\|");
+
+// Owner and name in GitHub's form, and never a dot name, because the repo enters an API path and `..` would climb out of it.
+function isRepoName(repo) {
+  if (typeof repo !== "string" || !REPO_PATTERN.test(repo)) return false;
+  return ![".", ".."].includes(repo.split("/")[1]);
+}
+
+// The card URL of a milestone, which is the final line of its description when that line is the Trello back-link.
+function milestoneCard(repo, n) {
+  const live = withRepo(repo, () => gh(["api", `${API}milestones/${n}`], { check: validMilestone }));
+  const found = backLinkPattern().exec(norm(live.description ?? "").split("\n").at(-1));
+  return found === null ? "" : found[1];
+}
+
+// Prints the Trello description of the parent card from the record and the milestones as they now are, and writes nothing. Every read finishes before the first line is printed, so a failed read prints nothing.
+function runParentCard(args) {
+  const { positionals } = parseFlags(args, {});
+  if (positionals.length !== 1) throw new DeployError(2, USAGE);
+  const [file] = positionals;
+  const recordFile = recordPath(planSlug(file));
+  const plan = parsePlanFile(file);
+  if (plan.repos === undefined) throw new DeployError(2, `deploy: no repo groups in ${fold(file)}`);
+  const bad = plan.repos.find((r) => !isRepoName(r.repo));
+  if (bad !== undefined) throw new DeployError(2, `deploy: not a repo name: ${oneLine(bad.repo)}`);
+  const record = readRecord(recordFile);
+  if (record === null || record.parent === undefined) throw new DeployError(2, `deploy: no parent issue number in the deploy record of ${fold(file)}`);
+  const milestones = plan.repos.map(({ repo }) => {
+    const entry = Object.hasOwn(record, "repos") && Object.hasOwn(record.repos, repo) ? record.repos[repo] : undefined;
+    if (entry === undefined || entry.milestone === null)
+      throw new DeployError(2, `deploy: no milestone number in the deploy record of ${fold(file)} for ${repo}`);
+    return entry.milestone;
+  });
+
+  const rows = plan.repos.map(({ repo, role }, i) => {
+    const card = milestoneCard(repo, milestones[i]);
+    return `| ${repo} | ${cell(role)} | ${cell(card)} | https://github.com/${repo}/milestone/${milestones[i]} |`;
+  });
+  const links = [`Parent issue: ${issueUrl(plan.home, record.parent)}`];
+  if (plan.planningCard !== undefined) links.push(`Planning card: ${plan.planningCard}`);
+  const table = ["| Repo | Role | Milestone card | Milestone |", "| --- | --- | --- | --- |", ...rows];
+  process.stdout.write(`${[links.join("\n"), `Summary: ${plan.goal}`, table.join("\n")].join("\n\n")}\n`);
+  return 0;
+}
+
 // ---- file
 
 const FILE_FLAGS = ["--body", "--title-file", "--milestone"];
@@ -666,6 +714,7 @@ const SUBCOMMANDS = {
   pending: runPending,
   backlink: runBacklink,
   parent: runParent,
+  "parent-card": runParentCard,
   "read-body": runReadBody,
   "apply-body": runApplyBody,
   file: runFile,

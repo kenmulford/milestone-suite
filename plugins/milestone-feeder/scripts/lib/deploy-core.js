@@ -22,7 +22,7 @@ const {
 } = require("./text.js");
 
 const USAGE =
-  "usage: deploy.js deploy <plan file | roadmap manifest> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [--repo <owner>/<name>] [<card url>] | deploy.js read-body <n> <file> [--comments <file>] | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file> | deploy.js parent <plan file> [<card url>] | deploy.js file --body <path> --title-file <path> --milestone <number> [--label <name>]...";
+  "usage: deploy.js deploy <plan file | roadmap manifest> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [--repo <owner>/<name>] [<card url>] | deploy.js read-body <n> <file> [--comments <file>] | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file> | deploy.js parent <plan file> [<card url>] | deploy.js parent-card <plan file> | deploy.js file --body <path> --title-file <path> --milestone <number> [--label <name>]...";
 const FEEDER_DIR = ".milestone-feeder";
 const API = "repos/{owner}/{repo}/";
 // A login enters an API path only in GitHub's own form: letters, digits and hyphens, with the `[bot]` ending of an app.

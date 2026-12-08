@@ -2344,6 +2344,233 @@ test("a record without the key parent reads as a deploy record, a bad parent val
   assert.deepEqual(calls.calls(), []);
 });
 
+// ---- parent-card
+
+const CARD_B = "https://trello.com/c/def456";
+const MILESTONES = { [RA]: 7, [RB]: 3 };
+const cardRecord = (extra = {}) => ({ ...GROUP_RECORD, parent: PARENT, ...extra });
+const cardScratch = (record = cardRecord(), over) => groupScratch(GROUP_ROWS, { record, over });
+const cardRun = (stub, repo, args = []) => stub.run(process.execPath, [SCRIPT, "parent-card", repo.planPath, ...args], { cwd: repo.dir });
+const cardLine = (url) => `<!-- trello: ${url} -->`;
+const msUrl = (repo, n) => `https://github.com/${repo}/milestone/${n}`;
+const CARD_HEAD = "| Repo | Role | Milestone card | Milestone |\n| --- | --- | --- | --- |";
+const cardRow = (repo, role, card, n) => `| ${repo} | ${role} | ${card} | ${msUrl(repo, n)} |`;
+
+// Each repo's milestone read, `live` holding the description by repo and `failing` the repos whose read fails.
+function cardWorld({ live = {}, failing = [], numbers = MILESTONES } = {}) {
+  return Object.entries(numbers).flatMap(([repo, n]) => {
+    const argv = ["api", `${API}milestones/${n}`];
+    return scoped(repo, [
+      failing.includes(repo)
+        ? { match: argv, status: 1, stderr: "HTTP 502: bad gateway\n" }
+        : { match: argv, stdout: JSON.stringify({ number: n, title: TITLE, state: "open", description: live[repo] }) },
+    ]);
+  });
+}
+
+const cardBlocks = (head, rows, summary = "Test goal") => `${head}\n\nSummary: ${summary}\n\n${CARD_HEAD}\n${rows.join("\n")}\n`;
+const PARENT_LINE = `Parent issue: ${issueUrl(HOME, PARENT)}`;
+const ROW_A = (card = "") => cardRow(RA, "app", card, 7);
+const ROW_B = (card = "") => cardRow(RB, "service", card, 3);
+
+test("parent-card prints the parent issue and planning card lines, the summary and the table as three blocks ended by one newline", { skip }, () => {
+  const repo = cardScratch(cardRecord(), { planningCard: CARD });
+  const stub = newStub(cardWorld({ live: { [RA]: `- Wave 1: #11, #12\n\n${cardLine(CARD)}\n`, [RB]: `- Wave 1: #21\n\n${cardLine(CARD_B)}\n` } }));
+  const out = cardRun(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stderr, "");
+  assert.equal(out.stdout, cardBlocks(`${PARENT_LINE}\nPlanning card: ${CARD}`, [ROW_A(CARD), ROW_B(CARD_B)]));
+  assert.equal(out.stdout.split("\n\n").length, 3);
+  assert.ok(out.stdout.endsWith("|\n") && !out.stdout.endsWith("\n\n"));
+});
+
+test("parent-card prints the header row, the separator row and one row per repo in the order of the plan's repos", { skip }, () => {
+  const over = {
+    repos: [
+      { repo: RB, role: "service", waves: "- Wave 1: #C\n" },
+      { repo: RA, role: "app", waves: "- Wave 1: #A, #B\n" },
+    ],
+  };
+  const stub = newStub(cardWorld());
+  const out = cardRun(stub, cardScratch(cardRecord(), over));
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  const table = out.stdout.split("\n\n")[2].split("\n");
+  assert.deepEqual(table, [...CARD_HEAD.split("\n"), ROW_B(), ROW_A(), ""]);
+  assert.deepEqual(stub.argv(), [["api", `repos/${RB}/milestones/3`], ["api", `repos/${RA}/milestones/7`]]);
+});
+
+test("parent-card writes each pipe of a role and of a card URL as an escaped pipe, so no pipe ends its cell", { skip }, () => {
+  const piped = "https://trello.com/c/ab|cd";
+  const over = {
+    repos: [
+      { repo: RA, role: "app | web", waves: "- Wave 1: #A, #B\n" },
+      { repo: RB, role: "a||b", waves: "- Wave 1: #C\n" },
+    ],
+  };
+  const stub = newStub(cardWorld({ live: { [RA]: cardLine(piped) } }));
+  const out = cardRun(stub, cardScratch(cardRecord(), over));
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  const rows = out.stdout.split("\n\n")[2].split("\n").slice(2, 4);
+  assert.deepEqual(rows, [cardRow(RA, "app \\| web", "https://trello.com/c/ab\\|cd", 7), cardRow(RB, "a\\|\\|b", "", 3)]);
+});
+
+test("parent-card takes the card URL from the final line of a milestone description when that line is a back-link, and leaves the cell empty otherwise", { skip }, () => {
+  const live = {
+    [RA]: `${cardLine(CARD)}\n\n- Wave 1: #11\n`,
+    [RB]: `- Wave 1: #21\n\n${cardLine(CARD_B)} trailing\n`,
+  };
+  const cells = (description) => {
+    const out = cardRun(newStub(cardWorld({ live: { [RA]: description, [RB]: description } })), cardScratch());
+    assert.equal(out.status, 0, out.stdout + out.stderr);
+    return out.stdout.split("\n\n")[2].split("\n").slice(2, 4);
+  };
+  const out = cardRun(newStub(cardWorld({ live })), cardScratch());
+  assert.deepEqual(out.stdout.split("\n\n")[2].split("\n").slice(2, 4), [ROW_A(), ROW_B()]);
+  for (const description of ["", null, undefined, "\n", "- Wave 1: #11\n"]) assert.deepEqual(cells(description), [ROW_A(), ROW_B()], String(description));
+  assert.deepEqual(cells(`x\r\n\r\n${cardLine(CARD)}\r\n`), [ROW_A(CARD), ROW_B(CARD)]);
+});
+
+test("parent-card names the home repo, the parent number and each milestone number as the record holds them", { skip }, () => {
+  const record = { parent: 41, repos: { [RA]: entryOf([], { milestone: 5 }), [RB]: entryOf([], { milestone: 6 }) } };
+  const stub = newStub(cardWorld({ numbers: { [RA]: 5, [RB]: 6 } }));
+  const out = cardRun(stub, cardScratch(record));
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, cardBlocks(`Parent issue: ${issueUrl(HOME, 41)}`, [cardRow(RA, "app", "", 5), cardRow(RB, "service", "", 6)]));
+  assert.ok(!/\b(900|7|3)\b/.test(out.stdout.replace(/Test goal/, "")), out.stdout);
+  const home = cardScratch(cardRecord(), { home: RB });
+  const other = cardRun(newStub(cardWorld()), home);
+  assert.equal(other.stdout.split("\n")[0], `Parent issue: ${issueUrl(RB, PARENT)}`);
+});
+
+test("a plan with no planning card prints no Planning card line, and a repo with no back-link keeps its row with an empty card cell", { skip }, () => {
+  const out = cardRun(newStub(cardWorld({ live: { [RA]: cardLine(CARD) } })), cardScratch());
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.ok(!out.stdout.includes("Planning card:"), out.stdout);
+  assert.equal(out.stdout, cardBlocks(PARENT_LINE, [ROW_A(CARD), ROW_B()]));
+  assert.ok(out.stdout.includes(`| ${RB} | service |  | ${msUrl(RB, 3)} |`), out.stdout);
+});
+
+test("a rerun after a milestone gains a back-link prints that URL in its row, and a rerun with nothing changed prints the same bytes", { skip }, () => {
+  const repo = cardScratch();
+  const before = cardRun(newStub(cardWorld({ live: { [RA]: "- Wave 1: #11\n" } })), repo);
+  const after = cardRun(newStub(cardWorld({ live: { [RA]: `- Wave 1: #11\n\n${cardLine(CARD)}\n`, [RB]: "- Wave 1: #21\n" } })), repo);
+  assert.equal(before.status, 0, before.stdout + before.stderr);
+  assert.equal(after.status, 0, after.stdout + after.stderr);
+  assert.ok(before.stdout.includes(ROW_A()) && !before.stdout.includes(CARD));
+  assert.ok(after.stdout.includes(ROW_A(CARD)) && after.stdout.includes(ROW_B()));
+  const again = cardRun(newStub(cardWorld({ live: { [RA]: `- Wave 1: #11\n\n${cardLine(CARD)}\n`, [RB]: "- Wave 1: #21\n" } })), repo);
+  assert.equal(again.stdout, after.stdout);
+});
+
+test("parent-card makes no write call and leaves the deploy record and the plan file byte-identical", { skip }, () => {
+  const repo = cardScratch(cardRecord(), { planningCard: CARD });
+  const record = fs.readFileSync(repo.recordFile);
+  const plan = fs.readFileSync(path.join(repo.dir, repo.planPath));
+  const stub = newStub(cardWorld({ live: { [RA]: cardLine(CARD) } }));
+  const out = cardRun(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(stub.argv(), [["api", `repos/${RA}/milestones/7`], ["api", `repos/${RB}/milestones/3`]]);
+  assert.deepEqual(stub.argv().filter((a) => isWrite(a) || a.includes("--method") || a[0] === "label"), []);
+  assert.ok(noPlaceholder(stub));
+  assert.ok(fs.readFileSync(repo.recordFile).equals(record));
+  assert.ok(fs.readFileSync(path.join(repo.dir, repo.planPath)).equals(plan));
+});
+
+test("parent-card exits 2 with one stderr line and no gh call for a plan with no repo groups", { skip }, () => {
+  const plain = scratch(AB, { record: doneRecord(["#A", "#B"]) });
+  const stub = newStub(cardWorld());
+  const out = cardRun(stub, plain);
+  assert.equal(out.status, 2, out.stdout + out.stderr);
+  assert.equal(out.stdout, "");
+  assert.equal(out.stderr, `deploy: no repo groups in ${plain.planPath}\n`);
+  assert.deepEqual(stub.calls(), []);
+});
+
+test("parent-card exits 2 with one stderr line and no gh call for a missing deploy record or a record with no parent number", { skip }, () => {
+  const stub = newStub(cardWorld());
+  for (const repo of [groupScratch(), cardScratch(GROUP_RECORD), cardScratch(groupRecord())]) {
+    const out = cardRun(stub, repo);
+    assert.equal(out.status, 2, out.stdout + out.stderr);
+    assert.equal(out.stdout, "");
+    assert.equal(out.stderr, `deploy: no parent issue number in the deploy record of ${repo.planPath}\n`);
+  }
+  assert.deepEqual(stub.calls(), []);
+});
+
+test("parent-card exits 2 with one stderr line and no gh call for a repo with no milestone number in its record entry", { skip }, () => {
+  const stub = newStub(cardWorld());
+  const unnumbered = cardScratch({ parent: PARENT, repos: { [RA]: entryOf([], { milestone: 7 }), [RB]: entryOf([], { milestone: null }) } });
+  const absent = cardScratch({ parent: PARENT, repos: { [RA]: entryOf([], { milestone: 7 }) } });
+  const first = cardScratch({ parent: PARENT, repos: { [RB]: entryOf([], { milestone: 3 }) } });
+  for (const [repo, name] of [[unnumbered, RB], [absent, RB], [first, RA]]) {
+    const out = cardRun(stub, repo);
+    assert.equal(out.status, 2, out.stdout + out.stderr);
+    assert.equal(out.stdout, "");
+    assert.equal(out.stderr, `deploy: no milestone number in the deploy record of ${repo.planPath} for ${name}\n`);
+  }
+  assert.deepEqual(stub.calls(), []);
+});
+
+test("parent-card exits 2 with one stderr line and no gh call for a repo that is not an owner and a name of GitHub's form, a dot name included", { skip }, () => {
+  const stub = newStub(cardWorld());
+  for (const name of [".", ".."]) {
+    const over = {
+      repos: [
+        { repo: RA, role: "app", waves: "- Wave 1: #A, #B\n" },
+        { repo: `o/${name}`, role: "dots", waves: "" },
+      ],
+    };
+    const repo = cardScratch(cardRecord(), over);
+    const out = cardRun(stub, repo);
+    assert.equal(out.status, 2, out.stdout + out.stderr);
+    assert.equal(out.stdout, "");
+    assert.equal(out.stderr, `deploy: not a repo name: o/${name}\n`);
+  }
+  assert.deepEqual(stub.calls(), []);
+});
+
+test("a failed milestone read exits 4 with one stderr line holding gh's error and prints nothing on stdout", { skip }, () => {
+  for (const failing of [[RA], [RB], [RA, RB]]) {
+    const out = cardRun(newStub(cardWorld({ failing, live: { [RA]: cardLine(CARD) } })), cardScratch(cardRecord(), { planningCard: CARD }));
+    assert.equal(out.status, 4, out.stdout + out.stderr);
+    assert.equal(out.stdout, "");
+    assert.equal(stderrLines(out).length, 1, out.stderr);
+    assert.match(out.stderr, /^deploy: gh api milestones\/\d+: HTTP 502: bad gateway\n$/);
+  }
+});
+
+test("parent-card exits 2 with backlink's line and no gh call for no plan file, a second positional, any -- argument, a plan file not named plan-<slug>.md and a plan that parsePlanFile rejects", { skip }, () => {
+  const repo = cardScratch();
+  const stub = newStub(cardWorld());
+  const run = (sub, args) => stub.run(process.execPath, [SCRIPT, sub, ...args], { cwd: repo.dir });
+  const wrong = path.join(repo.dir, ".milestone-feeder", "notes.md");
+  fs.copyFileSync(path.join(repo.dir, repo.planPath), wrong);
+  const rejected = path.join(repo.dir, ".milestone-feeder", "plan-bad.md");
+  fs.writeFileSync(rejected, "not a plan\n");
+  for (const args of [[], ["--force"], [repo.planPath, "--force"], [".milestone-feeder/notes.md"]]) {
+    const out = run("parent-card", args);
+    const same = run("backlink", args);
+    assert.equal(out.status, 2, `${args}: ${out.stdout}${out.stderr}`);
+    assert.equal(out.stdout, "");
+    assert.equal(out.stderr, same.stderr, args.join(" "));
+    assert.equal(stderrLines(out).length, 1, out.stderr);
+  }
+  const second = run("parent-card", [repo.planPath, CARD]);
+  assert.equal(second.status, 2, second.stdout + second.stderr);
+  assert.equal(second.stderr, run("backlink", [repo.planPath, CARD, "extra"]).stderr);
+  const bad = run("parent-card", [".milestone-feeder/plan-bad.md"]);
+  assert.equal(bad.status, 2, bad.stdout + bad.stderr);
+  assert.equal(bad.stderr, run("parent", [".milestone-feeder/plan-bad.md"]).stderr);
+  assert.ok(bad.stderr.startsWith("plan-file: "), bad.stderr);
+  assert.deepEqual(stub.argv().filter((a) => a[0] === "api" && a[1].includes("milestones/")), []);
+});
+
+test("USAGE lists deploy.js parent-card <plan file>", { skip }, () => {
+  const out = newStub([]).run(process.execPath, [SCRIPT], { cwd: temp("usage-") });
+  assert.equal(out.status, 2);
+  assert.ok(out.stderr.includes("deploy.js parent-card <plan file>"), out.stderr);
+});
+
 test("the deploy scripts require only node: modules and files of the plugin", () => {
   const required = [...SOURCE.matchAll(/require\("([^"]+)"\)/g)].map((m) => m[1]);
   assert.ok(required.length > 10);
