@@ -14,7 +14,7 @@ description: This skill should be used when the user types "/milestone-driver:so
 | 5 | Raise each parked issue: `needs decision`, one `🔴 Parked - ` comment, one red line with the question and a default, one PushNotification. Run `brief`, follow the start section of `trello.md` and launch `build` in the same turn | All parked and nothing folded: end. |
 | 6 | `build` | A `halted` build, an `error` and a `build` that does not run: step 6. An issue that fails its tries or is refused by a hook: step 7. |
 | 7 | Raise each issue that parked in `build` as in step 5. `🔴 Blocked - ` comment and `needs decision` on each issue of `failed` | Nothing folded: end, no push. |
-| 8 | `engine.js save`, `git switch <run branch>`, then the CHANGELOG commit | Tracked changes left after `save`: name them in one red line and stop before the switch, because they are a person's. Failed switch: one red line, stop. Failed commit: restore `CHANGELOG.md`, one line, go on. |
+| 8 | `engine.js save`, `git switch <run branch>`, then the CHANGELOG commit | Tracked changes left after `save`: name them in one red line and stop before the switch, because they are a person's. Failed switch: one red line, stop. Failed commit: restore `CHANGELOG.md`, one line, go on. A version that cannot be set or committed: the version line of the red lines, stop. |
 | 9 | `gate.js` in the background and `review`, in one turn. Then `fix`, its verify review and `gate.js` until clean | At the bound: `fold --halt`, one red line, no push, no pull request. On an empty range with nothing open: skip steps 10 to 14, push nothing, open no pull request and run step 15. |
 | 10 | `engine.js ready` as a background command | A stale `gates.json` runs `gate.js`. Every other result: the Result table of step 10. |
 | 11 | `git push -u origin <run branch>` | Denied: one red line, stop. |
@@ -188,18 +188,19 @@ The CHANGELOG commit comes next. Read the first two entries of `CHANGELOG.md` wi
 
 `git -C "<root>" restore --staged --worktree --source=HEAD -- "CHANGELOG.md"`
 
-The version commit comes next. Run the line below, which sets the version of a root `.claude-plugin/plugin.json` to the one the title names and writes that file only.
+The version commit comes next. Run the line below, which sets the version of every `versionFiles` target of the profile to the one the title names and writes those files only. It leaves `<run folder>/version.json` holding `{"to": "<version>", "files": [<every target path>]}` after `set` and `unchanged`, which `ready` checks before the pull request.
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/version.js" --repo "<root>" --run "<run branch>" --title '<title>'`
 
-- `action` `set`: commit it with the add and commit lines below, where `<to>` enters the message as it is, because the extractor allows only digits, letters, `.`, `-` and `+`, then run the status line again. A line of output means the commit did not land: restore the file with the last line below, print `The version commit failed, so .claude-plugin/plugin.json was restored.` and go on.
-- `unchanged` and `skipped` without a `note` make no commit and print nothing, so the return from step 9 item 9 makes no second version commit. `skipped` with a `note` prints `Notice: no version set: <note>.` and commits nothing. An exit other than 0 prints `Version skipped: <line>` as one line and goes on, because the version is no gate.
+- `action` `set`: commit it with the add and commit lines below, where `<files>` is each path of the result's `files` in double quotes joined by one space, because one `set` can write several files, and `<to>` enters the message as it is, because the extractor allows only digits, letters, `.`, `-` and `+`, then run the status line again. A line of output means the commit did not land: restore the files with the last line below, with the same `<files>`, and go on by the last bullet.
+- `unchanged` and `skipped` without a `note` make no commit and print nothing, a profile with `versioning: false` included, so the return from step 9 item 9 makes no second version commit. `skipped` with a `note` prints `Notice: no version set: <note>.` and commits nothing.
+- A `stop`, an exit other than 0 or a commit that does not land prints `🔴 Version not set: <reason>`, and the run ends before step 9 by the End and stop rules, because the run branch keeps its commits and a rerun reaches step 8 again through `state`. `<reason>` is the `stop` text, the `error` text or the stderr line folded to one line by the End and stop rules, and `the version commit did not land` for a commit that does not land. A `stop` or an exit other than 0 has no restore line, because `version.js` writes nothing then.
 
-`git -C "<root>" add -- ".claude-plugin/plugin.json"`
+`git -C "<root>" add -- <files>`
 
 `git -C "<root>" commit -m "Set the version to <to>"`
 
-`git -C "<root>" restore --staged --worktree --source=HEAD -- ".claude-plugin/plugin.json"`
+`git -C "<root>" restore --staged --worktree --source=HEAD -- <files>`
 
 ### Step 9
 
@@ -433,6 +434,8 @@ Each line below is printed alone on its line. `<line>` is the `stop`, `error` or
 `🔴 Tracked changes remain after save: <files>. They are a person's, so the run stops before the switch.`
 
 `🔴 git switch of <run branch> failed: <first line of its error>`
+
+`🔴 Version not set: <reason>`
 
 `🔴 Milestone <number> halted before the PR (cap spent): <items>`
 
