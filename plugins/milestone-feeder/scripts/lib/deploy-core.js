@@ -343,8 +343,8 @@ function scan(text, tags, numbers) {
     return -1;
   };
   const plain = (chunk, firstLine) => {
-    // A hash after a letter or a digit ends a URL fragment or a cross-repo reference, so it is no plan tag; a slash, a dot or an underscore before or after it does not, so `#A/#B` holds two tags and `_#A_` one.
-    const token = /`+|(?<![A-Za-z0-9])#[A-Za-z0-9]+/g;
+    // A hash after a letter or a digit ends a URL fragment, so it is no plan tag; a slash, a dot or an underscore before or after it does not, so `#A/#B` holds two tags and `_#A_` one. A `<owner>/<name>#<tag>` reference is read as one token, before its hash can be read alone, and starts at no letter, digit, dot, slash, underscore or hyphen, so a longer path is not cut into one.
+    const token = /`+|(?<![A-Za-z0-9._\/-])[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+#[A-Za-z0-9]+|(?<![A-Za-z0-9])#[A-Za-z0-9]+/g;
     let result = "";
     let last = 0;
     for (let m = token.exec(chunk); m !== null; m = token.exec(chunk)) {
@@ -356,7 +356,8 @@ function scan(text, tags, numbers) {
       if (!tags.has(m[0])) continue;
       found.push({ tag: m[0], line: firstLine + chunk.slice(0, m.index).split("\n").length });
       if (numbers.has(m[0])) {
-        result += chunk.slice(last, m.index) + `#${numbers.get(m[0])}`;
+        // A cross-repo reference keeps its owner and name; the name holds no hash, so the first one is the tag's.
+        result += chunk.slice(last, m.index) + `${m[0].slice(0, m[0].indexOf("#"))}#${numbers.get(m[0])}`;
         last = token.lastIndex;
       }
     }
@@ -388,7 +389,7 @@ function scan(text, tags, numbers) {
   return { text: out.join("\n"), found };
 }
 
-// A hash at the start of the text or after a character that is not a letter or a digit, followed by the longest run of letters and digits, is rewritten when that run makes exactly a plan tag, so a hex color code, a longer word, a URL fragment or `owner/repo#2` is left as written.
+// A hash at the start of the text or after a character that is not a letter or a digit, followed by the longest run of letters and digits, is rewritten when that run makes exactly a plan tag, so a hex color code, a longer word or a URL fragment is left as written. A cross-repo reference is rewritten the same way, only when `numbers` holds it as a whole, so `owner/repo#2` stays unless a row of that repo has the tag.
 const rewriteTags = (text, numbers) => scan(text, new Set(numbers.keys()), numbers).text;
 const findTags = (text, tags) => scan(text, tags, new Map()).found;
 
@@ -433,7 +434,10 @@ function sortRows(plan) {
   const all = new Set(plan.issues.map((i) => i.tag));
   const parked = new Set(plan.issues.filter((i) => i.marker === "parked").map((i) => i.tag));
   const skipped = new Set(plan.issues.filter((i) => i.marker.startsWith("dropped")).map((i) => i.tag));
-  const needs = new Map(plan.issues.map((i) => [i.tag, findTags(dependencyText(i.body), all).map((f) => f.tag)]));
+  // A cross-repo reference names a row by its repo and tag, and is a need on that row's tag; a plan with no `repo` on its rows has no such key.
+  const keyed = new Map(plan.issues.filter((i) => typeof i.repo === "string").map((i) => [`${i.repo}${i.tag}`, i.tag]));
+  const known = new Set([...all, ...keyed.keys()]);
+  const needs = new Map(plan.issues.map((i) => [i.tag, findTags(dependencyText(i.body), known).map((f) => keyed.get(f.tag) ?? f.tag)]));
   let grew = true;
   while (grew) {
     grew = false;

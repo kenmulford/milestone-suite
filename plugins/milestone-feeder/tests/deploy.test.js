@@ -1778,3 +1778,197 @@ test("backlink exits 2 with one stderr line and no gh call for a repo record wit
   assert.equal(usage.status, 2);
   assert.ok(usage.stderr.includes("backlink <plan file> [--repo <owner>/<name>] [<card url>]"), usage.stderr);
 });
+
+// ---- cross-repo references
+
+const XHAND = "## Hand checks\n\n- Verify o/a#A on a phone (staging)\n";
+const XBODY = "Needs o/a#A.\n\n## Dependencies\n\n- Depends on o/a#A - the API.\n";
+const XTARGET = "Needs o/a#11.\n\n## Dependencies\n\n- Depends on o/a#11 - the API.\n";
+const XCOMMENT = "## Hand checks\n\n- Verify o/a#11 on a phone (staging)";
+const XROWS = [
+  { tag: "#A", title: "First thing", repo: RA, body: "Plain.\n" },
+  { tag: "#C", title: "Third thing", repo: RB, body: `${XBODY}\n${XHAND}` },
+];
+const xScratch = (rows = XROWS, opts = {}) =>
+  groupScratch(rows, {
+    ...opts,
+    over: { repos: [{ repo: RA, role: "app", waves: "- Wave 1: #A\n" }, { repo: RB, role: "service", waves: "- Wave 1: #C\n" }] },
+  });
+const xRecord = (b = {}) => ({
+  repos: {
+    [RA]: { milestone: 7, clean: true, issues: { "#A": { number: 11, body: "Plain.\n", title: "First thing" } } },
+    [RB]: { milestone: 3, clean: false, issues: {}, ...b },
+  },
+});
+const xLiveA = { milestones: [milestone(7, "- Wave 1: #11\n")], issues: { 7: [{ number: 11, title: "First thing", body: "Plain.\n" }] } };
+
+test("a cross-repo reference is read whole: the rewrite keeps its owner and name and puts the number after the hash, and a string the tag set does not hold stays", () => {
+  const numbers = new Map([
+    ["#A", 11],
+    ["o/a#A", 12],
+    ["o/lib.v2#B", 14],
+  ]);
+  const tags = new Set(numbers.keys());
+  const rows = [
+    ["Depends on o/a#A - the API.", "Depends on o/a#12 - the API.", 1],
+    ["(o/a#A) and o/a#A,", "(o/a#12) and o/a#12,", 2],
+    ["see o/a#A and #A", "see o/a#12 and #11", 2],
+    ["o/lib.v2#B", "o/lib.v2#14", 1],
+    ["o/a#A_", "o/a#12_", 1],
+    ["`o/a#A` and ``x ` o/a#A``", "`o/a#A` and ``x ` o/a#A``", 0],
+    [`${F}\no/a#A\n${F}\no/a#A`, `${F}\no/a#A\n${F}\no/a#12`, 1],
+    ["o/c#A and o/a#Z and o/a#AB and o/a#A1", "o/c#A and o/a#Z and o/a#AB and o/a#A1", 0],
+    ["xo/a#A", "xo/a#A", 0],
+    ["x-o/a#A", "x-o/a#A", 0],
+    ["x.o/a#A", "x.o/a#A", 0],
+    ["x_o/a#A", "x_o/a#A", 0],
+    ["x/o/a#A", "x/o/a#A", 0],
+    ["https://github.com/o/a#A", "https://github.com/o/a#A", 0],
+    ["docs/#A", "docs/#11", 1],
+  ];
+  for (const [input, expected, count] of rows) {
+    assert.equal(rewriteTags(input, numbers), expected, JSON.stringify(input));
+    assert.equal(findTags(input, tags).length, count, JSON.stringify(input));
+  }
+  assert.deepEqual(findTags("a\n\nDepends on o/lib.v2#B\n", tags), [{ tag: "o/lib.v2#B", line: 3 }]);
+  // A key with no number is found and left as written.
+  const bare = new Map([["#A", 11]]);
+  assert.equal(rewriteTags("o/a#A and #A", bare), "o/a#A and #11");
+  assert.deepEqual(findTags("o/a#A", new Set(["o/a#A"])), [{ tag: "o/a#A", line: 1 }]);
+});
+
+test("a body and a hand-check comment get the number the earlier repo's record entry holds, and a rerun makes zero writes", { skip }, () => {
+  const repo = xScratch();
+  const first = newStub([...scoped(RA, table({ creates: [11] })), ...scoped(RB, withPosts(table({ creates: [21], milestoneCreate: 3 }), 21))]);
+  const out = deploy(first, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `repo\t${RA}\n#A\t11\tcreated\nrepo\t${RB}\n#C\t21\tcreated\nclean\n`);
+  assert.equal(out.stderr, "");
+  assert.equal(bodyOf(callsIn(first, RB, "issues", "POST")[0]).body, XBODY);
+  assert.deepEqual(bodyOf(callsIn(first, RB, "issues/21", "PATCH")[0]), { body: XTARGET });
+  assert.deepEqual(bodyOf(callsIn(first, RB, "issues/21/comments", "POST")[0]), { body: XCOMMENT });
+  assert.equal(recordOf(repo).repos[RB].issues["#C"].body, XTARGET);
+  assert.equal(recordOf(repo).repos[RB].clean, true);
+  assert.ok(noPlaceholder(first));
+  const kept = recordOf(repo);
+
+  const live = { milestones: [milestone(3, "- Wave 1: #21\n")], issues: { 3: [{ number: 21, title: "Third thing", body: XTARGET, comments: [{ body: `${XCOMMENT}\n` }] }] } };
+  const again = newStub(groupTable(xLiveA, live));
+  const second = deploy(again, repo);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.equal(second.stdout, `repo\t${RA}\n#A\t11\tmatched\nrepo\t${RB}\n#C\t21\tmatched\nclean\n`);
+  assert.deepEqual(writesOf(again), []);
+  assert.deepEqual(recordOf(repo), kept);
+});
+
+test("a row whose cross-repo Depends on line names a parked or skipped row of an earlier repo is skipped, through any chain of rows", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "Row A", repo: RA, body: "Plain.\n" },
+    { tag: "#P", title: "Row P", repo: RA, marker: "parked", body: "" },
+    { tag: "#B", title: "Row B", repo: RA, body: "## Dependencies\n\n- Depends on #P - direct.\n" },
+    { tag: "#C", title: "Row C", repo: RB, body: "## Dependencies\n\n- Depends on o/a#P - parked.\n" },
+    { tag: "#D", title: "Row D", repo: RB, body: "## Dependencies\n\n- Depends on #C - through C.\n" },
+    { tag: "#E", title: "Row E", repo: RB, body: "## Dependencies\n\n- Depends on o/a#B - skipped in the earlier repo.\n" },
+    { tag: "#F", title: "Row F", repo: RB, body: "## Dependencies\n\n- Depends on o/a#A - built.\n" },
+    { tag: "#G", title: "Row G", repo: RB, body: "## Dependencies\n\n- Not a dependency: `o/a#P`\n" },
+  ];
+  const repo = groupScratch(rows, {
+    over: { repos: [{ repo: RA, role: "app", waves: "- Wave 1: #A\n" }, { repo: RB, role: "service", waves: "- Wave 1: #F, #G\n" }] },
+  });
+  const stub = newStub(groupTable({ creates: [11] }, { creates: [21, 22], milestoneCreate: 3 }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(
+    out.stdout,
+    [
+      `repo\t${RA}`, "🔴 #P Row P: no question recorded", "#A\t11\tcreated", "#P\t\tparked", "#B\t\tskipped",
+      `repo\t${RB}`, "#C\t\tskipped", "#D\t\tskipped", "#E\t\tskipped", "#F\t21\tcreated", "#G\t22\tcreated", "clean",
+    ].join("\n") + "\n",
+  );
+  assert.deepEqual(callsIn(stub, RB, "issues", "POST").map((c) => bodyOf(c).title), ["Row F", "Row G"]);
+  assert.deepEqual(bodyOf(callsIn(stub, RB, "issues/21", "PATCH")[0]), { body: "## Dependencies\n\n- Depends on o/a#11 - built.\n" });
+  assert.equal(callsIn(stub, RB, "issues/22", "PATCH").length, 0);
+});
+
+test("a cross-repo reference the rewrite leaves in a body or a hand-check comment is named, ends the run with exit 4 and leaves the record unclean", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "First thing", repo: RA, body: "Intro.\n\n## Dependencies\n\n- Depends on o/b#C - a later repo.\n\n## Hand checks\n\n- Verify o/b#C on a phone (staging)\n" },
+    { tag: "#C", title: "Third thing", repo: RB, body: "Plain.\n" },
+  ];
+  const repo = xScratch(rows);
+  const stub = newStub([...scoped(RA, withPosts(table({ creates: [11] }), 11)), ...scoped(RB, table({}))]);
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.equal(
+    out.stderr,
+    "deploy: plan tag o/b#C is left in issue #11, line 5\ndeploy: plan tag o/b#C is left in the hand checks comment of issue #11, line 3\n",
+  );
+  assert.equal(out.stdout, `repo\t${RA}\n#A\t11\tcreated\n`);
+  assert.ok(!lines(out.stdout).includes("clean"));
+  assert.equal(recordOf(repo).repos[RA].clean, false);
+  assert.deepEqual(touches(stub, RB), []);
+
+  // A live body that was kept still holds the reference, and a reference to an earlier repo's row is named too.
+  const edited = xScratch(XROWS, { record: xRecord({ issues: { "#C": { number: 21, body: "old\n", title: "Third thing" } } }) });
+  const live = { milestones: [milestone(3, "- Wave 1: #21\n")], issues: { 3: [{ number: 21, title: "Third thing", body: "hand edited, mentions o/a#A\n" }] } };
+  const keptStub = newStub(groupTable(xLiveA, live));
+  const kept = deploy(keptStub, edited);
+  assert.equal(kept.status, 4, kept.stdout + kept.stderr);
+  assert.equal(kept.stderr, "deploy: plan tag o/a#A is left in issue #21, line 1\n");
+  assert.equal(kept.stdout, `repo\t${RA}\n#A\t11\tmatched\nrepo\t${RB}\n#C\t21\tkept\n`);
+  assert.equal(callsIn(keptStub, RB, "issues/21", "PATCH").length, 0);
+  assert.equal(recordOf(edited).repos[RB].clean, false);
+});
+
+test("a cross-repo reference in a code span or a fence, to the row's own repo or to a repo or tag the plan does not hold is left as written and not reported", { skip }, () => {
+  const body = [
+    "Own `o/b#C`, own o/b#C, other repo o/z#A, other tag o/a#Z, longer o/a#AB.",
+    "",
+    "```",
+    "Depends on o/a#A",
+    "```",
+    "",
+    "Code `o/a#A` stays.",
+    "",
+  ].join("\n");
+  const rows = [
+    { tag: "#A", title: "First thing", repo: RA, body: "Plain.\n" },
+    { tag: "#C", title: "Third thing", repo: RB, body },
+  ];
+  const repo = xScratch(rows);
+  const stub = newStub(groupTable({ creates: [11] }, { creates: [21], milestoneCreate: 3 }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stderr, "");
+  assert.equal(lines(out.stdout).at(-1), "clean");
+  assert.equal(bodyOf(callsIn(stub, RB, "issues", "POST")[0]).body, body);
+  assert.equal(callsIn(stub, RB, "issues/21", "PATCH").length, 0);
+  assert.equal(recordOf(repo).repos[RB].issues["#C"].body, body);
+});
+
+test("a closed matched issue that still holds a cross-repo reference ends clean with one warning line", { skip }, () => {
+  const repo = xScratch(XROWS, { record: xRecord() });
+  const live = { milestones: [milestone(3, "x")], issues: { 3: [{ number: 21, title: "Third thing", state: "closed", body: "Needs o/a#A still\n" }] } };
+  const stub = newStub(groupTable(xLiveA, live));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `repo\t${RA}\n#A\t11\tmatched\nrepo\t${RB}\n#C\t21\tclosed\nclean\n`);
+  assert.equal(out.stderr, "deploy: issue #21 is closed and still holds plan tag o/a#A\n");
+  assert.equal(recordOf(repo).repos[RB].clean, true);
+  assert.equal(callsIn(stub, RB, "issues/21", "PATCH").length, 0);
+});
+
+test("a plan with no repo groups leaves a cross-repo reference as written, with the calls of a plain run", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "First thing", body: "Needs o/a#A and o/a#B.\n" },
+    { tag: "#B", title: "Second thing", body: "Plain.\n" },
+  ];
+  const repo = scratch(rows);
+  const stub = newStub(table({ creates: [11, 12] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t11\tcreated\n#B\t12\tcreated\nclean\n");
+  assert.equal(out.stderr, "");
+  assert.equal(bodyOf(callsTo(stub, "issues", "POST")[0]).body, "Needs o/a#A and o/a#B.\n");
+  assert.equal(callsTo(stub, "issues/11", "PATCH").length, 0);
+});

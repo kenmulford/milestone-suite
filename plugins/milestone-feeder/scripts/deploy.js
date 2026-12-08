@@ -183,12 +183,13 @@ function deployRepos(loaded, adopt, warnings) {
   // One milestone number cannot name a milestone in each repo, so the flag names one of the first repo that has none, else of the first.
   const target = (repos.find((u) => u.prior === null || u.prior.milestone === null) ?? repos[0]).repo;
   let out = "";
-  for (const u of repos) {
+  for (const [at, u] of repos.entries()) {
     const head = `repo\t${u.repo}\n`;
     let done;
     try {
       done = withRepo(u.repo, () =>
         deployUnit(u, {
+          cross: crossRefs(plan, repos.slice(0, at), record, u),
           adopt: u.repo === target ? adopt : undefined,
           warnings,
           permissions: permissions.get(u.repo),
@@ -212,9 +213,23 @@ function deployRepos(loaded, adopt, warnings) {
   return { code: 0, out: `${out}clean\n`, err: warnings.join(""), adoptable: [], ids: new Map() };
 }
 
-// One plan, or one repo of a plan, from its reads to its record entry. `save` writes the entry `{ milestone, clean, issues }`, `comment` answers the epic comment to post and `cache` holds the milestone list of the repo.
-function deployUnit(unit, { adopt, warnings, permissions, redLines, cache, comment: getComment, save }) {
+// The cross-repo references `<owner>/<name>#<tag>` of one repo's rows: `keys` holds one for every built row of another repo, so a reference left in a text is found, and `numbers` the number the record of each earlier repo holds for its row, so a reference to a later repo or to a row with no number is left as written. Read after the earlier repos are saved, because the record is that repo's own entry.
+function crossRefs(plan, earlier, record, unit) {
+  const keys = plan.issues
+    .filter((i) => i.repo !== unit.repo && !unit.parked.has(i.tag) && !unit.skipped.has(i.tag))
+    .map((i) => `${i.repo}${i.tag}`);
+  const numbers = new Map();
+  for (const e of earlier) {
+    const issues = Object.hasOwn(record.repos, e.repo) ? record.repos[e.repo].issues : {};
+    for (const row of e.rows) if (Object.hasOwn(issues, row.tag)) numbers.set(`${e.repo}${row.tag}`, issues[row.tag].number);
+  }
+  return { keys, numbers };
+}
+
+// One plan, or one repo of a plan, from its reads to its record entry. `save` writes the entry `{ milestone, clean, issues }`, `comment` answers the epic comment to post and `cache` holds the milestone list of the repo. `cross` holds the cross-repo references of a plan with repo groups.
+function deployUnit(unit, { adopt, warnings, permissions, redLines, cache, comment: getComment, save, cross = { keys: [], numbers: new Map() } }) {
   const { plan, prior, priorBody, parked, skipped, rows, planTags } = unit;
+  const tags = new Set([...planTags, ...cross.keys]);
 
   // Every read finishes before the first write.
   cache.milestones ??= readMilestones();
@@ -267,7 +282,7 @@ function deployUnit(unit, { adopt, warnings, permissions, redLines, cache, comme
     persist();
   }
 
-  const numbers = new Map(rows.map((r) => [r.tag, entries.get(r.tag).number]));
+  const numbers = new Map([...rows.map((r) => [r.tag, entries.get(r.tag).number]), ...cross.numbers]);
   const status = new Map();
   const holds = [];
   for (const row of rows) {
@@ -278,7 +293,7 @@ function deployUnit(unit, { adopt, warnings, permissions, redLines, cache, comme
     const where = `issue #${entry.number}`;
     if (!made && matched.get(row.tag).candidate.state === "closed") {
       status.set(row.tag, "closed");
-      warnings.push(closedWarning(entry.number, live, planTags));
+      warnings.push(closedWarning(entry.number, live, tags));
     } else if (norm(live) === norm(target)) {
       entry.body = target;
       status.set(row.tag, made ? "created" : "matched");
@@ -310,7 +325,7 @@ function deployUnit(unit, { adopt, warnings, permissions, redLines, cache, comme
     holds.push({ where: `the hand checks comment of issue #${number}`, text });
   }
 
-  const remaining = holds.flatMap((h) => findTags(h.text, planTags).map((f) => `deploy: plan tag ${f.tag} is left in ${h.where}, line ${f.line}\n`));
+  const remaining = holds.flatMap((h) => findTags(h.text, tags).map((f) => `deploy: plan tag ${f.tag} is left in ${h.where}, line ${f.line}\n`));
   persist(remaining.length === 0);
   const cell = (i) =>
     parked.has(i.tag) ? "\tparked" : skipped.has(i.tag) ? "\tskipped" : `${entries.get(i.tag).number}\t${status.get(i.tag)}`;
