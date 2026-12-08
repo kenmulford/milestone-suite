@@ -22,13 +22,15 @@ const {
 } = require("./text.js");
 
 const USAGE =
-  "usage: deploy.js deploy <plan file | roadmap manifest> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [<card url>] | deploy.js read-body <n> <file> [--comments <file>] | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file> | deploy.js file --body <path> --title-file <path> --milestone <number> [--label <name>]...";
+  "usage: deploy.js deploy <plan file | roadmap manifest> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [--repo <owner>/<name>] [<card url>] | deploy.js read-body <n> <file> [--comments <file>] | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file> | deploy.js file --body <path> --title-file <path> --milestone <number> [--label <name>]...";
 const FEEDER_DIR = ".milestone-feeder";
 const API = "repos/{owner}/{repo}/";
 // A login enters an API path only in GitHub's own form: letters, digits and hyphens, with the `[bot]` ending of an app.
 const LOGIN = /^[A-Za-z0-9-]+(?:\[bot\])?$/;
 const PLAN_NAME = /^plan-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
 const DEPLOY_TAG = /^#[A-Za-z0-9]+$/;
+// A repo enters an API path and a command line, so it is only ever GitHub's own `<owner>/<name>` form.
+const REPO_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/;
 const APPLIED = ["ui", "risk:light", "risk:heavy"];
 const POSITIVE_INT = /^[1-9]\d*$/;
 // The same query the driver's `loadFacts` reads, so one issue has one set of facts.
@@ -80,9 +82,34 @@ function probeName(args) {
   return `gh ${args[0]} ${args[1]}`;
 }
 
+// The repo of the calls `withRepo` runs, as `<owner>/<name>`; null leaves every call to gh's own repo of the working directory, with the `{owner}` and `{repo}` placeholders that gh fills in.
+let scope = null;
+
+function withRepo(repo, fn) {
+  const before = scope;
+  scope = repo;
+  try {
+    return fn();
+  } finally {
+    scope = before;
+  }
+}
+
+// `gh api` takes no `--repo` flag (https://cli.github.com/manual/gh_api), so the repo goes into the path and the GraphQL fields; every other gh call takes the flag.
+function inScope(args) {
+  if (scope === null) return args;
+  if (args[0] !== "api") return [...args, "--repo", scope];
+  const [owner, name] = scope.split("/");
+  return args.map((a, i) => {
+    if (i === 1 && a.startsWith(API)) return `repos/${scope}/${a.slice(API.length)}`;
+    if (a === "owner={owner}") return `owner=${owner}`;
+    return a === "repo={repo}" ? `repo=${name}` : a;
+  });
+}
+
 // One gh call. It counts only on exit 0 and when its output parses to the shape `check` accepts. A write gives `input`, and its output is read only for what `check` asks of it, so output that does not parse is a failed check. With `notFound`, a 404 answers null.
 function gh(args, { input, check = () => true, what = probeName(args), notFound = false } = {}) {
-  const r = spawnTool("gh", args, { input: input ?? "" });
+  const r = spawnTool("gh", inScope(args), { input: input ?? "" });
   if (!r.ok) {
     if (notFound && /\bHTTP 404\b/.test(r.problem)) return null;
     throw new DeployError(4, `deploy: ${what}: ${oneLine(r.problem)}`);
@@ -423,22 +450,26 @@ function sortRows(plan) {
 
 // ---- record
 
-function validRecord(r) {
-  return (
-    isObject(r) &&
-    (r.milestone === null || (Number.isSafeInteger(r.milestone) && r.milestone > 0)) &&
-    typeof r.clean === "boolean" &&
-    isObject(r.issues) &&
-    Object.values(r.issues).every(
-      (e) =>
-        isObject(e) &&
-        Number.isSafeInteger(e.number) &&
-        e.number > 0 &&
-        (e.body === null || typeof e.body === "string") &&
-        (e.title === undefined || typeof e.title === "string"),
-    )
+// A plain record is one entry. A record of a plan with repo groups holds `repos`, one such entry per repo, and no entry of its own.
+const validEntry = (r) =>
+  isObject(r) &&
+  (r.milestone === null || (Number.isSafeInteger(r.milestone) && r.milestone > 0)) &&
+  typeof r.clean === "boolean" &&
+  isObject(r.issues) &&
+  Object.values(r.issues).every(
+    (e) =>
+      isObject(e) &&
+      Number.isSafeInteger(e.number) &&
+      e.number > 0 &&
+      (e.body === null || typeof e.body === "string") &&
+      (e.title === undefined || typeof e.title === "string"),
   );
-}
+
+const validRecord = (r) =>
+  isObject(r) &&
+  (Object.hasOwn(r, "repos")
+    ? isObject(r.repos) && Object.entries(r.repos).every(([repo, e]) => REPO_PATTERN.test(repo) && validEntry(e))
+    : validEntry(r));
 
 function readRecord(file) {
   let text;
@@ -490,7 +521,7 @@ function createMilestone(plan) {
 const BUG_LABEL = { name: "bug", color: "d73a4a", description: "Something isn't working" };
 
 function createLabel(entry) {
-  const r = spawnTool("gh", ["label", "create", entry.name, "--color", entry.color, "--description", entry.description]);
+  const r = spawnTool("gh", inScope(["label", "create", entry.name, "--color", entry.color, "--description", entry.description]));
   if (!r.ok) throw new DeployError(4, `deploy: label create ${entry.name}: ${oneLine(r.problem)}`);
 }
 
@@ -540,24 +571,11 @@ function checkConfig() {
   }
 }
 
-// The opening that deploy and reconcile share: the plan, its record, and the rows to build. `context.checked` is set once the config has passed, so a run of several plans reads it once.
-function loadPlan(file, context = {}) {
-  const slug = planSlug(file);
-  const plan = parsePlanFile(file);
-  // The rewrite replaces only a hash followed by letters and digits, so any other tag could be neither rewritten nor found left over.
-  const odd = plan.issues.find((i) => !DEPLOY_TAG.test(i.tag));
-  if (odd !== undefined) throw new DeployError(2, `deploy: plan tag ${oneLine(odd.tag)} must match #[A-Za-z0-9]+`);
-  if (context.checked !== true) {
-    checkConfig();
-    context.checked = true;
-  }
-  const recordFile = recordPath(slug);
-  const prior = readRecord(recordFile);
-  // A parked, dropped or dependent row opens no issue, and its tag is no plan tag for the rewrite or the clean check.
-  const sorted = sortRows(plan);
+// The rows of one plan or one repo of a plan, read against the record entry (`prior`) that holds their issues.
+function planUnit(plan, sorted, prior, owns = () => true) {
   const { parked, skipped } = sorted;
   // One cut for deploy and reconcile: a row's body is the body without its hand checks, and `handChecks` is the comment text.
-  const rows = sorted.rows.map((row) => {
+  const rows = sorted.rows.filter(owns).map((row) => {
     const { body, handChecks } = cutHandChecks(row.body);
     return { ...row, body, handChecks };
   });
@@ -570,7 +588,51 @@ function loadPlan(file, context = {}) {
     const entry = own?.number === number ? own : Object.values(prior.issues).find((e) => e.number === number);
     return entry === undefined ? null : entry.body;
   };
-  return { slug, plan, recordFile, prior, priorBody, parked, skipped, rows, planTags };
+  return { plan, prior, priorBody, parked, skipped, rows, planTags };
+}
+
+// A plan with repo groups is refused unless `context.repoGroups` is set, because only deploy writes each repo's own record entry; the repo values are checked before the first gh call, because they enter an API path and a command line.
+function checkRepoGroups(file, plan, context) {
+  if (context.repoGroups !== true) throw new DeployError(2, `deploy: ${fold(file)} has repo groups, and this command reads one repo's record`);
+  const values = [...plan.repos.map((r) => r.repo), ...plan.issues.map((i) => i.repo)];
+  const at = values.findIndex((v) => typeof v !== "string" || !REPO_PATTERN.test(v));
+  if (at !== -1) throw new DeployError(2, `deploy: repo ${oneLine(values[at])} must match <owner>/<name>`);
+  const stray = plan.issues.find((i) => !plan.repos.some((r) => r.repo === i.repo));
+  if (stray !== undefined) throw new DeployError(2, `deploy: plan row ${oneLine(stray.tag)} names repo ${oneLine(stray.repo)}, which is none of the plan's repos`);
+}
+
+// The opening that deploy and reconcile share: the plan, its record, and the rows to build. `context.checked` is set once the config has passed, so a run of several plans reads it once. A plan with repo groups gives `record` and one unit per repo in `repos`, each with that repo's entry as `prior`.
+function loadPlan(file, context = {}) {
+  const slug = planSlug(file);
+  const plan = parsePlanFile(file);
+  const grouped = plan.repos !== undefined;
+  if (grouped) checkRepoGroups(file, plan, context);
+  // The rewrite replaces only a hash followed by letters and digits, so any other tag could be neither rewritten nor found left over.
+  const odd = plan.issues.find((i) => !DEPLOY_TAG.test(i.tag));
+  if (odd !== undefined) throw new DeployError(2, `deploy: plan tag ${oneLine(odd.tag)} must match #[A-Za-z0-9]+`);
+  if (context.checked !== true) {
+    checkConfig();
+    context.checked = true;
+  }
+  const recordFile = recordPath(slug);
+  const record = readRecord(recordFile);
+  if (record !== null && Object.hasOwn(record, "repos") !== grouped)
+    throw new DeployError(2, `deploy: ${fold(recordFile)} does not match the repo groups of the plan`);
+  // A parked, dropped or dependent row opens no issue, and its tag is no plan tag for the rewrite or the clean check. A tag is the plan's, so the sort reads every repo at once.
+  const sorted = sortRows(plan);
+  if (!grouped) return { slug, recordFile, ...planUnit(plan, sorted, record) };
+  const stored = record ?? { repos: {} };
+  const repos = plan.repos.map((r) => {
+    const own = {
+      ...plan,
+      waves: r.waves,
+      // The plan's one number belongs to no repo in particular, and a number from one repo names nothing in another.
+      milestoneNumber: undefined,
+      issues: plan.issues.filter((i) => i.repo === r.repo),
+    };
+    return { repo: r.repo, ...planUnit(own, sorted, Object.hasOwn(stored.repos, r.repo) ? stored.repos[r.repo] : null, (row) => row.repo === r.repo) };
+  });
+  return { slug, plan, recordFile, record: stored, repos };
 }
 
 // The recorded number, then the number the plan reports, then the exact title over every milestone in every state; a number that names no milestone falls through.
@@ -625,7 +687,12 @@ function isUndeployed(dir, name, slug) {
     if (err instanceof DeployError) return true;
     throw err;
   }
-  return record === null || record.clean !== true || sortRows(plan).rows.some((r) => !Object.hasOwn(record.issues, r.tag));
+  if (record === null) return true;
+  const sorted = sortRows(plan);
+  const unfinished = (entry, owns) =>
+    entry === undefined || entry.clean !== true || sorted.rows.some((r) => owns(r) && !Object.hasOwn(entry.issues, r.tag));
+  if (plan.repos === undefined) return Object.hasOwn(record, "repos") || unfinished(record, () => true);
+  return !Object.hasOwn(record, "repos") || plan.repos.some((r) => unfinished(Object.hasOwn(record.repos, r.repo) ? record.repos[r.repo] : undefined, (row) => row.repo === r.repo));
 }
 
 module.exports = {
@@ -635,12 +702,14 @@ module.exports = {
   PLAN_NAME,
   APPLIED,
   POSITIVE_INT,
+  REPO_PATTERN,
   QUERY,
   BUG_LABEL,
   DeployError,
   sha256,
   parseFlags,
   nonEmpty,
+  withRepo,
   gh,
   ghWrite,
   ghPages,

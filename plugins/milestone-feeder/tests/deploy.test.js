@@ -10,6 +10,7 @@ const { tempPool } = require("../../../tests/helpers/temp.js");
 const { stubPool, skip } = require("../../../tests/helpers/gh.js");
 const { parsePlan } = require("../scripts/plan-file.js");
 const { rewriteTags, findTags } = require("../scripts/deploy.js");
+const { renderManifest, normalize } = require("../scripts/roadmap.js");
 const {
   API, TITLE, pages, write, isWrite, writesOf, bodyOf, callsTo, planText, scratchConsumer, factsRows, permissionRows,
 } = require("./helpers/deploy-world.js");
@@ -1383,4 +1384,397 @@ test("backlink exits 2 for no record, no milestone number or a URL that is not a
   const write = backlink(newStub(backlinkWorld({ description: "x\n", writeFail: true })), repo, [CARD]);
   assert.equal(write.status, 4, write.stdout + write.stderr);
   assert.match(write.stderr, /HTTP 500/);
+});
+
+// ---- repo groups
+
+const RA = "o/a";
+const RB = "o/b";
+const GROUP_ROWS = [
+  { tag: "#A", title: "First thing", repo: RA, body: "Needs #B.\n" },
+  { tag: "#B", title: "Second thing", repo: RA, labels: ["ui"], body: "After #A.\n" },
+  { tag: "#C", title: "Third thing", repo: RB, labels: ["risk:heavy"], body: "Plain.\n" },
+];
+const groupOver = (over = {}) => ({
+  waves: "",
+  home: RA,
+  repos: [
+    { repo: RA, role: "app", waves: "- Wave 1: #A, #B\n" },
+    { repo: RB, role: "service", waves: "- Wave 1: #C\n" },
+  ],
+  ...over,
+});
+const groupScratch = (rows = GROUP_ROWS, { over, ...opts } = {}) => scratch(rows, { ...opts, over: groupOver(over) });
+
+// The single-repo stub rows of `table`, moved under one repo's path and GraphQL fields.
+function scoped(repo, rows) {
+  const [owner, name] = repo.split("/");
+  const swap = (a) => a.replace(API, `repos/${repo}/`).replace("owner={owner}", `owner=${owner}`).replace("repo={repo}", `repo=${name}`);
+  return rows.map((r) => ({ ...r, match: r.match.map(swap) }));
+}
+const groupTable = (a = {}, b = {}) => [...scoped(RA, table(a)), ...scoped(RB, table(b))];
+const wr = (repo, p, method) => ["api", `repos/${repo}/${p}`, "--method", method, "--input", "-"];
+const callsIn = (stub, repo, p, method) => stub.calls().filter((c) => JSON.stringify(c.argv) === JSON.stringify(wr(repo, p, method)));
+const touches = (stub, repo) => stub.argv().filter((a) => a.join("\0").includes(repo));
+const noPlaceholder = (stub) => stub.argv().every((a) => a.every((x) => !/\{(owner|repo)\}/.test(x)));
+const stderrLines = (out) => lines(out.stderr);
+const entryOf = (tags, extra = {}) => ({
+  milestone: 7,
+  clean: true,
+  issues: Object.fromEntries(tags.map((t, i) => [t, { number: 11 + i, body: "x\n" }])),
+  ...extra,
+});
+
+const GROUP_RECORD = {
+  repos: {
+    [RA]: {
+      milestone: 7,
+      clean: true,
+      issues: {
+        "#A": { number: 11, body: "Needs #12.\n", title: "First thing" },
+        "#B": { number: 12, body: "After #11.\n", title: "Second thing" },
+      },
+    },
+    [RB]: { milestone: 3, clean: true, issues: { "#C": { number: 21, body: "Plain.\n", title: "Third thing" } } },
+  },
+};
+const GROUP_LIVE = [
+  { milestones: [milestone(7, "- Wave 1: #11, #12\n")], issues: { 7: [{ number: 11, title: "First thing", body: "Needs #12.\n" }, { number: 12, title: "Second thing", body: "After #11.\n" }] } },
+  { milestones: [milestone(3, "- Wave 1: #21\n")], issues: { 3: [{ number: 21, title: "Third thing", body: "Plain.\n" }] } },
+];
+
+test("a plan with repo groups deploys each repo in order, scoped to it, and ends clean", { skip }, () => {
+  const repo = groupScratch();
+  const stub = newStub(groupTable({ labels: ["ui"], creates: [11, 12] }, { creates: [21], milestoneCreate: 3 }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `repo\t${RA}\n#A\t11\tcreated\n#B\t12\tcreated\nrepo\t${RB}\n#C\t21\tcreated\nclean\n`);
+  assert.equal(out.stderr, "");
+  const calls = stub.calls().filter((c) => isWrite(c.argv));
+  assert.deepEqual(
+    calls.map((c) => (c.argv[0] === "label" ? "label" : c.argv[1])),
+    [
+      `repos/${RA}/milestones`, `repos/${RA}/issues`, `repos/${RA}/issues`, `repos/${RA}/issues/11`, `repos/${RA}/issues/12`, `repos/${RA}/milestones/7`,
+      `repos/${RB}/milestones`, "label", `repos/${RB}/issues`, `repos/${RB}/milestones/3`,
+    ],
+  );
+  // One title in both repos, and each repo's own waves as the description.
+  assert.deepEqual(bodyOf(calls[0]), { title: TITLE, description: "- Wave 1: #A, #B\n" });
+  assert.deepEqual(bodyOf(calls[5]), { description: "- Wave 1: #11, #12\n" });
+  assert.deepEqual(bodyOf(calls[6]), { title: TITLE, description: "- Wave 1: #C\n" });
+  assert.deepEqual(bodyOf(calls[8]), { title: "Third thing", body: "Plain.\n", labels: ["risk:heavy"], milestone: 3 });
+  assert.deepEqual(bodyOf(calls[9]), { description: "- Wave 1: #21\n" });
+  const risk = LABELS.find((l) => l.name === "risk:heavy");
+  assert.deepEqual(calls[7].argv, ["label", "create", "risk:heavy", "--color", risk.color, "--description", risk.description, "--repo", RB]);
+  assert.ok(noPlaceholder(stub), "no argument holds {owner} or {repo}");
+  assert.ok(stub.argv().filter((a) => a[0] !== "api").every((a) => a.at(-2) === "--repo"));
+  assert.deepEqual(recordOf(repo), GROUP_RECORD);
+
+  const again = newStub(groupTable(...GROUP_LIVE));
+  const second = deploy(again, repo);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.equal(second.stdout, `repo\t${RA}\n#A\t11\tmatched\n#B\t12\tmatched\nrepo\t${RB}\n#C\t21\tmatched\nclean\n`);
+  assert.deepEqual(writesOf(again), []);
+  assert.deepEqual(recordOf(repo), GROUP_RECORD);
+});
+
+test("a failure in a later repo leaves the earlier repos alone, the rerun makes only what that repo lacks and the record keeps its other keys", { skip }, () => {
+  const repo = groupScratch();
+  const first = newStub(groupTable({ labels: ["ui"], creates: [11, 12] }, { labels: ["risk:heavy"], milestoneCreate: 3, creates: [{ fail: "HTTP 500: create refused" }] }));
+  const out = deploy(first, repo);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.equal(out.stdout, `repo\t${RA}\n#A\t11\tcreated\n#B\t12\tcreated\nrepo\t${RB}\n`);
+  assert.match(out.stderr, /#C/);
+  assert.match(out.stderr, /HTTP 500: create refused/);
+  assert.deepEqual(recordOf(repo), {
+    repos: { [RA]: GROUP_RECORD.repos[RA], [RB]: { milestone: 3, clean: false, issues: {} } },
+  });
+
+  const kept = recordOf(repo);
+  kept.card = "https://trello.com/c/abc123";
+  kept.repos[RA].note = "kept";
+  fs.writeFileSync(repo.recordFile, JSON.stringify(kept));
+  const second = newStub(
+    groupTable(GROUP_LIVE[0], { labels: ["risk:heavy"], milestones: [milestone(3, "- Wave 1: #C\n")], issues: { 3: [] }, creates: [21] }),
+  );
+  const resumed = deploy(second, repo);
+  assert.equal(resumed.status, 0, resumed.stdout + resumed.stderr);
+  assert.deepEqual(
+    writesOf(second).map((a) => a[1]),
+    [`repos/${RB}/issues`, `repos/${RB}/milestones/3`],
+  );
+  assert.equal(callsIn(second, RB, "milestones", "POST").length, 0);
+  const done = recordOf(repo);
+  assert.equal(done.card, "https://trello.com/c/abc123");
+  assert.equal(done.repos[RA].note, "kept");
+  assert.deepEqual(done.repos[RB], GROUP_RECORD.repos[RB]);
+});
+
+test("a plan tag left in a body in one repo ends the run with exit 4 and deploys no later repo; a failed call in the first repo does the same", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "Alpha", repo: RA, body: "See #B.\n" },
+    { tag: "#B", title: "Beta", repo: RA, body: "Plain.\n" },
+    { tag: "#C", title: "Gamma", repo: RB, body: "Plain.\n" },
+  ];
+  const repo = groupScratch(rows, { record: { repos: { [RA]: { milestone: 7, clean: false, issues: {} } } } });
+  const stub = newStub(
+    groupTable({
+      milestones: [milestone(7, "- Wave 1: #41, #42\n")],
+      issues: { 7: [{ number: 41, title: "Alpha", body: "hand edited, mentions #B\n" }, { number: 42, title: "Beta", body: "Plain.\n" }] },
+    }),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.equal(out.stdout, `repo\t${RA}\n#A\t41\tkept\n#B\t42\tmatched\n`);
+  assert.match(out.stderr, /#B.*issue #41.*line 1/);
+  assert.deepEqual(touches(stub, RB), []);
+  assert.equal(recordOf(repo).repos[RA].clean, false);
+  assert.equal(Object.hasOwn(recordOf(repo).repos, RB), false);
+
+  const failing = groupScratch();
+  const failed = newStub(groupTable({ milestoneFail: true }));
+  const bad = deploy(failed, failing);
+  assert.equal(bad.status, 4, bad.stdout + bad.stderr);
+  assert.equal(bad.stdout, `repo\t${RA}\n`);
+  assert.match(bad.stderr, /milestone create/);
+  assert.deepEqual(touches(failed, RB), []);
+  assert.deepEqual(recordOf(failing), { repos: { [RA]: { milestone: null, clean: false, issues: {} } } });
+});
+
+test("a repo with no recorded milestone and exact-title milestones ends the run with exit 3 after its repo line, and --adopt-milestone names a milestone of the first repo with no number", { skip }, () => {
+  const repo = groupScratch();
+  const stub = newStub(groupTable({ labels: ["ui"], creates: [11, 12] }, { milestones: [milestone(5, "a"), milestone(6, "b", { state: "closed" })] }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 3, out.stdout + out.stderr);
+  assert.equal(
+    out.stdout,
+    `repo\t${RA}\n#A\t11\tcreated\n#B\t12\tcreated\nrepo\t${RB}\n` +
+      `${RB}: milestone #5 (open) has the plan's exact title; rerun with --adopt-milestone 5 to adopt it\n` +
+      `${RB}: milestone #6 (closed) has the plan's exact title; rerun with --adopt-milestone 6 to adopt it\n`,
+  );
+  assert.equal(out.stderr, "");
+  assert.deepEqual(writesOf(stub).filter((a) => a[1].startsWith(`repos/${RB}/`)), []);
+  assert.deepEqual(Object.keys(recordOf(repo).repos), [RA]);
+
+  const adopt = newStub(
+    groupTable(GROUP_LIVE[0], { labels: ["risk:heavy"], milestones: [milestone(5, "a"), milestone(6, "b", { state: "closed" })], issues: { 5: [] }, creates: [21] }),
+  );
+  const adopted = deploy(adopt, repo, ["--adopt-milestone", "5"]);
+  assert.equal(adopted.status, 0, adopted.stdout + adopted.stderr);
+  assert.deepEqual(callsIn(adopt, RB, "issues", "POST").map((c) => bodyOf(c).milestone), [5]);
+  assert.equal(callsIn(adopt, RB, "milestones", "POST").length, 0);
+  assert.deepEqual(writesOf(adopt).filter((a) => a[1].startsWith(`repos/${RA}/`)), []);
+  assert.equal(recordOf(repo).repos[RB].milestone, 5);
+
+  // Every entry holds a number, so the first repo takes the flag and a number that differs from its own exits 2.
+  const held = groupScratch(GROUP_ROWS, { record: { repos: { [RA]: { milestone: 7, clean: true, issues: {} }, [RB]: { milestone: 3, clean: false, issues: {} } } } });
+  for (const number of ["9", "3"]) {
+    const refused = newStub(groupTable({ milestones: [milestone(7, "x")], issues: { 7: [] } }, { milestones: [milestone(3, "y")], issues: { 3: [] } }));
+    const bad = deploy(refused, held, ["--adopt-milestone", number]);
+    assert.equal(bad.status, 2, bad.stdout + bad.stderr);
+    assert.equal(stderrLines(bad).length, 1, bad.stderr);
+    assert.deepEqual(writesOf(refused), []);
+    assert.deepEqual(touches(refused, RB), []);
+  }
+});
+
+test("a repo whose rows are all parked or skipped still gets its milestone and repo line and creates no issue", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "First thing", repo: RA, body: "Plain row.\n" },
+    { tag: "#P", title: "Parked thing", repo: RB, marker: "parked", body: "" },
+    { tag: "#S", title: "Skipped thing", repo: RB, body: "## Dependencies\n\n- Depends on #P - needs it.\n" },
+  ];
+  const over = {
+    repos: [
+      { repo: RA, role: "app", waves: "- Wave 1: #A\n" },
+      { repo: RB, role: "service", waves: "- Wave 1: #P, #S\n" },
+    ],
+  };
+  const repo = groupScratch(rows, { over });
+  needsFile(repo, [["Which provider?", "#P"]]);
+  const stub = newStub(groupTable({ creates: [11] }, { milestoneCreate: 3 }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `repo\t${RA}\n#A\t11\tcreated\nrepo\t${RB}\n${RED_LINE}\n#P\t\tparked\n#S\t\tskipped\nclean\n`);
+  assert.equal(callsIn(stub, RB, "milestones", "POST").length, 1);
+  assert.equal(callsIn(stub, RB, "issues", "POST").length, 0);
+  assert.deepEqual(recordOf(repo).repos[RB], { milestone: 3, clean: true, issues: {} });
+});
+
+test("each repo's milestone description is its own waves with its issue numbers and keeps its final back-link", { skip }, () => {
+  const repo = groupScratch(GROUP_ROWS, {
+    record: {
+      repos: { [RA]: GROUP_RECORD.repos[RA], [RB]: { milestone: 3, clean: false, issues: {} } },
+    },
+  });
+  const stub = newStub(
+    groupTable(
+      { milestones: [milestone(7, `- Wave 1: #11, #12\n\n${BACKLINK}`)], issues: GROUP_LIVE[0].issues },
+      { labels: ["risk:heavy"], milestones: [milestone(3, `legacy\n\n${BACKLINK}`)], issues: GROUP_LIVE[1].issues },
+    ),
+  );
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(
+    writesOf(stub).map((a) => a[1]),
+    [`repos/${RB}/milestones/3`],
+  );
+  assert.deepEqual(bodyOf(callsIn(stub, RB, "milestones/3", "PATCH")[0]), { description: `- Wave 1: #21\n\n${BACKLINK}` });
+});
+
+const G_ROWS = [
+  { tag: "#A", title: "First thing", repo: RA, body: "Plain row.\n" },
+  { tag: "#P", title: "Parked thing", repo: RA, marker: "parked", body: "" },
+  { tag: "#D", title: "Fourth thing", repo: RB, body: "Plain.\n" },
+  { tag: "#Q", title: "Other parked thing", repo: RB, marker: "parked", body: "" },
+];
+const RED_Q = "🔴 #Q Other parked thing: Which store?";
+
+test("a plan with repo groups reads its epic once in the home repo before any write and posts one comment holding every repo's red lines", { skip }, () => {
+  const over = {
+    sourceBrief: "epic #42",
+    repos: [
+      { repo: RA, role: "app", waves: "- Wave 1: #A, #P\n" },
+      { repo: RB, role: "service", waves: "- Wave 1: #D, #Q\n" },
+    ],
+  };
+  const repo = groupScratch(G_ROWS, { over });
+  needsFile(repo, [["Which provider?", "#P"], ["Which store?", "#Q"]]);
+  const stub = newStub(groupTable({ issues: { none: [EPIC] }, creates: [11] }, { creates: [21], milestoneCreate: 3 }));
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(
+    out.stdout,
+    `repo\t${RA}\n${RED_LINE}\n#A\t11\tcreated\n#P\t\tparked\nrepo\t${RB}\n${RED_Q}\n#D\t21\tcreated\n#Q\t\tparked\nclean\n`,
+  );
+  const body = `${FENCE}\n${RED_LINE}\n${RED_Q}\n${FENCE}`;
+  const posts = callsIn(stub, RA, "issues/42/comments", "POST");
+  assert.equal(posts.length, 1);
+  assert.deepEqual(bodyOf(posts[0]), { body });
+  assert.equal(stub.argv().filter((a) => a[1]?.endsWith("/issues/42/comments") && isWrite(a)).length, 1);
+  const argv = stub.argv();
+  const reads = argv.map((a, i) => [a, i]).filter(([a]) => a.length === 2 && a[1] === `repos/${RA}/issues/42`);
+  assert.equal(reads.length, 1);
+  assert.ok(reads[0][1] < argv.findIndex(isWrite), "the epic is read before the first write");
+  const graphql = argv.filter((a) => a[1] === "graphql");
+  assert.ok(graphql.length > 0 && graphql.every((a) => a.includes("owner=o") && a.includes("repo=a")));
+  assert.ok(noPlaceholder(stub));
+
+  const known = newStub(
+    groupTable(
+      { milestones: [milestone(7, "- Wave 1: #11, #P\n")], issues: { 7: [{ number: 11, title: "First thing", body: "Plain row.\n" }], none: [{ ...EPIC, comments: [{ body }] }] } },
+      { milestones: [milestone(3, "- Wave 1: #21, #Q\n")], issues: { 3: [{ number: 21, title: "Fourth thing", body: "Plain.\n" }] } },
+    ),
+  );
+  const again = deploy(known, repo);
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.deepEqual(writesOf(known), []);
+});
+
+test("a record whose shape differs from the plan's exits 2 with one stderr line and no gh call", { skip }, () => {
+  const plain = groupScratch(GROUP_ROWS, { record: { milestone: 7, clean: true, issues: {} } });
+  const grouped = scratch(AB, { record: { repos: {} } });
+  for (const repo of [plain, grouped]) {
+    const stub = newStub(table());
+    const out = deploy(stub, repo);
+    assert.equal(out.status, 2, out.stdout + out.stderr);
+    assert.equal(stderrLines(out).length, 1, out.stderr);
+    assert.match(out.stderr, /deploy-test\.json does not match the repo groups of the plan/);
+    assert.deepEqual(stub.calls(), []);
+  }
+});
+
+test("a plan whose repo is outside <owner>/<name> exits 2 with one stderr line naming it and no gh call", { skip }, () => {
+  const repo = groupScratch();
+  const file = path.join(repo.dir, repo.planPath);
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll(`### Repo: ${RB}`, `### Repo: ${RB}!`));
+  const stub = newStub(groupTable());
+  const out = deploy(stub, repo);
+  assert.equal(out.status, 2, out.stdout + out.stderr);
+  assert.equal(stderrLines(out).length, 1, out.stderr);
+  assert.ok(out.stderr.includes(`${RB}!`), out.stderr);
+  assert.deepEqual(stub.calls(), []);
+});
+
+test("reconcile and a roadmap manifest that name a plan with repo groups exit 2 with one stderr line naming the plan file and no gh call", { skip }, () => {
+  const repo = groupScratch();
+  const stub = newStub(groupTable());
+  const reconcile = stub.run(process.execPath, [SCRIPT, "reconcile", repo.planPath], { cwd: repo.dir });
+  assert.equal(reconcile.status, 2, reconcile.stdout + reconcile.stderr);
+  assert.equal(stderrLines(reconcile).length, 1, reconcile.stderr);
+  assert.ok(reconcile.stderr.includes("plan-test.md"), reconcile.stderr);
+
+  const manifest = renderManifest(
+    normalize({
+      slug: "test",
+      source: "inline",
+      brief: "Brief.\n",
+      parentTitle: "Build the thing",
+      parentIntro: "Roadmap of the thing, built in the order shown.",
+      milestones: [{ name: "Part 1", title: TITLE, position: 1, briefSlice: "Slice 1", planFile: repo.planPath, rationale: "unchanged" }],
+    }),
+  );
+  fs.writeFileSync(path.join(repo.dir, ".milestone-feeder", "roadmap-test.md"), manifest);
+  const roadmap = deploy(stub, repo, [], { planPath: ".milestone-feeder/roadmap-test.md" });
+  assert.equal(roadmap.status, 2, roadmap.stdout + roadmap.stderr);
+  assert.equal(stderrLines(roadmap).length, 1, roadmap.stderr);
+  assert.ok(roadmap.stderr.includes("plan-test.md"), roadmap.stderr);
+  assert.deepEqual(stub.calls(), []);
+});
+
+test("pending lists a plan with repo groups until its record holds a clean entry with every issue number for each repo", () => {
+  const listedFor = (record) => listed(pending(groupScratch(GROUP_ROWS, { record })));
+  const plan = [".milestone-feeder/plan-test.md"];
+  assert.deepEqual(listed(pending(groupScratch())), plan);
+  assert.deepEqual(listedFor({ repos: { [RA]: entryOf(["#A", "#B"]) } }), plan);
+  assert.deepEqual(listedFor({ repos: { [RA]: entryOf(["#A", "#B"]), [RB]: entryOf(["#C"], { clean: false }) } }), plan);
+  assert.deepEqual(listedFor({ repos: { [RA]: entryOf(["#A", "#B"]), [RB]: entryOf([]) } }), plan);
+  assert.deepEqual(listedFor(entryOf(["#A", "#B", "#C"])), plan);
+  assert.equal(pending(groupScratch(GROUP_ROWS, { record: { repos: { [RA]: entryOf(["#A", "#B"]), [RB]: entryOf(["#C"]) } } })).stdout, "");
+  assert.deepEqual(listed(pending(scratch(AB, { record: { repos: {} } }))), plan);
+});
+
+const groupRecord = (extra = {}) => ({ repos: { [RA]: entryOf([], { milestone: 9 }), [RB]: entryOf([]), ...extra } });
+
+test("backlink with --repo reads and writes the back-link of that repo's recorded milestone", { skip }, () => {
+  const repo = groupScratch(GROUP_ROWS, { record: groupRecord() });
+  const link = `<!-- trello: ${CARD} -->`;
+  const read = newStub(scoped(RB, backlinkWorld({ description: `- Wave 1: #21\n\n${link}\n` })));
+  const out = backlink(read, repo, ["--repo", RB]);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `${CARD}\n`);
+  assert.deepEqual(read.argv(), [["api", `repos/${RB}/milestones/7`]]);
+
+  const written = newStub(scoped(RB, backlinkWorld({ description: "- Wave 1: #21\n" })));
+  const set = backlink(written, repo, [CARD, "--repo", RB]);
+  assert.equal(set.status, 0, set.stdout + set.stderr);
+  assert.deepEqual(bodyOf(callsIn(written, RB, "milestones/7", "PATCH")[0]), { description: `- Wave 1: #21\n\n${link}` });
+  assert.deepEqual(touches(written, RA), []);
+  assert.ok(noPlaceholder(written));
+});
+
+test("backlink exits 2 with one stderr line and no gh call for a repo record with no --repo, a --repo that names no entry or a plain record, an entry with no milestone number and a --repo outside the pattern", { skip }, () => {
+  const stub = newStub(scoped(RB, backlinkWorld({ description: "" })));
+  const grouped = groupScratch(GROUP_ROWS, { record: groupRecord() });
+  const plain = scratch(AB, { record: doneRecord(["#A", "#B"]) });
+  const unnumbered = groupScratch(GROUP_ROWS, { record: groupRecord({ [RA]: entryOf([], { milestone: null }) }) });
+  const cases = [
+    [grouped, []],
+    [grouped, ["--repo", "o/c"]],
+    [plain, ["--repo", RA]],
+    [unnumbered, ["--repo", RA]],
+    [grouped, ["--repo", "bad"]],
+    [grouped, ["--repo", "o/a b"]],
+    [grouped, ["--repo", "-o/a"]],
+    [grouped, ["--repo"]],
+  ];
+  for (const [repo, args] of cases) {
+    const out = backlink(stub, repo, args);
+    assert.equal(out.status, 2, `${args.join(" ")}: ${out.stdout}${out.stderr}`);
+    assert.equal(stderrLines(out).length, 1, out.stderr);
+  }
+  assert.deepEqual(stub.calls(), []);
+  const usage = stub.run(process.execPath, [SCRIPT, "backlink"], { cwd: grouped.dir });
+  assert.equal(usage.status, 2);
+  assert.ok(usage.stderr.includes("backlink <plan file> [--repo <owner>/<name>] [<card url>]"), usage.stderr);
 });

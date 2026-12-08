@@ -13,11 +13,13 @@ const {
   PLAN_NAME,
   APPLIED,
   POSITIVE_INT,
+  REPO_PATTERN,
   QUERY,
   BUG_LABEL,
   sha256,
   parseFlags,
   nonEmpty,
+  withRepo,
   gh,
   ghWrite,
   atIssue,
@@ -120,7 +122,7 @@ function parseDeployArgs(args) {
 function runDeploy(args) {
   const { file, adopt } = parseDeployArgs(args);
   if (path.basename(file).startsWith("roadmap-")) return runRoadmapDeploy(file, adopt, deployPlan);
-  const r = deployPlan(file, adopt);
+  const r = deployPlan(file, adopt, { repoGroups: true });
   process.stdout.write(r.out);
   process.stderr.write(r.err);
   return r.code;
@@ -139,21 +141,89 @@ function deployPlan(file, adopt, context = {}) {
 
 const deployEntry = (entry, context) => deployRoadmapEntry(entry, context, deployPlan);
 
+const redLinesOf = (plan, parked, slug) =>
+  plan.issues.filter((i) => parked.has(i.tag)).map((i) => `🔴 ${i.tag} ${oneLine(i.title)}: ${questionFor(i.tag, slug)}`);
+
 function deployRun(file, adopt, context, warnings) {
-  const { slug, plan, recordFile, prior, priorBody, parked, skipped, rows, planTags } = loadPlan(file, context);
-  const redLines = plan.issues
-    .filter((i) => parked.has(i.tag))
-    .map((i) => `🔴 ${i.tag} ${oneLine(i.title)}: ${questionFor(i.tag, slug)}`);
+  const loaded = loadPlan(file, context);
+  if (loaded.repos !== undefined) return deployRepos(loaded, adopt, warnings);
+  const { slug, plan, recordFile, parked } = loaded;
+  const redLines = redLinesOf(plan, parked, slug);
+  const permissions = Object.create(null);
+  const done = deployUnit(loaded, {
+    adopt,
+    warnings,
+    permissions,
+    redLines,
+    cache: context,
+    comment: () => planComment(plan, redLines, permissions, warnings),
+    save: (entry) => writeRecord(recordFile, entry),
+  });
+  const err = warnings.join("") + done.remaining.join("");
+  return done.remaining.length > 0
+    ? { code: 4, out: done.printed, err, adoptable: [], ids: done.ids }
+    : { code: 0, out: `${done.printed}clean\n`, err, adoptable: [], ids: done.ids };
+}
+
+// The lines of an exit 3, each naming the repo whose milestone it offers.
+const namedLines = (text, repo) =>
+  text
+    .split("\n")
+    .filter((l) => l !== "")
+    .map((l) => `${repo}: ${l}\n`)
+    .join("");
+
+// Each repo of a plan with repo groups is deployed by `deployUnit` under its own scope, in `## Repos` order, and the run stops at the first repo that ends in anything but clean, so no later repo is touched and a rerun resumes there. What the stopped repo printed before it ended stays on stdout, after the repo lines and rows before it.
+function deployRepos(loaded, adopt, warnings) {
+  const { slug, plan, recordFile, record, repos } = loaded;
+  const red = new Map(repos.map((u) => [u.repo, redLinesOf(u.plan, u.parked, slug)]));
+  const permissions = new Map(repos.map((u) => [u.repo, Object.create(null)]));
+  // The epic is read once, in the home repo, before any repo's first write, and its comment holds the red lines of every repo.
+  const posting = withRepo(plan.home, () => planComment(plan, [...red.values()].flat(), permissions.get(plan.home), warnings));
+  // One milestone number cannot name a milestone in each repo, so the flag names one of the first repo that has none, else of the first.
+  const target = (repos.find((u) => u.prior === null || u.prior.milestone === null) ?? repos[0]).repo;
+  let out = "";
+  for (const u of repos) {
+    const head = `repo\t${u.repo}\n`;
+    let done;
+    try {
+      done = withRepo(u.repo, () =>
+        deployUnit(u, {
+          adopt: u.repo === target ? adopt : undefined,
+          warnings,
+          permissions: permissions.get(u.repo),
+          redLines: red.get(u.repo),
+          // A milestone list read from one repo says nothing of another.
+          cache: {},
+          comment: () => (u.repo === plan.home ? posting : null),
+          save: (entry) => {
+            record.repos[u.repo] = { ...record.repos[u.repo], ...entry };
+            writeRecord(recordFile, record);
+          },
+        }),
+      );
+    } catch (err) {
+      if (err instanceof DeployError) err.out = `${out}${head}${err.code === 3 ? namedLines(err.out, u.repo) : err.out}`;
+      throw err;
+    }
+    out += head + done.printed;
+    if (done.remaining.length > 0) return { code: 4, out, err: warnings.join("") + done.remaining.join(""), adoptable: [], ids: new Map() };
+  }
+  return { code: 0, out: `${out}clean\n`, err: warnings.join(""), adoptable: [], ids: new Map() };
+}
+
+// One plan, or one repo of a plan, from its reads to its record entry. `save` writes the entry `{ milestone, clean, issues }`, `comment` answers the epic comment to post and `cache` holds the milestone list of the repo.
+function deployUnit(unit, { adopt, warnings, permissions, redLines, cache, comment: getComment, save }) {
+  const { plan, prior, priorBody, parked, skipped, rows, planTags } = unit;
 
   // Every read finishes before the first write.
-  context.milestones ??= readMilestones();
-  const resolved = resolveMilestone(plan, prior, context.milestones, adopt);
+  cache.milestones ??= readMilestones();
+  const resolved = resolveMilestone(plan, prior, cache.milestones, adopt);
   const candidates = resolved.milestone === null ? [] : (resolved.issues ?? readIssues(resolved.milestone.number));
-  const permissions = Object.create(null);
   const matched = matchRows(rows, prior?.issues ?? {}, candidates, examiner(permissions));
   const toCreate = rows.filter((r) => !matched.has(r.tag));
   const missing = missingLabels(labelsOf(toCreate));
-  const comment = planComment(plan, redLines, permissions, warnings);
+  const comment = getComment();
 
   const entries = new Map();
   const ids = new Map();
@@ -170,7 +240,7 @@ function deployRun(file, adopt, context, warnings) {
   }
   let milestoneNumber = resolved.milestone === null ? null : resolved.milestone.number;
   const persist = (clean = false) =>
-    writeRecord(recordFile, {
+    save({
       milestone: milestoneNumber,
       clean,
       issues: Object.fromEntries(plan.issues.filter((i) => entries.has(i.tag)).map((i) => [i.tag, entries.get(i.tag)])),
@@ -181,7 +251,7 @@ function deployRun(file, adopt, context, warnings) {
   let liveDescription;
   if (milestoneNumber === null) {
     milestoneNumber = createMilestone(plan);
-    context.milestones.push({ number: milestoneNumber, title: plan.milestoneTitle, state: "open", description: plan.waves });
+    cache.milestones.push({ number: milestoneNumber, title: plan.milestoneTitle, state: "open", description: plan.waves });
     liveDescription = plan.waves;
     persist();
   } else {
@@ -245,10 +315,7 @@ function deployRun(file, adopt, context, warnings) {
   const cell = (i) =>
     parked.has(i.tag) ? "\tparked" : skipped.has(i.tag) ? "\tskipped" : `${entries.get(i.tag).number}\t${status.get(i.tag)}`;
   const printed = redLines.map((l) => `${l}\n`).join("") + plan.issues.map((i) => `${i.tag}\t${cell(i)}\n`).join("");
-  const err = warnings.join("") + remaining.join("");
-  return remaining.length > 0
-    ? { code: 4, out: printed, err, adoptable: [], ids }
-    : { code: 0, out: `${printed}clean\n`, err, adoptable: [], ids };
+  return { printed, remaining, ids };
 }
 
 // ---- read-body
@@ -352,28 +419,44 @@ function runPending(args) {
 
 // ---- backlink
 
+// The milestone number of the record the back-link is read from and written to: the record's own, or with `--repo` the one of that repo's entry. A record of a plan with repo groups has no milestone of its own, so it needs the flag, and a plain record has no entry to name.
+function backlinkMilestone(record, file, repo) {
+  const grouped = record !== null && Object.hasOwn(record, "repos");
+  if (grouped && repo === undefined)
+    throw new DeployError(2, `deploy: the deploy record of ${fold(file)} holds repos, so --repo <owner>/<name> names one`);
+  const entry = grouped ? (Object.hasOwn(record.repos, repo) ? record.repos[repo] : undefined) : record;
+  if (repo !== undefined && (!grouped || entry === undefined))
+    throw new DeployError(2, `deploy: --repo ${repo} names no entry of the deploy record of ${fold(file)}`);
+  if (entry === null || entry.milestone === null)
+    throw new DeployError(2, `deploy: no milestone number in the deploy record of ${fold(file)}${repo === undefined ? "" : ` for ${repo}`}`);
+  return entry.milestone;
+}
+
 function runBacklink(args) {
-  if (args.length < 1 || args.length > 2 || args[0].startsWith("--")) throw new DeployError(2, USAGE);
-  const [file, url] = args;
+  const { flags, positionals } = parseFlags(args, { "--repo": { test: (v) => REPO_PATTERN.test(v) } });
+  if (positionals.length < 1 || positionals.length > 2) throw new DeployError(2, USAGE);
+  const [file, url] = positionals;
+  const repo = flags.get("--repo");
   if (url !== undefined && !CARD_URL.test(url)) throw new DeployError(2, `deploy: not a Trello card URL: ${oneLine(url)}`);
-  const record = readRecord(recordPath(planSlug(file)));
-  if (record === null || record.milestone === null)
-    throw new DeployError(2, `deploy: no milestone number in the deploy record of ${fold(file)}`);
-  const live = gh(["api", `${API}milestones/${record.milestone}`], { check: validMilestone });
-  const description = norm(live.description ?? "");
-  const found = backLinkPattern().exec(description.split("\n").at(-1));
-  if (url === undefined) {
-    if (found !== null) process.stdout.write(`${found[1]}\n`);
+  const milestone = backlinkMilestone(readRecord(recordPath(planSlug(file))), file, repo);
+  const run = () => {
+    const live = gh(["api", `${API}milestones/${milestone}`], { check: validMilestone });
+    const description = norm(live.description ?? "");
+    const found = backLinkPattern().exec(description.split("\n").at(-1));
+    if (url === undefined) {
+      if (found !== null) process.stdout.write(`${found[1]}\n`);
+      return 0;
+    }
+    if (found !== null) return 0;
+    const line = backLinkTemplate().replace("<card-url>", () => url);
+    ghWrite(
+      writeArgs(`milestones/${milestone}`, "PATCH"),
+      { description: description === "" ? line : `${description}\n\n${line}` },
+      "back-link write",
+    );
     return 0;
-  }
-  if (found !== null) return 0;
-  const line = backLinkTemplate().replace("<card-url>", () => url);
-  ghWrite(
-    writeArgs(`milestones/${record.milestone}`, "PATCH"),
-    { description: description === "" ? line : `${description}\n\n${line}` },
-    "back-link write",
-  );
-  return 0;
+  };
+  return repo === undefined ? run() : withRepo(repo, run);
 }
 
 // ---- file
