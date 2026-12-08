@@ -823,6 +823,20 @@ test("update: sets each answered state, appends each introduced entry, moves rou
   assert.equal(bytes(s), STAMPED(s.unit, headSha(), treeSha(), "\n"));
 });
 
+test("update: a decision answer is written as the state decision, keeps mustFix, and a finish.json that holds one is read again", () => {
+  const s = scenario();
+  putFinish(s, FILE([FIND("review-1"), FIND("review-2")]));
+  put(s, STAMPED(s.unit, "a".repeat(40), "b".repeat(40), "\n"));
+  const r = update(s, [{ id: "review-1", state: "decision" }, { id: "review-2", state: "fixed" }], []);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.json.answered, 2);
+  const want = { ...FILE([FIND("review-1", { state: "decision" }), FIND("review-2", { state: "fixed" })]), commit: headSha(), tree: treeSha(), round: 2 };
+  assert.equal(finishText(s), `${JSON.stringify(want, null, 2)}\n`);
+  const again = update(s, [{ id: "review-2", state: "open" }], [], 3);
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.deepEqual(JSON.parse(finishText(s)).findings.map((f) => f.state), ["decision", "open"]);
+});
+
 test("update: a second run on one input leaves both files byte-identical, and an empty answer and introduced list only moves the head", () => {
   const s = scenario();
   putFinish(s, FILE([FIND("review-1")]));

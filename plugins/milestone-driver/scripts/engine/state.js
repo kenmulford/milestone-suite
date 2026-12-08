@@ -33,7 +33,8 @@ const GATE_NAMES = ["unit", "preflight", "e2e", "destination"];
 const GATE_STATUS = ["pass", "fail", "n/a", "deferred"];
 // The command reads the selectors from a variable that a shell splits on spaces, and a selector that starts with `-` would be read as a flag.
 const SELECTOR = /^[A-Za-z0-9_][A-Za-z0-9_./:@-]{0,199}$/;
-const FINDING_STATE = ["open", "fixed"];
+// `decision` marks a fix that would break an acceptance criterion. It holds nothing: openMustFix counts only `open`, so the run pushes with the criterion met.
+const FINDING_STATE = ["open", "fixed", "decision"];
 // GitHub's login form: letters, digits and hyphens, with the `[bot]` ending of an app. Nothing else enters an API path.
 const LOGIN = /^[A-Za-z0-9-]+(?:\[bot\])?$/;
 const TRAILER = /^Issue: #([1-9]\d*)$/;
@@ -845,6 +846,7 @@ module.exports = {
   SELECTOR,
   validDestinationRuns,
   validFinish,
+  FINDING_STATE,
   ProbeError,
   run,
   runBranchName,

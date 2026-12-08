@@ -12,7 +12,7 @@ const { readConfig } = require("../read-config.js");
 const { oneLine, isObject, firstLine } = require("../shared/text.js");
 const { plainFolder } = require("../shared/files.js");
 const { HEX, text, engineEnv, start, must, verify } = require("../shared/git.js");
-const { ProbeError, RUN_BRANCH, SAFE_NAME, GATE_NAMES, GATE_STATUS, runCanaries, readRunFile, readRunLog, runFolderOf, issuesOf, openMustFix } = require("./state.js");
+const { ProbeError, RUN_BRANCH, SAFE_NAME, GATE_NAMES, GATE_STATUS, runCanaries, readRunFile, readRunLog, runFolderOf, issuesOf, openMustFix, FINDING_STATE } = require("./state.js");
 const { trackedChanges, UNFINISHED } = require("./save.js");
 
 const LIMIT = 20000;
@@ -49,14 +49,16 @@ const validFinish = (v) =>
   v.notices.every((n) => typeof n === "string") &&
   Array.isArray(v.findings) &&
   v.findings.every(
-    (f) => isObject(f) && ["id", "source", "severity", "where", "text"].every((k) => typeof f[k] === "string") && typeof f.mustFix === "boolean" && (f.state === "open" || f.state === "fixed"),
+    (f) => isObject(f) && ["id", "source", "severity", "where", "text"].every((k) => typeof f[k] === "string") && typeof f.mustFix === "boolean" && FINDING_STATE.includes(f.state),
   );
 
 // ---- pr-body.md
 
 // Text of a finding, a notice or a command is somebody else's text in a pull request body. It stands in a code span longer than any backtick run in it, on one line, so it opens no heading, mentions no account, closes no issue by a keyword and forges no Issue line.
+const flat = (value) => String(value).replace(/[\p{Cc}\u{2028}\u{2029}]+/gu, " ").trim();
+
 function span(value) {
-  const clean = String(value).replace(/[\p{Cc}\u{2028}\u{2029}]+/gu, " ").trim();
+  const clean = flat(value);
   if (clean === "") return "`(empty)`";
   const longest = Math.max(0, ...(clean.match(/`+/g) ?? []).map((r) => r.length));
   const fence = "`".repeat(longest + 1);
@@ -64,11 +66,33 @@ function span(value) {
   return `${fence}${pad}${clean}${pad}${fence}`;
 }
 
-// The issue lines, the gate lines and the notices are never cut. The open findings are listed in finish.json order until the next would pass the limit; a fixed part that is over the limit by itself is still written whole. A hand-check entry is a person's follow-up after the merge, so no part of the body lists it.
-function prBody(trailers, gates, finish) {
+// The Conflict: line the implementer writes in a fix commit body when a review finding's only fix would break an acceptance criterion.
+const CONFLICT = /^Conflict: (\S+) \(#([1-9]\d*) "(.*)"\)$/;
+
+// A hand-check entry is a person's follow-up after the merge, so it gets neither an open item nor a red line.
+const decisions = (findings) => findings.filter((f) => f.state === "decision" && f.severity !== "hand-check");
+
+// readRunLog returns the newest commit first, so the first match of an id is the newest. The criterion is agent text, so it is cut to one line as span does.
+function conflictsOf(messages) {
+  const found = new Map();
+  for (const message of messages) {
+    for (const line of message.split(/\r?\n/)) {
+      const m = CONFLICT.exec(line);
+      if (m !== null && !found.has(m[1])) found.set(m[1], { n: Number(m[2]), criterion: flat(m[3]) });
+    }
+  }
+  return found;
+}
+
+// The issue lines, the gate lines, the red lines of the decision findings and the notices are never cut. The open findings are listed in finish.json order until the next would pass the limit; a fixed part that is over the limit by itself is still written whole. A hand-check entry is a person's follow-up after the merge, so no part of the body lists it. `ready` stops before it calls this when a decision finding has no entry in conflicts.
+function prBody(trailers, gates, finish, conflicts = new Map()) {
   const issues = [...new Set(trailers)].sort((a, b) => a - b).map((n) => `Issue: #${n}\n`);
   const gateLines = GATE_NAMES.map((name) => gates.gates.find((g) => g.name === name)).map((g) => `- ${g.name}: ${g.status}${typeof g.command === "string" ? ` ${span(g.command)}` : ""}\n`);
-  const head = `${issues.length > 0 ? `${issues.join("")}\n` : ""}## Gates\n\n${gateLines.join("")}\n## Code Review\n\nRound: ${finish.round}\n`;
+  const reds = decisions(finish.findings).map((f) => {
+    const c = conflicts.get(f.id);
+    return `🔴 conflict: ${f.id} asks for ${span(f.text)}, #${c.n} says "${c.criterion}". Default: the criterion stands.\n`;
+  });
+  const head = `${issues.length > 0 ? `${issues.join("")}\n` : ""}## Gates\n\n${gateLines.join("")}\n## Code Review\n\nRound: ${finish.round}\n${reds.join("")}`;
   const tail = finish.notices.length > 0 ? `\n## Notices\n\n${finish.notices.map((n) => `- ${span(n)}\n`).join("")}` : "";
   const items = finish.findings.filter((f) => f.state === "open" && f.severity !== "hand-check").map((f) => `- ${f.mustFix ? "must-fix " : ""}${span(`${f.id} (${f.severity}) ${f.where}: ${f.text}`)}\n`);
   const prefix = [0];
@@ -330,8 +354,11 @@ function check(ctx, branch, canaries, stop) {
   const failed = GATE_NAMES.filter((n) => gates.gates.some((g) => g.name === n && g.status === "fail"));
   if (failed.length > 0) return { stop: `gate failed: ${failed.join(", ")}`, action: "fix", gates: failed };
 
-  const issues = issuesOf(readRunLog(repo, config, `refs/heads/${branch}`));
-  writeAtomic(path.join(folder, "pr-body.md"), prBody([...issues], gates, reviewed));
+  const log = readRunLog(repo, config, `refs/heads/${branch}`);
+  const conflicts = conflictsOf(log);
+  const unanswered = decisions(reviewed.findings).find((f) => !conflicts.has(f.id));
+  if (unanswered !== undefined) return stop(`decision finding ${unanswered.id} has no Conflict: line in the run branch log`);
+  writeAtomic(path.join(folder, "pr-body.md"), prBody([...issuesOf(log)], gates, reviewed, conflicts));
   return { commit: head, tree, merged };
 }
 

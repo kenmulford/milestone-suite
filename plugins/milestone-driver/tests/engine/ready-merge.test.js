@@ -348,6 +348,73 @@ test("agent and finding text stays in code spans on one line, and the Issue line
   assert.ok(!/[\r\u2028\u2029]/.test(read(bodyPath(w))));
 });
 
+const conflictCommit = (w, rel, id, n, criterion) => commitOn(w, rel, `${rel}\n`, `fix: round\n\nConflict: ${id} (#${n} "${criterion}")`);
+
+test("a decision finding does not stop ready, and pr-body.md holds its red line before the open items", () => {
+  const w = setup();
+  conflictCommit(w, "c1.txt", "review-1", 12, "The export keeps\tthe header");
+  writeFinish(w, { findings: [finding(1, { mustFix: true, state: "decision", text: "drop the `header`\nrow" }), finding(2), finding(3, { severity: "hand-check", state: "decision" })] });
+  writeGates(w);
+  const r = go(w);
+  assert.deepEqual(Object.keys(r), ["commit", "tree", "merged"], JSON.stringify(r));
+  const body = read(bodyPath(w));
+  const red = "🔴 conflict: review-1 asks for ``drop the `header` row``, #12 says \"The export keeps the header\". Default: the criterion stands.\n";
+  assert.ok(body.includes(`Round: 1\n${red}\n- \`review-2 `), body);
+  assert.equal(body.split("\n").filter((l) => l.includes("🔴")).length, 1);
+  assert.ok(!body.includes("review-3"));
+});
+
+test("a decision finding with no Conflict line for its id stops ready and writes no pr-body.md", () => {
+  const w = setup();
+  conflictCommit(w, "c1.txt", "review-2", 12, "other id");
+  writeFinish(w, { findings: [finding(1, { mustFix: true, state: "decision" })] });
+  writeGates(w);
+  const r = go(w);
+  assert.deepEqual(r, { stop: "decision finding review-1 has no Conflict: line in the run branch log", action: "stop" });
+  assert.ok(!fs.existsSync(bodyPath(w)));
+});
+
+test("two Conflict lines for one id use the newer commit's line, and two decision findings give two red lines in finish.json order", () => {
+  const w = setup();
+  conflictCommit(w, "c1.txt", "review-1", 3, "old words");
+  conflictCommit(w, "c2.txt", "review-2", 12, "second words");
+  conflictCommit(w, "c3.txt", "review-1", 12, "new words");
+  writeFinish(w, { findings: [finding(2, { state: "decision" }), finding(1, { state: "decision" })] });
+  writeGates(w);
+  assert.equal(go(w).action, undefined);
+  const reds = read(bodyPath(w)).split("\n").filter((l) => l.startsWith("🔴"));
+  assert.deepEqual(reds, [
+    "🔴 conflict: review-2 asks for `problem 2`, #12 says \"second words\". Default: the criterion stands.",
+    "🔴 conflict: review-1 asks for `problem 1`, #12 says \"new words\". Default: the criterion stands.",
+  ]);
+});
+
+test("prBody: a body with no decision finding is the body written before the decision state, with no red line", () => {
+  const body = prBody([3], gatesOf({ unit: "pass" }), finishOf({ findings: [finding(1, { mustFix: true }), finding(2, { state: "fixed" })], notices: ["n"] }), new Map());
+  assert.equal(body, "Issue: #3\n\n## Gates\n\n- unit: pass `cmd unit`\n- preflight: n/a\n- e2e: n/a\n- destination: n/a\n\n## Code Review\n\nRound: 2\n\n- must-fix `review-1 (important) src/a1.js: problem 1`\n\n## Notices\n\n- `n`\n");
+  assert.equal(prBody([3], gatesOf({ unit: "pass" }), finishOf({ findings: [finding(1, { mustFix: true }), finding(2, { state: "fixed" })], notices: ["n"] })), body);
+  assert.ok(!body.includes("🔴"));
+});
+
+test("prBody: the red lines are never cut by the limit, and the open items are cut as before", () => {
+  const open = Array.from({ length: 300 }, (_, i) => finding(i + 1, { text: `t${i + 1} ${"x".repeat(180)}` }));
+  const decided = [finding(301, { state: "decision" }), finding(302, { state: "decision" })];
+  const conflicts = new Map([["review-301", { n: 4, criterion: "first" }], ["review-302", { n: 5, criterion: "second" }]]);
+  const body = prBody([1], gatesOf(), finishOf({ findings: [decided[0], ...open, decided[1]] }), conflicts);
+  assert.ok(cp(body) <= LIMIT, String(cp(body)));
+  assert.equal(body.split("\n").filter((l) => l.startsWith("🔴")).length, 2);
+  const plain = prBody([1], gatesOf(), finishOf({ findings: open }));
+  const listed = (b) => b.split("\n").filter((l) => l.startsWith("- `review-")).length;
+  assert.ok(listed(body) > 0 && listed(body) <= listed(plain));
+  assert.ok(body.includes(`\n${300 - listed(body)} more open items are in finish.json.\n`));
+});
+
+test("prBody: the red lines stay below Round and above the open items when there are no open items and when there are notices", () => {
+  const conflicts = new Map([["review-1", { n: 4, criterion: "first" }]]);
+  const body = prBody([1], gatesOf(), finishOf({ findings: [finding(1, { state: "decision" })], notices: ["n"] }), conflicts);
+  assert.ok(body.includes("Round: 2\n🔴 conflict: review-1 asks for `problem 1`, #4 says \"first\". Default: the criterion stands.\n\n## Notices\n"), body);
+});
+
 test("prBody: the Issue lines are the trailer numbers, ascending, and a notice-free body has no Notices heading", () => {
   const body = prBody([12, 3, 3], gatesOf(), finishOf());
   assert.ok(body.startsWith("Issue: #3\nIssue: #12\n\n## Gates"));

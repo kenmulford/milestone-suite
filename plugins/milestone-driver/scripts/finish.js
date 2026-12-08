@@ -30,7 +30,7 @@ const COMMANDS = {
   stamp: ["run"],
   update: ["run", "round", "answers", "introduced"],
 };
-const STATES = ["open", "fixed"];
+const STATES = ["open", "fixed", "decision"];
 const FINISH_KEYS = ["commit", "tree", "round", "findings", "coherence", "notices"];
 const FINDING_KEYS = ["id", "source", "severity", "where", "text", "mustFix", "state"];
 
