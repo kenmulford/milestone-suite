@@ -54,10 +54,8 @@ const {
   isUndeployed,
 } = require("./lib/deploy-core.js");
 const { spawnTool } = require("./lib/spawn.js");
-const { stripBom, normBody: norm, CONTROL, oneLine, foldPath: fold, readText } = require("./lib/text.js");
+const { stripBom, normBody: norm, CARD_URL, CONTROL, oneLine, foldPath: fold, readText } = require("./lib/text.js");
 
-// A card URL is written into a milestone description as the contract's comment line, so it cannot hold a space, a query or the comment's own closing.
-const CARD_URL = /^https:\/\/trello\.com\/c\/[A-Za-z0-9]+(?:\/[A-Za-z0-9._~%-]*)?$/;
 const NO_QUESTION = "no question recorded";
 
 // ---- parked and skipped rows

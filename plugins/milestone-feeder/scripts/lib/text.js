@@ -17,6 +17,9 @@ const oneLine = (text) => String(text).replace(CONTROL, " ").trim();
 const foldPath = (text) => String(text).replace(/\\/g, "/");
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
+// A card URL is written into a milestone description as the contract's comment line, so it cannot hold a space, a query or the comment's own closing.
+const CARD_URL = /^https:\/\/trello\.com\/c\/[A-Za-z0-9]+(?:\/[A-Za-z0-9._~%-]*)?$/;
+
 const readText = (file) => fs.readFileSync(file, "utf8");
 const readJson = (file) => JSON.parse(stripBom(readText(file)));
 
@@ -62,6 +65,7 @@ module.exports = {
   oneLine,
   foldPath,
   isObject,
+  CARD_URL,
   readText,
   readJson,
   contract,
