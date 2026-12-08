@@ -484,6 +484,7 @@ const CONSUMER_SIDE = new Set([
   "driver.json",
   "gates.json",
   "finish.json",
+  "version.json",
   "CLAUDE.md",
   "AGENTS.md",
   ".claude/CLAUDE.md",
