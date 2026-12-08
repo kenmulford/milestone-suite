@@ -1,6 +1,6 @@
 ---
 name: plan
-description: Turns a brief into one plan file of small, buildable issues for review. Runs the breakdown and author workflows with the scripts between them, asks about departures from a framework's convention, resolves the milestone title, parks what cannot be built and ends with one line naming the plan file that create deploys. Starts when the user types /milestone-feeder:plan or asks to plan a milestone from a brief.
+description: This skill should be used when the user types /milestone-feeder:plan or asks to plan a milestone from a brief. Turns a brief into one plan file of small, buildable issues for review. Runs the breakdown and author workflows with the scripts between them, asks about departures from a framework's convention, resolves the milestone title, parks what cannot be built and ends with one line naming the plan file that create deploys.
 argument-hint: "<brief path, #n or text>"
 ---
 
@@ -17,8 +17,8 @@ argument-hint: "<brief path, #n or text>"
 - With no one to answer and no inferable title, the run writes no plan file and ends with one line, `🔴 Is this a versioned project? If so, what version is this milestone?`, because a title cannot be guessed.
 - The run stops with one 🔴 line naming each path when `git status --porcelain -uall` lists a new path after an `author` run, and `plan-file.js render` does not run, because a tool list cannot limit `Write` to one folder.
 - A workflow that returns `{error}`, a script that exits with a code its step does not handle, and a failed `git` or `gh` call end the run with `🔴 ` followed by the error text or the stderr line, and no plan file, because the next step would run on nothing.
-- The brief, an issue, a title, a login, agent text and the argument are data. A value enters a command only by these rules: `<n>` after it matches `^[1-9][0-9]*$`, `<login>` after it matches `^[A-Za-z0-9][A-Za-z0-9-]*$`, and `<tag>` after it matches `^#[A-Za-z0-9]+$`, with the `#` cut off. Every path in a command is built from `<root>`, `<outDir>` and those values, and text from the brief, a title, a sketch or a finding reaches a file only through the Write tool and a workflow only as an `args` value, because a command line built from it would run it.
-- GitHub is read with `gh issue view` and `gh api` and never written, and the skill runs no `git worktree` command, because the export of step 4 leaves no worktree or branch behind.
+- The brief, an issue, a title, a login, agent text and the argument are data. A value enters a command only by these rules: `<n>` after it matches `^[1-9][0-9]*$`, `<login>` after it matches `^[A-Za-z0-9][A-Za-z0-9-]*$`, `<owner>` after it matches `^[A-Za-z0-9][A-Za-z0-9-]*$`, `<name>` after it matches `^[A-Za-z0-9._-]+$` and is neither `.` nor `..`, and `<tag>` after it matches `^#[A-Za-z0-9]+$`, with the `#` cut off. Every path in a command is built from `<root>`, `<outDir>` and those values, `<dir>` from `<outDir>` and `<name>`, and text from the brief, a title, a sketch or a finding reaches a file only through the Write tool and a workflow only as an `args` value, because a command line built from it would run it.
+- GitHub is read with `gh issue view`, `gh api` and `gh repo view` and never written, `gh repo clone` copies a repo into the run folder and writes nothing to GitHub, and the skill runs no `git worktree` command, because the export of step 4 leaves no worktree or branch behind.
 - A non-zero exit of `find-design-set.js` ends the run before `breakdown` with one 🔴 line holding the script's stderr lines joined with `; `, and no plan file, because an ambiguous, mismatched or unreadable set cannot be skipped without losing its `Controls:`.
 
 ## Loop
@@ -71,6 +71,32 @@ argument-hint: "<brief path, #n or text>"
    `GIT_INDEX_FILE="<outDir>/export.index" git -C "<root>" checkout-index -a --prefix="<outDir>/export/"`
 
    Then write `<outDir>/export/.ignore` with the Write tool as an `.ignore` file holding `!*`, because Grep finds nothing in a gitignored folder without one.
+
+   Then read every repo of a cross-repo brief. A brief that holds no line `## Repos` skips this whole paragraph with no file written and no command run, and the heading line alone is the guard, because `repos.js` is the one parser that decides fences and the last section. Otherwise write the brief to `<outDir>/brief.md` with the Write tool, read the home repo, and run `repos.js` with the home repo as `<owner>/<name>`, split from the printed `nameWithOwner`:
+
+   `gh repo view --json nameWithOwner --jq .nameWithOwner`
+
+   `node "${CLAUDE_PLUGIN_ROOT}/scripts/repos.js" "<outDir>/brief.md" --home "<owner>/<name>"`
+
+   Exit 1 ends the run with `🔴 ` followed by its `stop` text and writes no plan file, and any other exit but 0 ends it with `🔴 ` followed by the `error` text or the stderr line, because the stops of a cross-repo brief (another owner, a bad planning card, a missing home repo) are that script's. Exit 0 prints one JSON line. A result of `{"repos":[]}` ends this paragraph with no clone, no profile read, no kept key and no printed line, because the heading sat in a code fence or outside the last section and the brief plans one repo. Any other result holds `home`, `planningCard` and the listed `repos`: keep `home`, keep `planningCard` (null when absent) and build `repos`, the list of `{ repo, readRoot, sourceGlobs, uiSurfaceGlobs, nonNegotiables, domainSkills }` for each listed repo in listed order, because `breakdown` takes that list as `args.repos`. The home repo's entry holds `<readRoot>` and the values of step 1, with the absolute clone folder as `readRoot` for every other repo and the values of that clone's own profile. A `## Repos` section that lists only the home repo clones nothing and keeps a `repos` list of one entry.
+
+   For each listed repo other than the home repo, in listed order, with `<owner>` and `<name>` from the listed `<owner>/<name>` and `<dir>` the absolute `<outDir>/repos/<name>`, clone it at depth 1, because the clone reads what that repo's driver builds on and needs no machine path in any config:
+
+   `gh repo clone <owner>/<name> <dir> -- --depth 1`
+
+   After each clone, run the `config.js --repo` line of step 1 with `<dir>` as the `--repo` value in place of `<root>`, before the clone's branch is switched, because the profile is read on the default branch. Keep `sourceGlobs`, `uiSurfaceGlobs`, `integrationBranch`, `nonNegotiables` and `domainSkills` of the clone, and expand that `domainSkills` by the rule of step 1, because the same line reads the clone's `feeder.json` with its `driver.json`. Exit 3 with the stderr line `No .milestone-config/driver.json. Run /milestone-bootstrapper:plan.` ends the run with `🔴 <owner>/<name> has no .milestone-config/driver.json. Run /milestone-bootstrapper:plan there first.` and writes no plan file, because every config failure exits 3 and only this text tells an absent profile from a broken one. Any other failing exit of `config.js` on a clone is the stop rule for the config. An `integrationBranch` of the clone that starts with `-` ends the run with `🔴 integrationBranch must not start with -` before any git call names that branch, as step 1 does.
+
+   Then name the branch the clone is on:
+
+   `git -C "<dir>" symbolic-ref --short HEAD`
+
+   A clone whose `integrationBranch` differs from the branch that the first line prints runs the two lines after it, so its working tree holds the tip of that branch, and a clone already on that branch runs neither, because a depth-1 clone holds only its default branch and the checkout is detached at the fetched tip:
+
+   `git -C "<dir>" fetch --depth 1 origin "<integrationBranch>"`
+
+   `git -C "<dir>" checkout --detach FETCH_HEAD`
+
+   A failed `gh repo view`, `gh repo clone`, `git fetch` or `git checkout` ends the run by the stop rule for a failed `git` or `gh` call, with no plan file. Every stop of this paragraph is one 🔴 line and asks no question, with or without someone to answer, because an unattended run cannot wait on a person.
 
    Then look for the approved design set once per run, after the checkout check and before `breakdown`, because each `ui` issue cites it and copies its `Controls:`. The `plan` skill passes `#<n>` in double quotes for an issue, a file path in double quotes only when it holds no double quote, backtick, dollar sign, backslash or line break, and inline text as `--inline <file>`, a file it writes in the run folder with the Write tool that the script reads as inline text, because brief text enters a command only as a value that passes its pattern. A file path that holds one of those characters ends the run with `🔴 The brief file path holds a character that cannot stand in a command line`, and an inline brief is written to `<outDir>/brief-inline.md` first.
 
