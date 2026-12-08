@@ -274,9 +274,9 @@ const DOTNET_VERSION = String.raw`<PropertyGroup(?:\s[^>]*)?>(?:(?!</PropertyGro
 const MAUI_DISPLAY =
   "<ApplicationDisplayVersion>([^<]*)</ApplicationDisplayVersion>";
 const MAUI_PLIST = String.raw`<key>CFBundleShortVersionString</key>\s*<string>([^<$]*)</string>`;
-const XCCONFIG = "^MARKETING_VERSION = (.*)$";
-const PBXPROJ = "MARKETING_VERSION = ([^;]*);";
-const GEM = String.raw`VERSION = "([^"]*)"`;
+const XCCONFIG = String.raw`^MARKETING_VERSION = ([0-9][^\s/;]*)`;
+const PBXPROJ = String.raw`MARKETING_VERSION = "?([0-9][^";\s]*)"?;`;
+const GEM = String.raw`^\s*VERSION = "([^"]*)"`;
 
 const lockfile = (extra) =>
   JSON.stringify({ name: "sample-app", version: "1.4.2", ...extra });
@@ -426,7 +426,7 @@ const VERSION_CASES = [
     files: {
       "Config/Shared.xcconfig": [
         "// Shared",
-        "MARKETING_VERSION = 1.4.2",
+        "MARKETING_VERSION = 1.4.2  // marketing   ",
         "CURRENT_PROJECT_VERSION = 42",
         "PRODUCT_NAME = SampleApp",
         "",
@@ -450,7 +450,7 @@ const VERSION_CASES = [
         "};",
         "buildSettings = {",
         "\tCURRENT_PROJECT_VERSION = 42;",
-        "\tMARKETING_VERSION = 1.4.2;",
+        '\tMARKETING_VERSION = "1.4.2";',
         "};",
         "",
       ].join("\n"),
@@ -467,6 +467,7 @@ const VERSION_CASES = [
     files: {
       "lib/sample_app/version.rb": [
         "module SampleApp",
+        '  RUBY_VERSION = "3.0"',
         '  VERSION = "1.4.2"',
         "end",
         "",
@@ -519,6 +520,16 @@ const UNREADABLE = [
       "</dict>",
       "",
     ].join("\n"),
+  },
+  {
+    name: "a version.rb holding only a RUBY_VERSION",
+    source: GEM,
+    text: ["module SampleApp", '  RUBY_VERSION = "3.0"', "end", ""].join("\n"),
+  },
+  {
+    name: "an xcconfig whose MARKETING_VERSION is a variable",
+    source: XCCONFIG,
+    text: ["MARKETING_VERSION = $(inherited)", "PRODUCT_NAME = SampleApp", ""].join("\n"),
   },
 ];
 
@@ -703,12 +714,29 @@ test("every pattern proposal has one capturing group and captures the intended v
   }
 });
 
+// A copy of SPLIT in version.js of the driver, because this test reads nothing of the driver.
+const SPLIT = /^([0-9]+(?:\.[0-9]+)*)(?:-([^+]*))?(?:\+.*)?$/;
+
+test("a capture stays a version in full when a comment and trailing spaces follow the value", () => {
+  for (const suffix of ["  # comment  ", "  // comment  ", "  <!-- comment -->  "]) {
+    for (const t of patternTargets()) {
+      const text = t.files[t.file]
+        .split("\n")
+        .map((line) => (t.captures.some((c) => line.includes(c)) ? line + suffix : line))
+        .join("\n");
+      const captures = capturesOf(t.pattern, text);
+      assert.deepEqual(captures, t.captures, `${t.name}: ${t.file} with ${suffix.trim()}`);
+      for (const c of captures) assert.match(c, SPLIT, `${t.file}: ${c}`);
+    }
+  }
+});
+
 test("the decoys stay uncaptured and a file the edit type cannot read matches nothing", () => {
   const all = Object.assign({}, ...VERSION_CASES.map((c) => c.files));
   const captured = patternTargets().flatMap((t) =>
     capturesOf(t.pattern, t.files[t.file]),
   );
-  for (const decoy of ["9.9.9", "7.7.7", "1.4.0.0", "0.0.1", "42"])
+  for (const decoy of ["9.9.9", "7.7.7", "1.4.0.0", "0.0.1", "42", "3.0"])
     assert.ok(!captured.includes(decoy), `${decoy} was captured`);
   assert.ok(all["SampleApp/Platforms/iOS/Info.plist"].includes("CFBundleVersion"));
   assert.ok(all["Config/Shared.xcconfig"].includes("CURRENT_PROJECT_VERSION"));
