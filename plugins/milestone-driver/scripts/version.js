@@ -213,7 +213,7 @@ function targetsOf(repo, config) {
 function readTargets(repo, config) {
   return targetsOf(repo, config)
     .map((target) => readTarget(repo, target))
-    .map(({ name, value }) => ({ path: name, value }));
+    .map(({ name, value, spans }) => ({ path: name, value, values: spans.map((s) => s.value) }));
 }
 
 // The spans are cut from the end, so each start stays valid while the ones before it are replaced. `to` holds only digits, letters, `.`, `-` and `+`, so it needs no escape inside the quotes.

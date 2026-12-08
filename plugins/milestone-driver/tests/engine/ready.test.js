@@ -495,6 +495,28 @@ test("a differing value in a pattern target returns stop, and the value is the h
   stoppedBeforeGates(many, stopOf("version: Version.xcconfig holds 1.5.0, the title names 1.3.0"));
 });
 
+test("a pattern target with one span at `to` and another below it returns stop with the lower value", () => {
+  const w = versioned();
+  commitOn(w, "Version.xcconfig", "MARKETING_VERSION = 1.3.0\nMARKETING_VERSION = 1.2.0\n", "extension below the app");
+  writeFinish(w);
+  writeRecord(w);
+  stoppedBeforeGates(w, stopOf("version: Version.xcconfig holds 1.2.0, the title names 1.3.0"));
+
+  const high = versioned();
+  commitOn(high, "Version.xcconfig", "MARKETING_VERSION = 1.2.0\nMARKETING_VERSION = 1.3.0\nMARKETING_VERSION = 1.4.0\n", "spans on both sides");
+  writeFinish(high);
+  writeRecord(high);
+  stoppedBeforeGates(high, stopOf("version: Version.xcconfig holds 1.4.0, the title names 1.3.0"));
+});
+
+test("a pattern target whose every span is `to` goes on to the gates", () => {
+  const w = versioned();
+  commitOn(w, "Version.xcconfig", "MARKETING_VERSION = 1.3.0\nMARKETING_VERSION = 1.3.0\n", "two spans at to");
+  settled(w);
+  writeRecord(w);
+  assert.deepEqual(Object.keys(go(w)), ["commit", "tree", "merged"]);
+});
+
 test("an open must-fix finding returns step9 while a version file is wrong, and the version stop comes after it", () => {
   const w = versioned({ json: "1.2.0" });
   writeFinish(w, { findings: [finding(1, { mustFix: true })] });

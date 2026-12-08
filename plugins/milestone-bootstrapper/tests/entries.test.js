@@ -270,7 +270,7 @@ const capturesOf = (source, text) =>
 
 const PYPROJECT_STATIC = String.raw`^\[project\][^\n]*\n(?:(?!\[)[^\n]*\n)*?version = "([^"]*)"`;
 const PYTHON_ATTR = String.raw`^__version__ = "([^"]*)"`;
-const DOTNET_VERSION = "<Version>([^<]*)</Version>";
+const DOTNET_VERSION = String.raw`<PropertyGroup(?:\s[^>]*)?>(?:(?!</PropertyGroup>)[\s\S])*?<Version>([^<]*)</Version>`;
 const MAUI_DISPLAY =
   "<ApplicationDisplayVersion>([^<]*)</ApplicationDisplayVersion>";
 const MAUI_PLIST = String.raw`<key>CFBundleShortVersionString</key>\s*<string>([^<$]*)</string>`;
@@ -373,6 +373,9 @@ const VERSION_CASES = [
         "  </PropertyGroup>",
         "  <ItemGroup>",
         '    <PackageReference Include="Sample.Lib" Version="9.9.9" />',
+        '    <PackageReference Include="Sample.Other">',
+        "      <Version>9.9.9</Version>",
+        "    </PackageReference>",
         "  </ItemGroup>",
         "</Project>",
         "",
@@ -718,7 +721,7 @@ test("the decoys stay uncaptured and a file the edit type cannot read matches no
     assert.deepEqual(capturesOf(u.source, u.text), [], u.name);
   const cell = versionFilesRow()[3];
   for (const phrase of [
-    "never `<AssemblyVersion>`, `<VersionPrefix>` or an attribute `Version=\"...\"`",
+    "never the child-element `<Version>` of a `<PackageReference>`, `<AssemblyVersion>`, `<VersionPrefix>` or an attribute `Version=\"...\"`",
     "never a `$(...)` variable or `CFBundleVersion`",
     "never `CURRENT_PROJECT_VERSION`",
     "A file whose value its edit type cannot read is left out, because `version.js` stops the run on a target that matches nothing",

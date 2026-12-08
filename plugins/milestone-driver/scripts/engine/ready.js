@@ -254,7 +254,9 @@ function versionProblem(repo, folder, config) {
   for (const file of record.files) {
     const target = targets.find((t) => t.path === file);
     if (target === undefined) return `version: ${file} is not a version file of the profile`;
-    if (target.value !== record.to) return `version: ${file} holds ${target.value}, the title names ${record.to}`;
+    // Every span must hold `to`: a pattern or a second pointer can read a lower value beside the highest, such as an extension target of a pbxproj that a merge brought in.
+    const off = target.value !== record.to ? target.value : target.values.find((v) => v !== record.to);
+    if (off !== undefined) return `version: ${file} holds ${off}, the title names ${record.to}`;
   }
   return null;
 }

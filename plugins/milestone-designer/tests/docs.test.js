@@ -51,7 +51,7 @@ test("the README is longer than 40 words, states both minimum versions and the i
   has(text, "Node 26 or later");
   has(text, "/plugin install milestone-designer --marketplace kenmulford/milestone-suite");
   assert.ok(
-    text.indexOf("Node 26 or later") <text.indexOf("/plugin install milestone-designer"),
+    text.indexOf("Node 26 or later") < text.indexOf("/plugin install milestone-designer"),
     "wrong: the versions come after the install line",
   );
 });

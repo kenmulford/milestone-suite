@@ -641,13 +641,13 @@ test("the checks run in order: versioning, targets, the range, the title, and th
   assert.deepEqual(call(t, { title: APP_TITLE }), stopLine("missing.json: no such file"));
 });
 
-test("readTargets returns each file's highest value in target order and throws the stop of a target that cannot be read", () => {
+test("readTargets returns each file's highest value and every span value in target order and throws the stop of a target that cannot be read", () => {
   const w = world({ manifest: null, versionFiles: { "a.json": { json: ["/version", "/also"] }, "b.txt": { pattern: "^v=(.*)$" } } });
   put(w, "a.json", '{"version":"1.2.0","also":"1.4.0"}');
   put(w, "b.txt", "v=1.1.0\nv=1.3.0\n");
   assert.deepEqual(readTargets(w.root, readConfig(w.root)), [
-    { path: "a.json", value: "1.4.0" },
-    { path: "b.txt", value: "1.3.0" },
+    { path: "a.json", value: "1.4.0", values: ["1.2.0", "1.4.0"] },
+    { path: "b.txt", value: "1.3.0", values: ["1.1.0", "1.3.0"] },
   ]);
   fs.rmSync(path.join(w.root, "b.txt"));
   assert.throws(
@@ -656,7 +656,7 @@ test("readTargets returns each file's highest value in target order and throws t
   );
 
   const plugin = world();
-  assert.deepEqual(readTargets(plugin.root, readConfig(plugin.root)), [{ path: MANIFEST, value: "0.2.0" }]);
+  assert.deepEqual(readTargets(plugin.root, readConfig(plugin.root)), [{ path: MANIFEST, value: "0.2.0", values: ["0.2.0"] }]);
   const empty = world({ manifest: null });
   assert.deepEqual(readTargets(empty.root, readConfig(empty.root)), []);
 });

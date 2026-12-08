@@ -559,7 +559,8 @@ test("a quickIssueGate that is not a boolean exits 3 with the one line", () => {
 
 const VF = "driver.json: versionFiles";
 const VF_PATH = "must be a relative path with no .. segment";
-const VF_ONE_OF = "must be an object with exactly one of json and pattern";
+const VF_CHARS = "must hold only letters, digits, spaces and . _ - / @ +";
+const VF_ONE_OF ="must be an object with exactly one of json and pattern";
 const VF_JSON =
   "must be an object whose json is a non-empty array of strings starting with /";
 const VF_PATTERN =
@@ -673,6 +674,19 @@ test("a path that is empty, absolute or holds a .. segment exits 3 with the path
     );
   }
   for (const path of ["a..b/package.json", "...", ".hidden/x", "a/./b.json"]) {
+    const res = read(withVersionFiles({ [path]: { json: ["/version"] } }));
+    assert.equal(res.status, 0, res.stderr);
+  }
+});
+
+test("a path with a character a double-quoted shell line would read exits 3 with the character line", () => {
+  for (const path of ['a".json', "a$b.json", "a`b.json", "a$(x).json", "a'b.json", "a\\b.json", "a\nb.json", "a;b.json", "a&b.json", "a!b.json", "a*.json", "a|b.json", "a<b.json"]) {
+    assertLine(
+      read(withVersionFiles({ [path]: { json: ["/version"] } })),
+      `${VF}.${path.replace(/[\u0000-\u001f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)} ${VF_CHARS}`,
+    );
+  }
+  for (const path of ["My App/Info.plist", "Sample@2x/package.json", "a+b/c-d_e.json", "Ünïcode/x.json", "-lead.json"]) {
     const res = read(withVersionFiles({ [path]: { json: ["/version"] } }));
     assert.equal(res.status, 0, res.stderr);
   }

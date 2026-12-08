@@ -149,7 +149,6 @@ function readEnv(env) {
   return Object.keys(kept).length === 0 ? undefined : kept;
 }
 
-// The faults report in the order the checks run: the whole object first, then each entry in file order.
 // A key of the file is not validated, so a control character in it would split the one stderr line.
 const printable = (text) =>
   text.replace(
@@ -157,6 +156,7 @@ const printable = (text) =>
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 
+// The faults report in the order the checks run: the whole object first, then each entry in file order.
 function readDestinations(destinations) {
   const names = Object.keys(destinations);
   if (names.length === 0) return undefined;
@@ -197,6 +197,9 @@ function readDestinations(destinations) {
   return out;
 }
 
+// The step 8 lines of solve-milestone type each path inside double quotes, where a quote, `$`, a backtick, a backslash or a newline would end the quotes or expand.
+const SAFE_PATH = /^[\p{L}\p{N}_ ./@+-]+$/u;
+
 // Both platforms' rules run on every host, so a Windows path fails the same on a POSIX CI runner.
 const isAbsolutePath = (p) => path.posix.isAbsolute(p) || path.win32.isAbsolute(p);
 
@@ -214,7 +217,7 @@ function readPattern(source) {
   return groupCount(regex) === 1 ? source : undefined;
 }
 
-// The faults report in the order the checks run: the whole object first, then each entry in file order, and in an entry the path, the object, the one-of-two rule and the held key.
+// The faults report in the order the checks run: the whole object first, then each entry in file order, and in an entry the path, the object, the one-of-two rule, the path characters and the held key.
 function readVersionFiles(versionFiles) {
   const entries = [];
   for (const file of Object.keys(versionFiles)) {
@@ -231,6 +234,10 @@ function readVersionFiles(versionFiles) {
     if (has(entry, "json") === has(entry, "pattern"))
       throw new ConfigError(
         `driver.json: ${key} must be an object with exactly one of json and pattern`,
+      );
+    if (!SAFE_PATH.test(file))
+      throw new ConfigError(
+        `driver.json: ${key} must hold only letters, digits, spaces and . _ - / @ +`,
       );
     if (has(entry, "json")) {
       const { json } = entry;
