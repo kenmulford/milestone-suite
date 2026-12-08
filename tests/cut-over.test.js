@@ -23,12 +23,12 @@ const DESCRIPTIONS = {
 };
 const PLUGINS = Object.keys(DESCRIPTIONS);
 
-// The release of the version patterns and docs patch in driver 2.7.1; the next release moves these values.
+// The release of cross-repo issues in feeder 2.4.0 and driver 2.8.0; the next release moves these values.
 const VERSIONS = {
   "milestone-bootstrapper": "1.4.1",
   "milestone-designer": "1.0.6",
-  "milestone-feeder": "2.3.3",
-  "milestone-driver": "2.7.1",
+  "milestone-feeder": "2.4.0",
+  "milestone-driver": "2.8.0",
   "milestone-coherence-reviewer": "1.1.3",
 };
 
