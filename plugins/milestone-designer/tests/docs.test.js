@@ -48,10 +48,10 @@ test("the README is longer than 40 words, states both minimum versions and the i
   const text = readme();
   assert.ok(wordCount(text) > 40, `${wordCount(text)} words`);
   has(text, "Claude Code 2.1.299 or later");
-  has(text, "Node 22 or later");
+  has(text, "Node 26 or later");
   has(text, "/plugin install milestone-designer --marketplace kenmulford/milestone-suite");
   assert.ok(
-    text.indexOf("Node 22 or later") < text.indexOf("/plugin install milestone-designer"),
+    text.indexOf("Node 26 or later") < text.indexOf("/plugin install milestone-designer"),
     "wrong: the versions come after the install line",
   );
 });

@@ -2,7 +2,7 @@
 
 Drives a GitHub milestone from triage to a merged pull request with nobody present. It checks each issue for gaps, builds the buildable ones with a test-first implementer agent, gates and reviews the result, opens one pull request into your integration branch and merges it when CI is green. An issue it cannot build is parked with a question and a default, and the run goes on with the rest.
 
-Needs Claude Code 2.1.299 or later and Node 22 or later.
+Needs Claude Code 2.1.299 or later and Node 26 or later.
 
     /plugin install milestone-driver --marketplace kenmulford/milestone-suite
 
@@ -18,7 +18,7 @@ The driver reads `.milestone-config/driver.json`, which `/milestone-bootstrapper
 
 `triage` reads its argument by one rule. A number is an issue number and any other text is an exact milestone title. It takes no run lock and applies no label, branch or commit.
 
-A milestone run works on the branch `milestone-<number>-<slug>`. Git, GitHub and two files in the run folder, `gates.json` and `finish.json`, are the only state it keeps. The run folder is `.milestone-config/.runtime/driver/<run branch>/`, with each `/` of the branch written `-`.
+A milestone run works on the branch `milestone-<number>-<slug>`. Git, GitHub and three files in the run folder, `gates.json`, `finish.json` and `version.json`, are the only state it keeps. The run folder is `.milestone-config/.runtime/driver/<run branch>/`, with each `/` of the branch written `-`.
 
 ## Auto mode
 
@@ -56,7 +56,7 @@ With `integrations.trello.boardId` set, the card of the milestone moves between 
 
 With `integrations.trello.customField` or `integrations.trello.labels` set, the start move and the close-out skip a card that lacks a mark, which its owner marks on the board, and print `Trello: card skipped - not marked for this project`, so a board shared by several projects keeps every other project's card as it is. The custom field is a dropdown, and the custom field needs server 1.8.1 or later. With none of those keys set, the card is found by its back-link alone, as before.
 
-The `versioning` key of `driver.json` governs the version commit of step 8. `false` never sets the version, absent sets the version of a root `.claude-plugin/plugin.json` when the milestone title names one version, and `true` also prints `Notice: no version set: <note>.` when it does not. A set version is one commit, `Set the version to <to>`, after the CHANGELOG commit, and a rerun of step 8 makes no second one.
+The `versioning` key of `driver.json` governs the version commit of step 8. `false` never sets the version, absent sets the version when the milestone title names one version, and `true` also prints `Notice: no version set: <note>.` when it does not. The version commit sets every target of `versionFiles`, whose default, when `versionFiles` is absent, is the root `.claude-plugin/plugin.json`, and the [config page](docs/driver-config.md) gives the shape of the key. Step 8 stops with `🔴 Version not set: <reason>` when a target cannot be set, and `engine.js ready` stops when a version file disagrees with `version.json`. A set version is one commit, `Set the version to <to>`, after the CHANGELOG commit, and a rerun of step 8 makes no second one.
 
 Only the main session runs `git push`, `gh pr create`, `gh pr merge` and `gh issue close`. An agent never does.
 

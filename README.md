@@ -92,7 +92,7 @@ Otherwise, install the five plugins:
 
 ## Requirements
 
-Claude Code 2.1.299 or later and Node 22 or later. Every plugin calls `gh` for its GitHub steps, the designer only for a `#<n>` brief, so sign in with `gh auth login`.
+Claude Code 2.1.299 or later and Node 26 or later. Every plugin calls `gh` for its GitHub steps, the designer only for a `#<n>` brief, so sign in with `gh auth login`.
 
 ## Permission rules
 

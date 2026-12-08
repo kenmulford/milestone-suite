@@ -84,6 +84,7 @@ test("driver keys are exactly the listed keys", () => {
       "testsAtEnd",
       "quickIssueGate",
       "versioning",
+      "versionFiles",
       "permissionRules",
       "protectedBranchProtection",
       "integrationBranchProtection",

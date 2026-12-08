@@ -191,7 +191,7 @@ GitHub, through the `gh` CLI and the GitHub MCP tools. Trello is optional, throu
 State: captured
 Evidence: .github/workflows/ci.yml, CLAUDE.md
 
-Node 22 inside Claude Code. CI installs Claude Code for `preflight`.
+Node 26 inside Claude Code. CI installs Claude Code for `preflight`.
 
 ### environment.md#Deployment targets
 State: captured
@@ -203,7 +203,7 @@ The `milestone-suite` marketplace, installed from `main` of this repo. A plugin 
 State: captured
 Evidence: CLAUDE.md#Constraints on files you write, .github/workflows/ci.yml
 
-Node 22, and the Claude Code plugin format (skills, agents, hooks, workflows). `plugin.json` has no `engines` key, because older clients reject the manifest.
+Node 26, and the Claude Code plugin format (skills, agents, hooks, workflows). `plugin.json` has no `engines` key, because older clients reject the manifest.
 
 ### library-manifest.md#Approved libraries (by purpose)
 State: captured
@@ -215,7 +215,7 @@ Node built-ins only: `node:test` for tests, and `node:fs`, `node:path` and `node
 State: captured
 Evidence: CLAUDE.md#Constraints on files you write
 
-No package is added. Every hook and script runs on Node 22 built-ins with nothing to install, because an installed plugin cannot run a package install.
+No package is added. Every hook and script runs on Node 26 built-ins with nothing to install, because an installed plugin cannot run a package install.
 
 ### library-manifest.md#Avoid / banned
 State: captured
@@ -234,7 +234,7 @@ Every npm package, and any `package.json` in a plugin. The only `sh` files are t
 | driver.json | preflightCmd | captured | "node scripts/preflight.js" | .milestone-config/driver.json |
 | driver.json | maxParallelWorkers | captured | 8 | .milestone-config/driver.json |
 | driver.json | domainSkills | captured | ["plugin-dev:plugin-structure", "plugin-dev:skill-development", "plugin-dev:hook-development", "plugin-dev:agent-development"] | session skill list: plugin-dev skills for Claude Code plugins |
-| driver.json | nonNegotiables | captured | ["Every hook and script runs on Node 22 built-ins only, with no package to install (CLAUDE.md)", "plugin.json has no engines key, because older clients reject the manifest (CLAUDE.md)"] | CLAUDE.md#Constraints on files you write |
+| driver.json | nonNegotiables | captured | ["Every hook and script runs on Node 26 built-ins only, with no package to install (CLAUDE.md)", "plugin.json has no engines key, because older clients reject the manifest (CLAUDE.md)"] | CLAUDE.md#Constraints on files you write |
 | driver.json | stack | captured | "plugin" | .claude-plugin/marketplace.json, plugins/*/.claude-plugin/plugin.json |
 
 ## labels

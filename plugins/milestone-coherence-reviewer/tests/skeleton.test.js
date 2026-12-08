@@ -94,7 +94,7 @@ test("README is longer than 40 words and states the requirements and the install
   const readme = fs.readFileSync(path.join(PLUGIN, "README.md"), "utf8");
   assert.ok(wordCount(readme) > 40, `${wordCount(readme)} words`);
   assert.ok(readme.includes("Claude Code 2.1.299 or later"));
-  assert.ok(readme.includes("Node 22 or later"));
+  assert.ok(readme.includes("Node 26 or later"));
   assert.ok(
     readme.includes(
       `/plugin install ${NAME} --marketplace kenmulford/milestone-suite`,

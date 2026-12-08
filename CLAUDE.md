@@ -17,7 +17,7 @@ This repo holds the five milestone-suite plugins and their marketplace. The rewr
 ## Constraints on files you write
 
 - Claude Code only. No Codex manifest, runtime map, hook, branch or README section.
-- Every hook and script is a `.js` file on Node 22 built-ins only, with no package to install. Hooks use exec form and tests use `node:test`. Only the git hook line and `hooks/shim/gh` are `sh`, and they hold no policy.
+- Every hook and script is a `.js` file on Node 26 built-ins only, with no package to install. Hooks use exec form and tests use `node:test`. Only the git hook line and `hooks/shim/gh` are `sh`, and they hold no policy.
 - Nothing is copied by default. A file enters `plugins/<name>/` only when an item names what it does.
 - Plugin names, the marketplace name `milestone-suite`, surviving skill names and the agent `milestone-coherence-reviewer:coherence-reviewer` do not change, because installs and consumer settings key on them.
 - Strings that live in consumer repos keep their bytes: the ten labels, comment openers, issue-body headings, Design keys, the milestone title key, the Waves section, the `md-epic-order` block, the `Issue: #<n>` trailer, the branch `milestone-<number>-<slug>`, and the CI jobs `unit-tests` and `preflight`.

@@ -88,7 +88,12 @@
     "versioning": {
       "type": "boolean",
       "default": null,
-      "meaning": "Whether a run sets the version of the root `.claude-plugin/plugin.json` from the milestone title. `false` never sets it, absent sets it when the title names one version, and `true` also prints a notice when it does not."
+      "meaning": "Whether a run sets the version in the files of `versionFiles` from the milestone title. `false` never sets it, absent sets it when the title names one version, and `true` also prints a notice when it does not."
+    },
+    "versionFiles": {
+      "type": "object",
+      "default": null,
+      "meaning": "The files that hold the version of the project, which a run sets from the milestone title. Each key is a repo-relative path holding exactly one of `json` or `pattern`. `json`: an array of JSON Pointers ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)). A pointer is used because the version inside `package-lock.json` sits under the empty key `\"\"` (`/packages//version`), which a dotted path cannot name. `pattern`: a JavaScript regular expression source with exactly one capturing group, compiled with the flags `gm`. Every match's group is the version. A repo with no `versionFiles` value and a root `.claude-plugin/plugin.json` has the targets `{\".claude-plugin/plugin.json\": {\"json\": [\"/version\"]}}`, and a repo without that file has none. A non-empty `versionFiles` value replaces the default entirely, and an empty object is the same as absent."
     },
     "permissionRules": {
       "type": "string",

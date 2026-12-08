@@ -95,7 +95,7 @@ test("the README states the install line and both minimum versions", () => {
   const text = readme();
   has(text, "/plugin install milestone-feeder --marketplace kenmulford/milestone-suite");
   has(text, "Claude Code 2.1.299 or later");
-  has(text, "Node 22 or later");
+  has(text, "Node 26 or later");
 });
 
 test("the README states what an absent profile file means", () => {

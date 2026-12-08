@@ -425,3 +425,203 @@ test("gate.js that exits 2 or 3, leaves no gates.json, one for another tree or e
   }
 });
 
+// ---- version.json: the version files the last step 8 resolved
+
+const VERSION_FILES = { "sample.json": { json: ["/version"] }, "Version.xcconfig": { pattern: "^MARKETING_VERSION = (.*)$" } };
+const LISTED = Object.keys(VERSION_FILES);
+const sampleJson = (v) => `{"name":"Sample","version":"${v}"}\n`;
+const xcconfig = (v) => `PRODUCT_NAME = Sample\nMARKETING_VERSION = ${v}\n`;
+const versionPath = (w) => path.join(folder(w), "version.json");
+const writeRecord = (w, record = { to: "1.3.0", files: LISTED }) => S.writeFile(versionPath(w), typeof record === "string" ? record : JSON.stringify(record));
+const stopOf = (line) => ({ stop: line, action: "stop" });
+
+// The version files are committed on main before the run branch starts, so a commit of the integration branch can change one without a conflict.
+function versioned({ json = "1.3.0", pattern = "1.3.0" } = {}) {
+  const w = S.world({ profile: { ...PROFILE, versionFiles: VERSION_FILES } });
+  commitOn(w, "f.txt", "one\ntwo\nthree\n", "base");
+  commitOn(w, "sample.json", sampleJson(json), "sample version");
+  commitOn(w, "Version.xcconfig", xcconfig(pattern), "xcconfig version");
+  w.git("push", "origin", "main");
+  w.git("switch", "-c", BR);
+  for (const n of [3, 12]) commitOn(w, `a${n}.txt`, `${n}\n`, `feat: issue ${n}\n\nIssue: #${n}`);
+  return w;
+}
+
+// A stop of the version check comes before the gate run: no gates.json stands, so a check that waited on the gates would start gate.js.
+function stoppedBeforeGates(w, expected) {
+  const rec = recorder();
+  assert.deepEqual(go(w, { rec }), expected);
+  assert.equal(rec.children().length, 0);
+  assert.equal(fs.existsSync(bodyPath(w)), false);
+  assert.equal(fs.existsSync(gatesPath(w)), false);
+}
+
+test("version.json with every listed file at `to` goes on to the gates and writes pr-body.md", () => {
+  const w = versioned();
+  settled(w);
+  writeRecord(w);
+  const r = go(w);
+  assert.deepEqual(Object.keys(r), ["commit", "tree", "merged"]);
+  assert.equal(r.commit, sha(w));
+  assert.deepEqual(r.merged, []);
+  assert.match(read(bodyPath(w)), /## Gates\n\n- unit: n\/a/);
+});
+
+test("a listed file above or below `to` returns stop with the first such file in the order of files, and no gate.js child starts and no pr-body.md is written", () => {
+  const cases = [
+    [{ json: "1.4.0" }, LISTED, "version: sample.json holds 1.4.0, the title names 1.3.0"],
+    [{ json: "1.2.0" }, LISTED, "version: sample.json holds 1.2.0, the title names 1.3.0"],
+    [{ json: "1.2.0", pattern: "1.4.0" }, LISTED, "version: sample.json holds 1.2.0, the title names 1.3.0"],
+    [{ json: "1.2.0", pattern: "1.4.0" }, [...LISTED].reverse(), "version: Version.xcconfig holds 1.4.0, the title names 1.3.0"],
+  ];
+  for (const [held, files, line] of cases) {
+    const w = versioned(held);
+    writeFinish(w);
+    writeRecord(w, { to: "1.3.0", files });
+    stoppedBeforeGates(w, stopOf(line));
+  }
+});
+
+test("a differing value in a pattern target returns stop, and the value is the highest the pattern reads", () => {
+  const w = versioned({ pattern: "1.2.0" });
+  writeFinish(w);
+  writeRecord(w);
+  stoppedBeforeGates(w, stopOf("version: Version.xcconfig holds 1.2.0, the title names 1.3.0"));
+
+  const many = versioned();
+  commitOn(many, "Version.xcconfig", "MARKETING_VERSION = 1.3.0\nMARKETING_VERSION = 1.5.0\n", "two matches");
+  writeFinish(many);
+  writeRecord(many);
+  stoppedBeforeGates(many, stopOf("version: Version.xcconfig holds 1.5.0, the title names 1.3.0"));
+});
+
+test("a pattern target with one span at `to` and another below it returns stop with the lower value", () => {
+  const w = versioned();
+  commitOn(w, "Version.xcconfig", "MARKETING_VERSION = 1.3.0\nMARKETING_VERSION = 1.2.0\n", "extension below the app");
+  writeFinish(w);
+  writeRecord(w);
+  stoppedBeforeGates(w, stopOf("version: Version.xcconfig holds 1.2.0, the title names 1.3.0"));
+
+  const high = versioned();
+  commitOn(high, "Version.xcconfig", "MARKETING_VERSION = 1.2.0\nMARKETING_VERSION = 1.3.0\nMARKETING_VERSION = 1.4.0\n", "spans on both sides");
+  writeFinish(high);
+  writeRecord(high);
+  stoppedBeforeGates(high, stopOf("version: Version.xcconfig holds 1.4.0, the title names 1.3.0"));
+});
+
+test("a pattern target whose every span is `to` goes on to the gates", () => {
+  const w = versioned();
+  commitOn(w, "Version.xcconfig", "MARKETING_VERSION = 1.3.0\nMARKETING_VERSION = 1.3.0\n", "two spans at to");
+  settled(w);
+  writeRecord(w);
+  assert.deepEqual(Object.keys(go(w)), ["commit", "tree", "merged"]);
+});
+
+test("an open must-fix finding returns step9 while a version file is wrong, and the version stop comes after it", () => {
+  const w = versioned({ json: "1.2.0" });
+  writeFinish(w, { findings: [finding(1, { mustFix: true })] });
+  writeRecord(w);
+  const rec = recorder();
+  const r = go(w, { rec });
+  assert.deepEqual(r, { stop: "1 must-fix findings are open: review again", action: "step9" });
+  assert.equal(rec.children().length, 0);
+
+  writeFinish(w, { findings: [finding(1, { mustFix: true, state: "fixed" })] });
+  stoppedBeforeGates(w, stopOf("version: sample.json holds 1.2.0, the title names 1.3.0"));
+});
+
+test("a version file that the merge of the integration branch changes is judged as it is after the merge", () => {
+  const spoiled = versioned();
+  settled(spoiled);
+  writeRecord(spoiled);
+  pushed(spoiled, "main", "origin/main", "sample.json", sampleJson("1.2.0"), "remote version");
+  const rec = recorder();
+  assert.deepEqual(go(spoiled, { rec }), stopOf("version: sample.json holds 1.2.0, the title names 1.3.0"));
+  assert.equal(rec.git("merge").length, 1);
+  assert.equal(rec.children().filter((c) => c.args[0] === GATE_JS).length, 0);
+  assert.equal(fs.existsSync(bodyPath(spoiled)), false);
+
+  const mended = versioned({ json: "1.2.0" });
+  settled(mended);
+  writeRecord(mended);
+  pushed(mended, "main", "origin/main", "sample.json", sampleJson("1.3.0"), "remote version");
+  const r = go(mended);
+  assert.deepEqual(r.merged, [INT]);
+  assert.equal(r.commit, sha(mended));
+  assert.ok(fs.existsSync(bodyPath(mended)));
+});
+
+test("without version.json the check reads no version file and a wrong one passes", () => {
+  const w = versioned({ json: "1.2.0", pattern: "1.9.0" });
+  settled(w);
+  const r = go(w);
+  assert.deepEqual(Object.keys(r), ["commit", "tree", "merged"]);
+  assert.equal(r.commit, sha(w));
+  assert.ok(fs.existsSync(bodyPath(w)));
+});
+
+test("a listed file that readTargets cannot read returns stop with the message of its StopError", () => {
+  const cases = [
+    [(w) => (w.git("rm", "-q", "sample.json"), w.git("commit", "-m", "drop it")), "version: sample.json: no such file"],
+    [(w) => commitOn(w, "sample.json", "{not json", "break it"), "version: sample.json: is not valid JSON"],
+    [(w) => commitOn(w, "Version.xcconfig", "PRODUCT_NAME = Sample\n", "no version line"), "version: Version.xcconfig: the pattern matches nothing"],
+    [(w) => commitOn(w, "Version.xcconfig", "MARKETING_VERSION = next\n", "no version"), 'version: Version.xcconfig: "next" is not a version'],
+  ];
+  for (const [change, line] of cases) {
+    const w = versioned();
+    change(w);
+    writeFinish(w);
+    writeRecord(w);
+    stoppedBeforeGates(w, stopOf(line));
+  }
+});
+
+test("a listed path that no target of the profile names returns stop, and the path is never read", () => {
+  for (const listed of ["other.json", "../outside.json", "f.txt"]) {
+    const w = versioned();
+    writeFinish(w);
+    writeRecord(w, { to: "1.3.0", files: ["sample.json", listed] });
+    stoppedBeforeGates(w, stopOf(`version: ${listed} is not a version file of the profile`));
+  }
+});
+
+test("a version.json that is a link, no JSON or of an unknown shape returns stop version.json is unreadable", () => {
+  const shapes = [
+    "not json",
+    "[]",
+    "{}",
+    JSON.stringify({ to: "", files: LISTED }),
+    JSON.stringify({ to: 13, files: LISTED }),
+    JSON.stringify({ files: LISTED }),
+    JSON.stringify({ to: "1.3.0" }),
+    JSON.stringify({ to: "1.3.0", files: "sample.json" }),
+    JSON.stringify({ to: "1.3.0", files: ["sample.json", 4] }),
+  ];
+  for (const shape of shapes) {
+    const w = versioned();
+    writeFinish(w);
+    writeRecord(w, shape);
+    stoppedBeforeGates(w, stopOf("version: version.json is unreadable"));
+  }
+  const dir = versioned();
+  writeFinish(dir);
+  fs.mkdirSync(versionPath(dir), { recursive: true });
+  stoppedBeforeGates(dir, stopOf("version: version.json is unreadable"));
+});
+
+test("a link at version.json is no file of the run, even when it points at a valid record", POSIX, () => {
+  const w = versioned();
+  writeFinish(w);
+  const elsewhere = path.join(w.root, "record.json");
+  fs.writeFileSync(elsewhere, JSON.stringify({ to: "1.3.0", files: LISTED }));
+  fs.mkdirSync(folder(w), { recursive: true });
+  fs.symlinkSync(elsewhere, versionPath(w));
+  stoppedBeforeGates(w, stopOf("version: version.json is unreadable"));
+});
+
+test("ready.js and its tests require Node built-ins and the plugin's own scripts only", () => {
+  for (const [file, local] of [[path.join(__dirname, "..", "..", "scripts", "engine", "ready.js"), /^\.\.?\//], [__filename, /^\.\//]]) {
+    for (const [, id] of fs.readFileSync(file, "utf8").matchAll(/require\("([^"]+)"\)/g)) assert.ok(id.startsWith("node:") || local.test(id), `${path.basename(file)}: ${id}`);
+  }
+});
+

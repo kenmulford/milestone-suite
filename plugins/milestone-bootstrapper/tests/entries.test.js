@@ -233,6 +233,597 @@ test("a key shared by two schemas needs a row in each", () => {
   ]);
 });
 
+// ---- the versionFiles row ----
+
+function versionFilesRow(text = ENTRIES) {
+  const rows = text
+    .split("\n")
+    .filter((l) => l.startsWith("| `versionFiles` |"));
+  assert.equal(rows.length, 1, "entries.md holds one versionFiles row");
+  return splitRow(rows[0]);
+}
+
+// RFC 6901: the empty pointer is the whole document, `~1` is `/` and `~0` is `~`, in that order.
+function resolvePointer(doc, pointer) {
+  if (pointer === "") return { found: true, value: doc };
+  assert.ok(pointer.startsWith("/"), `pointer ${pointer} does not start with /`);
+  let cur = doc;
+  for (const raw of pointer.slice(1).split("/")) {
+    const token = raw.replace(/~1/g, "/").replace(/~0/g, "~");
+    if (Array.isArray(cur)) {
+      if (!/^(?:0|[1-9]\d*)$/.test(token) || Number(token) >= cur.length)
+        return { found: false };
+      cur = cur[Number(token)];
+    } else if (cur !== null && typeof cur === "object" && Object.hasOwn(cur, token)) {
+      cur = cur[token];
+    } else {
+      return { found: false };
+    }
+  }
+  return { found: true, value: cur };
+}
+
+// A source with one capturing group makes the empty-string match of `<source>|` hold two entries.
+const groupCount = (source) => new RegExp(`${source}|`).exec("").length - 1;
+const capturesOf = (source, text) =>
+  Array.from(text.matchAll(new RegExp(source, "gm")), (m) => m[1]);
+
+const PYPROJECT_STATIC = String.raw`^\[project\][^\n]*\n(?:(?!\[)[^\n]*\n)*?version = "([^"]*)"`;
+const PYTHON_ATTR = String.raw`^__version__ = "([^"]*)"`;
+const DOTNET_VERSION = String.raw`<PropertyGroup(?:\s[^>]*)?>(?:(?!</PropertyGroup>)[\s\S])*?<Version>([^<]*)</Version>`;
+const MAUI_DISPLAY =
+  "<ApplicationDisplayVersion>([^<]*)</ApplicationDisplayVersion>";
+const MAUI_PLIST = String.raw`<key>CFBundleShortVersionString</key>\s*<string>([^<$]*)</string>`;
+const XCCONFIG = String.raw`^MARKETING_VERSION = ([0-9][^\s/;]*)`;
+const PBXPROJ = String.raw`MARKETING_VERSION = "?([0-9][^";\s]*)"?;`;
+const GEM = String.raw`^\s*VERSION = "([^"]*)"`;
+
+const lockfile = (extra) =>
+  JSON.stringify({ name: "sample-app", version: "1.4.2", ...extra });
+
+// Each case is one table row of the brief: the files the repo shows and the targets the row proposes.
+const VERSION_CASES = [
+  {
+    name: "package.json with a lockfile under an app root",
+    files: {
+      "web/package.json": JSON.stringify({
+        name: "sample-app",
+        version: "1.4.2",
+        config: { version: "9.9.9" },
+      }),
+      "web/package-lock.json": lockfile({
+        lockfileVersion: 3,
+        packages: { "": { name: "sample-app", version: "1.4.2" } },
+      }),
+    },
+    targets: {
+      "web/package.json": { json: ["/version"] },
+      "web/package-lock.json": { json: ["/version", "/packages//version"] },
+    },
+  },
+  {
+    name: "pyproject.toml with a static version",
+    files: {
+      "pyproject.toml": [
+        "[build-system]",
+        'requires = ["setuptools"]',
+        "",
+        "[tool.poetry]",
+        'version = "9.9.9"',
+        "",
+        "[project]",
+        'name = "sample-app"',
+        'version = "1.4.2"',
+        "dependencies = []",
+        "",
+        "[tool.other]",
+        'version = "7.7.7"',
+        "",
+      ].join("\n"),
+    },
+    targets: {
+      "pyproject.toml": { pattern: PYPROJECT_STATIC, captures: ["1.4.2"] },
+    },
+  },
+  {
+    name: "pyproject.toml with a setuptools attr",
+    files: {
+      "pyproject.toml": [
+        "[project]",
+        'name = "sample-app"',
+        'dynamic = ["version"]',
+        "",
+        "[tool.setuptools.dynamic]",
+        'version = { attr = "sample_app.__version__" }',
+        "",
+      ].join("\n"),
+      "src/sample_app/__init__.py": [
+        '"""Sample."""',
+        "",
+        '__version__ = "1.4.2"',
+        "",
+        "def show():",
+        '    __version__ = "0.0.1"',
+        "",
+      ].join("\n"),
+    },
+    targets: {
+      "src/sample_app/__init__.py": { pattern: PYTHON_ATTR, captures: ["1.4.2"] },
+    },
+  },
+  {
+    name: ".NET props and csproj",
+    files: {
+      "Directory.Build.props": [
+        "<Project>",
+        "  <PropertyGroup>",
+        "    <Version>1.4.2</Version>",
+        "    <AssemblyVersion>1.4.0.0</AssemblyVersion>",
+        "    <VersionPrefix>1.4</VersionPrefix>",
+        "  </PropertyGroup>",
+        "</Project>",
+        "",
+      ].join("\n"),
+      "src/SampleApp/SampleApp.csproj": [
+        '<Project Sdk="Microsoft.NET.Sdk">',
+        "  <PropertyGroup>",
+        "    <TargetFramework>net10.0</TargetFramework>",
+        "    <Version>1.4.2</Version>",
+        "    <AssemblyVersion>1.4.0.0</AssemblyVersion>",
+        "  </PropertyGroup>",
+        "  <ItemGroup>",
+        '    <PackageReference Include="Sample.Lib" Version="9.9.9" />',
+        '    <PackageReference Include="Sample.Other">',
+        "      <Version>9.9.9</Version>",
+        "    </PackageReference>",
+        "  </ItemGroup>",
+        "</Project>",
+        "",
+      ].join("\n"),
+    },
+    targets: {
+      "Directory.Build.props": { pattern: DOTNET_VERSION, captures: ["1.4.2"] },
+      "src/SampleApp/SampleApp.csproj": {
+        pattern: DOTNET_VERSION,
+        captures: ["1.4.2"],
+      },
+    },
+  },
+  {
+    name: "MAUI csproj and Info.plist",
+    files: {
+      "SampleApp/SampleApp.csproj": [
+        "<Project>",
+        "  <PropertyGroup>",
+        "    <ApplicationDisplayVersion>1.4.2</ApplicationDisplayVersion>",
+        "    <ApplicationVersion>7</ApplicationVersion>",
+        "  </PropertyGroup>",
+        "</Project>",
+        "",
+      ].join("\n"),
+      "SampleApp/Platforms/iOS/Info.plist": [
+        '<plist version="1.0">',
+        "<dict>",
+        "  <key>CFBundleShortVersionString</key>",
+        "  <string>1.4.2</string>",
+        "  <key>CFBundleVersion</key>",
+        "  <string>7</string>",
+        "</dict>",
+        "</plist>",
+        "",
+      ].join("\n"),
+    },
+    targets: {
+      "SampleApp/SampleApp.csproj": { pattern: MAUI_DISPLAY, captures: ["1.4.2"] },
+      "SampleApp/Platforms/iOS/Info.plist": {
+        pattern: MAUI_PLIST,
+        captures: ["1.4.2"],
+      },
+    },
+  },
+  {
+    name: "xcconfig",
+    files: {
+      "Config/Shared.xcconfig": [
+        "// Shared",
+        "MARKETING_VERSION = 1.4.2  // marketing   ",
+        "CURRENT_PROJECT_VERSION = 42",
+        "PRODUCT_NAME = SampleApp",
+        "",
+      ].join("\n"),
+    },
+    targets: {
+      "Config/Shared.xcconfig": { pattern: XCCONFIG, captures: ["1.4.2"] },
+    },
+  },
+  {
+    name: "pbxproj with three MARKETING_VERSION settings",
+    files: {
+      "SampleApp.xcodeproj/project.pbxproj": [
+        "buildSettings = {",
+        "\tCURRENT_PROJECT_VERSION = 42;",
+        "\tMARKETING_VERSION = 1.4.2;",
+        "};",
+        "buildSettings = {",
+        "\tCURRENT_PROJECT_VERSION = 42;",
+        "\tMARKETING_VERSION = 1.4.1;",
+        "};",
+        "buildSettings = {",
+        "\tCURRENT_PROJECT_VERSION = 42;",
+        '\tMARKETING_VERSION = "1.4.2";',
+        "};",
+        "",
+      ].join("\n"),
+    },
+    targets: {
+      "SampleApp.xcodeproj/project.pbxproj": {
+        pattern: PBXPROJ,
+        captures: ["1.4.2", "1.4.1", "1.4.2"],
+      },
+    },
+  },
+  {
+    name: "gem version.rb",
+    files: {
+      "lib/sample_app/version.rb": [
+        "module SampleApp",
+        '  RUBY_VERSION = "3.0"',
+        '  VERSION = "1.4.2"',
+        "end",
+        "",
+      ].join("\n"),
+    },
+    targets: {
+      "lib/sample_app/version.rb": { pattern: GEM, captures: ["1.4.2"] },
+    },
+  },
+  {
+    name: "a plugin manifest beside another entry",
+    files: {
+      ".claude-plugin/plugin.json": JSON.stringify({
+        name: "sample-plugin",
+        version: "1.4.2",
+      }),
+      "package.json": JSON.stringify({ name: "sample-app", version: "1.4.2" }),
+    },
+    targets: {
+      ".claude-plugin/plugin.json": { json: ["/version"] },
+      "package.json": { json: ["/version"] },
+    },
+  },
+];
+
+// A file the proposed edit type cannot read is left out, so the type must match nothing in it.
+const UNREADABLE = [
+  {
+    name: "a [project] table with dynamic version beside a [tool.poetry] version",
+    source: PYPROJECT_STATIC,
+    text: [
+      "[project]",
+      'name = "sample-app"',
+      'dynamic = ["version"]',
+      "",
+      "[tool.poetry]",
+      'version = "9.9.9"',
+      "",
+    ].join("\n"),
+  },
+  {
+    name: "an Info.plist whose CFBundleShortVersionString is a variable",
+    source: MAUI_PLIST,
+    text: [
+      "<dict>",
+      "  <key>CFBundleShortVersionString</key>",
+      "  <string>$(MARKETING_VERSION)</string>",
+      "  <key>CFBundleVersion</key>",
+      "  <string>7</string>",
+      "</dict>",
+      "",
+    ].join("\n"),
+  },
+  {
+    name: "a version.rb holding only a RUBY_VERSION",
+    source: GEM,
+    text: ["module SampleApp", '  RUBY_VERSION = "3.0"', "end", ""].join("\n"),
+  },
+  {
+    name: "an xcconfig whose MARKETING_VERSION is a variable",
+    source: XCCONFIG,
+    text: ["MARKETING_VERSION = $(inherited)", "PRODUCT_NAME = SampleApp", ""].join("\n"),
+  },
+];
+
+const patternTargets = () =>
+  VERSION_CASES.flatMap((c) =>
+    Object.entries(c.targets)
+      .filter(([, t]) => t.pattern !== undefined)
+      .map(([file, t]) => ({ name: c.name, file, files: c.files, ...t })),
+  );
+
+// The Proposal cell must hold each source in a code span, so a changed cell fails the check.
+function sourceProblems(cell) {
+  return [...new Set(patternTargets().map((t) => t.pattern))]
+    .filter((source) => !cell.includes(`\`${source}\``))
+    .map((source) => `lacks ${source}`);
+}
+
+test("the versionFiles row stands directly after the driver.json versioning row", () => {
+  const lines = ENTRIES.split("\n");
+  const start = lines.indexOf("## driver.json");
+  assert.ok(start >= 0);
+  const end = lines.findIndex((l, i) => i > start && l.startsWith("## "));
+  const table = lines.slice(start, end);
+  const at = table.findIndex((l) => l.startsWith("| `versioning` |"));
+  assert.ok(at > 0);
+  assert.ok(table[at + 1].startsWith("| `versionFiles` |"));
+  const cells = versionFilesRow();
+  assert.equal(cells.length, 4);
+  assert.equal(cells[1], "when shown");
+  assert.ok(cells[2].startsWith("An existing driver.json value"));
+});
+
+test("an existing versionFiles value is the proposal, and a value that is not an object is TBD by the top rule", () => {
+  const cells = versionFilesRow();
+  assert.ok(
+    cells[3].startsWith(
+      "An existing value is the proposal and no clause below replaces it",
+    ),
+  );
+  const schema = JSON.parse(
+    read(path.join(PLUGIN, "contracts", "driver.schema.json")),
+  );
+  assert.equal(schema.keys.versionFiles.type, "object");
+  assert.match(
+    ENTRIES,
+    /An existing value its schema refuses \(type, enum or range\) is `\[TBD\]` naming what the schema accepts/,
+  );
+});
+
+test("the versionFiles Evidence cell lists the files the row reads", () => {
+  const evidence = versionFilesRow()[2];
+  for (const name of [
+    "`package.json`",
+    "`package-lock.json`",
+    "`pyproject.toml`",
+    "`Directory.Build.props`",
+    "`*.csproj`",
+    "`Platforms/*/Info.plist`",
+    "`*.xcconfig`",
+    "`*.xcodeproj/project.pbxproj`",
+    "`lib/<name>/version.rb`",
+    "`.claude-plugin/plugin.json`",
+    "`setuptools_scm`",
+    "`hatch-vcs`",
+    "`MinVer`",
+    "Nerdbank.GitVersioning",
+    "the Versioning section of `.project/conventions.md`",
+    "human-written evidence",
+    "never writes",
+  ]) {
+    assert.ok(evidence.includes(name), `the Evidence cell lacks ${name}`);
+  }
+});
+
+test("every proposed key is a repo-relative path and the cell says how the paths and values are formed", () => {
+  for (const c of VERSION_CASES) {
+    for (const [key, target] of Object.entries(c.targets)) {
+      assert.ok(!key.startsWith("/"), `${key} starts with /`);
+      assert.ok(!key.split("/").includes(".."), `${key} holds ..`);
+      assert.ok(Object.hasOwn(c.files, key), `${c.name}: no fixture file ${key}`);
+      assert.deepEqual(
+        Object.keys(target).filter((k) => k === "json" || k === "pattern"),
+        [Object.hasOwn(target, "json") ? "json" : "pattern"],
+        `${key} holds one edit type`,
+      );
+    }
+  }
+  const cell = versionFilesRow()[3];
+  for (const phrase of [
+    "each key a path relative to the repo root with no leading `/` and no `..`",
+    "prefixed by its app root as `sourceGlobs` is",
+    "each value one edit type",
+    "the plan's Value holds the object as JSON with each backslash doubled",
+  ]) {
+    assert.ok(cell.includes(phrase), `the Proposal cell lacks ${phrase}`);
+  }
+});
+
+test("a proposed pattern value survives the JSON of a plan Value with each backslash doubled", () => {
+  const value = Object.fromEntries(
+    patternTargets().map((t) => [t.file, { pattern: t.pattern }]),
+  );
+  const json = JSON.stringify(value);
+  assert.ok(json.includes("\\\\[project\\\\]"));
+  assert.deepEqual(JSON.parse(json), value);
+});
+
+test("every json proposal is an array of JSON Pointers that resolve in its fixture", () => {
+  let checked = 0;
+  for (const c of VERSION_CASES) {
+    for (const [key, target] of Object.entries(c.targets)) {
+      if (target.json === undefined) continue;
+      assert.ok(Array.isArray(target.json) && target.json.length > 0);
+      const doc = JSON.parse(c.files[key]);
+      for (const pointer of target.json) {
+        assert.ok(pointer.startsWith("/"), `${pointer} does not start with /`);
+        assert.deepEqual(resolvePointer(doc, pointer), {
+          found: true,
+          value: "1.4.2",
+        });
+        checked++;
+      }
+    }
+  }
+  assert.equal(checked, 5);
+});
+
+test("the pointer resolver follows RFC 6901 and the lockfile versions differ by lockfileVersion", () => {
+  const doc = {
+    foo: ["bar", "baz"],
+    "": 0,
+    "a/b": 1,
+    "c%d": 2,
+    " ": 7,
+    "m~n": 8,
+  };
+  assert.deepEqual(resolvePointer(doc, ""), { found: true, value: doc });
+  assert.deepEqual(resolvePointer(doc, "/foo/0"), { found: true, value: "bar" });
+  assert.deepEqual(resolvePointer(doc, "/"), { found: true, value: 0 });
+  assert.deepEqual(resolvePointer(doc, "/a~1b"), { found: true, value: 1 });
+  assert.deepEqual(resolvePointer(doc, "/c%d"), { found: true, value: 2 });
+  assert.deepEqual(resolvePointer(doc, "/ "), { found: true, value: 7 });
+  assert.deepEqual(resolvePointer(doc, "/m~0n"), { found: true, value: 8 });
+  assert.equal(resolvePointer(doc, "/foo/2").found, false);
+  assert.equal(resolvePointer(doc, "/foo/01").found, false);
+
+  const v3 = JSON.parse(
+    lockfile({
+      lockfileVersion: 3,
+      packages: { "": { name: "sample-app", version: "1.4.2" } },
+    }),
+  );
+  assert.equal(resolvePointer(v3, "/version").value, "1.4.2");
+  assert.equal(resolvePointer(v3, "/packages//version").value, "1.4.2");
+
+  const v1 = JSON.parse(lockfile({ lockfileVersion: 1, dependencies: {} }));
+  assert.equal(resolvePointer(v1, "/version").value, "1.4.2");
+  assert.equal(resolvePointer(v1, "/packages//version").found, false);
+
+  const noVersion = JSON.parse(
+    JSON.stringify({ name: "sample-app", config: { version: "9.9.9" } }),
+  );
+  assert.equal(resolvePointer(noVersion, "/version").found, false);
+
+  assert.ok(
+    versionFilesRow()[3].includes(
+      "whichever of `/version` and `/packages//version` it holds",
+    ),
+  );
+});
+
+test("every pattern proposal has one capturing group and captures the intended value and nothing else", () => {
+  const targets = patternTargets();
+  assert.equal(targets.length, 9);
+  for (const t of targets) {
+    assert.equal(groupCount(t.pattern), 1, `${t.pattern} has one group`);
+    assert.deepEqual(
+      capturesOf(t.pattern, t.files[t.file]),
+      t.captures,
+      `${t.name}: ${t.file}`,
+    );
+  }
+});
+
+// A copy of SPLIT in version.js of the driver, because this test reads nothing of the driver.
+const SPLIT = /^([0-9]+(?:\.[0-9]+)*)(?:-([^+]*))?(?:\+.*)?$/;
+
+test("a capture stays a version in full when a comment and trailing spaces follow the value", () => {
+  for (const suffix of ["  # comment  ", "  // comment  ", "  <!-- comment -->  "]) {
+    for (const t of patternTargets()) {
+      const text = t.files[t.file]
+        .split("\n")
+        .map((line) => (t.captures.some((c) => line.includes(c)) ? line + suffix : line))
+        .join("\n");
+      const captures = capturesOf(t.pattern, text);
+      assert.deepEqual(captures, t.captures, `${t.name}: ${t.file} with ${suffix.trim()}`);
+      for (const c of captures) assert.match(c, SPLIT, `${t.file}: ${c}`);
+    }
+  }
+});
+
+// The three sources as they stood before the anchoring, so the confounder fixtures are shown to fail against them.
+const OLD_SOURCES = new Map([
+  [XCCONFIG, "^MARKETING_VERSION = (.*)$"],
+  [PBXPROJ, "MARKETING_VERSION = ([^;]*);"],
+  [GEM, String.raw`VERSION = "([^"]*)"`],
+]);
+
+test("the confounder fixtures fail against the sources before the anchoring", () => {
+  const targets = patternTargets().filter((t) => OLD_SOURCES.has(t.pattern));
+  assert.equal(targets.length, OLD_SOURCES.size);
+  for (const t of targets) {
+    const old = capturesOf(OLD_SOURCES.get(t.pattern), t.files[t.file]);
+    assert.notDeepEqual(old, t.captures, `${t.name}: the old source captured ${t.captures}`);
+    assert.deepEqual(capturesOf(t.pattern, t.files[t.file]), t.captures, t.name);
+  }
+  const unreadable = UNREADABLE.filter((u) => OLD_SOURCES.has(u.source));
+  assert.equal(unreadable.length, 2);
+  for (const u of unreadable) {
+    assert.notDeepEqual(capturesOf(OLD_SOURCES.get(u.source), u.text), [], u.name);
+    assert.deepEqual(capturesOf(u.source, u.text), [], u.name);
+  }
+});
+
+test("the decoys stay uncaptured and a file the edit type cannot read matches nothing", () => {
+  const all = Object.assign({}, ...VERSION_CASES.map((c) => c.files));
+  const captured = patternTargets().flatMap((t) =>
+    capturesOf(t.pattern, t.files[t.file]),
+  );
+  for (const decoy of ["9.9.9", "7.7.7", "1.4.0.0", "0.0.1", "42", "3.0"])
+    assert.ok(!captured.includes(decoy), `${decoy} was captured`);
+  assert.ok(all["SampleApp/Platforms/iOS/Info.plist"].includes("CFBundleVersion"));
+  assert.ok(all["Config/Shared.xcconfig"].includes("CURRENT_PROJECT_VERSION"));
+  assert.ok(all["Directory.Build.props"].includes("<AssemblyVersion>"));
+  assert.equal(
+    capturesOf(PBXPROJ, all["SampleApp.xcodeproj/project.pbxproj"]).length,
+    3,
+  );
+  for (const u of UNREADABLE)
+    assert.deepEqual(capturesOf(u.source, u.text), [], u.name);
+  const cell = versionFilesRow()[3];
+  for (const phrase of [
+    "never the child-element `<Version>` of a `<PackageReference>`, `<AssemblyVersion>`, `<VersionPrefix>` or an attribute `Version=\"...\"`",
+    "never a `$(...)` variable or `CFBundleVersion`",
+    "never `CURRENT_PROJECT_VERSION`",
+    "A file whose value its edit type cannot read is left out, because `version.js` stops the run on a target that matches nothing",
+    "every match set, because an extension whose version differs from the app's fails upload with ITMS-90473",
+  ])
+    assert.ok(cell.includes(phrase), `the Proposal cell lacks ${phrase}`);
+});
+
+test("the Proposal cell holds every proposed source in a code span, and fails when one changes", () => {
+  const cell = versionFilesRow()[3];
+  assert.deepEqual(sourceProblems(cell), []);
+  for (const source of [PYPROJECT_STATIC, XCCONFIG, PBXPROJ, GEM, MAUI_PLIST]) {
+    assert.deepEqual(sourceProblems(cell.replace(`\`${source}\``, "`x`")), [
+      `lacks ${source}`,
+    ]);
+  }
+  assert.deepEqual(sourceProblems(cell.replace(PYTHON_ATTR, "x")), [
+    `lacks ${PYTHON_ATTR}`,
+  ]);
+});
+
+test("the Proposal cell leaves the key absent for the default, git-tag versioning and an unlisted stack", () => {
+  const cell = versionFilesRow()[3];
+  for (const phrase of [
+    "A root `.claude-plugin/plugin.json` alone gets no entry, because the default covers it",
+    'also given as `{"json": ["/version"]}` when it holds a top-level `version` string, because a `versionFiles` value replaces the default',
+    "A `package.json` with no top-level `version` gets no entry",
+    "`setuptools_scm`, `hatch-vcs`, `MinVer` and a Nerdbank.GitVersioning `version.json` get no entry, because the version comes from git tags or from the tool's own file at build time",
+    "A repo that shows none of these, such as a Rails app, leaves the key absent",
+    "except `[TBD]` naming that no version file was found when `feeder.json` holds `versioning: semver`",
+    "`versioning: none` or an absent `versioning` leaves the key absent",
+  ])
+    assert.ok(cell.includes(phrase), `the Proposal cell lacks ${phrase}`);
+  assert.ok(!cell.includes("|"));
+});
+
+test("entries.test.js requires built-ins and the plugin's own scripts and reads nothing of the driver", () => {
+  const self = read(__filename);
+  const specifiers = Array.from(
+    self.matchAll(/require\(\s*"([^"]+)"/g),
+    (m) => m[1],
+  );
+  assert.ok(specifiers.length >= 5);
+  for (const s of specifiers)
+    assert.ok(
+      s.startsWith("node:") || s.startsWith("../scripts/"),
+      `${s} is no built-in`,
+    );
+  assert.ok(!self.includes(["plugins", "milestone-driver"].join("/")));
+});
+
 test("a row with a first cell that is not a code span is reported", () => {
   const bad = ENTRIES.replace("| `stack` |", "| stack |");
   assert.ok(

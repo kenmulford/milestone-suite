@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.6
+
+- The `driver.schema.json` copy follows the contract, because the contract's `versionFiles` meaning says an empty object is the same as absent.
+
+## 1.0.5
+
+- The `driver.schema.json` copy follows the contract, because the contract gained `versionFiles`.
+- Existing users: needs Node 26 or later.
+
 ## 1.0.4
 
 - The `driver.schema.json` copy follows the contract, because the contract's `quickIssueGate` meaning changed.

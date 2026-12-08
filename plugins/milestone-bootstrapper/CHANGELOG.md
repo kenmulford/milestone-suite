@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.1
+
+- The gem pattern of the `versionFiles` row of `entries.md` is `^\s*VERSION = "([^"]*)"`, because the unanchored pattern also matched `RUBY_VERSION`.
+- The xcconfig pattern of the `versionFiles` row is `^MARKETING_VERSION = ([0-9][^\s/;]*)`, because `(.*)$` captured a trailing comment and spaces with the version.
+- The pbxproj pattern of the `versionFiles` row is `MARKETING_VERSION = "?([0-9][^";\s]*)"?;`, because the old capture kept the quotes of a quoted value as part of the version.
+- The `driver.schema.json` copy follows the contract, because the contract's `versionFiles` meaning says an empty object is the same as absent.
+
+## 1.4.0
+
+- `plan` proposes `versionFiles` from the repo's stack through the new row of `entries.md` after `versioning` and writes it with `write-config.js`, and a repo whose version comes from git tags or a build tool gets no entry, because the driver sets only the files `driver.json` names.
+- Existing users: needs Node 26 or later.
+
 ## 1.3.1
 
 - The `driver.schema.json` copy follows the contract, because the contract's `quickIssueGate` meaning changed.
