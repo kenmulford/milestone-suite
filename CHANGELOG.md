@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Record answers
+
+- Rewrite a built issue's file when a writer edits its body, and print `restated` (#272)
+- Answer record findings with `finish.js update --record` (#273)
+- Add the `decision` finding state and its pull request red line (#274)
+- Keep a `decision` answer from the verify review in the fix workflow (#275)
+- Teach the implementer the `Conflict:` line and the reviewer the `decision` answer (#276)
+- Add the record step to step 9, and release milestone-driver 2.6.0 (#277)
+
 ## Shorter runs to develop
 
 - Scope the quick gate's e2e skip to the run's own ui issues, whatever the branch name (#266)
