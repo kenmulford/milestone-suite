@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "cc2ee09c0354659de8f14c961f8963d187212b69fa9646ee922b479fae94131f";
+const DIGEST = "aad4acfdbabee3d6bed9bc85e575d887ca3a34c93cf6fa6abb581da28346d6d7";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -123,6 +123,20 @@ test("reviewer: verify mode judges an entry about a missing Cause line by the fi
   assert.ok(paragraph.includes(VERIFY_CAUSE_CLAUSE), "the rule stands inside the one paragraph of the section");
   assert.ok(paragraph.indexOf("fixed nothing.") < paragraph.indexOf(VERIFY_CAUSE_CLAUSE));
   assert.ok(paragraph.indexOf(VERIFY_CAUSE_CLAUSE) < paragraph.indexOf("the reply is the schema object"));
+});
+
+test("reviewer: verify mode answers an entry named in a Conflict line of the fix commit decision when the quoted criterion is in the issue file and the fix breaks it, and open otherwise, after the Cause rule and before the schema reply", () => {
+  const text = read();
+  const section = text.slice(text.indexOf("## Verify mode"), text.indexOf("## What you refuse"));
+  const clause =
+    "An entry that a `Conflict: <id>` line of the fix commit names is answered `decision` when the criterion it quotes is in the issue file it names as `#<n>` and the fix the entry asks for breaks that criterion, and `open` otherwise, because an implementer must not dodge a fix by calling it a conflict.";
+  assert.equal(text.split(clause).length - 1, 1, clause);
+  const paragraph = section.trim().split("\n\n")[1];
+  assert.ok(paragraph.includes(clause), "the rule stands inside the one paragraph of the section");
+  assert.ok(paragraph.indexOf("the code alone cannot show it.") < paragraph.indexOf(clause));
+  assert.ok(paragraph.indexOf(clause) < paragraph.indexOf("`introduced` holds only new must-fix problems"));
+  assert.ok(paragraph.indexOf(clause) < paragraph.indexOf("the reply is the schema object"));
+  assert.equal(text.split("`decision`").length - 1, 1, "decision is named once in the file");
 });
 
 const BUG_CLAUSES = [

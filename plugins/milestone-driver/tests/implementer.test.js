@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "5e0a94dcc9fdec51b5c5bd974b3800d4e3ab165bae44f5aeb061b44deb79888a";
+const DIGEST = "3adafefd21cd836b7ff0ef43d18d6bb22e434f43909d8b41347bd9ee179dc17b";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -208,6 +208,24 @@ test("Mode: fix shows each must-fix review entry by a test before the source cha
   assert.ok(build.includes("never `unitTestCmd`, `e2eTestCmd` or a `cmd` of `testDestinations`"));
   assert.ok(text.includes("run only the unit test files the issue touches, with a timeout of 600000 ms"));
   assert.ok(text.includes("With `Tests at end: true` write the tests and run none."));
+});
+
+test("Mode: fix leaves an entry whose only fix breaks a criterion of a folded issue unfixed with a Conflict line, once, right after the Not reproduced bullet, and commits empty when every entry conflicts", () => {
+  const text = read();
+  const build = text.slice(text.indexOf("## The build"), text.indexOf("\n## Diagnose\n"));
+  const clauses = [
+    "In `Mode: fix`, an entry whose only fix breaks an acceptance criterion of a folded issue, as its `issue-<n>.md` holds it, gets no source change and the commit-body line `Conflict: <id> (#<n> \"<opening words of the criterion>\")`, because the criterion is the triaged scope and only a person changes scope.",
+    "An entry whose fix breaks no criterion gets no `Conflict:` line and is fixed as before.",
+    "A fix round in which every entry is named by a `Conflict:` line has nothing to stage, so it commits with the empty-commit line of step 6 and the commit body still holds each `Conflict:` line, because the verify review reads the line from the commit body.",
+  ];
+  for (const clause of clauses) assert.equal(text.split(clause).length - 1, 1, clause);
+  const lines = build.split("\n").filter((l) => l.startsWith("- "));
+  const at = lines.findIndex((l) => l.includes("add the commit-body line `Not reproduced: <id> (<test>)`"));
+  assert.ok(at >= 0);
+  assert.ok(lines[at + 1].startsWith("- In `Mode: fix`, an entry whose only fix breaks an acceptance criterion"), "the Conflict bullet follows the Not reproduced bullet directly");
+  for (const clause of clauses) assert.ok(lines[at + 1].includes(clause), `one bullet holds: ${clause}`);
+  assert.ok(lines[at + 2].startsWith("- An entry `gate-destination`"));
+  assert.equal(text.split("`Conflict: <id> (#<n> \"<opening words of the criterion>\")`").length - 1, 1, "the line format is written once");
 });
 
 const DIAGNOSE_CLAUSES = [
