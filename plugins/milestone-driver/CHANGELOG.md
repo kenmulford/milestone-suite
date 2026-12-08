@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.7.1
+
+- The versioning paragraph of the README names every target of `versionFiles`, the `🔴 Version not set: <reason>` stop of step 8 and the `ready` stop on a disagreeing version file, because it still said the version commit sets only a root `.claude-plugin/plugin.json`.
+- The `versionFiles` meaning of `driver.schema.json` and the row of the config page say a non-empty value replaces the default and an empty object is the same as absent, because `read-config.js` prints no key for an empty object and `version.js` then takes the default target.
+- The `*.xcconfig` example of `driver-config.md` is the anchored pattern `^MARKETING_VERSION = ([0-9][^\s/;]*)`, because the old `(.*)$` capture also took a trailing comment and spaces as part of the version.
+
 ## 2.7.0
 
 - `driver.json` gains `versionFiles`, the files the version commit sets, with the default `.claude-plugin/plugin.json`, and `read-config.js` checks that every key is a relative path with no `..` segment and every entry names its version by exactly one of `json` and `pattern`, because a repo that keeps its version outside `.claude-plugin/plugin.json` had no way to name it.

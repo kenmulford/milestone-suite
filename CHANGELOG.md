@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Patch: version patterns and docs in driver 2.7.1
+
+- Anchor the gem, xcconfig and pbxproj version patterns so each capture holds only the version (#298)
+- Rewrite the driver README versioning paragraph for `versionFiles` (#299)
+- Say an empty `versionFiles` object is the same as absent in the schema and the config page (#300)
+- Release milestone-driver 2.7.1, milestone-bootstrapper 1.4.1, milestone-feeder 2.3.3, milestone-designer 1.0.6 and milestone-coherence-reviewer 1.1.3 (#301)
+
 ## Version files and Node 26
 
 - Add the `versionFiles` key to the driver schema and its five copies (#288)
