@@ -14,6 +14,11 @@ const S = support();
 const RUN = ["--run", BASE];
 const comment = (login, body, at = "2026-01-03T00:00:00Z") => ({ user: login === null ? null : { login }, body, created_at: at });
 const fail = (...match) => ({ match, stdout: "", stderr: "gh: boom", status: 1 });
+// What gh prints for the state read of an issue of another repo.
+const foreign = (slug, n, stdout, status = 0) => ({ match: ["api", `repos/${slug}/issues/${n}`], stdout, status });
+const stateOf = (state) => JSON.stringify({ state });
+const foreignCalls = (stub) => stub.calls().map((c) => c.argv).filter((a) => /^repos\/[^{]/.test(String(a[1])));
+const ownerReads = (stub) => stub.calls().map((c) => c.argv).filter((a) => a[1] === API.slice(0, -1));
 
 const world = ({ branch = true } = {}) => {
   const w = S.world();
@@ -43,7 +48,7 @@ test("run mode writes the three files and prints the line with every field", T, 
     5: [comment("ken", "c1\r\nline"), comment("outsider", "bad"), comment("weird", "no lookup"), comment("a b", "bad login"), comment(null, "ghost"), comment("writer", "w1", "2026-01-04T00:00:00Z")],
   };
   const out = ok(w, { ...BASIC, comments });
-  assert.deepEqual(Object.keys(out), ["runFolder", "mode", "files", "issues", "folded", "edges", "changed", "restated", "outside", "omitted"]);
+  assert.deepEqual(Object.keys(out), ["runFolder", "mode", "files", "issues", "folded", "edges", "waits", "changed", "restated", "outside", "omitted"]);
   assert.equal(out.runFolder, folderOf(w));
   assert.equal(out.mode, "run");
   assert.deepEqual(names(out), ["issue-5.md", "issue-6.md", "milestone.md", "range.diff"]);
@@ -51,6 +56,7 @@ test("run mode writes the three files and prints the line with every field", T, 
   assert.deepEqual(out.issues, [{ number: 5, labels: ["a", "b"] }, { number: 6, labels: [] }]);
   assert.deepEqual(out.folded, []);
   assert.deepEqual(out.edges, [{ issue: 6, dependsOn: [5] }]);
+  assert.deepEqual(out.waits, []);
   assert.deepEqual(out.changed, []);
   assert.deepEqual(out.restated, []);
   assert.deepEqual(out.outside, [{ number: 6, login: "stranger" }]);
@@ -327,7 +333,7 @@ test("a milestone with no open issue writes milestone.md and an empty range.diff
   const w = world();
   const out = ok(w, { issues: [issue(5, { state: "closed" })], description: "d" });
   assert.deepEqual(names(out), ["milestone.md", "range.diff"]);
-  assert.deepEqual([out.issues, out.folded, out.edges, out.changed, out.restated, out.outside, out.omitted], [[], [], [], [], [], [], 0]);
+  assert.deepEqual([out.issues, out.folded, out.edges, out.waits, out.changed, out.restated, out.outside, out.omitted], [[], [], [], [], [], [], [], 0]);
   assert.equal(read(out.runFolder, "range.diff"), "");
   assert.equal(read(out.runFolder, "milestone.md"), "d");
 });
@@ -440,7 +446,7 @@ test("a file that is a link is not written through, and no other file changes", 
 });
 
 test("Depends on edges: list marker, first other word, #12 is not #1, fences, CRLF, self, sorted and unique", T, () => {
-  const e = (n, body) => parseEdges(n, body);
+  const e = (n, body) => parseEdges(n, body).numbers;
   assert.deepEqual(e(9, "Depends on #1, #12 and #3 - adds #77\n"), [1, 3, 12]);
   assert.deepEqual(e(9, "- Depends on #12\n"), [12]);
   assert.deepEqual(e(9, "  * Depends on #2\n1. Depends on #4\n"), [2, 4]);
@@ -451,6 +457,207 @@ test("Depends on edges: list marker, first other word, #12 is not #1, fences, CR
   assert.deepEqual(e(9, "text Depends on #3\nDepends on the #3\nDepends on #x #4\n"), []);
   assert.deepEqual(e(9, "Depends on #1abc\n"), []);
   assert.deepEqual(e(9, null), []);
+});
+
+test("a cross-repo Depends on gives a waits entry holding the state the other repo reports", T, () => {
+  for (const state of ["open", "closed"]) {
+    const w = world();
+    const run = brief(w, { issues: [issue(6, { body: "Depends on acme/api#12\n" })], override: [foreign("acme/api", 12, stateOf(state))] });
+    assert.deepEqual(S.parsed(run.r).waits, [{ issue: 6, repo: "acme/api", number: 12, state }]);
+    assert.deepEqual(foreignCalls(run.stub), [["api", "repos/acme/api/issues/12", "--jq", "{state: .state}"]]);
+  }
+});
+
+test("edges holds no foreign number: a foreign-only issue has no entry and a mixed line keeps its same-repo numbers", T, () => {
+  assert.deepEqual(parseEdges(9, "Depends on #5, acme/api#12 and #7\n"), { numbers: [5, 7], foreign: [{ repo: "acme/api", number: 12 }] });
+  const w = world();
+  const issues = [issue(5), issue(6, { body: "Depends on acme/api#12\n" }), issue(7), issue(8, { body: "Depends on #5, acme/api#12 and #7\n" })];
+  const out = ok(w, { issues, override: [foreign("acme/api", 12, stateOf("open"))] });
+  assert.deepEqual(out.edges, [{ issue: 8, dependsOn: [5, 7] }]);
+  assert.deepEqual(out.waits, [{ issue: 6, repo: "acme/api", number: 12, state: "open" }, { issue: 8, repo: "acme/api", number: 12, state: "open" }]);
+});
+
+test("a state read that fails, is not JSON or holds another state gives unknown and brief still writes its files with no stop", T, () => {
+  const read = "repos/acme/api/issues/12";
+  const reads = {
+    "exit 1": fail("api", read),
+    "not JSON": foreign("acme/api", 12, "open\n"),
+    "another state": foreign("acme/api", 12, stateOf("merged")),
+    "upper case": foreign("acme/api", 12, stateOf("OPEN")),
+    "no state": foreign("acme/api", 12, "{}"),
+    "not an object": foreign("acme/api", 12, "null"),
+    "no row": null,
+  };
+  for (const [name, row] of Object.entries(reads)) {
+    const w = world();
+    const out = ok(w, { issues: [issue(6, { body: "Depends on acme/api#12\n" })], override: row === null ? [] : [row] });
+    assert.deepEqual(out.waits, [{ issue: 6, repo: "acme/api", number: 12, state: "unknown" }], name);
+    assert.ok(!("stop" in out), name);
+    assert.deepEqual(names(out), ["issue-6.md", "milestone.md", "range.diff"], name);
+    assert.ok(fs.existsSync(path.join(out.runFolder, "bodies.json")), name);
+  }
+});
+
+test("a brief with no cross-repo edge prints an empty waits and starts no gh read of another repo", T, () => {
+  const w = world();
+  const run = brief(w, BASIC);
+  assert.deepEqual(S.parsed(run.r).waits, []);
+  assert.deepEqual(foreignCalls(run.stub), []);
+});
+
+test("the printed line holds its keys in the documented order", T, () => {
+  const w = world();
+  const out = ok(w, { issues: [issue(6, { body: "Depends on acme/api#12\n" })], override: [foreign("acme/api", 12, stateOf("open"))] });
+  assert.deepEqual(Object.keys(out), ["runFolder", "mode", "files", "issues", "folded", "edges", "waits", "changed", "restated", "outside", "omitted"]);
+});
+
+test("waits is ordered by issue, repo by < and number, and a reference named several times is read once", T, () => {
+  const w = world();
+  const issues = [
+    issue(9, { body: "Depends on acme/api#12, ACME/x#1, acme/api#3, acme/api#12\nDepends on acme/api#12\n" }),
+    issue(7, { body: "- Depends on acme/api#12\n" }),
+    issue(8),
+  ];
+  const override = [foreign("acme/api", 12, stateOf("open")), foreign("acme/api", 3, stateOf("closed")), foreign("ACME/x", 1, stateOf("open"))];
+  const run = brief(w, { issues, override });
+  assert.deepEqual(S.parsed(run.r).waits, [
+    { issue: 7, repo: "acme/api", number: 12, state: "open" },
+    { issue: 9, repo: "ACME/x", number: 1, state: "open" },
+    { issue: 9, repo: "acme/api", number: 3, state: "closed" },
+    { issue: 9, repo: "acme/api", number: 12, state: "open" },
+  ]);
+  const reads = foreignCalls(run.stub).map((a) => a[1]);
+  assert.deepEqual([...reads].sort(), ["repos/ACME/x/issues/1", "repos/acme/api/issues/12", "repos/acme/api/issues/3"]);
+  assert.equal(ownerReads(run.stub).length, 1);
+});
+
+test("a reference named by an outside issue or an issue an outsider edited is no state read and waits as unknown", T, () => {
+  const cases = {
+    "outside issue": { issue: issue(6, { user: { login: "stranger" }, body: "Depends on acme/api#12\n" }), edit: {} },
+    "body edited by a reader": {
+      issue: issue(6, { body: "Depends on acme/api#12\n" }),
+      edit: { 6: { lastEditedAt: "2026-01-05T00:00:00Z", editor: { __typename: "User", login: "stranger" } } },
+    },
+    "body edited by a deleted account": {
+      issue: issue(6, { body: "Depends on acme/api#12\n" }),
+      edit: { 6: { lastEditedAt: "2026-01-05T00:00:00Z", editor: null } },
+    },
+  };
+  for (const [name, c] of Object.entries(cases)) {
+    const w = world();
+    const run = brief(w, { issues: [c.issue], edit: c.edit, perms: { stranger: "read" }, override: [foreign("acme/api", 12, stateOf("open"))] });
+    assert.deepEqual(S.parsed(run.r).waits, [{ issue: 6, repo: "acme/api", number: 12, state: "unknown" }], name);
+    assert.deepEqual(foreignCalls(run.stub), [], name);
+    assert.deepEqual(ownerReads(run.stub), [], name);
+  }
+});
+
+test("a body a writer edited is read", T, () => {
+  const w = world();
+  const edit = { 6: { lastEditedAt: "2026-01-05T00:00:00Z", editor: { __typename: "User", login: "writer" } } };
+  const run = brief(w, { issues: [issue(6, { body: "Depends on acme/api#12\n" })], edit, perms: { writer: "write" }, override: [foreign("acme/api", 12, stateOf("open"))] });
+  assert.deepEqual(S.parsed(run.r).waits, [{ issue: 6, repo: "acme/api", number: 12, state: "open" }]);
+});
+
+test("a state read for a writer's issue is not shared with an outside issue that names the same reference", T, () => {
+  const w = world();
+  const issues = [issue(6, { body: "Depends on acme/api#12\n" }), issue(7, { user: { login: "stranger" }, body: "Depends on acme/api#12\n" })];
+  const run = brief(w, { issues, perms: { stranger: "read" }, override: [foreign("acme/api", 12, stateOf("closed"))] });
+  assert.deepEqual(S.parsed(run.r).waits, [
+    { issue: 6, repo: "acme/api", number: 12, state: "closed" },
+    { issue: 7, repo: "acme/api", number: 12, state: "unknown" },
+  ]);
+  assert.deepEqual(foreignCalls(run.stub), [["api", "repos/acme/api/issues/12", "--jq", "{state: .state}"]]);
+});
+
+test("a reference whose owner differs from the owner of the repo the run reads is no state read and waits as unknown, and an owner of another case is read", T, () => {
+  const w = world();
+  const body = "Depends on other/api#3, ACME/api#12, acme/api#13\n";
+  const override = [foreign("ACME/api", 12, stateOf("open")), foreign("acme/api", 13, stateOf("closed")), foreign("other/api", 3, stateOf("open"))];
+  const run = brief(w, { issues: [issue(6, { body })], override });
+  assert.deepEqual(S.parsed(run.r).waits, [
+    { issue: 6, repo: "ACME/api", number: 12, state: "open" },
+    { issue: 6, repo: "acme/api", number: 13, state: "closed" },
+    { issue: 6, repo: "other/api", number: 3, state: "unknown" },
+  ]);
+  assert.deepEqual(foreignCalls(run.stub).map((a) => a[1]).sort(), ["repos/ACME/api/issues/12", "repos/acme/api/issues/13"]);
+  assert.deepEqual(ownerReads(run.stub), [["api", "repos/{owner}/{repo}", "--jq", "{owner: .owner.login}"]]);
+});
+
+test("a failed or malformed owner read makes every cross-repo reference unknown with no state read and brief still writes its files", T, () => {
+  const read = ["api", "repos/{owner}/{repo}"];
+  const reads = {
+    "exit 1": fail(...read),
+    "not JSON": { match: read, stdout: "acme\n", status: 0 },
+    "no owner": { match: read, stdout: "{}", status: 0 },
+    "empty owner": { match: read, stdout: JSON.stringify({ owner: "" }), status: 0 },
+    "not a string": { match: read, stdout: JSON.stringify({ owner: 7 }), status: 0 },
+  };
+  for (const [name, row] of Object.entries(reads)) {
+    const w = world();
+    const run = brief(w, { issues: [issue(6, { body: "Depends on acme/api#12, acme/web#4\n" }), issue(7, { body: "Depends on acme/api#12\n" })], override: [row, foreign("acme/api", 12, stateOf("open"))] });
+    const out = S.parsed(run.r);
+    assert.deepEqual(out.waits.map((x) => x.state), ["unknown", "unknown", "unknown"], name);
+    assert.deepEqual(foreignCalls(run.stub), [], name);
+    assert.equal(ownerReads(run.stub).length, 1, name);
+    assert.deepEqual(names(out), ["issue-6.md", "issue-7.md", "milestone.md", "range.diff"], name);
+  }
+});
+
+test("a foreign number equal to the issue's own number is kept and a same-repo reference to itself is dropped", T, () => {
+  assert.deepEqual(parseEdges(12, "Depends on #12, acme/api#12\n"), { numbers: [], foreign: [{ repo: "acme/api", number: 12 }] });
+  const w = world();
+  const out = ok(w, { issues: [issue(12, { body: "Depends on #12, acme/api#12\n" })], override: [foreign("acme/api", 12, stateOf("closed"))] });
+  assert.deepEqual(out.edges, []);
+  assert.deepEqual(out.waits, [{ issue: 12, repo: "acme/api", number: 12, state: "closed" }]);
+});
+
+test("a reference with a bad owner, name or number is no edge, no waits entry and no gh call", T, () => {
+  const bad = [
+    "-acme/api#12",
+    "acme/..#12",
+    "acme/.#12",
+    "acme/api#0",
+    "acme/api#12abc",
+    "acme/api#",
+    "acme/#12",
+    "/api#12",
+    "acme/api/extra#12",
+    "ac me/api#12",
+  ];
+  for (const ref of bad) {
+    assert.deepEqual(parseEdges(9, `Depends on ${ref}\n`), { numbers: [], foreign: [] }, ref);
+    assert.deepEqual(parseEdges(9, `Depends on #3, ${ref}, #4\n`), { numbers: [3], foreign: [] }, ref);
+  }
+  const w = world();
+  const run = brief(w, { issues: [issue(6, { body: bad.map((ref) => `Depends on ${ref}`).join("\n") })] });
+  const out = S.parsed(run.r);
+  assert.deepEqual([out.edges, out.waits], [[], []]);
+  assert.deepEqual(foreignCalls(run.stub), []);
+});
+
+test("a cross-repo reference in a fence, after other text on its line or after a word that is no reference is not read", T, () => {
+  const none = { numbers: [], foreign: [] };
+  assert.deepEqual(parseEdges(9, "```\nDepends on acme/api#12\n```\n"), none);
+  assert.deepEqual(parseEdges(9, "~~~md\nDepends on acme/api#12\n~~~\n"), none);
+  assert.deepEqual(parseEdges(9, "text Depends on acme/api#12\n"), none);
+  assert.deepEqual(parseEdges(9, "Depends on the acme/api#12\n"), none);
+  assert.deepEqual(parseEdges(9, "Depends on #x acme/api#12\n"), none);
+  assert.deepEqual(parseEdges(9, "```\nDepends on acme/api#12\n```\nDepends on acme/api#13\r\n"), { numbers: [], foreign: [{ repo: "acme/api", number: 13 }] });
+  const w = world();
+  const run = brief(w, { issues: [issue(6, { body: "```\nDepends on acme/api#12\n```\nsee Depends on acme/api#13\nDepends on the acme/api#14\n" })] });
+  assert.deepEqual(S.parsed(run.r).waits, []);
+  assert.deepEqual(foreignCalls(run.stub), []);
+});
+
+test("a folded issue's cross-repo edges are listed in waits like its same-repo edges in edges", T, () => {
+  const w = world();
+  S.plantLocal(w, BASE, ["built\n\nIssue: #5"], "origin/main");
+  const five = issue(5, { body: "Depends on #4, acme/api#12\n" });
+  const out = ok(w, { issues: [five, issue(6)], override: [foreign("acme/api", 12, stateOf("open"))] });
+  assert.deepEqual(out.folded, [5]);
+  assert.deepEqual(out.edges, [{ issue: 5, dependsOn: [4] }]);
+  assert.deepEqual(out.waits, [{ issue: 5, repo: "acme/api", number: 12, state: "open" }]);
 });
 
 test("edges group one entry per issue, ascending and without repeats, and pass the argument check of build.js", T, async () => {

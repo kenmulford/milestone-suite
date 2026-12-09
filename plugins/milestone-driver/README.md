@@ -20,6 +20,8 @@ The driver reads `.milestone-config/driver.json`, which `/milestone-bootstrapper
 
 A milestone run works on the branch `milestone-<number>-<slug>`. Git, GitHub and three files in the run folder, `gates.json`, `finish.json` and `version.json`, are the only state it keeps. The run folder is `.milestone-config/.runtime/driver/<run branch>/`, with each `/` of the branch written `-`.
 
+A milestone deployed from a cross-repo brief is built one repo at a time, and the `## Cross-repo milestones` section says what to run in each repo and what the driver holds.
+
 ## Auto mode
 
 An unattended run needs auto mode, because in any other mode the first commit or test command waits at a prompt.
@@ -85,6 +87,22 @@ A milestone with no open issue is skipped with one line. A milestone is shipped 
 `/milestone-driver:solve-milestone` on a milestone that belongs to an epic prints the notice below and builds it:
 
 `Milestone "<title>" belongs to epic #<n>. Run /milestone-driver:solve-issue <n> to build its milestones in order.`
+
+## Cross-repo milestones
+
+A brief whose last section is `## Repos` makes the feeder deploy one milestone per listed repo with the same title, and one parent issue in the home repo. The driver builds only the milestone of the repo its session runs in, because the driver works in the repo of its session. The feeder prints one line for each other repo that has issues, and it is run in a session of that repo:
+
+`Run /milestone-driver:solve-milestone "<title>" in <owner>/<name>.`
+
+`## Repos` may end with `Planning card: <url>`. The parent card named `Parent: <title>` links the parent issue, the planning card and each repo's milestone card, and no driver moves it, because each driver finds its card by the back-link in the description of its own milestone.
+
+An issue whose body holds `Depends on <owner>/<name>#<n>` waits on that issue of an earlier repo. `engine.js brief` reads its state with `gh api repos/<owner>/<name>/issues/<n> --jq .state`, and `solve-milestone` holds an issue whose dependency is not closed, as it holds an issue changed after its triage, because building ahead of an unknown dependency can ship a client before its API. The board prints one notice for each dependency that holds the issue:
+
+`Notice: #<n> waits on <owner>/<name>#<m>, which is open.`
+
+`Notice: #<n> waits on <owner>/<name>#<m>, whose state could not be read.`
+
+A same-repo dependent is held by the existing `dependsOn` rule, and `solve-issue` follows the same steps.
 
 ## Process check
 

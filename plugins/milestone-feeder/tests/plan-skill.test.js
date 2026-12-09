@@ -4,6 +4,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const {
   skillLines,
   readText,
@@ -55,6 +56,9 @@ const ALIGN =
   "An Align answer on a component that `Grep` finds named in a file under `readRoot` other than the one at its `path` adds one candidate with the next unused tag and the title `Align <component> with <framework>`, gives every candidate whose `sketch` or `edits` names the component a `depends_on` edge to it, authors again each such row that already has a body, and makes the skill run `build-order.js` again over the full set and one `author` run for the new row before `plan-file.js render`.";
 const PARK =
   "An `author` row that returns an error row, a product gap, or a body that still fails `check-issue-body.js` after the one retry is parked with its question, and `plan-file.js render` receives it as parked. A candidate that a product gap of `breakdown` names in `blocks` is parked with no `author` call.";
+const DESCRIPTION_OPENING =
+  "This skill should be used when the user types /milestone-feeder:plan or asks to plan a milestone from a brief.";
+const MISSING_DRIVER_STDERR = "No .milestone-config/driver.json. Run /milestone-bootstrapper:plan.";
 const TITLE_ORDER =
   "An explicit title wins, then a `versioning` declaration in `feeder.json`, then the inferred title, then the question.";
 
@@ -72,7 +76,14 @@ test("the frontmatter holds name plan, a quoted argument-hint and no disable-mod
   assert.ok(lines.includes("name: plan"));
   assert.ok(lines.includes('argument-hint: "<brief path, #n or text>"'));
   assert.ok(!m[1].includes("disable-model-invocation"));
-  assert.ok(lines.some((l) => l.startsWith("description: ")));
+  const description = lines.find((l) => l.startsWith("description: "));
+  assert.ok(description, "description");
+  assert.ok(
+    description.startsWith(`description: ${DESCRIPTION_OPENING} Turns a brief into one plan file of small, buildable issues for review. `),
+    "the description opens in the third person with the trigger phrases, then says what the skill does",
+  );
+  assert.ok(description.endsWith("ends with one line naming the plan file that create deploys."));
+  assert.ok(!description.includes("Starts when"), "the trigger phrases are stated once, in the opening");
 });
 
 test("the stop rules and the loop are the first two sections", () => {
@@ -134,7 +145,7 @@ test("a value from the brief, an issue, an agent or the user enters a command on
   const spans = skill.spansOf(raw());
   assert.ok(!spans.some((s) => s.includes("git worktree")));
   for (const s of spans.filter((l) => l.startsWith("gh "))) {
-    assert.match(s, /^gh (issue view|api) /);
+    assert.match(s, /^gh (issue view|api|repo view|repo clone) /);
     assert.ok(!/ (-X|--method|--field|-f|-F|--input)\b/.test(s), s);
   }
 });
@@ -145,6 +156,7 @@ test("the script and workflow names run in the order of the issue", () => {
     "scripts/config.js",
     "scripts/runtime-dir.js".replace("scripts", "contracts"),
     "read-tree",
+    "scripts/repos.js",
     "scripts/find-design-set.js",
     "milestone-feeder:breakdown",
     "scripts/build-order.js",
@@ -155,6 +167,7 @@ test("the script and workflow names run in the order of the issue", () => {
   for (const [step, needle] of [
     ["Read the config", "scripts/config.js"],
     ["Check the checkout", "read-tree"],
+    ["Check the checkout", "scripts/repos.js"],
     ["Check the checkout", "scripts/find-design-set.js"],
     ["Break down", "`milestone-feeder:breakdown`"],
     ["Order the build", "scripts/build-order.js"],
@@ -720,4 +733,382 @@ test("the last message names the plan file, then one 🔴 line per unanswered de
   assert.ok(step.includes(`Each ${RED} line is the departure question of step 6 with its values filled, once per component and path whose answer is \`unanswered\`.`));
   assert.ok(step.includes("`Plan file: <path>`"));
   assert.ok(step.includes("`milestone-feeder:create`"));
+});
+
+const CROSS_REPO_HEAD = "Then read every repo of a cross-repo brief.";
+const DESIGN_SET_HEAD = "Then look for the approved design set once per run";
+const crossRepo = () => {
+  const step = skill.stepText("Check the checkout");
+  const from = step.indexOf(CROSS_REPO_HEAD);
+  assert.ok(from >= 0, "the cross-repo paragraph");
+  return step.slice(from, step.indexOf(DESIGN_SET_HEAD));
+};
+
+test("the cross-repo paragraph is one block of step 4 after the .ignore paragraph and before the design-set lookup", () => {
+  const step = skill.stepText("Check the checkout");
+  ascending(step, [
+    "read-tree",
+    "an `.ignore` file holding `!*`",
+    CROSS_REPO_HEAD,
+    "scripts/repos.js",
+    DESIGN_SET_HEAD,
+    "scripts/find-design-set.js",
+  ]);
+  assert.equal(skill.loopSteps().length, 15, "the loop keeps its fifteen steps");
+  assert.equal(raw().split("scripts/repos.js").length - 1, 1, "repos.js is named once");
+});
+
+test("a brief with no line ## Repos skips the paragraph, and a repos.js result of an empty list ends it with nothing kept", () => {
+  const para = crossRepo();
+  for (const needle of [
+    "A brief that holds no line `## Repos` skips this whole paragraph with no file written and no command run",
+    "the heading line alone is the guard, because `repos.js` is the one parser that decides fences and the last section",
+    "write the brief to `<outDir>/brief.md` with the Write tool",
+    'A result of `{"repos":[]}` ends this paragraph with no clone, no profile read, no kept key and no printed line',
+    "A `## Repos` section that lists only the home repo clones nothing and keeps a `repos` list of one entry",
+  ]) {
+    assert.ok(para.includes(needle), needle);
+  }
+});
+
+test("the home repo is read with gh repo view and repos.js runs on the brief file with it as --home", () => {
+  const view = spanOf("gh repo view");
+  assert.equal(view, "gh repo view --json nameWithOwner --jq .nameWithOwner");
+  assert.deepEqual(skill.argvOf(view, {}), ["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]);
+  const line = spanOf("scripts/repos.js");
+  assert.equal(line, 'node "${CLAUDE_PLUGIN_ROOT}/scripts/repos.js" "<outDir>/brief.md" --home "<owner>/<name>"');
+  ascending(crossRepo(), ["gh repo view", "scripts/repos.js"]);
+
+  const dir = temp("plan-skill-repos-");
+  const values = { outDir: fold(dir), owner: "acme", name: "app" };
+  assert.deepEqual(skill.argvOf(line, values).slice(2), [`${fold(dir)}/brief.md`, "--home", "acme/app"]);
+
+  fs.writeFileSync(
+    path.join(dir, "brief.md"),
+    "Add the thing.\n\n## Repos\n\n- acme/app\n- acme/lib\nPlanning card: https://trello.com/c/abc123/thing\n",
+  );
+  const cross = skill.runLine(line, values);
+  assert.equal(cross.status, 0, cross.stdout);
+  assert.deepEqual(JSON.parse(cross.stdout), {
+    repos: ["acme/app", "acme/lib"],
+    home: "acme/app",
+    planningCard: "https://trello.com/c/abc123/thing",
+  });
+
+  fs.writeFileSync(path.join(dir, "brief.md"), "Add the thing.\n\n```\n## Repos\n- acme/app\n```\n");
+  const fenced = skill.runLine(line, values);
+  assert.equal(fenced.status, 0);
+  assert.deepEqual(JSON.parse(fenced.stdout), { repos: [] });
+
+  fs.writeFileSync(path.join(dir, "brief.md"), "Add the thing.\n\n## Repos\n\n- other/lib\n- acme/lib\n");
+  const stop = skill.runLine(line, values);
+  assert.equal(stop.status, 1);
+  assert.ok(JSON.parse(stop.stdout).stop, "a stop text");
+});
+
+test("a repos.js exit 1 prints its stop text, any other exit its error text or stderr line, and the kept list has the shape breakdown takes", () => {
+  const para = crossRepo();
+  for (const needle of [
+    `Exit 1 ends the run with \`${RED} \` followed by its \`stop\` text and writes no plan file, and any other exit but 0 ends it with \`${RED} \` followed by the \`error\` text or the stderr line, because the stops of a cross-repo brief (another owner, a bad planning card, a missing home repo) are that script's`,
+    "keep `home`, keep `planningCard` (null when absent) and build `repos`, the list of `{ repo, readRoot, sourceGlobs, uiSurfaceGlobs, nonNegotiables, domainSkills }` for each listed repo in listed order, because `breakdown` takes that list as `args.repos`",
+    "The home repo's entry holds `<readRoot>` and the values of step 1",
+    "the absolute clone folder as `readRoot` for every other repo",
+  ]) {
+    assert.ok(para.includes(needle), needle);
+  }
+});
+
+test("each other repo is cloned at depth 1 into <outDir>/repos/<name> by one invariant line", () => {
+  const line = spanOf("gh repo clone");
+  assert.equal(line, "gh repo clone <owner>/<name> <dir> -- --depth 1");
+  assert.deepEqual(skill.argvOf(line, { owner: "acme", name: "lib", dir: "/run/repos/lib" }), [
+    "gh",
+    "repo",
+    "clone",
+    "acme/lib",
+    "/run/repos/lib",
+    "--",
+    "--depth",
+    "1",
+  ]);
+  const para = crossRepo();
+  assert.ok(
+    para.includes(
+      "For each listed repo other than the home repo, in listed order, with `<owner>` and `<name>` from the listed `<owner>/<name>` and `<dir>` the absolute `<outDir>/repos/<name>`",
+    ),
+  );
+  ascending(para, ["scripts/repos.js", "gh repo clone", "symbolic-ref", "fetch --depth 1", "checkout --detach"]);
+});
+
+test("the clone's profile is read by the config line of step 1 with the clone folder as --repo, and an absent driver.json has its own line", () => {
+  const para = crossRepo();
+  assert.equal(spanOf("scripts/config.js"), 'node "${CLAUDE_PLUGIN_ROOT}/scripts/config.js" --repo "<root>"', "the skill carries one config line");
+  for (const needle of [
+    "run the `config.js --repo` line of step 1 with `<dir>` as the `--repo` value in place of `<root>`",
+    "Keep `sourceGlobs`, `uiSurfaceGlobs`, `integrationBranch`, `nonNegotiables` and `domainSkills` of the clone, and expand that `domainSkills` by the rule of step 1, because the same line reads the clone's `feeder.json` with its `driver.json`",
+    `Exit 3 with the stderr line \`${MISSING_DRIVER_STDERR}\` ends the run with \`${RED} <owner>/<name> has no .milestone-config/driver.json. Run /milestone-bootstrapper:plan there first.\` and writes no plan file`,
+    "Any other failing exit of `config.js` on a clone is the stop rule for the config",
+    `An \`integrationBranch\` of the clone that starts with \`-\` ends the run with \`${RED} integrationBranch must not start with -\` before any git call names that branch`,
+  ]) {
+    assert.ok(para.includes(needle), needle);
+  }
+  ascending(para, ["gh repo clone", "config.js --repo", "must not start with -", "symbolic-ref"]);
+  const dir = temp("plan-skill-clone-config-");
+  const out = skill.runLine(spanOf("scripts/config.js"), { root: fold(dir) });
+  assert.equal(out.status, 3);
+  assert.equal(out.stderr.trim(), MISSING_DRIVER_STDERR);
+});
+
+test("a clone off its integration branch is fetched at depth 1 and checked out detached, and a clone already on it runs neither line", () => {
+  const symbolic = spanOf("symbolic-ref");
+  const fetch = spanOf("fetch --depth 1");
+  const checkout = spanOf("checkout --detach");
+  assert.equal(symbolic, 'git -C "<dir>" symbolic-ref --short HEAD');
+  assert.equal(fetch, 'git -C "<dir>" fetch --depth 1 origin "<integrationBranch>"');
+  assert.equal(checkout, 'git -C "<dir>" checkout --detach FETCH_HEAD');
+  const para = crossRepo();
+  assert.ok(para.includes("A clone whose `integrationBranch` differs from the branch that the first line prints runs the two lines after it"));
+  assert.ok(para.includes("a clone already on that branch runs neither"));
+
+  const repo = repoOf();
+  repo.git(["switch", "-c", "release"]);
+  const tip = commitFile(repo, "release-only.txt", "release\n");
+  repo.git(["push", "origin", "release"]);
+  repo.git(["switch", "main"]);
+  const base = temp("plan-skill-clones-");
+  const dir = fold(path.join(base, "repos", "lib"));
+  repo.git(["clone", "--depth", "1", pathToFileURL(repo.remote).href, dir]);
+  const run = (line, values) => skill.runLine(line, { dir, ...values }, { env: repo.env });
+
+  const onMain = run(symbolic, {});
+  assert.equal(onMain.status, 0, onMain.stderr);
+  assert.equal(onMain.stdout.trim(), "main");
+  assert.ok(!fs.existsSync(path.join(dir, "release-only.txt")));
+
+  const fetched = run(fetch, { integrationBranch: "release" });
+  assert.equal(fetched.status, 0, fetched.stderr);
+  const switched = run(checkout, {});
+  assert.equal(switched.status, 0, switched.stderr);
+  assert.equal(fs.readFileSync(path.join(dir, "release-only.txt"), "utf8"), "release\n");
+  assert.equal(repo.git(["-C", dir, "rev-parse", "HEAD"]).trim(), tip);
+  assert.notEqual(run(symbolic, {}).status, 0, "the checkout is detached");
+});
+
+test("the value patterns for owner and name, the read of gh repo view and the copy of gh repo clone are stop rules", () => {
+  const stops = sectionOf(raw(), "Stop rules");
+  for (const needle of [
+    "`<owner>` after it matches `^[A-Za-z0-9][A-Za-z0-9-]*$`",
+    "`<name>` after it matches `^[A-Za-z0-9._-]+$` and is neither `.` nor `..`",
+    "`<dir>` from `<outDir>` and `<name>`",
+    "GitHub is read with `gh issue view`, `gh api` and `gh repo view` and never written, `gh repo clone` copies a repo into the run folder and writes nothing to GitHub",
+    "`<n>` after it matches `^[1-9][0-9]*$`",
+    "`<tag>` after it matches `^#[A-Za-z0-9]+$`, with the `#` cut off",
+  ]) {
+    assert.ok(stops.includes(needle), needle);
+  }
+  ascending(stops, ["`<login>` after it matches", "`<owner>` after it matches", "`<name>` after it matches", "`<tag>` after it matches"]);
+  const para = crossRepo();
+  assert.ok(para.includes("A failed `gh repo view`, `gh repo clone`, `git fetch` or `git checkout` ends the run by the stop rule for a failed `git` or `gh` call"));
+  assert.ok(para.includes(`Every stop of this paragraph is one ${RED} line and asks no question, with or without someone to answer`));
+  assert.ok(!/AskUserQuestion/.test(para), "the paragraph asks nothing");
+});
+
+const NO_REPOS =
+  "With no `repos` kept by step 4 (a brief with no `## Repos` section), steps 5, 7, 8, 11 and 14 pass no `repos`, `home`, `planningCard` or `repo` key and run each line once for the one repo, because an absent key means one repo.";
+const BREAKDOWN_REPOS =
+  "With `repos` kept by step 4, add `repos` as one `{ repo, readRoot, sourceGlobs, uiSurfaceGlobs, nonNegotiables, domainSkills }` per repo of `## Repos` in order, with the home repo's `<readRoot>` and step 1 values, each other repo's values from its `config.js` line and `<outDir>/repos/<name>` as its `readRoot`, and each `domainSkills` expanded as step 1 expands it, because the architect reads every repo's code under that repo's profile. `readRoot` stays the home repo's `<readRoot>`, because `check` in `breakdown.js` requires it on every call.";
+const ALIGN_REPO =
+  "- With `repos` kept, the new candidate has the `repo` of the first candidate, in tag order, whose `edits` hold the departure's `path`, or the home repo when none does, the `Grep` runs under that repo's `readRoot`, and its `depends_on` edges go only to candidates of that repo, because a departure `path` belongs to one repo's `readRoot`.";
+const ORDER_PER_REPO =
+  "With `repos` kept, run that line once per repo of `## Repos` in order, over that repo's candidates and the edge strings whose two tags are both that repo's, with `<outDir>/order-input-<name>.json` in place of `<outDir>/order-input.json`, because `build-order.js` exits 2 for an edge that names a tag absent from its candidates and two repos' `edits` paths would otherwise read as one shared file. Keep each `after` line as an edge string and each repo's `- Wave` lines for that repo's `waves`, and treat an exit other than 0 for any repo as the stop rule for an unhandled exit. A repo with no candidate gets no run.";
+const ORDER_LATER_REPO = `With \`repos\` kept, the run ends before any \`author\` call and writes no plan file when an edge string's first tag sits in an earlier repo of \`## Repos\` than its second tag, printing the one line \`${RED} <first tag> in <owner>/<name> depends on <second tag> in <owner>/<name>, which builds later in ## Repos.\`, because the repos build in \`## Repos\` order and the driver order cannot satisfy that edge.`;
+const AUTHOR_PER_REPO =
+  "- With `repos` kept, run the workflow once per repo of `## Repos` that holds a candidate that is not parked, one run after the other in `## Repos` order, with that repo's `readRoot`, `nonNegotiables` and expanded `domainSkills` and `tags` limited to that repo's candidates that are not parked, while `candidates`, `edges`, `invariants`, `outDir`, `findings` and `answers` keep their single-repo meaning with every repo's candidates and edge strings in each call, because the workflow gives every other candidate as a sibling and an author reads a cross-repo target's `repo` there. A repo with no such candidate gets no `author` run.";
+const AUTHOR_SET_REPO =
+  "- With `repos` kept, `designSet` goes to the home repo's run, and to another repo's run only when its `inRepo` is false, because an in-repo citation resolves from the root of the repo that holds the set and step 11 checks a body against its own repo's root.";
+const DEPARTURES_PER_REPO =
+  "With `repos` kept, the `author` runs of this step go per repo as step 8 says, each run holding that repo's rows only, because each body is written against its own repo's files, and a repo with no such row gets no run.";
+const RETRY_PER_REPO =
+  "With `repos` kept, its runs go per repo as step 8 says, each run holding that repo's rows only, because each body is written against its own repo's files, and a repo with no failed row gets no run.";
+const CHECK_ROOT_REPO =
+  "- With `repos` kept, `<readRoot>` is the `readRoot` of the row's repo (`<outDir>/repos/<name>` for a repo other than the home repo) and `<repo root>` stays for a body that cites an in-repo design set, so each body is checked against the files it cites.";
+const CHECK_EDGES_REPO =
+  "- With `repos` kept, each row with an edge to a row of a repo earlier in `## Repos` gets `Depends on <owner>/<name>#<tag>` in its `## Dependencies`, which `create` rewrites to the deployed number, so the edges file holds the second tag of each edge string whose first tag is the row's tag as `#<tag>` when both tags share a repo and as `<owner>/<name>#<tag>` with the second tag's repo when they do not, because the checker expects one `Depends on` line per entry.";
+const RENDER_REPOS =
+  "- With `repos` kept, write `repos` as one `{ repo, role, waves }` per repo of `## Repos` in order, with `role` one line the skill writes from the brief and the titles of that repo's candidates and `waves` that repo's `- Wave` lines, write `home` and `planningCard` as the `repos.js` line printed them and leave `planningCard` out when the brief names none, write `repo` on every entry of `issues` with parked and dropped rows included, and write `waves` as an empty string, because each repo's milestone description is its own Wave order. A repo with no candidate has an entry in `repos` with an empty `waves`.";
+const RENDER_TITLE =
+  "- The render input holds one `milestoneTitle` and one `slugSource` for the plan, so the milestone title is the same in each repo, because the review reads one plan.";
+
+test("a brief with no ## Repos section passes no repos, home, planningCard or repo key and runs each line once", () => {
+  assert.ok(skill.stepText("Break down").includes(NO_REPOS));
+  assert.equal(raw().split(NO_REPOS).length - 1, 1, "the guard is stated once");
+  for (const sentence of [ALIGN_REPO, ORDER_PER_REPO, ORDER_LATER_REPO, AUTHOR_PER_REPO, AUTHOR_SET_REPO, CHECK_ROOT_REPO, CHECK_EDGES_REPO, RENDER_REPOS]) {
+    assert.ok(sentence.replace(/^- /, "").startsWith("With `repos` kept"), `a cross-repo sentence opens with its guard: ${sentence.slice(0, 40)}`);
+  }
+});
+
+test("step 5 passes one entry per repo of ## Repos to breakdown and keeps readRoot as the home readRoot", () => {
+  const step = skill.stepText("Break down");
+  assert.ok(step.includes(BREAKDOWN_REPOS));
+  ascending(step, [
+    "Add `designSet` as step 4 kept it when it kept one, and no key otherwise, because an absent key means no set.",
+    BREAKDOWN_REPOS,
+    "Pass no `resumeFromRunId`",
+  ]);
+  const source = readText(path.join(PLUGIN, "workflows", "breakdown.js"));
+  const keys = /const REPO_KEYS = \[([^\]]*)\]/.exec(source)[1].split(",").map((k) => k.trim().replaceAll("'", ""));
+  assert.deepEqual(keys, ["repo", "readRoot", "sourceGlobs", "uiSurfaceGlobs", "nonNegotiables", "domainSkills"]);
+  assert.ok(BREAKDOWN_REPOS.includes(`{ ${keys.join(", ")} }`), "the entry holds the keys the workflow takes");
+});
+
+test("an Align answer of step 6 lands in the repo that holds the departure's path and edges only within it", () => {
+  const step = skill.stepText("Ask the architect's departures");
+  assert.ok(step.includes(ALIGN_REPO));
+  assert.ok(step.includes(ALIGN), "the single-repo sentence is unchanged");
+  ascending(step, [ALIGN, "The new candidate has `surface` `ui`", ALIGN_REPO]);
+});
+
+test("step 7 runs build-order.js once per repo on that repo's rows, and a later-repo edge ends the run before author", () => {
+  const step = skill.stepText("Order the build");
+  assert.ok(step.includes(ORDER_PER_REPO));
+  assert.ok(step.includes(ORDER_LATER_REPO));
+  ascending(step, [
+    "Any other exit is the stop rule for an unhandled exit, because a cycle needs a human to cut it.",
+    ORDER_PER_REPO,
+    ORDER_LATER_REPO,
+  ]);
+  assert.equal(
+    skill.spansOf(raw()).filter((s) => s.includes("scripts/build-order.js")).length,
+    1,
+    "one build-order.js line, the per-repo form stays in prose",
+  );
+  assert.ok(raw().includes(`${RED} <first tag> in <owner>/<name> depends on <second tag> in <owner>/<name>, which builds later in ## Repos.`));
+
+  const mk = () => temp("plan-skill-order-repos-");
+  const run = (dir, input) => {
+    fs.writeFileSync(path.join(dir, "order-input.json"), JSON.stringify(input));
+    return skill.runLine(spanOf("scripts/build-order.js"), { outDir: fold(dir) });
+  };
+  const apiRows = [{ tag: "#A", edits: ["src/shared.js"] }];
+  const appRows = [{ tag: "#B", edits: ["src/shared.js"] }, { tag: "#C" }];
+  const edges = ["#C depends_on #A - needs the endpoint"];
+  const joined = run(mk(), { candidates: [...apiRows, ...appRows], edges });
+  assert.equal(joined.status, 0, joined.stderr);
+  assert.ok(joined.stdout.includes("after"), "one input reads the two repos' paths as one shared file");
+  const crossEdge = run(mk(), { candidates: appRows, edges });
+  assert.equal(crossEdge.status, 2, "an edge that names a tag of another repo exits 2");
+  assert.match(crossEdge.stderr, /absent from candidates: #A/);
+  const api = run(mk(), { candidates: apiRows, edges: [] });
+  const app = run(mk(), { candidates: appRows, edges: [] });
+  for (const out of [api, app]) {
+    assert.equal(out.status, 0, out.stderr);
+    assert.ok(!out.stdout.includes("after"), "a repo's own input has no shared-file line across repos");
+    assert.ok(out.stdout.split("\n").some((l) => l.startsWith("- Wave 1")));
+  }
+});
+
+test("step 8 runs author once per repo that holds a row, passes the set by repo and keeps the single-repo meaning of the rest", () => {
+  const step = skill.stepText("Author");
+  assert.ok(step.includes(AUTHOR_PER_REPO));
+  assert.ok(step.includes(AUTHOR_SET_REPO));
+  ascending(step, [
+    "`designSet` as step 4 kept it, when it kept one",
+    AUTHOR_PER_REPO,
+    AUTHOR_SET_REPO,
+    "The result holds one `{ tag, status, labels, gap, departures }` per row",
+  ]);
+  const source = readText(path.join(PLUGIN, "workflows", "author.js"));
+  for (const key of ["readRoot", "nonNegotiables", "domainSkills", "tags", "candidates", "edges", "invariants", "outDir", "findings", "answers"]) {
+    assert.ok(new RegExp(`^//\\s+(?:[A-Za-z, ]+, )?${key}\\b`, "m").test(source), `author takes ${key}`);
+    assert.ok(AUTHOR_PER_REPO.includes(`\`${key}\``), `the sentence names ${key}`);
+  }
+});
+
+test("steps 10 and 12 run their author calls per repo, each run holding that repo's rows only", () => {
+  const ask = skill.stepText("Ask the authors' departures");
+  assert.ok(ask.includes(DEPARTURES_PER_REPO));
+  assert.ok(ask.trimEnd().endsWith(DEPARTURES_PER_REPO), "the cross-repo sentence ends the step");
+  const retry = skill.stepText("Retry the failures");
+  assert.ok(retry.includes(RETRY_PER_REPO));
+  assert.ok(retry.trimEnd().endsWith(RETRY_PER_REPO), "the cross-repo sentence ends the step");
+  assert.ok(!ask.includes("is not asked"));
+});
+
+test("step 11 checks each body against the root of its own repo and writes a repo-qualified edge for another repo's tag", () => {
+  const step = skill.stepText("Check the bodies");
+  assert.ok(step.includes(CHECK_ROOT_REPO));
+  assert.ok(step.includes(CHECK_EDGES_REPO));
+  ascending(step, [
+    "`<root>` is `<repo root>` for a `ui` body",
+    CHECK_ROOT_REPO,
+    "the edges file holds one `#<tag>` per line",
+    CHECK_EDGES_REPO,
+    "Exit 0 passes.",
+  ]);
+  assert.equal(
+    skill.spansOf(raw()).filter((s) => s.includes("scripts/check-issue-body.js")).length,
+    1,
+    "one check-issue-body.js line, the per-repo form stays in prose",
+  );
+});
+
+test("step 13 holds no repo branch, so a cross-repo edge string is walked like any other depends_on string", () => {
+  const park = skill.stepText("Park");
+  assert.ok(!/repo/i.test(park), "the park step reads edge strings by tag alone");
+  assert.ok(park.includes("A candidate with a `depends_on` edge, direct or through other candidates, to a parked candidate gets no `author` call"));
+});
+
+test("step 14 writes the repos, home, planning card and repo of each row, an empty waves string and one title for the plan", () => {
+  const step = skill.stepText("Render");
+  assert.ok(step.includes(RENDER_REPOS));
+  assert.ok(step.includes(RENDER_TITLE));
+  ascending(step, ["`waves` as the `- Wave` lines of `build-order.js` stdout", RENDER_REPOS, RENDER_TITLE]);
+  assert.equal(
+    skill.spansOf(raw()).filter((s) => s.includes("scripts/plan-file.js")).length,
+    1,
+    "one plan-file.js line, the per-repo form stays in prose",
+  );
+
+  const dir = temp("plan-skill-render-repos-");
+  const root = temp("plan-skill-render-repos-root-");
+  for (const tag of ["A", "B", "C"]) fs.writeFileSync(path.join(dir, `body-${tag}.md`), `## Summary\n\nbody of ${tag}\n`);
+  const input = {
+    goal: "Thing",
+    milestoneTitle: "Thing v1.3.0",
+    versionProvenance: "inferred from v1.2.0",
+    slugSource: "Thing v1.3.0",
+    sourceBrief: "inline",
+    originalBrief: "make the thing\n",
+    waves: "",
+    home: "acme/app",
+    planningCard: "https://trello.com/c/abc123/thing",
+    repos: [
+      { repo: "acme/api", role: "Serves the data: A", waves: "- Wave 1: #A" },
+      { repo: "acme/app", role: "Shows the data: B, C", waves: "- Wave 1: #B\n- Wave 2: #C" },
+      { repo: "acme/docs", role: "Documents the data", waves: "" },
+    ],
+    issues: [
+      { tag: "#A", title: "Serve A", labels: [], bodyFile: path.join(dir, "body-A.md"), repo: "acme/api" },
+      { tag: "#B", title: "Show B", labels: [], bodyFile: path.join(dir, "body-B.md"), repo: "acme/app" },
+      { tag: "#C", title: "Show C", marker: "parked", repo: "acme/app" },
+    ],
+    grounding: "",
+    parked: [{ tags: ["#C"], question: "Which colour?", reason: "no convention" }],
+  };
+  fs.writeFileSync(path.join(dir, "render-input.json"), JSON.stringify(input));
+  const out = skill.runLine(spanOf("scripts/plan-file.js"), { outDir: fold(dir), root: fold(root) });
+  assert.equal(out.status, 0, out.stderr);
+  const plan = readText(out.stdout.trim());
+  assert.ok(plan.includes("Home repo: acme/app"));
+  assert.ok(plan.includes("Planning card: https://trello.com/c/abc123/thing"));
+  for (const heading of ["### Repo: acme/api", "### Repo: acme/app", "### Repo: acme/docs"]) assert.ok(plan.includes(heading), heading);
+
+  fs.writeFileSync(path.join(dir, "render-input.json"), JSON.stringify({ ...input, waves: "- Wave 1: #A" }));
+  const filled = skill.runLine(spanOf("scripts/plan-file.js"), { outDir: fold(dir), root: fold(root) });
+  assert.notEqual(filled.status, 0, "a non-empty waves string beside repos is refused");
+});
+
+test("the loop keeps its fifteen steps under their names and SKILL.md stays under 500 lines", () => {
+  assert.deepEqual(skill.loopSteps().map(([, name]) => name), LOOP);
+  assert.ok(raw().split("\n").length - 1 < 500);
 });

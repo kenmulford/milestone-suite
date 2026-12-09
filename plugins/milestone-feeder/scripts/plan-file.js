@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { slug } = require("../contracts/slug.js");
 const { fenceMask } = require("./lib/markdown.js");
-const { stripBom, lf, foldPath: fold, isObject, readText: readFile, writeAtomic: writeFileAtomic } = require("./lib/text.js");
+const { stripBom, lf, foldPath: fold, isObject, REPO_NAME, readText: readFile, writeAtomic: writeFileAtomic } = require("./lib/text.js");
 
 const USAGE =
   "usage: plan-file parse <file> | plan-file render <input.json> [--out <file> | --out-dir <dir>]";
@@ -12,6 +12,9 @@ const TAG = /^#[A-Za-z0-9]+$/;
 const ISSUE_HEADING = /^### (#[A-Za-z0-9]+) - (.*)$/;
 const TAG_HEADING = /^### #\S* - /;
 const GROUP = /^(.*) {3}\[([^[\]]*)\]$/;
+// The `### Repo: ` prefix is tested on its own so a malformed name is refused, not read as body text.
+const REPO_HEADING = "### Repo: ";
+const ROLE = "Role: ";
 const IMPLIED = "implied - review / trim / augment";
 const PARKED = "parked - needs product input";
 const DROPPED = /^dropped - depends on parked [^[\]\r\n]+$/;
@@ -33,6 +36,8 @@ const L = {
   provenance: "Version provenance:",
   source: "Source brief:",
   number: "Milestone number (GitHub):",
+  home: "Home repo:",
+  card: "Planning card:",
 };
 
 class PlanFileError extends Error {
@@ -91,6 +96,19 @@ function parseHeading(rest, line) {
   return { marker, labels, title };
 }
 
+// A `### Repo: ` line outside a fence starts a group, and a name that does not read as <owner>/<name> is refused so it never reads as text of the row above.
+function repoGroups(lines, from, to, inside) {
+  const groups = [];
+  for (let i = from; i < to; i++) {
+    if (inside.has(i) || !lines[i].startsWith(REPO_HEADING)) continue;
+    const repo = lines[i].slice(REPO_HEADING.length);
+    if (!REPO_NAME.test(repo)) throw fail(`malformed repo heading: ${lines[i]}`);
+    if (groups.some((g) => g.repo === repo)) throw fail(`repeated repo heading: ${lines[i]}`);
+    groups.push({ repo, at: i });
+  }
+  return groups;
+}
+
 function parsePlan(source) {
   const lines = lf(stripBom(source)).split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
@@ -113,6 +131,8 @@ function parsePlan(source) {
   const receipt = header(L.number, false);
   if (receipt !== undefined && !/^[1-9]\d*$/.test(receipt))
     throw fail(`malformed header line ${L.number} ${receipt}`);
+  const home = header(L.home, false);
+  const planningCard = header(L.card, false);
 
   const need = (heading, from) => {
     const at = from === -1 ? -1 : lines.indexOf(heading, from);
@@ -145,9 +165,38 @@ function parsePlan(source) {
     else if (TAG_HEADING.test(lines[i])) throw fail(`issue heading tag must match #[A-Za-z0-9]+: ${lines[i]}`);
   }
 
-  const preambleEnd = starts.length > 0 ? starts[0] : issuesEnd;
+  const issueGroups = repoGroups(lines, issues + 1, issuesEnd, inside);
+  const waveGroups = repoGroups(lines, waves + 1, issues, fenced(lines, waves + 1, issues));
+  const names = (groups) => groups.map((g) => g.repo).join("\n");
+  if (names(waveGroups) !== names(issueGroups))
+    throw fail(`repo groups under ${H.waves} differ from the repo groups under ${H.issues}`);
+  const grouped = issueGroups.length > 0;
+  if (!grouped && (home !== undefined || planningCard !== undefined))
+    throw fail(`header line ${home !== undefined ? L.home : L.card} in a plan with no repo group`);
+  if (grouped) {
+    if (home === undefined) throw fail(`missing header line ${L.home}`);
+    if (!issueGroups.some((g) => g.repo === home))
+      throw fail(`header line ${L.home} ${home} names no repo group`);
+  }
+
+  const preambleEnd = grouped ? issueGroups[0].at : starts.length > 0 ? starts[0] : issuesEnd;
   if (lines.slice(issues + 1, preambleEnd).some((l) => l !== ""))
-    throw fail(`text before the first issue heading under ${H.issues}`);
+    throw fail(`text before the first ${grouped ? "repo" : "issue"} heading under ${H.issues}`);
+  if (grouped && lines.slice(waves + 1, waveGroups[0].at).some((l) => l !== ""))
+    throw fail(`text before the first repo heading under ${H.waves}`);
+
+  // A row ends at the next row, the next repo heading or the end of the section.
+  const stops = [...starts, ...issueGroups.map((g) => g.at), issuesEnd].sort((a, b) => a - b);
+  const endOf = (at) => stops.find((s) => s > at);
+  const roles = issueGroups.map((g) => {
+    const end = endOf(g.at);
+    const role = g.at + 1 < end ? lines[g.at + 1] : "";
+    if (!role.startsWith(ROLE) || role.length === ROLE.length)
+      throw fail(`repo heading has no ${ROLE.trimEnd()} line: ${lines[g.at]}`);
+    if (lines.slice(g.at + 2, end).some((l) => l !== ""))
+      throw fail(`text under repo heading before its first issue: ${lines[g.at]}`);
+    return role.slice(ROLE.length);
+  });
 
   // The blank line before the next marker belongs to the scaffold, so it is not part of the text.
   const section = (from, to) => {
@@ -156,11 +205,12 @@ function parsePlan(source) {
     return fromLines(body);
   };
 
-  const parsedIssues = starts.map((start, i) => {
+  const parsedIssues = starts.map((start) => {
     const [, tag, rest] = ISSUE_HEADING.exec(lines[start]);
     const { marker, labels, title } = parseHeading(rest, lines[start]);
-    const end = i + 1 < starts.length ? starts[i + 1] : issuesEnd;
-    return { tag, title, labels, marker, body: section(start + 1, end) };
+    const issue = { tag, title, labels, marker, body: section(start + 1, endOf(start)) };
+    if (grouped) issue.repo = issueGroups.filter((g) => g.at < start).pop().repo;
+    return issue;
   });
 
   let footer = lines.length;
@@ -180,8 +230,17 @@ function parsePlan(source) {
     sourceBrief,
   };
   if (receipt !== undefined) out.milestoneNumber = Number(receipt);
+  if (grouped) out.home = home;
+  if (planningCard !== undefined) out.planningCard = planningCard;
   out.originalBrief = fromLines(lines.slice(brief + 1, endBrief));
-  out.waves = section(waves + 1, issues);
+  // Each repo's Wave lines sit under its own heading, so the top-level text is empty.
+  out.waves = grouped ? "" : section(waves + 1, issues);
+  if (grouped)
+    out.repos = issueGroups.map((g, k) => ({
+      repo: g.repo,
+      role: roles[k],
+      waves: section(waveGroups[k].at + 1, waveGroups[k + 1]?.at ?? issues),
+    }));
   out.issues = parsedIssues;
   if (advisory !== -1) out.advisory = section(advisory + 1, grounding);
   out.grounding = section(grounding + 1, needs);
@@ -216,8 +275,37 @@ function validateInput(data, readBody) {
       throw fail("milestoneNumber must be a positive integer");
     model.milestoneNumber = data.milestoneNumber;
   }
+  const given = (value) => value !== undefined && value !== null;
+  let repos = [];
+  if (given(data.repos)) {
+    if (!Array.isArray(data.repos)) throw fail("repos must be an array");
+    const names = new Set();
+    repos = data.repos.map((r, i) => {
+      const at = `repos[${i}]`;
+      if (!isObject(r)) throw fail(`${at} must be an object`);
+      if (typeof r.repo !== "string" || !REPO_NAME.test(r.repo))
+        throw fail(`${at}.repo must be <owner>/<name>`);
+      if (names.has(r.repo)) throw fail(`duplicate ${at}.repo ${r.repo}`);
+      names.add(r.repo);
+      return { repo: r.repo, role: oneLine(r.role, `${at}.role`), waves: text(r.waves, `${at}.waves`) };
+    });
+  }
+  const grouped = repos.length > 0;
+  if (grouped) {
+    model.repos = repos;
+    if (typeof data.home !== "string" || !repos.some((r) => r.repo === data.home))
+      throw fail("home must be the repo of one of repos");
+    model.home = data.home;
+  } else if (given(data.home)) {
+    throw fail("home must be absent when repos is absent or empty");
+  }
+  if (given(data.planningCard)) {
+    if (!grouped) throw fail("planningCard must be absent when repos is absent or empty");
+    model.planningCard = oneLine(data.planningCard, "planningCard");
+  }
   model.originalBrief = text(data.originalBrief, "originalBrief");
-  model.waves = text(data.waves, "waves");
+  model.waves = text(data.waves, "waves", grouped ? "" : undefined);
+  if (grouped && model.waves !== "") throw fail("waves must be empty when repos is non-empty");
   if (!Array.isArray(data.issues)) throw fail("issues must be an array");
   const seen = new Set();
   model.issues = data.issues.map((e, i) => {
@@ -250,7 +338,15 @@ function validateInput(data, readBody) {
     } else {
       throw fail(`${at} holds neither body nor bodyFile`);
     }
-    return { tag: e.tag, title, labels, marker, body };
+    const row = { tag: e.tag, title, labels, marker, body };
+    if (grouped) {
+      if (typeof e.repo !== "string" || !repos.some((r) => r.repo === e.repo))
+        throw fail(`${at}.repo must be the repo of one of repos`);
+      row.repo = e.repo;
+    } else if (given(e.repo)) {
+      throw fail(`${at}.repo must be absent when repos is absent or empty`);
+    }
+    return row;
   });
   if (data.advisory !== undefined && data.advisory !== null)
     model.advisory = text(data.advisory, "advisory");
@@ -295,10 +391,23 @@ function renderPlan(model) {
   ];
   if (model.milestoneNumber !== undefined)
     out.push(`${L.number} ${model.milestoneNumber}`);
+  if (model.home !== undefined) out.push(`${L.home} ${model.home}`);
+  if (model.planningCard !== undefined) out.push(`${L.card} ${model.planningCard}`);
   out.push("", H.brief, ...toLines(model.originalBrief), H.endBrief, "");
-  out.push(H.waves, ...toLines(model.waves), "", H.issues);
-  if (model.issues.length === 0) out.push("");
-  for (const e of model.issues) out.push(headingOf(e), ...toLines(e.body), "");
+  const repos = model.repos ?? [];
+  out.push(H.waves);
+  if (repos.length === 0) out.push(...toLines(model.waves), "");
+  for (const r of repos) out.push(`${REPO_HEADING}${r.repo}`, ...toLines(r.waves), "");
+  out.push(H.issues);
+  if (repos.length === 0) {
+    if (model.issues.length === 0) out.push("");
+    for (const e of model.issues) out.push(headingOf(e), ...toLines(e.body), "");
+  }
+  for (const r of repos) {
+    out.push(`${REPO_HEADING}${r.repo}`, `${ROLE}${r.role}`, "");
+    for (const e of model.issues)
+      if (e.repo === r.repo) out.push(headingOf(e), ...toLines(e.body), "");
+  }
   if (model.advisory !== undefined)
     out.push(H.advisory, ...toLines(model.advisory), "");
   out.push(H.grounding, ...toLines(model.grounding), "");

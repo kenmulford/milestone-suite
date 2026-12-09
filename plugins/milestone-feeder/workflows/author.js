@@ -1,7 +1,7 @@
 // author: one issue-author call per tag, four at a time. Each agent writes its issue body to the run folder, so no body passes through the main session twice.
 //
 // args (a field that is missing or mistyped returns {error} naming it, and no agent is called):
-//   candidates      every candidate once, parked ones included, each the architect's object with a tag, title and sketch. A candidate's prompt gives the others as siblings { tag, title, sketch } in list order, so the args grow with the candidate count and not with candidates times rows
+//   candidates      every candidate once, parked ones included, each the architect's object with a tag, title and sketch and an optional repo, a string <owner>/<name>. A candidate's prompt gives the others as siblings { tag, title, sketch } in list order, and a sibling that holds a repo carries it as its last key, { tag, title, sketch, repo }, so the args grow with the candidate count and not with candidates times rows
 //   tags            the tags of candidates to author, each once. The result has one row per tag in this order
 //   edges           every edge string once, each starting with "<candidate tag> depends_on ". A candidate's prompt gets the strings that start with its own tag
 //   invariants      every invariant once, each an object with an applies_to list of tags. A candidate's prompt gets the invariants whose applies_to holds its tag
@@ -30,6 +30,7 @@ const ATTEMPTS = 2;
 const CLOSING = 'Think the problem through before you answer.';
 const FAILED = 'issue-author returned no usable result after one retry';
 const TAG = /^#[A-Za-z0-9]+$/;
+const REPO = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/;
 const STATUSES = ['AUTHORED', 'PRODUCT_GAP'];
 const LABELS = ['ui', 'risk:light', 'risk:heavy'];
 const ANSWERS = ['align', 'keep', 'unanswered'];
@@ -80,6 +81,7 @@ const isText = (v) => typeof v === 'string' && v.trim() !== '';
 const isLine = (v) => isText(v) && !/[\p{Cc}\u2028\u2029]/u.test(v);
 const isPath = (v) => isLine(v) && (/^\//.test(v) || /^[A-Za-z]:[\\/]/.test(v) || /^\\\\/.test(v)) && !/["$`]/.test(v);
 const isTag = (v) => typeof v === 'string' && TAG.test(v);
+const isRepo = (v) => typeof v === 'string' && REPO.test(v);
 const isTexts = (v) => Array.isArray(v) && v.every(isText);
 const oneLine = (value) => String(value).replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ').trim().slice(0, 200);
 const quote = (v) => JSON.stringify(v).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -132,6 +134,7 @@ function checkCandidates(list) {
     seen.add(key);
     if (!isText(c.title)) return `${at}.title must be a non-empty string`;
     if (!isText(c.sketch)) return `${at}.sketch must be a non-empty string`;
+    if (c.repo !== undefined && !isRepo(c.repo)) return `${at}.repo must be a string of the form <owner>/<name>, with an owner matching ^[A-Za-z0-9][A-Za-z0-9-]*$ and a name matching ^[A-Za-z0-9._-]+$`;
   }
   return null;
 }
@@ -238,7 +241,10 @@ function promptOf(c, outPath) {
   const tag = c.tag;
   const finding = args.findings === undefined ? undefined : args.findings[tag];
   const answers = args.answers ?? [];
-  const siblings = args.candidates.filter((o) => o.tag !== tag).map(({ tag: t, title, sketch }) => ({ tag: t, title, sketch }));
+  // repo goes last and only when present, so a list with no repo keeps the bytes of the prompt it always had.
+  const siblings = args.candidates
+    .filter((o) => o.tag !== tag)
+    .map(({ tag: t, title, sketch, repo }) => (repo === undefined ? { tag: t, title, sketch } : { tag: t, title, sketch, repo }));
   const edges = args.edges.filter((e) => e.startsWith(`${tag} depends_on `));
   const invariants = args.invariants.filter((v) => v.applies_to.includes(tag));
   return [

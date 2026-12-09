@@ -12,22 +12,20 @@ const {
   PLAN_NAME,
   atIssue,
   checkConfig,
+  LINK_CAP,
   createIssue,
   ensureLabels,
-  examiner,
+  findLabeledParent,
   gh,
   ghPages,
   ghWrite,
   hasNumber,
   isUndeployed,
-  matchRows,
   missingLabels,
   parsePlanFile,
-  readIssue,
   readRecord,
   recordPath,
   sortRows,
-  validIssue,
   writeArgs,
   writeText,
 } = require("./lib/deploy-core.js");
@@ -35,8 +33,6 @@ const { normBody: norm, oneLine, foldPath: fold, readText } = require("./lib/tex
 
 const ROADMAP_NAME = /^roadmap-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
 const PLAN_PATH = /^\.milestone-feeder\/(plan-[a-z0-9]+(?:-[a-z0-9]+)*\.md)$/;
-// The sub-issues endpoint refuses a parent's hundred-and-first link.
-const LINK_CAP = 100;
 
 // The manifest is read through roadmap.js only; a rejection prints what `roadmap.js parse` prints.
 function readManifest(file) {
@@ -105,21 +101,6 @@ function recordedMilestone(entry) {
 function orderChildren(lists) {
   const ordered = [...lists.map((l) => l[0]).filter((n) => n !== undefined), ...lists.flatMap((l) => l.slice(1))];
   return [...new Set(ordered)];
-}
-
-// The receipt issue and each `md-epic` issue with the exact title are read by `examine`, and an outside one is never matched.
-function findParent(manifest) {
-  const listed = ghPages("issues?labels=md-epic&state=all", validIssue, "gh api issues md-epic").filter((i) => i.pull_request === undefined);
-  const receipt = manifest.parentIssue;
-  let candidates = listed;
-  if (receipt !== undefined && !listed.some((i) => i.number === receipt)) {
-    // A 404 is a deleted parent: no receipt, so a new parent is made.
-    const item = readIssue(receipt, true);
-    if (item !== null && item.pull_request === undefined) candidates = [...listed, item];
-  }
-  const row = { tag: "parent", title: manifest.parentTitle };
-  const found = matchRows([row], receipt === undefined ? {} : { parent: { number: receipt, receipt: true } }, candidates, examiner(Object.create(null))).get("parent");
-  return found === undefined ? null : { number: found.candidate.number, state: found.candidate.state, body: found.facts.body };
 }
 
 // A 404 answers that the issue has no parent; any other failure is not an answer.
@@ -205,7 +186,7 @@ function runRoadmapDeploy(file, adopt, deployPlan) {
     throw new DeployError(4, `deploy: cannot render the md-epic-order block: ${oneLine(err.message)}`);
   }
   const body = `${manifest.parentIntro}\n\n${block}`;
-  const found = findParent(manifest);
+  const found = findLabeledParent("md-epic", manifest.parentIssue, manifest.parentTitle);
   if (found !== null && found.state === "closed") {
     process.stdout.write(`parent\t${found.number}\tclosed\n`);
     throw new DeployError(4, `deploy: parent #${found.number} is closed; it is not reopened and gets no write`);

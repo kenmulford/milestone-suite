@@ -127,6 +127,59 @@ test("the README states that autoHandoff off stops the handoff", () => {
   has(readme(), '`autoHandoff: "off"` stops the handoff to the driver.');
 });
 
+test("the README describes cross-repo briefs, from the Repos section to the parent card", () => {
+  const text = readme();
+  const headings = text.split("\n").filter((l) => l.startsWith("## "));
+  const at = headings.indexOf("## Cross-repo briefs");
+  assert.ok(at > 0, "missing: ## Cross-repo briefs");
+  assert.equal(headings[at - 1], "## file", "wrong: the section does not follow ## file");
+  assert.equal(headings[at + 1], "## Configuration", "wrong: the section is not followed by ## Configuration");
+  const section = sectionOf(text, "Cross-repo briefs");
+  assert.ok(!/[–—]/.test(section), "wrong: the section holds a dash sentence mark");
+  for (const statement of [
+    "A brief whose last section is `## Repos` plans work in several repos, with one line `- <owner>/<name>` per repo in build order.",
+    "The home repo is the repo the feeder runs in and must be listed, because it holds the parent issue.",
+    "`## Repos` may end with one line `Planning card: <url>`, the Trello card the work was planned on, because the parent card links back to it.",
+    "`repos.js` prints one `stop` line and exits 1 when a listed repo has another owner than the home repo, when the home repo is not listed and when the planning card is not a Trello card URL.",
+    "- `<owner>/<name> has another owner, so GitHub cannot link its issues to the parent.`",
+    "- `<owner>/<name> is the home repo and is not listed in the Repos section.`",
+    "- `Planning card is not a Trello card URL: <url>`",
+    "A brief with no `## Repos` section plans one repo exactly as before, and with the home repo's `integrations.trello.boardId` unset `create` makes no parent card and prints no Trello line for it.",
+    "The plan file groups the rows of each repo under one `### Repo: <owner>/<name>` heading with a `Role:` line, and every repo's milestone has the same title, because the review reads one plan.",
+    "`create` deploys each repo in `## Repos` order with `--repo <owner>/<name>` on every `gh` call, then the parent issue in the home repo, then the parent card.",
+    "A rerun creates only what is missing, because the deploy record keeps one entry per repo.",
+    "The parent issue is titled the milestone title, carries the label `md-cross-repo`, holds the plan's goal and the `## Repos` list, and links every deployed issue as a sub-issue up to 100, printing the count left out as `<n> left out`.",
+    '`Run /milestone-driver:solve-milestone "<title>" in <owner>/<name>.`',
+    "For each repo other than the home repo that has rows,",
+    "it hands the home repo's milestone to the driver when the home repo has rows, because the driver works in the repo of its session.",
+    "`autoHandoff` set to `off`, or a parked or skipped row in any repo, starts nothing and prints no `Run` line.",
+    "With no driver installed `create` prints its one line saying so, and the `Run` lines still print, because each names a command for later.",
+    '`🔴 deploy parent exited <code>; fix what it printed and run /milestone-feeder:create "<plan file>" again`',
+    "A failed `deploy.js parent`, a closed parent included,",
+    "makes no parent card and starts no driver, while the repo cards already made stay.",
+    "The parent card is named `Parent: <title>`, is made last in the `lists.queue` list of the home repo's board, and holds as its description the output of `deploy.js parent-card`:",
+    "the parent issue's URL, the planning card's URL when the brief names one, the plan's goal and a table with one row per repo giving its `Role:` line, its milestone card URL and its milestone URL.",
+    "It carries one label per repo named exactly the repo's `<name>`, found on the board by exact name or created when the session has a tool for it, and otherwise `Trello: no label \"<name>\" on the board` is printed and the card is made without it.",
+    "It carries the home repo's custom-field value only, because a custom field holds one value and a label per repo shows the card under every repo it spans.",
+    "The parent card's URL is the final line of the parent issue's body, which a rerun reads to find the card again.",
+    "No step moves the parent card.",
+    "Each repo's milestone card is made from that repo's own `integrations.trello` settings and moved by that repo's driver as before.",
+  ])
+    has(section, statement);
+
+  const lastOfCreate = sectionOf(text, "create").trimEnd().split("\n\n").at(-1);
+  assert.equal(
+    lastOfCreate,
+    "A brief that ends in a `## Repos` section also deploys the other repos, the parent issue and the parent card, which the `## Cross-repo briefs` section below describes.",
+  );
+  const plugin = sectionOf(text, "What is in the plugin");
+  const bullet = (start) => plugin.split("\n").find((l) => l.startsWith(start)) ?? assert.fail(`missing: bullet ${start}`);
+  const deploy = bullet("- `deploy.js`, the only writer to GitHub");
+  for (const name of ["`backlink` (and the flag `--repo`)", "`parent`", "`parent-card`"]) has(deploy, name);
+  has(bullet("- `config.js`"), "`repos.js`");
+  assert.ok(bullet("- `config.js`").endsWith("which read, order and check."), "wrong: the config.js bullet");
+});
+
 test("the README has no Codex heading", () => {
   const headings = readme()
     .split("\n")

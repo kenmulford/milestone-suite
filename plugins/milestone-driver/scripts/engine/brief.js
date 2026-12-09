@@ -18,9 +18,10 @@ const BODIES = "bodies.json";
 const sha256 = (text) => crypto.createHash("sha256").update(text, "utf8").digest("hex");
 const byNumber = (a, b) => a - b;
 
-// The numbers a `Depends on` line names, outside a fenced code block: after white space and a list marker, `Depends on`, then `#<n>` up to the first other word.
+// What a `Depends on` line names, outside a fenced code block: after white space and a list marker, `Depends on`, then `#<n>` or `<owner>/<name>#<n>` up to the first other word. `numbers` are the same-repo issues and `foreign` the issues of another repo, so `edges` never holds a number that is not this repo's. The owner and name patterns are the ones GitHub allows, with `.` and `..` refused because the name goes into an API path.
 function parseEdges(number, body) {
   const found = new Set();
+  const other = new Map();
   let fence = null;
   for (const line of String(body ?? "").split(/\r?\n/)) {
     const f = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
@@ -37,12 +38,30 @@ function parseEdges(number, body) {
     let rest = m[1];
     for (;;) {
       const n = /^(?:[ \t,;:]|and\b|&)*#([1-9]\d*)(?!\w)/.exec(rest);
-      if (n === null) break;
-      if (Number(n[1]) !== number) found.add(Number(n[1]));
-      rest = rest.slice(n[0].length);
+      if (n !== null) {
+        if (Number(n[1]) !== number) found.add(Number(n[1]));
+        rest = rest.slice(n[0].length);
+        continue;
+      }
+      const x = /^(?:[ \t,;:]|and\b|&)*([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+)#([1-9]\d*)(?!\w)/.exec(rest);
+      if (x === null || x[2] === "." || x[2] === "..") break;
+      // An issue of another repo keeps its own number even when it equals this issue's: it is not a reference to itself.
+      other.set(`${x[1]}/${x[2]}#${x[3]}`, { repo: `${x[1]}/${x[2]}`, number: Number(x[3]) });
+      rest = rest.slice(x[0].length);
     }
   }
-  return [...found].sort(byNumber);
+  const foreign = [...other.values()].sort((a, b) => (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : a.number - b.number));
+  return { numbers: [...found].sort(byNumber), foreign };
+}
+
+// The state of an issue of another repo. A read that fails or prints anything but open or closed is "unknown", because the driver holds an issue whose dependency it cannot read and never builds it on a guess.
+function foreignState(repo, { repo: slug, number }) {
+  try {
+    return ghJson(repo, ["api", `repos/${slug}/issues/${number}`, "--jq", "{state: .state}"], (v) => isObject(v) && (v.state === "open" || v.state === "closed")).state;
+  } catch (err) {
+    if (!(err instanceof ProbeError)) throw err;
+    return "unknown";
+  }
 }
 
 function usageProblem(args) {
@@ -174,16 +193,43 @@ function brief(repo, config, args) {
   const facts = new Map();
   const outside = [];
   const edges = [];
+  const waits = [];
+  const states = new Map();
+  // The owner comes from the same placeholder path every other read of the run uses, so a transfer or a fork gives one answer with them. It is read once, on the first reference a writer made, and a failed read leaves it unknown, so no reference matches.
+  let homeOwner;
+  const sameOwner = (slug) => {
+    if (homeOwner === undefined) {
+      try {
+        homeOwner = ghJson(repo, ["api", "repos/{owner}/{repo}", "--jq", "{owner: .owner.login}"], (v) => isObject(v) && typeof v.owner === "string" && v.owner !== "").owner.toLowerCase();
+      } catch (err) {
+        if (!(err instanceof ProbeError)) throw err;
+        homeOwner = null;
+      }
+    }
+    return homeOwner !== null && slug.split("/")[0].toLowerCase() === homeOwner;
+  };
   let omitted = 0;
   for (const item of open) {
     const { f, isOut, login, writes } = examine(repo, item, permissions);
     const shown = f.comments.filter((c) => writes(c.author));
     omitted += f.comments.length - shown.length;
     // `examine` read the editor's permission already, so this adds no gh call.
-    facts.set(item.number, { shown, isOut, title: f.title, body: f.body, editorWrites: writes(f.editor) });
+    const editorWrites = writes(f.editor);
+    facts.set(item.number, { shown, isOut, title: f.title, body: f.body, editorWrites });
     if (isOut) outside.push({ number: item.number, login });
-    const dependsOn = parseEdges(item.number, f.body);
+    const { numbers: dependsOn, foreign } = parseEdges(item.number, f.body);
     if (dependsOn.length > 0) edges.push({ issue: item.number, dependsOn });
+    // `open` is ascending by number and `foreign` sorted, so `waits` is in the documented order, and each reference is read once. The read runs with the operator's token, so only a writer's text may steer it, and only to the owner of the repo the run reads: any other reference is "unknown" and holds the issue. An unedited body has no editor, so `editorWrites` is false for it and only an edit asks for it.
+    const trusted = !isOut && (f.lastEditedAt === null || editorWrites);
+    for (const ref of foreign) {
+      const key = `${ref.repo}#${ref.number}`;
+      let state = "unknown";
+      if (trusted && sameOwner(ref.repo)) {
+        if (!states.has(key)) states.set(key, foreignState(repo, ref));
+        state = states.get(key);
+      }
+      waits.push({ issue: item.number, repo: ref.repo, number: ref.number, state });
+    }
   }
 
   // Everything is computed above and read below before the first write.
@@ -241,6 +287,7 @@ function brief(repo, config, args) {
     issues: open.map((i) => ({ number: i.number, labels: i.labels.map((l) => l.name) })),
     folded: [...folded].sort(byNumber),
     edges,
+    waits,
     changed,
     restated: restatedList,
     outside,

@@ -13,13 +13,17 @@ const {
   PLAN_NAME,
   APPLIED,
   POSITIVE_INT,
+  LINK_CAP,
   QUERY,
   BUG_LABEL,
+  CROSS_REPO_LABEL,
   sha256,
   parseFlags,
   nonEmpty,
+  withRepo,
   gh,
   ghWrite,
+  ghPages,
   atIssue,
   writeArgs,
   validMilestone,
@@ -30,6 +34,7 @@ const {
   examiner,
   readExamined,
   matchRows,
+  findLabeledParent,
   priorEntryFor,
   rewriteTags,
   findTags,
@@ -48,16 +53,17 @@ const {
   missingLabels,
   ensureLabels,
   labelsOf,
+  parsePlanFile,
+  sortRows,
   planSlug,
+  checkRepoGroups,
   loadPlan,
   resolveMilestone,
   isUndeployed,
 } = require("./lib/deploy-core.js");
 const { spawnTool } = require("./lib/spawn.js");
-const { stripBom, normBody: norm, CONTROL, oneLine, foldPath: fold, readText } = require("./lib/text.js");
+const { stripBom, normBody: norm, CARD_URL, CONTROL, oneLine, foldPath: fold, isObject, isRepoName, readText } = require("./lib/text.js");
 
-// A card URL is written into a milestone description as the contract's comment line, so it cannot hold a space, a query or the comment's own closing.
-const CARD_URL = /^https:\/\/trello\.com\/c\/[A-Za-z0-9]+(?:\/[A-Za-z0-9._~%-]*)?$/;
 const NO_QUESTION = "no question recorded";
 
 // ---- parked and skipped rows
@@ -122,7 +128,7 @@ function parseDeployArgs(args) {
 function runDeploy(args) {
   const { file, adopt } = parseDeployArgs(args);
   if (path.basename(file).startsWith("roadmap-")) return runRoadmapDeploy(file, adopt, deployPlan);
-  const r = deployPlan(file, adopt);
+  const r = deployPlan(file, adopt, { repoGroups: true });
   process.stdout.write(r.out);
   process.stderr.write(r.err);
   return r.code;
@@ -141,21 +147,104 @@ function deployPlan(file, adopt, context = {}) {
 
 const deployEntry = (entry, context) => deployRoadmapEntry(entry, context, deployPlan);
 
+const redLinesOf = (plan, parked, slug) =>
+  plan.issues.filter((i) => parked.has(i.tag)).map((i) => `🔴 ${i.tag} ${oneLine(i.title)}: ${questionFor(i.tag, slug)}`);
+
 function deployRun(file, adopt, context, warnings) {
-  const { slug, plan, recordFile, prior, priorBody, parked, skipped, rows, planTags } = loadPlan(file, context);
-  const redLines = plan.issues
-    .filter((i) => parked.has(i.tag))
-    .map((i) => `🔴 ${i.tag} ${oneLine(i.title)}: ${questionFor(i.tag, slug)}`);
+  const loaded = loadPlan(file, context);
+  if (loaded.repos !== undefined) return deployRepos(loaded, adopt, warnings);
+  const { slug, plan, recordFile, parked } = loaded;
+  const redLines = redLinesOf(plan, parked, slug);
+  const permissions = Object.create(null);
+  const done = deployUnit(loaded, {
+    adopt,
+    warnings,
+    permissions,
+    redLines,
+    cache: context,
+    comment: () => planComment(plan, redLines, permissions, warnings),
+    save: (entry) => writeRecord(recordFile, entry),
+  });
+  const err = warnings.join("") + done.remaining.join("");
+  return done.remaining.length > 0
+    ? { code: 4, out: done.printed, err, adoptable: [], ids: done.ids }
+    : { code: 0, out: `${done.printed}clean\n`, err, adoptable: [], ids: done.ids };
+}
+
+// The lines of an exit 3, each naming the repo whose milestone it offers.
+const namedLines = (text, repo) =>
+  text
+    .split("\n")
+    .filter((l) => l !== "")
+    .map((l) => `${repo}: ${l}\n`)
+    .join("");
+
+// Each repo of a plan with repo groups is deployed by `deployUnit` under its own scope, in `## Repos` order, and the run stops at the first repo that ends in anything but clean, so no later repo is touched and a rerun resumes there. What the stopped repo printed before it ended stays on stdout, after the repo lines and rows before it.
+function deployRepos(loaded, adopt, warnings) {
+  const { slug, plan, recordFile, record, repos } = loaded;
+  const red = new Map(repos.map((u) => [u.repo, redLinesOf(u.plan, u.parked, slug)]));
+  const permissions = new Map(repos.map((u) => [u.repo, Object.create(null)]));
+  // The epic is read once, in the home repo, before any repo's first write, and its comment holds the red lines of every repo.
+  const posting = withRepo(plan.home, () => planComment(plan, [...red.values()].flat(), permissions.get(plan.home), warnings));
+  // One milestone number cannot name a milestone in each repo, so the flag names one of the first repo that has none, else of the first.
+  const target = (repos.find((u) => u.prior === null || u.prior.milestone === null) ?? repos[0]).repo;
+  let out = "";
+  for (const [at, u] of repos.entries()) {
+    const head = `repo\t${u.repo}\n`;
+    let done;
+    try {
+      done = withRepo(u.repo, () =>
+        deployUnit(u, {
+          cross: crossRefs(plan, repos.slice(0, at), record, u),
+          adopt: u.repo === target ? adopt : undefined,
+          warnings,
+          permissions: permissions.get(u.repo),
+          redLines: red.get(u.repo),
+          // A milestone list read from one repo says nothing of another.
+          cache: {},
+          comment: () => (u.repo === plan.home ? posting : null),
+          save: (entry) => {
+            record.repos[u.repo] = { ...record.repos[u.repo], ...entry };
+            writeRecord(recordFile, record);
+          },
+        }),
+      );
+    } catch (err) {
+      if (err instanceof DeployError) err.out = `${out}${head}${err.code === 3 ? namedLines(err.out, u.repo) : err.out}`;
+      throw err;
+    }
+    out += head + done.printed;
+    if (done.remaining.length > 0) return { code: 4, out, err: warnings.join("") + done.remaining.join(""), adoptable: [], ids: new Map() };
+  }
+  return { code: 0, out: `${out}clean\n`, err: warnings.join(""), adoptable: [], ids: new Map() };
+}
+
+// The cross-repo references of one repo's rows: `keys` holds `<owner>/<name>#<tag>` and the bare tag for every built row of another repo, so a reference left in a text is found, and `numbers` the number the record of each earlier repo holds for its row, so a reference to a later repo or to a row with no number is left as written. The bare tag is only found, never rewritten, because `sortRows` already counts it as a dependency while the driver reads `#A` as no issue number. Read after the earlier repos are saved, because the record is that repo's own entry.
+function crossRefs(plan, earlier, record, unit) {
+  const keys = plan.issues
+    .filter((i) => i.repo !== unit.repo && !unit.parked.has(i.tag) && !unit.skipped.has(i.tag))
+    .flatMap((i) => [`${i.repo}${i.tag}`, i.tag]);
+  const numbers = new Map();
+  for (const e of earlier) {
+    const issues = Object.hasOwn(record.repos, e.repo) ? record.repos[e.repo].issues : {};
+    for (const row of e.rows) if (Object.hasOwn(issues, row.tag)) numbers.set(`${e.repo}${row.tag}`, issues[row.tag].number);
+  }
+  return { keys, numbers };
+}
+
+// One plan, or one repo of a plan, from its reads to its record entry. `save` writes the entry `{ milestone, clean, issues }`, `comment` answers the epic comment to post and `cache` holds the milestone list of the repo. `cross` holds the cross-repo references of a plan with repo groups.
+function deployUnit(unit, { adopt, warnings, permissions, redLines, cache, comment: getComment, save, cross = { keys: [], numbers: new Map() } }) {
+  const { plan, prior, priorBody, parked, skipped, rows, planTags } = unit;
+  const tags = new Set([...planTags, ...cross.keys]);
 
   // Every read finishes before the first write.
-  context.milestones ??= readMilestones();
-  const resolved = resolveMilestone(plan, prior, context.milestones, adopt);
+  cache.milestones ??= readMilestones();
+  const resolved = resolveMilestone(plan, prior, cache.milestones, adopt);
   const candidates = resolved.milestone === null ? [] : (resolved.issues ?? readIssues(resolved.milestone.number));
-  const permissions = Object.create(null);
   const matched = matchRows(rows, prior?.issues ?? {}, candidates, examiner(permissions));
   const toCreate = rows.filter((r) => !matched.has(r.tag));
   const missing = missingLabels(labelsOf(toCreate));
-  const comment = planComment(plan, redLines, permissions, warnings);
+  const comment = getComment();
 
   const entries = new Map();
   const ids = new Map();
@@ -172,7 +261,7 @@ function deployRun(file, adopt, context, warnings) {
   }
   let milestoneNumber = resolved.milestone === null ? null : resolved.milestone.number;
   const persist = (clean = false) =>
-    writeRecord(recordFile, {
+    save({
       milestone: milestoneNumber,
       clean,
       issues: Object.fromEntries(plan.issues.filter((i) => entries.has(i.tag)).map((i) => [i.tag, entries.get(i.tag)])),
@@ -183,7 +272,7 @@ function deployRun(file, adopt, context, warnings) {
   let liveDescription;
   if (milestoneNumber === null) {
     milestoneNumber = createMilestone(plan);
-    context.milestones.push({ number: milestoneNumber, title: plan.milestoneTitle, state: "open", description: plan.waves });
+    cache.milestones.push({ number: milestoneNumber, title: plan.milestoneTitle, state: "open", description: plan.waves });
     liveDescription = plan.waves;
     persist();
   } else {
@@ -199,7 +288,7 @@ function deployRun(file, adopt, context, warnings) {
     persist();
   }
 
-  const numbers = new Map(rows.map((r) => [r.tag, entries.get(r.tag).number]));
+  const numbers = new Map([...rows.map((r) => [r.tag, entries.get(r.tag).number]), ...cross.numbers]);
   const status = new Map();
   const holds = [];
   for (const row of rows) {
@@ -210,7 +299,7 @@ function deployRun(file, adopt, context, warnings) {
     const where = `issue #${entry.number}`;
     if (!made && matched.get(row.tag).candidate.state === "closed") {
       status.set(row.tag, "closed");
-      warnings.push(closedWarning(entry.number, live, planTags));
+      warnings.push(closedWarning(entry.number, live, tags));
     } else if (norm(live) === norm(target)) {
       entry.body = target;
       status.set(row.tag, made ? "created" : "matched");
@@ -242,15 +331,12 @@ function deployRun(file, adopt, context, warnings) {
     holds.push({ where: `the hand checks comment of issue #${number}`, text });
   }
 
-  const remaining = holds.flatMap((h) => findTags(h.text, planTags).map((f) => `deploy: plan tag ${f.tag} is left in ${h.where}, line ${f.line}\n`));
+  const remaining = holds.flatMap((h) => findTags(h.text, tags).map((f) => `deploy: plan tag ${f.tag} is left in ${h.where}, line ${f.line}\n`));
   persist(remaining.length === 0);
   const cell = (i) =>
     parked.has(i.tag) ? "\tparked" : skipped.has(i.tag) ? "\tskipped" : `${entries.get(i.tag).number}\t${status.get(i.tag)}`;
   const printed = redLines.map((l) => `${l}\n`).join("") + plan.issues.map((i) => `${i.tag}\t${cell(i)}\n`).join("");
-  const err = warnings.join("") + remaining.join("");
-  return remaining.length > 0
-    ? { code: 4, out: printed, err, adoptable: [], ids }
-    : { code: 0, out: `${printed}clean\n`, err, adoptable: [], ids };
+  return { printed, remaining, ids };
 }
 
 // ---- read-body
@@ -354,27 +440,182 @@ function runPending(args) {
 
 // ---- backlink
 
+// The milestone number of the record the back-link is read from and written to: the record's own, or with `--repo` the one of that repo's entry. A record of a plan with repo groups has no milestone of its own, so it needs the flag, and a plain record has no entry to name.
+function backlinkMilestone(record, file, repo) {
+  const grouped = record !== null && Object.hasOwn(record, "repos");
+  if (grouped && repo === undefined)
+    throw new DeployError(2, `deploy: the deploy record of ${fold(file)} holds repos, so --repo <owner>/<name> names one`);
+  const entry = grouped ? (Object.hasOwn(record.repos, repo) ? record.repos[repo] : undefined) : record;
+  if (repo !== undefined && (!grouped || entry === undefined))
+    throw new DeployError(2, `deploy: --repo ${repo} names no entry of the deploy record of ${fold(file)}`);
+  if (entry === null || entry.milestone === null)
+    throw new DeployError(2, `deploy: no milestone number in the deploy record of ${fold(file)}${repo === undefined ? "" : ` for ${repo}`}`);
+  return entry.milestone;
+}
+
 function runBacklink(args) {
-  if (args.length < 1 || args.length > 2 || args[0].startsWith("--")) throw new DeployError(2, USAGE);
-  const [file, url] = args;
+  const { flags, positionals } = parseFlags(args, { "--repo": { test: isRepoName } });
+  if (positionals.length < 1 || positionals.length > 2) throw new DeployError(2, USAGE);
+  const [file, url] = positionals;
+  const repo = flags.get("--repo");
   if (url !== undefined && !CARD_URL.test(url)) throw new DeployError(2, `deploy: not a Trello card URL: ${oneLine(url)}`);
-  const record = readRecord(recordPath(planSlug(file)));
-  if (record === null || record.milestone === null)
-    throw new DeployError(2, `deploy: no milestone number in the deploy record of ${fold(file)}`);
-  const live = gh(["api", `${API}milestones/${record.milestone}`], { check: validMilestone });
-  const description = norm(live.description ?? "");
-  const found = backLinkPattern().exec(description.split("\n").at(-1));
-  if (url === undefined) {
-    if (found !== null) process.stdout.write(`${found[1]}\n`);
+  const milestone = backlinkMilestone(readRecord(recordPath(planSlug(file))), file, repo);
+  const run = () => {
+    const live = gh(["api", `${API}milestones/${milestone}`], { check: validMilestone });
+    const description = norm(live.description ?? "");
+    const found = backLinkPattern().exec(description.split("\n").at(-1));
+    if (url === undefined) {
+      if (found !== null) process.stdout.write(`${found[1]}\n`);
+      return 0;
+    }
+    if (found !== null) return 0;
+    const line = backLinkTemplate().replace("<card-url>", () => url);
+    ghWrite(
+      writeArgs(`milestones/${milestone}`, "PATCH"),
+      { description: description === "" ? line : `${description}\n\n${line}` },
+      "back-link write",
+    );
     return 0;
-  }
-  if (found !== null) return 0;
-  const line = backLinkTemplate().replace("<card-url>", () => url);
-  ghWrite(
-    writeArgs(`milestones/${record.milestone}`, "PATCH"),
-    { description: description === "" ? line : `${description}\n\n${line}` },
-    "back-link write",
+  };
+  return repo === undefined ? run() : withRepo(repo, run);
+}
+
+// ---- parent
+
+const issueUrl = (repo, n) => `https://github.com/${repo}/issues/${n}`;
+
+// The goal, then the repos in `## Repos` order.
+const parentBody = (plan) => `${plan.goal}\n\n## Repos\n\n${plan.repos.map((r) => `- ${r.repo}`).join("\n")}`;
+
+// The computed body, then one blank line and the live final line when that is a Trello back-link, else the line of the card URL when one is given, so a body write never drops a back-link.
+function parentTarget(body, live, card) {
+  const last = norm(live).split("\n").at(-1);
+  if (backLinkPattern().test(last)) return `${body}\n\n${last}`;
+  return card === undefined ? body : `${body}\n\n${backLinkTemplate().replace("<card-url>", () => card)}`;
+}
+
+// The URL of each deployed issue, repos in `## Repos` order and each repo's issues in record order. A parked or skipped row keeps its record entry to stay held, and is no child.
+function parentLinks(plan, record) {
+  const built = new Set(sortRows(plan).rows.map((r) => `${r.repo}${r.tag}`));
+  const urls = plan.repos.flatMap(({ repo }) => {
+    const issues = Object.hasOwn(record.repos, repo) ? record.repos[repo].issues : {};
+    return Object.entries(issues)
+      .filter(([tag]) => built.has(`${repo}${tag}`))
+      .map(([, e]) => issueUrl(repo, e.number));
+  });
+  return [...new Set(urls)];
+}
+
+// GitHub's names are case-insensitive and `html_url` carries the canonical case, while the plan writes a repo as the brief spells it, so both sides are compared in lower case; a link that looked missing would be added again and refused.
+const linkKey = (url) => url.toLowerCase();
+const linkedUrls = (n) =>
+  new Set(
+    ghPages(`issues/${n}/sub_issues`, (i) => isObject(i) && typeof i.html_url === "string", `gh api issues/${n}/sub_issues`).map((i) => linkKey(i.html_url)),
   );
+
+function addSubIssue(parent, url, home) {
+  const r = spawnTool("gh", ["issue", "edit", String(parent), "--repo", home, "--add-sub-issue", url]);
+  if (!r.ok) throw new DeployError(4, `deploy: link ${url} to parent #${parent}: ${oneLine(r.problem)}`);
+}
+
+// Every read finishes before the first write. The record keeps `parent` as soon as the issue exists, so a failed link leaves a rerun that adds only the links it lacks, and a closed parent is never reopened or written.
+function runParent(args) {
+  const { positionals } = parseFlags(args, {});
+  if (positionals.length < 1 || positionals.length > 2 || positionals[0] === "") throw new DeployError(2, USAGE);
+  const [file, card] = positionals;
+  if (card !== undefined && !CARD_URL.test(card)) throw new DeployError(2, `deploy: not a Trello card URL: ${oneLine(card)}`);
+  const recordFile = recordPath(planSlug(file));
+  const plan = parsePlanFile(file);
+  if (plan.repos === undefined) throw new DeployError(2, `deploy: ${fold(file)} has no repo groups`);
+  checkRepoGroups(file, plan, { repoGroups: true });
+  const record = readRecord(recordFile);
+  if (record === null || !Object.hasOwn(record, "repos") || Object.keys(record.repos).length === 0)
+    throw new DeployError(2, `deploy: no deployed repos in the deploy record of ${fold(file)}`);
+  const links = parentLinks(plan, record);
+  const body = parentBody(plan);
+
+  return withRepo(plan.home, () => {
+    const found = findLabeledParent(CROSS_REPO_LABEL.name, record.parent, plan.milestoneTitle);
+    if (found !== null && found.state === "closed") {
+      process.stdout.write(`parent\t${found.number}\tclosed\n`);
+      throw new DeployError(4, `deploy: parent #${found.number} is closed; it is not reopened and gets no write`);
+    }
+    const listed = found === null ? new Set() : linkedUrls(found.number);
+    const missing = found === null ? missingLabels([CROSS_REPO_LABEL.name]) : [];
+
+    let parent;
+    let status;
+    if (found === null) {
+      ensureLabels(missing);
+      const fields = { title: plan.milestoneTitle, body: parentTarget(body, "", card), labels: [CROSS_REPO_LABEL.name] };
+      parent = createIssue(fields, "parent create").number;
+      status = "created";
+    } else {
+      parent = found.number;
+      status = "matched";
+      const target = parentTarget(body, found.body, card);
+      if (norm(found.body) !== norm(target)) ghWrite(writeArgs(`issues/${parent}`, "PATCH"), { body: target }, `parent body (issue #${parent})`);
+    }
+    if (record.parent !== parent) {
+      record.parent = parent;
+      writeRecord(recordFile, record);
+    }
+
+    let count = listed.size;
+    let left = 0;
+    for (const url of links) {
+      if (listed.has(linkKey(url))) continue;
+      if (count >= LINK_CAP) {
+        left++;
+        continue;
+      }
+      addSubIssue(parent, url, plan.home);
+      count++;
+    }
+    process.stdout.write(`${left > 0 ? `${left} left out\n` : ""}parent\t${parent}\t${status}\nclean\n`);
+    return 0;
+  });
+}
+
+// ---- parent-card
+
+// A cell ends at a bare pipe.
+const cell = (text) => text.replaceAll("|", "\\|");
+
+// The card URL of a milestone, which is the final line of its description when that line is the Trello back-link.
+function milestoneCard(repo, n) {
+  const live = withRepo(repo, () => gh(["api", `${API}milestones/${n}`], { check: validMilestone }));
+  const found = backLinkPattern().exec(norm(live.description ?? "").split("\n").at(-1));
+  return found === null ? "" : found[1];
+}
+
+// Prints the Trello description of the parent card from the record and the milestones as they now are, and writes nothing. Every read finishes before the first line is printed, so a failed read prints nothing.
+function runParentCard(args) {
+  const { positionals } = parseFlags(args, {});
+  if (positionals.length !== 1) throw new DeployError(2, USAGE);
+  const [file] = positionals;
+  const recordFile = recordPath(planSlug(file));
+  const plan = parsePlanFile(file);
+  if (plan.repos === undefined) throw new DeployError(2, `deploy: no repo groups in ${fold(file)}`);
+  const bad = plan.repos.find((r) => !isRepoName(r.repo));
+  if (bad !== undefined) throw new DeployError(2, `deploy: not a repo name: ${oneLine(bad.repo)}`);
+  const record = readRecord(recordFile);
+  if (record === null || record.parent === undefined) throw new DeployError(2, `deploy: no parent issue number in the deploy record of ${fold(file)}`);
+  const milestones = plan.repos.map(({ repo }) => {
+    const entry = Object.hasOwn(record, "repos") && Object.hasOwn(record.repos, repo) ? record.repos[repo] : undefined;
+    if (entry === undefined || entry.milestone === null)
+      throw new DeployError(2, `deploy: no milestone number in the deploy record of ${fold(file)} for ${repo}`);
+    return entry.milestone;
+  });
+
+  const rows = plan.repos.map(({ repo, role }, i) => {
+    const card = milestoneCard(repo, milestones[i]);
+    return `| ${repo} | ${cell(role)} | ${cell(card)} | https://github.com/${repo}/milestone/${milestones[i]} |`;
+  });
+  const links = [`Parent issue: ${issueUrl(plan.home, record.parent)}`];
+  if (plan.planningCard !== undefined) links.push(`Planning card: ${plan.planningCard}`);
+  const table = ["| Repo | Role | Milestone card | Milestone |", "| --- | --- | --- | --- |", ...rows];
+  process.stdout.write(`${[links.join("\n"), `Summary: ${plan.goal}`, table.join("\n")].join("\n\n")}\n`);
   return 0;
 }
 
@@ -450,6 +691,8 @@ const SUBCOMMANDS = {
   deploy: runDeploy,
   pending: runPending,
   backlink: runBacklink,
+  parent: runParent,
+  "parent-card": runParentCard,
   "read-body": runReadBody,
   "apply-body": runApplyBody,
   file: runFile,

@@ -439,6 +439,36 @@ test("README states how epics are driven, parked and stopped", () => {
   for (const gone of ["ended with no merge", "counts as shipped"]) assert.ok(!text.includes(gone), `wrong: stale epic statement: ${gone}`);
 });
 
+test("README states what the driver builds and holds for a cross-repo milestone, and the Start section points to it", () => {
+  const text = readme();
+  const headings = text.split("\n").filter((l) => l.startsWith("## "));
+  const at = headings.indexOf("## Cross-repo milestones");
+  assert.ok(at > 0, "missing: ## Cross-repo milestones");
+  assert.equal(headings[at - 1], "## Epics", "wrong: the section does not follow ## Epics");
+  assert.equal(headings[at + 1], "## Process check", "wrong: the section is not followed by ## Process check");
+  const section = sectionOf(text, "Cross-repo milestones");
+  for (const statement of [
+    "A brief whose last section is `## Repos` makes the feeder deploy one milestone per listed repo with the same title, and one parent issue in the home repo.",
+    "The driver builds only the milestone of the repo its session runs in, because the driver works in the repo of its session.",
+    '`Run /milestone-driver:solve-milestone "<title>" in <owner>/<name>.`',
+    "it is run in a session of that repo",
+    "`## Repos` may end with `Planning card: <url>`.",
+    "The parent card named `Parent: <title>` links the parent issue, the planning card and each repo's milestone card, and no driver moves it, because each driver finds its card by the back-link in the description of its own milestone.",
+    "An issue whose body holds `Depends on <owner>/<name>#<n>` waits on that issue of an earlier repo.",
+    "`engine.js brief` reads its state with `gh api repos/<owner>/<name>/issues/<n> --jq .state`",
+    "`solve-milestone` holds an issue whose dependency is not closed, as it holds an issue changed after its triage, because building ahead of an unknown dependency can ship a client before its API.",
+    "`Notice: #<n> waits on <owner>/<name>#<m>, which is open.`",
+    "`Notice: #<n> waits on <owner>/<name>#<m>, whose state could not be read.`",
+    "A same-repo dependent is held by the existing `dependsOn` rule, and `solve-issue` follows the same steps.",
+  ])
+    has(section, statement);
+  const start = sectionOf(text, "Start").trimEnd().split("\n\n").at(-1);
+  assert.equal(
+    start,
+    "A milestone deployed from a cross-repo brief is built one repo at a time, and the `## Cross-repo milestones` section says what to run in each repo and what the driver holds.",
+  );
+});
+
 test("README and CHANGELOG say when a pull request with no checks merges, and the PermissionRequest row names auto mode", () => {
   const text = readme();
   has(text, "A different head ends with one red line, and red gets one more `fix`.");

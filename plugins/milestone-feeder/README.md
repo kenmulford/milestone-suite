@@ -61,6 +61,8 @@ With `integrations.trello.boardId` set, `create` adds one Trello card with a che
 
 A clean deploy with no parked row starts `/milestone-driver:solve-milestone` with the exact milestone title, and a roadmap starts `/milestone-driver:solve-issue` with the parent's number. `autoHandoff: "off"` stops the handoff to the driver. Without the driver installed, `create` prints one line saying so.
 
+A brief that ends in a `## Repos` section also deploys the other repos, the parent issue and the parent card, which the `## Cross-repo briefs` section below describes.
+
 ## update
 
 `update` runs `deploy.js reconcile` with the body recorded at deploy time as the merge base. Only the live body changed: it keeps it. Only the plan changed: it prints the diff and patches. Both changed: a three-way merge, patched when clean, and on a conflict it keeps the live body and prints one 🔴 line with the diff. A changed brief is planned again in full first. It never closes, deletes, moves or reopens an issue, and an open issue the plan no longer holds gets one 🔴 line. A second run makes zero writes.
@@ -74,6 +76,28 @@ A clean deploy with no parked row starts `/milestone-driver:solve-milestone` wit
 `file` turns one verified bug report into one issue. It uses the one open milestone, asks once when several are open, and writes nothing with none open. It runs `issue-author` once in bug mode with the report word for word, then `check-issue-body.js --mode bug`, one retry, then `deploy.js file`. That call adopts an issue of the same exact title in any state or creates one with the label `bug`. A product gap writes nothing and prints one 🔴 line. No architect runs.
 
 With `testDestinations` set in `driver.json`, the author gets the names of `testDestinations` in order, and a report that ties the bug to a platform one of them stands for gets a regression-test criterion that holds that name as written, because the driver ties an issue to a destination by that name. A profile without `testDestinations` files as before. A created issue ends with the line `Next: /milestone-driver:solve-issue <number> builds it alone.`, so the bug builds without the milestone's other issues. A matched or closed issue prints no `Next:` line.
+
+## Cross-repo briefs
+
+A brief whose last section is `## Repos` plans work in several repos, with one line `- <owner>/<name>` per repo in build order. The home repo is the repo the feeder runs in and must be listed, because it holds the parent issue. `## Repos` may end with one line `Planning card: <url>`, the Trello card the work was planned on, because the parent card links back to it. A brief with no `## Repos` section plans one repo exactly as before, and with the home repo's `integrations.trello.boardId` unset `create` makes no parent card and prints no Trello line for it.
+
+`repos.js` prints one `stop` line and exits 1 when a listed repo has another owner than the home repo, when the home repo is not listed and when the planning card is not a Trello card URL. The three texts are:
+
+- `<owner>/<name> has another owner, so GitHub cannot link its issues to the parent.`
+- `<owner>/<name> is the home repo and is not listed in the Repos section.`
+- `Planning card is not a Trello card URL: <url>`
+
+The plan file groups the rows of each repo under one `### Repo: <owner>/<name>` heading with a `Role:` line, and every repo's milestone has the same title, because the review reads one plan.
+
+`create` deploys each repo in `## Repos` order with `--repo <owner>/<name>` on every `gh` call, then the parent issue in the home repo, then the parent card. A rerun creates only what is missing, because the deploy record keeps one entry per repo. The parent issue is titled the milestone title, carries the label `md-cross-repo`, holds the plan's goal and the `## Repos` list, and links every deployed issue as a sub-issue up to 100, printing the count left out as `<n> left out`.
+
+For each repo other than the home repo that has rows, `create` prints `Run /milestone-driver:solve-milestone "<title>" in <owner>/<name>.`, and it hands the home repo's milestone to the driver when the home repo has rows, because the driver works in the repo of its session. `autoHandoff` set to `off`, or a parked or skipped row in any repo, starts nothing and prints no `Run` line. With no driver installed `create` prints its one line saying so, and the `Run` lines still print, because each names a command for later.
+
+A failed `deploy.js parent`, a closed parent included, prints `🔴 deploy parent exited <code>; fix what it printed and run /milestone-feeder:create "<plan file>" again`, makes no parent card and starts no driver, while the repo cards already made stay.
+
+The parent card is named `Parent: <title>`, is made last in the `lists.queue` list of the home repo's board, and holds as its description the output of `deploy.js parent-card`: the parent issue's URL, the planning card's URL when the brief names one, the plan's goal and a table with one row per repo giving its `Role:` line, its milestone card URL and its milestone URL. It carries one label per repo named exactly the repo's `<name>`, found on the board by exact name or created when the session has a tool for it, and otherwise `Trello: no label "<name>" on the board` is printed and the card is made without it. It carries the home repo's custom-field value only, because a custom field holds one value and a label per repo shows the card under every repo it spans.
+
+The parent card's URL is the final line of the parent issue's body, which a rerun reads to find the card again. No step moves the parent card. Each repo's milestone card is made from that repo's own `integrations.trello` settings and moved by that repo's driver as before.
 
 ## Configuration
 
@@ -96,8 +120,8 @@ An absent `feeder.json` or `designer.json` means defaults. An absent `driver.jso
 
 - Agents: `architect` and `roadmap-splitter` (opus), `issue-author` and `remediator` (sonnet).
 - Workflows: `breakdown` and `author`. Four agents run at once, a null result is retried once, and a failure is a returned row and never a throw.
-- `deploy.js`, the only writer to GitHub, with the subcommands `deploy` (and the flag `--adopt-milestone`), `pending`, `backlink`, `read-body`, `reconcile`, `file` and `apply-body`.
+- `deploy.js`, the only writer to GitHub, with the subcommands `deploy` (and the flag `--adopt-milestone`), `pending`, `backlink` (and the flag `--repo`), `parent`, `parent-card`, `read-body`, `reconcile`, `file` and `apply-body`.
 - `plan-file.js` and `roadmap.js`, the only writers and readers of plan files and manifests.
-- `config.js`, `build-order.js`, `check-issue-body.js`, `check-remediation.js` and `find-design-set.js`, which read, order and check.
+- `config.js`, `repos.js`, `build-order.js`, `check-issue-body.js`, `check-remediation.js` and `find-design-set.js`, which read, order and check.
 
 Plan files, manifests and deploy records stay in `.milestone-feeder/`. Scratch is `.milestone-config/.runtime/feeder/<run>/`.
