@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.1
+
+- `brief` reads the state of a cross-repo `Depends on` reference only when its issue is not outside and its body was not edited by an account without write access, and only when the reference's owner equals, ignoring case, the owner of the repo the run reads, because the read runs with the operator's token and an outsider's text could aim it at any repo.
+- Every other cross-repo reference is a `waits` entry with state `unknown`, so the issue is held as for a state that cannot be read.
+- `brief` reads the owner once per run with `gh api repos/{owner}/{repo}`, and a failed read makes every cross-repo reference `unknown`.
+- Existing users: a cross-repo `Depends on` line in an issue an outsider wrote or edited, or naming another owner, now holds the issue as `unknown` instead of reading the other repo.
+
 ## 2.8.0
 
 - `parseEdges` reads `Depends on <owner>/<name>#<n>` as a cross-repo edge, and `brief` returns `waits` with the state of each, read with `gh api repos/<owner>/<name>/issues/<n> --jq .state`, because earlier versions dropped such a line silently.
