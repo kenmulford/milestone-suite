@@ -18,6 +18,7 @@ const fail = (...match) => ({ match, stdout: "", stderr: "gh: boom", status: 1 }
 const foreign = (slug, n, stdout, status = 0) => ({ match: ["api", `repos/${slug}/issues/${n}`], stdout, status });
 const stateOf = (state) => JSON.stringify({ state });
 const foreignCalls = (stub) => stub.calls().map((c) => c.argv).filter((a) => /^repos\/[^{]/.test(String(a[1])));
+const ownerReads = (stub) => stub.calls().map((c) => c.argv).filter((a) => a[1] === API.slice(0, -1));
 
 const world = ({ branch = true } = {}) => {
   const w = S.world();
@@ -513,20 +514,94 @@ test("the printed line holds its keys in the documented order", T, () => {
 test("waits is ordered by issue, repo by < and number, and a reference named several times is read once", T, () => {
   const w = world();
   const issues = [
-    issue(9, { body: "Depends on acme/api#12, Zeta/x#1, acme/api#3, acme/api#12\nDepends on acme/api#12\n" }),
+    issue(9, { body: "Depends on acme/api#12, ACME/x#1, acme/api#3, acme/api#12\nDepends on acme/api#12\n" }),
     issue(7, { body: "- Depends on acme/api#12\n" }),
     issue(8),
   ];
-  const override = [foreign("acme/api", 12, stateOf("open")), foreign("acme/api", 3, stateOf("closed")), foreign("Zeta/x", 1, stateOf("open"))];
+  const override = [foreign("acme/api", 12, stateOf("open")), foreign("acme/api", 3, stateOf("closed")), foreign("ACME/x", 1, stateOf("open"))];
   const run = brief(w, { issues, override });
   assert.deepEqual(S.parsed(run.r).waits, [
     { issue: 7, repo: "acme/api", number: 12, state: "open" },
-    { issue: 9, repo: "Zeta/x", number: 1, state: "open" },
+    { issue: 9, repo: "ACME/x", number: 1, state: "open" },
     { issue: 9, repo: "acme/api", number: 3, state: "closed" },
     { issue: 9, repo: "acme/api", number: 12, state: "open" },
   ]);
   const reads = foreignCalls(run.stub).map((a) => a[1]);
-  assert.deepEqual([...reads].sort(), ["repos/Zeta/x/issues/1", "repos/acme/api/issues/12", "repos/acme/api/issues/3"]);
+  assert.deepEqual([...reads].sort(), ["repos/ACME/x/issues/1", "repos/acme/api/issues/12", "repos/acme/api/issues/3"]);
+  assert.equal(ownerReads(run.stub).length, 1);
+});
+
+test("a reference named by an outside issue or an issue an outsider edited is no state read and waits as unknown", T, () => {
+  const cases = {
+    "outside issue": { issue: issue(6, { user: { login: "stranger" }, body: "Depends on acme/api#12\n" }), edit: {} },
+    "body edited by a reader": {
+      issue: issue(6, { body: "Depends on acme/api#12\n" }),
+      edit: { 6: { lastEditedAt: "2026-01-05T00:00:00Z", editor: { __typename: "User", login: "stranger" } } },
+    },
+    "body edited by a deleted account": {
+      issue: issue(6, { body: "Depends on acme/api#12\n" }),
+      edit: { 6: { lastEditedAt: "2026-01-05T00:00:00Z", editor: null } },
+    },
+  };
+  for (const [name, c] of Object.entries(cases)) {
+    const w = world();
+    const run = brief(w, { issues: [c.issue], edit: c.edit, perms: { stranger: "read" }, override: [foreign("acme/api", 12, stateOf("open"))] });
+    assert.deepEqual(S.parsed(run.r).waits, [{ issue: 6, repo: "acme/api", number: 12, state: "unknown" }], name);
+    assert.deepEqual(foreignCalls(run.stub), [], name);
+    assert.deepEqual(ownerReads(run.stub), [], name);
+  }
+});
+
+test("a body a writer edited is read", T, () => {
+  const w = world();
+  const edit = { 6: { lastEditedAt: "2026-01-05T00:00:00Z", editor: { __typename: "User", login: "writer" } } };
+  const run = brief(w, { issues: [issue(6, { body: "Depends on acme/api#12\n" })], edit, perms: { writer: "write" }, override: [foreign("acme/api", 12, stateOf("open"))] });
+  assert.deepEqual(S.parsed(run.r).waits, [{ issue: 6, repo: "acme/api", number: 12, state: "open" }]);
+});
+
+test("a state read for a writer's issue is not shared with an outside issue that names the same reference", T, () => {
+  const w = world();
+  const issues = [issue(6, { body: "Depends on acme/api#12\n" }), issue(7, { user: { login: "stranger" }, body: "Depends on acme/api#12\n" })];
+  const run = brief(w, { issues, perms: { stranger: "read" }, override: [foreign("acme/api", 12, stateOf("closed"))] });
+  assert.deepEqual(S.parsed(run.r).waits, [
+    { issue: 6, repo: "acme/api", number: 12, state: "closed" },
+    { issue: 7, repo: "acme/api", number: 12, state: "unknown" },
+  ]);
+  assert.deepEqual(foreignCalls(run.stub), [["api", "repos/acme/api/issues/12", "--jq", "{state: .state}"]]);
+});
+
+test("a reference whose owner differs from the owner of the repo the run reads is no state read and waits as unknown, and an owner of another case is read", T, () => {
+  const w = world();
+  const body = "Depends on other/api#3, ACME/api#12, acme/api#13\n";
+  const override = [foreign("ACME/api", 12, stateOf("open")), foreign("acme/api", 13, stateOf("closed")), foreign("other/api", 3, stateOf("open"))];
+  const run = brief(w, { issues: [issue(6, { body })], override });
+  assert.deepEqual(S.parsed(run.r).waits, [
+    { issue: 6, repo: "ACME/api", number: 12, state: "open" },
+    { issue: 6, repo: "acme/api", number: 13, state: "closed" },
+    { issue: 6, repo: "other/api", number: 3, state: "unknown" },
+  ]);
+  assert.deepEqual(foreignCalls(run.stub).map((a) => a[1]).sort(), ["repos/ACME/api/issues/12", "repos/acme/api/issues/13"]);
+  assert.deepEqual(ownerReads(run.stub), [["api", "repos/{owner}/{repo}", "--jq", "{owner: .owner.login}"]]);
+});
+
+test("a failed or malformed owner read makes every cross-repo reference unknown with no state read and brief still writes its files", T, () => {
+  const read = ["api", "repos/{owner}/{repo}"];
+  const reads = {
+    "exit 1": fail(...read),
+    "not JSON": { match: read, stdout: "acme\n", status: 0 },
+    "no owner": { match: read, stdout: "{}", status: 0 },
+    "empty owner": { match: read, stdout: JSON.stringify({ owner: "" }), status: 0 },
+    "not a string": { match: read, stdout: JSON.stringify({ owner: 7 }), status: 0 },
+  };
+  for (const [name, row] of Object.entries(reads)) {
+    const w = world();
+    const run = brief(w, { issues: [issue(6, { body: "Depends on acme/api#12, acme/web#4\n" }), issue(7, { body: "Depends on acme/api#12\n" })], override: [row, foreign("acme/api", 12, stateOf("open"))] });
+    const out = S.parsed(run.r);
+    assert.deepEqual(out.waits.map((x) => x.state), ["unknown", "unknown", "unknown"], name);
+    assert.deepEqual(foreignCalls(run.stub), [], name);
+    assert.equal(ownerReads(run.stub).length, 1, name);
+    assert.deepEqual(names(out), ["issue-6.md", "issue-7.md", "milestone.md", "range.diff"], name);
+  }
 });
 
 test("a foreign number equal to the issue's own number is kept and a same-repo reference to itself is dropped", T, () => {

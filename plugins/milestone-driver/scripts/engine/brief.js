@@ -195,21 +195,40 @@ function brief(repo, config, args) {
   const edges = [];
   const waits = [];
   const states = new Map();
+  // The owner comes from the same placeholder path every other read of the run uses, so a transfer or a fork gives one answer with them. It is read once, on the first reference a writer made, and a failed read leaves it unknown, so no reference matches.
+  let homeOwner;
+  const sameOwner = (slug) => {
+    if (homeOwner === undefined) {
+      try {
+        homeOwner = ghJson(repo, ["api", "repos/{owner}/{repo}", "--jq", "{owner: .owner.login}"], (v) => isObject(v) && typeof v.owner === "string" && v.owner !== "").owner.toLowerCase();
+      } catch (err) {
+        if (!(err instanceof ProbeError)) throw err;
+        homeOwner = null;
+      }
+    }
+    return homeOwner !== null && slug.split("/")[0].toLowerCase() === homeOwner;
+  };
   let omitted = 0;
   for (const item of open) {
     const { f, isOut, login, writes } = examine(repo, item, permissions);
     const shown = f.comments.filter((c) => writes(c.author));
     omitted += f.comments.length - shown.length;
     // `examine` read the editor's permission already, so this adds no gh call.
-    facts.set(item.number, { shown, isOut, title: f.title, body: f.body, editorWrites: writes(f.editor) });
+    const editorWrites = writes(f.editor);
+    facts.set(item.number, { shown, isOut, title: f.title, body: f.body, editorWrites });
     if (isOut) outside.push({ number: item.number, login });
     const { numbers: dependsOn, foreign } = parseEdges(item.number, f.body);
     if (dependsOn.length > 0) edges.push({ issue: item.number, dependsOn });
-    // `open` is ascending by number and `foreign` sorted, so `waits` is in the documented order, and each reference is read once.
+    // `open` is ascending by number and `foreign` sorted, so `waits` is in the documented order, and each reference is read once. The read runs with the operator's token, so only a writer's text may steer it, and only to the owner of the repo the run reads: any other reference is "unknown" and holds the issue. An unedited body has no editor, so `editorWrites` is false for it and only an edit asks for it.
+    const trusted = !isOut && (f.lastEditedAt === null || editorWrites);
     for (const ref of foreign) {
       const key = `${ref.repo}#${ref.number}`;
-      if (!states.has(key)) states.set(key, foreignState(repo, ref));
-      waits.push({ issue: item.number, repo: ref.repo, number: ref.number, state: states.get(key) });
+      let state = "unknown";
+      if (trusted && sameOwner(ref.repo)) {
+        if (!states.has(key)) states.set(key, foreignState(repo, ref));
+        state = states.get(key);
+      }
+      waits.push({ issue: item.number, repo: ref.repo, number: ref.number, state });
     }
   }
 

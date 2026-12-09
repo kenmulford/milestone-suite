@@ -67,6 +67,7 @@ function support() {
     const list = o.issues ?? [];
     add(["api", `${API}milestones?state=all&per_page=100`, "--paginate", "--slurp"], [o.milestones ?? [{ number: ms, title, open_issues: list.length, closed_issues: 0 }]]);
     add(["api", `${API}milestones/${ms}`], { number: ms, title, description: o.description ?? null });
+    add(["api", API.slice(0, -1)], { owner: "acme" });
     add(["api", `${API}issues?milestone=${ms}&state=all&per_page=100`, "--paginate", "--slurp"], [list]);
     if (o.single) add(["api", `${API}issues/${o.single.number}`], o.single);
     const merged = o.merged ?? [];
