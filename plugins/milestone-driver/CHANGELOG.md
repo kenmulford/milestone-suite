@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.2
+
+- Step 5 of the implementer agent stages with one `git add -- <path> ...` command that lists literal paths, and every command of the git sequence is one plain command, because a guard hook commonly allows a plain command and refuses a loop, variable, pipe, `;`, `&&`, `||` or redirection that could build a protected name such as `.env.example`.
+- A hook block of a compound command is answered once with the same operation as one plain command, as the allowed-form case of step 6, and a refusal of the plain form still ends the try as `refused`.
+- A refused try that left finished work uncommitted starts its `failure` with the files, the message file, the stage, commit and fold commands that finish it and the stash that a later try at width 1 makes of the work, so the 2000-character cut of a failure takes the hook text and not the sentence, and step 7 and the final board of `solve-milestone` keep that sentence whole, because the uncommitted work stopped the next run and a person had to find the commands.
+- Existing users: a guard hook that refuses a compound `git add` no longer loses a finished build, and a build that is still refused names how to commit and fold it by hand.
+
 ## 2.8.1
 
 - `brief` reads the state of a cross-repo `Depends on` reference only when its issue is not outside and its body was not edited by an account without write access, and only when the reference's owner equals, ignoring case, the owner of the repo the run reads, because the read runs with the operator's token and an outsider's text could aim it at any repo.
