@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "358dfa094d4ce63bbc1aa7740cc678c22797227a8b23453019efc47b6433ade3";
+const DIGEST = "96d97fb21e2771ed3a0838ee00c9557db24f87a659dfb609bbe6fea0b2bffa50";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -479,17 +479,26 @@ test("a hook that refuses a compound command is answered once with the same oper
   assert.ok(step.includes("`--no-verify` is never passed"));
 });
 
-test("a refused try that left finished work uncommitted ends its failure with the files, the message file and the two commands that finish it", () => {
+test("a refused try that left finished work uncommitted starts its failure with the files, the message file, the stage, commit and fold commands that finish it and the stash that a later try makes", () => {
   const text = read();
   const step = text.slice(text.indexOf("\n6. Commit with the message"), text.indexOf("\n7. Fold."));
   const sentence =
-    'Unfinished work in <own checkout>: <files>. Message file: <message file>. Finish it with: git -C "<own checkout>" commit -F "<message file>" and then node "<engine>" fold --repo "<own checkout>" --run "<run branch>" --issue <n>.';
-  const clause = "When the refusal leaves finished work uncommitted in your checkout, write the message file first when it is not written yet, and end `failure` of the return below with the sentence `" + sentence + "`";
+    'Unfinished work in <own checkout>: <files>. Message file: <message file>. Finish it with: git -C "<own checkout>" add -- <files> and then git -C "<own checkout>" commit -F "<message file>" and then node "<engine>" fold --repo "<own checkout>" --run "<run branch>" --issue <n>. At width 1 a later try of the run stashes this work as milestone-saved: <run branch>, and then git -C "<own checkout>" stash pop brings back each such entry of git stash list before these commands.';
+  const clause = "When the refusal leaves finished work uncommitted in your checkout, write the message file first when it is not written yet, and start `failure` of the return below with the sentence `" + sentence + "`";
   assert.equal(text.split(clause).length - 1, 1);
   assert.ok(step.includes(clause));
   assert.ok(step.indexOf(clause) < step.indexOf("Return `refused` as the first line of the message"));
   assert.ok(!sentence.includes("`"), "the sentence enters a code span of the Blocked comment, so it holds no backtick");
-  assert.ok(text.includes("because the work stays uncommitted in the checkout and the next run stops on its tracked changes"));
+  assert.ok(sentence.indexOf("add -- <files>") < sentence.indexOf("commit -F") && sentence.indexOf("commit -F") < sentence.indexOf("fold --repo"), "nothing is staged when the add was the refused command, so the add comes first");
+  assert.ok(text.includes("because step 7 cuts a failure at 2000 characters and the sentence must sit before the hook text to survive the cut, and because the work stays uncommitted in the checkout, the next run stops on its tracked changes and, at width 1, the engine save of a later try moves the work into a stash until a person finishes it"));
+  assert.ok(step.includes("before these commands.`, followed by one space and the failure text of the return, with `<files>`"));
+});
+
+test("the unfinished-work sentence is before the hook text, so the 2000-character cut of a failure keeps it whole", () => {
+  const build = fs.readFileSync(path.join(PLUGIN, "workflows", "build.js"), "utf8");
+  assert.match(build, /const LIMIT = 2000;\nconst cut = \(text\) => Array\.from\(text\)\.slice\(0, LIMIT\)\.join\(''\);/);
+  const sentence = read().match(/with the sentence `(Unfinished work in [^`]+)`/)[1];
+  assert.ok(sentence.length < 1000, `${sentence.length} characters of fixed text leave room for the paths`);
 });
 
 // A try as the file documents it, run against a temp repo with the real engine. The cwd is a folder of no repo, because every line carries its checkout.
