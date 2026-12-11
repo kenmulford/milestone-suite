@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "3adafefd21cd836b7ff0ef43d18d6bb22e434f43909d8b41347bd9ee179dc17b";
+const DIGEST = "358dfa094d4ce63bbc1aa7740cc678c22797227a8b23453019efc47b6433ade3";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -80,7 +80,7 @@ test("the rules are stated in their own words", () => {
     "Return `refused` as the first line of the message, prefixed by the hook command shown in brackets in it when it shows one, with `commit` the sha of your commit when one exists and empty only when the commit itself was refused, `folded` false and `failure` as `a hook refused <command>: <refused>`, where `<command>` is the command it blocked.",
     "and `refused` the hook's refusal line of step 6. An unused field is an empty string.",
     "Add no `Issue:` line, because `fold` writes the one it ends with.",
-    "Stage by name, once per file this issue's edits wrote or changed",
+    "Stage by name with one command that lists every file this issue's edits wrote or changed",
     "Never `git add -A`, `git add .` or `git commit -a`",
     "`Choice: <decision> because <reason> (<citation>)` is an ordinary choice.",
     "`Judgment call: <decision> because <reason> (<citation>)` is a borderline one",
@@ -377,7 +377,7 @@ const L = {
   detach: 'git -C "<own checkout>" switch --detach "<run branch>"',
   ancestor: 'git -C "<own checkout>" merge-base --is-ancestor "<earlier commit>" "<run branch>"',
   cherry: 'git -C "<own checkout>" cherry-pick --no-commit "<earlier commit>"',
-  add: 'git -C "<own checkout>" add -- "<path>"',
+  add: 'git -C "<own checkout>" add -- "<path>" ...',
   status: 'git -C "<own checkout>" status --porcelain',
   unstage: 'git -C "<own checkout>" restore --staged -- .',
   undo: 'git -C "<own checkout>" restore --source=HEAD --staged --worktree -- .',
@@ -416,16 +416,99 @@ test("the documented command lines are numbered steps, each a line of its own", 
   assert.ok(SPANS.filter((s) => s === L.detach).length === 2, "the detach line is step 3 and the width 1 return of step 8");
 });
 
+const PLAIN_LIST = "no loop, variable, command substitution, pipe, `;`, `&&`, `||` or redirection";
+
+test("step 5 stages every file with one plain git add that lists literal paths, because a guard hook refuses a compound command that could build a protected name", () => {
+  const text = read();
+  const step = text.slice(text.indexOf("\n5. Stage by name"), text.indexOf("\n6. Commit with the message"));
+  assert.ok(step.length > 0);
+  for (const clause of [
+    "Stage by name with one command that lists every file this issue's edits wrote or changed, each as a literal path, and read the status before you commit.",
+    `The command holds ${PLAIN_LIST}, because a guard hook commonly allows a plain command and refuses a compound one that could build a protected name such as \`.env.example\`.`,
+    "A file you did not write stays untracked.",
+  ]) {
+    assert.equal(text.split(clause).length - 1, 1, clause);
+    assert.ok(step.includes(clause), clause);
+  }
+  assert.ok(!step.includes("once per file"), "the old one-command-per-file wording is gone");
+  assert.deepEqual(spansOf(step), [L.add, L.status]);
+});
+
+test("the one add command is one process with the paths as literal words, and it stages several files at once", POSIX, () => {
+  const w = world();
+  const a = attempt(w, w.root, 5);
+  a.exec(L.detach);
+  assert.deepEqual(a.addArgv([".env.example", "src/a.js", "b.txt"]), ["git", "-C", w.root, "add", "--", ".env.example", "src/a.js", "b.txt"]);
+  a.build({ ".env.example": "KEY=\n", "src/a.js": "a\n", "b.txt": "b\n" });
+  assert.equal(a.fold().json.status, "folded");
+  for (const name of [".env.example", "src/a.js", "b.txt"]) assert.ok(w.git("show", `${RUN}:${name}`).length > 0, name);
+});
+
+test("every command of The git sequence is one plain command: no loop, variable, command substitution, pipe, chain or redirection", () => {
+  const text = read();
+  const section = text.slice(text.indexOf("\n## The git sequence\n"), text.indexOf("\n## The commit message\n"));
+  const intro = "Each line is run as one plain command in the form that step 5 gives, with every value filled in as a literal.";
+  assert.equal(text.split(intro).length - 1, 1);
+  assert.ok(section.includes(intro));
+  const lines = spansOf(section);
+  assert.ok(lines.length >= 16, `${lines.length} command lines`);
+  for (const line of lines) {
+    const bare = line.replace(/<[^<>]*>/g, "").replace(/"[^"]*"/g, '""');
+    assert.ok(!/[;&|$<>\\`(){}]|\bfor\b|\bwhile\b|\bxargs\b/.test(bare), `a compound word in: ${line}`);
+  }
+  assert.ok(lines.includes(L.add) && lines.includes(L.commit) && lines.includes(L.fold));
+});
+
+test("a hook that refuses a compound command is answered once with the same operation as one plain command, as the allowed-form case, and a refusal of the plain form stays refused", () => {
+  const text = read();
+  const step = text.slice(text.indexOf("\n6. Commit with the message"), text.indexOf("\n7. Fold."));
+  const clauses = [
+    "A block whose message names an allowed form of the command, such as `git -C` in place of `cd`, is no refusal, because the form guard is answered by the form: rewrite the command in that form and run it.",
+    `A block of a command that holds a loop, a variable, a command substitution, a pipe, \`;\`, \`&&\`, \`||\` or a redirection is the same case, because the plain form of step 5 is an allowed form: run the same operation once more as one plain command with literal paths, and only that once, and never as another route around the hook.`,
+    "A refusal of the plain form is a refusal and ends the try as the rule above says.",
+    "Return `refused` as the first line of the message",
+  ];
+  let at = -1;
+  for (const clause of clauses) {
+    assert.equal(text.split(clause).length - 1, 1, clause);
+    const next = step.indexOf(clause);
+    assert.ok(next > at, `${clause} stands in step 6, after the one before it`);
+    at = next;
+  }
+  assert.ok(step.indexOf("never retry the command or try another route around the hook") < step.indexOf(clauses[1]), "the stop rule stands first and the retry is its one exception");
+  assert.ok(step.includes("`--no-verify` is never passed"));
+});
+
+test("a refused try that left finished work uncommitted ends its failure with the files, the message file and the two commands that finish it", () => {
+  const text = read();
+  const step = text.slice(text.indexOf("\n6. Commit with the message"), text.indexOf("\n7. Fold."));
+  const sentence =
+    'Unfinished work in <own checkout>: <files>. Message file: <message file>. Finish it with: git -C "<own checkout>" commit -F "<message file>" and then node "<engine>" fold --repo "<own checkout>" --run "<run branch>" --issue <n>.';
+  const clause = "When the refusal leaves finished work uncommitted in your checkout, write the message file first when it is not written yet, and end `failure` of the return below with the sentence `" + sentence + "`";
+  assert.equal(text.split(clause).length - 1, 1);
+  assert.ok(step.includes(clause));
+  assert.ok(step.indexOf(clause) < step.indexOf("Return `refused` as the first line of the message"));
+  assert.ok(!sentence.includes("`"), "the sentence enters a code span of the Blocked comment, so it holds no backtick");
+  assert.ok(text.includes("because the work stays uncommitted in the checkout and the next run stops on its tracked changes"));
+});
+
 // A try as the file documents it, run against a temp repo with the real engine. The cwd is a folder of no repo, because every line carries its checkout.
 function attempt(w, dir, n) {
   const values = { engine: ENGINE, "own checkout": dir, "run branch": RUN, n: String(n) };
-  const exec = (line, more = {}, expected = 0) => {
-    const argv = argvOf(line, { ...values, ...more });
+  const run = (argv, label, expected = 0) => {
     const cmd = argv[0] === "node" ? process.execPath : argv[0];
     const r = spawnSync(cmd, argv.slice(1), { cwd: w.home, env: w.repo.env, encoding: "utf8" });
-    if (expected !== null) assert.equal(r.status, expected, `${line}\n${r.stdout}${r.stderr}`);
+    if (expected !== null) assert.equal(r.status, expected, `${label}\n${r.stdout}${r.stderr}`);
     return r;
   };
+  const exec = (line, more = {}, expected = 0) => run(argvOf(line, { ...values, ...more }), line, expected);
+  // The add line repeats its path word once per file, so one command stages them all.
+  const addArgv = (names) => {
+    const argv = argvOf(L.add, { ...values, path: PATH_WORD }, { globs: names });
+    let i = 0;
+    return argv.map((t) => (t === PATH_WORD ? names[i++] : t));
+  };
+  const stage = (names, expected = 0) => run(addArgv(names), L.add, expected);
   const edit = (name, text) => S.writeFile(path.join(dir, name), text);
   const commitWith = (message, line = L.commit, expected = 0) => {
     const ignore = fillPath(IGNORE_TEMPLATE, dir, n);
@@ -435,10 +518,8 @@ function attempt(w, dir, n) {
     return exec(line, { "message file": file }, expected);
   };
   const build = (files, subject = `feat(#${n}): Add ${Object.keys(files).join(" and ")}`) => {
-    for (const [name, text] of Object.entries(files)) {
-      edit(name, text);
-      exec(L.add, { path: name });
-    }
+    for (const [name, text] of Object.entries(files)) edit(name, text);
+    stage(Object.keys(files));
     const status = exec(L.status).stdout.split("\n").filter(Boolean);
     assert.deepEqual(status.map((l) => l.slice(3)).sort(), Object.keys(files).sort(), "only the files of the issue are staged or changed");
     return commitWith(`${subject}\n\nChoice: kept it small because the issue asks for no more (docs/briefs/x.md)\n`);
@@ -448,8 +529,10 @@ function attempt(w, dir, n) {
     const r = exec(L.fold, {}, expected);
     return { r, json: JSON.parse(r.stdout) };
   };
-  return { values, exec, edit, commitWith, build, head, fold };
+  return { values, exec, stage, addArgv, edit, commitWith, build, head, fold };
 }
+
+const PATH_WORD = "@@path@@";
 
 const SEED = { "f.txt": Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n") + "\n" };
 
@@ -558,7 +641,7 @@ test("width 1: a try killed after an edit, a new file and an unfolded commit los
   assert.deepEqual(w.git("diff", "--cached", "--name-only").split("\n").filter(Boolean), ["x.txt"], "the pick stages what it brings in");
   next.exec(L.unstage);
   assert.equal(w.git("diff", "--cached", "--name-only"), "", "after the unstage line nothing is staged");
-  next.exec(L.add, { path: "x.txt" });
+  next.stage(["x.txt"]);
   assert.equal(fs.readFileSync(path.join(w.root, "x.txt"), "utf8"), "x\n");
   next.commitWith("feat(#6): Add x.txt\n\nChoice: took the earlier commit because the tip moved (docs/briefs/x.md)\n");
   assert.equal(next.fold().json.status, "folded");
@@ -624,7 +707,7 @@ test("a conflict: rebase onto the new tip and fold again, back to the start, and
   const merged = fs.readFileSync(path.join(dirB, "f.txt"), "utf8");
   assert.ok(merged.includes("<<<<<<<"));
   b.edit("f.txt", SEED["f.txt"].replace("line 5", "A5\nB5"));
-  b.exec(L.add, { path: "f.txt" });
+  b.stage(["f.txt"]);
   b.exec(L.carry);
   assert.equal(w.git("-C", dirB, "rev-parse", "HEAD^").trim(), tip);
   assert.equal(b.fold().json.status, "folded");
