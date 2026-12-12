@@ -764,6 +764,17 @@ test("step 7 names the tries spent of 3 in the Blocked comment and the red line,
   assert.ok(board.includes("A `failed` entry taken from the `state` result prints the red line of step 7 with `<tries>` written `?`, because the `state` result carries no count."));
 });
 
+test("step 7 and the final board keep the unfinished-work sentence of a refused try whole, because a person finishes that work with the two commands it names", () => {
+  const sentence = "A `failure` that holds `Unfinished work in` names finished work that a refused try left uncommitted in a checkout: keep that sentence whole in the code span of the comment and in the red line, because it names the files, the message file and the commands that finish the work, and the next run stops on the tracked changes until a person runs them.";
+  contains(stepOf(M.body, 7), [sentence]);
+  assert.ok(stepOf(M.body, 7).indexOf(sentence) > stepOf(M.body, 7).indexOf("print `\u{1F534} #<n> blocked after <tries> of 3 tries: <failure>"));
+  const board = sectionOf(M.body, "Final board");
+  const line = "A red line whose failure holds `Unfinished work in` keeps that sentence whole, as step 7 says.";
+  assert.equal(M.body.split(line).length - 1, 1);
+  const bullets = board.split("\n").filter((l) => l.startsWith("- "));
+  assert.ok(bullets.some((b) => b.startsWith("- One red line for every parked question") && b.includes(line)), "the sentence ends the parked-question bullet");
+});
+
 test("the final board reads the issues by the milestone number, so an all-digit title is no issue number, and drops pull requests", { skip: spawnSync("jq", ["--version"]).status !== 0 && "jq is not installed" }, () => {
   const BOARD = 'gh api "repos/{owner}/{repo}/issues?milestone=<number>&state=all&per_page=100" --paginate --jq \'.[] | select(has("pull_request") | not) | {number, state: (.state | ascii_upcase), labels: [.labels[].name]}\'';
   assert.equal(spansOf(M.body).filter((s) => s === BOARD).length, 1);
