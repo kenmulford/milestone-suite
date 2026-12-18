@@ -151,8 +151,8 @@ const ROW_PINS = {
   6: [["`build`"], ["A `halted` build, an `error` and a `build` that does not run: step 6", "An issue that fails its tries or is refused by a hook: step 7"]],
   7: [["`\u{1F534} Blocked - `", "`needs decision`", "each issue of `failed`"], ["Nothing folded: end, no push"]],
   8: [
-    ["`engine.js save`", "`git switch <run branch>`", "CHANGELOG commit"],
-    ["Tracked changes left after `save`: name them in one red line and stop before the switch", "Failed switch: one red line, stop", "Failed commit: restore `CHANGELOG.md`, one line, go on", "A version that cannot be set or committed: the version line of the red lines, stop"],
+    ["`engine.js save`", "`git switch <run branch>`", "the version line and the CHANGELOG commit"],
+    ["Tracked changes left after `save`: name them in one red line and stop before the switch", "Failed switch: one red line, stop", "Failed commit: restore `CHANGELOG.md`, one line, go on", "A version that cannot be resolved: the version line of the red lines, stop"],
   ],
   9: [["`gate.js` in the background and `review`, in one turn"], ["At the bound: `fold --halt`, one red line, no push, no pull request", "skip steps 10 to 14, push nothing, open no pull request and run step 15"]],
   10: [
@@ -343,52 +343,67 @@ test("steps 8, 11, 12, 14 and 15 run their commands in the brief's order and wit
   assert.ok(fifteen.indexOf("close-out.md") > fifteen.indexOf("pull --ff-only") && fifteen.indexOf("trello.md") > fifteen.indexOf("close-out.md"));
   assert.ok(fifteen.includes("${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/close-out.md") && fifteen.includes("${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/trello.md"));
   assert.ok(fifteen.includes("`integrations.trello.boardId` is set"));
-  assert.ok(sectionOf(M.body, "End and stop rules").includes("It sets no version but the one of step 8 and creates no tag, release or `--admin` or `--auto` merge"));
+  assert.ok(sectionOf(M.body, "End and stop rules").includes("It sets no version but the one that `ready` of step 10 sets from the record of step 8 and creates no tag, release or `--admin` or `--auto` merge"));
 });
 
-test("step 8 runs version.js after the CHANGELOG commit lines, commits every file a set version wrote with the status check and restore, and ends the run on a version that is not set", () => {
+test("step 8 runs version.js before the CHANGELOG commit lines, writes no target and commits no version, and ends the run on a version that cannot be resolved", () => {
   const eight = stepOf(M.body, 8);
   const spans = spansOf(eight);
   const STATUS = 'git -C "<root>" status --porcelain --untracked-files=no';
   const VERSION = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/version.js" --repo "<root>" --run "<run branch>" --title \'<title>\'';
   const CHANGELOG_RESTORE = 'git -C "<root>" restore --staged --worktree --source=HEAD -- "CHANGELOG.md"';
   assert.ok(spans.every((s) => /^(node|git) /.test(s)), "every step 8 line is a node or git line");
-  assert.deepEqual(spans.slice(spans.indexOf(CHANGELOG_RESTORE)), [
-    CHANGELOG_RESTORE,
-    VERSION,
-    'git -C "<root>" add -- <files>',
-    'git -C "<root>" commit -m "Set the version to <to>"',
-    'git -C "<root>" restore --staged --worktree --source=HEAD -- <files>',
-  ]);
+  assert.equal(spans.indexOf(VERSION), 3, "the version line follows the switch line");
+  assert.equal(spans[spans.length - 1], CHANGELOG_RESTORE);
+  assert.ok(spans.indexOf(VERSION) < spans.findIndex((s) => s.includes("scripts/changelog.js")));
   assert.equal(spans.filter((s) => s === STATUS).length, 1, "the status line is reused, not repeated");
-  const intro = eight.slice(eight.indexOf("The version commit comes next."), eight.indexOf("scripts/version.js"));
-  contains(intro, ["every `versionFiles` target of the profile"]);
-  assert.ok(!intro.includes(".claude-plugin/plugin.json"), "the intro names no root manifest, because version.js sets every target");
-  const after = eight.slice(eight.indexOf("scripts/version.js"));
-  contains(after, [
-    "`action` `set`",
-    "`<files>` is each path of the result's `files` in double quotes joined by one space, because one `set` can write several files",
-    "`<to>` enters the message as it is, because the extractor allows only digits, letters, `.`, `-` and `+`",
-    "then run the status line again",
-    "A line of output means the commit did not land",
-    "restore the files with the last line below, with the same `<files>`",
-    "`unchanged` and `skipped` without a `note` make no commit and print nothing, a profile with `versioning: false` included, so the return from step 9 item 9 makes no second version commit",
-    "`skipped` with a `note` prints `Notice: no version set: <note>.` and commits nothing",
-    "A `stop`, an exit other than 0 or a commit that does not land prints `\u{1F534} Version not set: <reason>`",
-    "the run ends before step 9 by the End and stop rules, because the run branch keeps its commits and a rerun reaches step 8 again through `state`",
-    "`<reason>` is the `stop` text, the `error` text or the stderr line folded to one line by the End and stop rules, and `the version commit did not land` for a commit that does not land",
-    "A `stop` or an exit other than 0 has no restore line, because `version.js` writes nothing then",
+  for (const gone of ['git -C "<root>" add -- <files>', 'git -C "<root>" commit -m "Set the version to <to>"', 'git -C "<root>" restore --staged --worktree --source=HEAD -- <files>']) {
+    assert.ok(!spans.includes(gone), `step 8 still runs ${gone}`);
+  }
+  const intro = eight.slice(eight.indexOf("The version line runs before the CHANGELOG commit."), eight.indexOf("scripts/version.js"));
+  contains(intro, [
+    "writes `{\"to\", \"title\", \"files\"}` to `<run folder>/version.json` and no target",
+    "because `ready` makes the version commit after its merge of the integration branch",
+    "the highest version the targets hold on `origin/<integrationBranch>`",
+    "the CHANGELOG heading below names it",
   ]);
-  contains(intro, ["`<run folder>/version.json` holding `{\"to\": \"<version>\", \"files\": [<every target path>]}` after `set` and `unchanged`, which `ready` checks before the pull request"]);
-  for (const gone of ["because the version is not a gate", "because the version is no gate", "Version skipped", "The version commit failed, so", ".claude-plugin/plugin.json"]) {
+  assert.ok(!intro.includes(".claude-plugin/plugin.json"), "the intro names no root manifest, because version.js records every target");
+  const after = eight.slice(eight.indexOf("scripts/version.js"), eight.indexOf("The CHANGELOG commit comes next."));
+  contains(after, [
+    "`resolved` prints nothing",
+    "`skipped` without a `note` prints nothing, a profile with `versioning: false` included",
+    "`Notice: no version set: <note>.`",
+    "so `ready` makes no version commit",
+    "A `stop` or an exit other than 0 prints `\u{1F534} Version not set: <reason>`",
+    "the run ends before step 9 by the End and stop rules, because the run branch keeps its commits and a rerun reaches step 8 again through `state`",
+    "`<reason>` is the `stop` text, the `error` text or the stderr line folded to one line by the End and stop rules",
+  ]);
+  for (const gone of ["because the version is not a gate", "because the version is no gate", "Version skipped", "The version commit failed, so", ".claude-plugin/plugin.json", "the version commit did not land", "after `set` and `unchanged`"]) {
     assert.ok(!eight.includes(gone), `step 8 still holds ${gone}`);
   }
   assert.ok(!M.body.includes("the version is no gate") && !M.body.includes("Version skipped"));
   const reds = redLines(M.body);
   assert.ok(reds.includes("\u{1F534} Version not set: <reason>"));
   assert.ok(reds.indexOf("\u{1F534} Version not set: <reason>") === reds.indexOf("\u{1F534} git switch of <run branch> failed: <first line of its error>") + 1, "the version line follows the switch line");
-  assert.ok(eight.indexOf("scripts/changelog.js") < eight.indexOf("scripts/version.js"));
-  assert.ok(!sectionOf(M.body, "Steps").replace(eight, "").includes("version.js"), "only step 8 runs version.js");
+  assert.ok(!sectionOf(M.body, "Steps").replace(eight, "").includes("scripts/version.js"), "only step 8 runs version.js");
+  assert.ok(stepOf(M.body, 10).includes("`ready` made the version commit `Set the version to <to>` when the record of step 8 exists and a target differed"));
+});
+
+test("step 12 titles the pull request with the title of version.json when it exists, and edits a reused pull request whose title differs", () => {
+  const twelve = stepOf(M.body, 12);
+  assert.deepEqual(shellLines(twelve), [
+    'gh pr list --state open --head "<run branch>" --base "<integrationBranch>" --limit 100 --json number,isCrossRepository',
+    CREATE,
+    'gh pr view "<pr>" --json title --jq .title',
+    "gh pr edit \"<pr>\" --title '<title>'",
+  ]);
+  contains(twelve, [
+    "`<title>` of the create line and of the edit line is the `title` of `<run folder>/version.json` when that file exists and holds a `title` string, and otherwise the milestone title of the Values rule",
+    "because `ready` may have set a version past the one the milestone title names, and the squash of step 14 writes the pull request title as the subject of the commit on the integration branch",
+    "A reused pull request whose title differs from that `<title>` gets the edit line",
+    "a title that equals it makes no call",
+  ]);
+  assert.deepEqual(shellLines(M.body).filter((l) => l.startsWith("gh pr edit") && l.includes("--title")), ["gh pr edit \"<pr>\" --title '<title>'"]);
 });
 
 test("the entries at 10, 13 and 15 name the values the run lacks and the one command that gives each", () => {
@@ -718,8 +733,10 @@ test("the criteria fix reads a fresh range, a range that is no longer empty gets
   const nine = stepOf(M.body, 9);
   contains(itemOf(nine, 9), [
     "run the brief line and then the range line again, because `range.diff` is the one of before the fix",
-    "any other `kind` goes back to the CHANGELOG commit of step 8 and then to item 1 of step 9, a full review, not to step 10, because the fix committed code that no review saw",
+    "any other `kind` goes back to the version line and the CHANGELOG commit of step 8 and then to item 1 of step 9, a full review, not to step 10, because the fix committed code that no review saw",
+    "because an empty range at step 8 left no `version.json`, so a return to the CHANGELOG commit alone would reach `ready` with no version to set",
   ]);
+  assert.ok(!itemOf(nine, 9).includes("goes back to the CHANGELOG commit of step 8"), "the return starts at the version line, which an empty range skipped");
   contains(itemOf(nine, 6), ["Run the save line of step 8, because a fix that died with edits leaves an unclean tree, which the gate refuses, then start the gate line again as in item 3, where an empty range starts no gate"]);
   contains(itemOf(nine, 7), ["run the brief line, because the planner reads `range.diff`"]);
 });

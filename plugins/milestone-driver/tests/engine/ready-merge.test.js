@@ -443,6 +443,36 @@ test("prBody: the Issue lines are the trailer numbers, ascending, and a notice-f
   assert.ok(body.endsWith("\n"));
 });
 
+test("prBody: a `Closes #<n>` line follows the Issue line of each issue the caller lists as closing, and no other, so a trailer outside the milestone list closes nothing", () => {
+  const body = prBody([12, 3, 7], gatesOf(), finishOf(), new Map(), [12, 3]);
+  assert.ok(body.startsWith("Issue: #3\nCloses #3\nIssue: #7\nIssue: #12\nCloses #12\n\n## Gates"), body);
+  assert.equal(prBody([3], gatesOf(), finishOf(), new Map(), [99]), prBody([3], gatesOf(), finishOf()), "a number that is no trailer gets no line");
+  assert.equal(prBody([3], gatesOf(), finishOf(), new Map(), []), prBody([3], gatesOf(), finishOf()));
+});
+
+test("pr-body.md closes by keyword only the trailers that issues.json lists, because brief rewrites that list on each call and an old issue-<n>.md stays behind when an issue leaves the milestone", () => {
+  const w = setup();
+  settled(w);
+  fs.writeFileSync(path.join(folder(w), "issues.json"), "[3, 99]\n");
+  fs.writeFileSync(path.join(folder(w), "issue-3.md"), "# #3 title\n");
+  fs.writeFileSync(path.join(folder(w), "issue-12.md"), "# #12 title\n");
+  go(w);
+  const body = read(bodyPath(w));
+  assert.ok(body.startsWith("Issue: #3\nCloses #3\nIssue: #12\n\n## Gates"), body);
+  assert.ok(!body.includes("Closes #99"), "a listed number with no trailer on the run branch is no shipped issue");
+});
+
+test("pr-body.md closes nothing when the run folder has no issues.json or one of an unknown shape, whatever issue files it holds", () => {
+  const w = setup();
+  settled(w);
+  fs.writeFileSync(path.join(folder(w), "issue-3.md"), "# #3 title\n");
+  go(w);
+  assert.ok(!read(bodyPath(w)).includes("Closes"));
+  fs.writeFileSync(path.join(folder(w), "issues.json"), '{"3":true}\n');
+  go(w);
+  assert.ok(!read(bodyPath(w)).includes("Closes"));
+});
+
 test("prBody: a hand-check entry is left out, and the body is the one the same finish.json gives without it", () => {
   const hand = finding(2, { source: "criteria", severity: "hand-check", mustFix: false });
   const kept = [finding(1), finding(3)];

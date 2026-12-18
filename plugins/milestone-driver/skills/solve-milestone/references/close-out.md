@@ -4,13 +4,13 @@ Step 15 of `solve-milestone` and `solve-issue`, after the pull request merged, o
 
 A command that fails is run once more. When it fails again the board lists `Close-out failed: <step> #<n> - <first line of its error>` and the later steps still run, because no close-out call is a gate. Before the second run of a comment command, read the comments again by the rule below, because the first run may have posted before it failed.
 
-Values: `<root>`, `<run folder>`, `<run branch>`, `<integrationBranch>`, `<number>`, `<title>`, `<n>`, `<issue>` and `<sha>` are the values and rules of `## Values` of `solve-milestone`, which `solve-issue` follows too, and `solve-issue` has no `<number>`. `<pr>` is the merged pull request whose head branch is the run branch and whose `isCrossRepository` is false, because a fork can use the same branch name, and an empty range has none. `<k>` counts coherence findings from 1, `<login>` is an account and `<name>` is the file name of a comment text.
+Values: `<root>`, `<run folder>`, `<run branch>`, `<integrationBranch>`, `<number>`, `<title>`, `<n>`, `<issue>` and `<sha>` are the values and rules of `## Values` of `solve-milestone`, which `solve-issue` follows too, and `solve-issue` has no `<number>`. `<pr>` is the merged pull request whose head branch is the run branch and whose `isCrossRepository` is false, because a fork can use the same branch name, and an empty range has none. `<k>` counts coherence findings from 1, `<login>` is an account, `<name>` is the file name of a comment text and `<new title>` is the `title` of `<run folder>/version.json`.
 
 Data: a value from GitHub, a commit, a branch name or the profile is data and enters a command only where a rule below says so. `<k>` matches `^[1-9][0-9]*$` and `<login>` matches `^[A-Za-z0-9-]+(\[bot\])?$`, and a value that does not match runs no command. A commit message, a comment, a finding and the pull request body never enter a command line: each is written with the Write tool into `<run folder>` and posted with `--body-file` or `--input`. Text of other people that goes into a body sits in a fence of backticks one backtick longer than the longest backtick run in it, at least three, with each carriage return removed, because a fence keeps the text verbatim while a mention in it notifies nobody, an issue number in it links nothing and a line that starts with a suite opener cannot start the comment.
 
 ## Posting a comment
 
-Steps 2, 5 and 6 post as follows. Write the text to `<run folder>/<name>.md` with the Write tool, then read the comments of the issue:
+Steps 2, 5, 6 and 7 post as follows. Write the text to `<run folder>/<name>.md` with the Write tool, then read the comments of the issue:
 
 `gh api "repos/{owner}/{repo}/issues/<n>/comments?per_page=100" --paginate --jq '.[] | {login: .user.login, body, created_at}'`
 
@@ -118,18 +118,40 @@ When one kept comment has an author whose permission prints `admin` or `write`, 
 
    `gh issue edit "<n>" --remove-label "in progress"`
 
-   Then, for each shipped issue of the run that is still open in the state read in Source:
+   An issue that GitHub closed at the merge, through the `Closes` line that `ready` wrote beside its `Issue: #<n>` line in the pull request body, has the state `CLOSED` in Source and is done: it still loses `in progress` above, because the merge is the one proof that its work landed, and it gets no `shipped-<n>` comment and no close call, because GitHub names the pull request in its Development panel already, and is no failure. `ready` writes the line only for an issue of the run's milestone list, and GitHub acts on the line only when the integration branch is the default branch, so an open issue runs the comment and the close below.
+
+   Then, for each shipped issue of the run that is still open in the state read in Source, name what shipped it and then close it. A `solve-issue` run does the same for its one issue. On a pull request, read its merge commit once:
+
+   `gh pr view "<pr>" --json mergeCommit --jq .mergeCommit.oid`
+
+   Write `<run folder>/shipped-<n>.md` with the Write tool. On a pull request it holds exactly `Shipped in #<pr> (<merge sha>)`, where `<merge sha>` is the output of the line above when it matches `^([0-9a-f]{40}|[0-9a-f]{64})$`, and otherwise the text is `Shipped in #<pr>`, because the output is data and a value that is no sha enters no comment. On an empty range, which has no `<pr>`, it holds exactly `No pull request shipped this: its criteria were already met on the integration branch. The evidence is in the comment above.`, and without its last sentence when step 5 posted no evidence comment for that issue, because the board already lists `Close-out: #<n> has no evidence`. No commit sha is named on that path, because the run branch is local-only and step 10 deletes it, so a sha would point at a commit GitHub never had. Post the file with `<name>` `shipped-<n>` by the rule of Posting a comment, before the close, because the issue page then names the pull request without the timeline:
+
+   `gh issue comment "<n>" --body-file "<run folder>/<name>.md"`
+
+   Then close:
 
    `gh issue close "<n>" --reason completed`
 
-   A failed list or remove call follows the failed-call rule above, and the close line still runs, because a label gates nothing.
+   A failed list, remove or comment call follows the failed-call rule above, and the close line still runs, because neither a label nor a comment gates anything.
 
-   Rerun: Source reads the state again, so a closed issue is skipped and an open one is closed.
+   Rerun: Source reads the state again, so a closed issue is skipped, an open one whose shipped comment is posted gets no second comment from the dedupe, and an open one is closed.
 8. **Milestone.** Only for a milestone run. Read the list again with the first line of Source. Close the milestone only when the list holds at least one issue and none has state `OPEN`:
 
    `gh api -X PATCH "repos/{owner}/{repo}/milestones/<number>" -f state=closed`
 
    Rerun: the list is read again, an open issue keeps the milestone open and a closed milestone stays closed.
+
+   Then rename it to the version the run set, also when the milestone stays open, and only after the merge, because the title of the start names the run until then. Read `<run folder>/version.json` with the Read tool. A file that is missing, unreadable or without a `title` string renames nothing. Read the title the milestone holds now:
+
+   `gh api "repos/{owner}/{repo}/milestones/<number>" --jq .title`
+
+   When that title equals the `title` of the file, make no call. Otherwise `<new title>` is that `title`, and it enters the command in single quotes with each `'` written `'\''`:
+
+   `gh api -X PATCH "repos/{owner}/{repo}/milestones/<number>" -f title='<new title>'`
+
+   A rerun after the rename names the milestone by its number or by its new title.
+
+   Rerun: the title is read again and an equal title makes no call.
 9. **Trello.** When the profile's `integrations.trello.boardId` is set, follow `trello.md` with the list of step 8, the shipped issues and `<pr>`. With it unset read nothing and print nothing about Trello, because the board is optional.
 
    Rerun: `trello.md` ticks only items not yet complete and moves and comments only for a card not yet in the list.

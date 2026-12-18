@@ -1,7 +1,7 @@
 "use strict";
 
 // engine.js ready --run <branch>: the last check before a push.
-// It merges what the remote run branch and the integration branch hold and the run branch lacks, confirms that finish.json and gates.json describe the tree to push and that every version file holds the version step 8 resolved, and writes pr-body.md.
+// It merges what the remote run branch and the integration branch hold and the run branch lacks, makes the version commit that sets every version file to the version step 8 resolved over the integration branch as it is after the fetch, confirms that finish.json and gates.json describe the tree to push, and writes pr-body.md.
 // A result prints {commit, tree, merged} (exit 0). Anything else prints {stop, action} (exit 1) with action `stop`, `fix` or `step9`, because the main session branches on it.
 
 const childProcess = require("node:child_process");
@@ -12,9 +12,10 @@ const { readConfig } = require("../read-config.js");
 const { flat, oneLine, isObject, firstLine } = require("../shared/text.js");
 const { lstatOrNull, plainFolder } = require("../shared/files.js");
 const { StopError } = require("../shared/cli.js");
-const { readTargets } = require("../version.js");
+const { readTargets, targetsOf, versionedBytes, readHeld, replan, setTargets } = require("../version.js");
+const { renameHeading, headingRenamed } = require("../changelog.js");
 const { HEX, text, engineEnv, start, must, verify } = require("../shared/git.js");
-const { ProbeError, RUN_BRANCH, SAFE_NAME, GATE_NAMES, GATE_STATUS, runCanaries, readRunFile, readRunLog, conflictsOf, runFolderOf, issuesOf, openMustFix, FINDING_STATE } = require("./state.js");
+const { ProbeError, RUN_BRANCH, SAFE_NAME, GATE_NAMES, GATE_STATUS, LISTED, runCanaries, readRunFile, readRunLog, conflictsOf, runFolderOf, issuesOf, openMustFix, FINDING_STATE } = require("./state.js");
 const { trackedChanges, UNFINISHED } = require("./save.js");
 
 const LIMIT = 20000;
@@ -54,7 +55,15 @@ const validFinish = (v) =>
     (f) => isObject(f) && ["id", "source", "severity", "where", "text"].every((k) => typeof f[k] === "string") && typeof f.mustFix === "boolean" && FINDING_STATE.includes(f.state),
   );
 
-const validVersion = (v) => isObject(v) && typeof v.to === "string" && v.to !== "" && Array.isArray(v.files) && v.files.every((f) => typeof f === "string");
+// `to` stands in a commit message, so it holds only what a version holds. A record that no title stands in is one of an older step 8.
+const validVersion = (v) =>
+  isObject(v) &&
+  typeof v.to === "string" &&
+  /^[0-9A-Za-z.+-]+$/.test(v.to) &&
+  (v.title === undefined || typeof v.title === "string") &&
+  (v.shipped === undefined || typeof v.shipped === "string") &&
+  Array.isArray(v.files) &&
+  v.files.every((f) => typeof f === "string");
 
 // ---- pr-body.md
 
@@ -79,8 +88,10 @@ const quoted = (value) =>
     .replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b/gi, (word) => `${word[0]}${ZWSP}${word.slice(1)}`);
 
 // The issue lines, the gate lines, the red lines of the decision findings and the notices are never cut. The open findings are listed in finish.json order until the next would pass the limit; a fixed part that is over the limit by itself is still written whole. A hand-check entry is a person's follow-up after the merge, so no part of the body lists it. `ready` stops before it calls this when a decision finding has no entry in conflicts.
-function prBody(trailers, gates, finish, conflicts = new Map()) {
-  const issues = [...new Set(trailers)].sort((a, b) => a - b).map((n) => `Issue: #${n}\n`);
+// `closing` lists the issues of the run's milestone list. Each gets a `Closes #<n>` line beside its Issue line, so GitHub links the pull request to it and closes it at the merge when the integration branch is the default branch. A trailer outside that list gets its Issue line alone, because a keyword would close an issue the run does not own.
+function prBody(trailers, gates, finish, conflicts = new Map(), closing = []) {
+  const closes = new Set(closing);
+  const issues = [...new Set(trailers)].sort((a, b) => a - b).map((n) => `Issue: #${n}\n${closes.has(n) ? `Closes #${n}\n` : ""}`);
   const gateLines = GATE_NAMES.map((name) => gates.gates.find((g) => g.name === name)).map((g) => `- ${g.name}: ${g.status}${typeof g.command === "string" ? ` ${span(g.command)}` : ""}\n`);
   const reds = decisions(finish.findings).map((f) => {
     const c = conflicts.get(f.id);
@@ -139,6 +150,16 @@ function list(names) {
   return names.length > 5 ? `${names.slice(0, 5).join(", ")} and ${names.length - 5} more` : names.join(", ");
 }
 
+// What a merge or a commit made here must leave, read from the state it left and never from the exit code of git, because a hook or a signing program can change either: HEAD still the run branch, its parents the expected ones (`parentsOk` gets them, each already known to be a sha), a clean tracked tree and no operation in progress. It returns the reason one of them fails, or null.
+function landedProblem(ctx, branch, parentsOk, wrongParents, openWhat) {
+  const parents = must(ctx, ["rev-list", "--parents", "-n", "1", "HEAD", "--"]).out.trim().split(" ");
+  if (headProblem(ctx, branch) !== null) return `HEAD is no longer the run branch ${branch}`;
+  if (!(parents.every((p) => HEX.test(p)) && parentsOk(parents))) return wrongParents;
+  const changed = trackedChanges(ctx.repo);
+  if (changed.length > 0) return `the tree has tracked changes: ${list(changed)}`;
+  return openOperation(ctx) === null ? null : openWhat;
+}
+
 // ---- merges
 
 // A person's git config must not change what the merge does, and -c beats every config file. Each pair below is a setting that changes the merged tree, the parents or the commit header: an empty mergeOptions is read as no option (a -s ours or --squash there drops the remote's changes or makes no merge commit); rerere would resolve a conflict and leave no unmerged path, turning a fix into a stop; merge.renames, merge.directoryRenames and merge.renormalize decide which paths conflict; i18n.commitEncoding adds an encoding header. merge.ff, merge.autoStash, merge.log, merge.suppressDest, commit.template, core.editor and commit.cleanup need no pair, because the flags below or -m and --no-edit already beat them.
@@ -180,15 +201,7 @@ function mergeOne(ctx, branch, ref, tip) {
     return { result: { stop: oneLine(`merge of ${ref} conflicts in ${files.join(", ")}`), action: "fix", ref, files } };
   }
 
-  const parents = must(ctx, ["rev-list", "--parents", "-n", "1", "HEAD", "--"]).out.trim().split(" ");
-  let bad = null;
-  if (headProblem(ctx, branch) !== null) bad = `HEAD is no longer the run branch ${branch}`;
-  else if (!(parents.length === 3 && parents.every((p) => HEX.test(p)) && parents[1] === headBefore && parents[2] === tip)) bad = "HEAD is not a merge commit with exactly the two parents expected";
-  else {
-    const changed = trackedChanges(ctx.repo);
-    if (changed.length > 0) bad = `the tree has tracked changes: ${list(changed)}`;
-    else if (inProgress()) bad = "a merge is still in progress";
-  }
+  const bad = landedProblem(ctx, branch, (parents) => parents.length === 3 && parents[1] === headBefore && parents[2] === tip, "HEAD is not a merge commit with exactly the two parents expected", "a merge is still in progress");
   if (bad !== null) return { result: stop(`after the merge of ${ref}: ${bad}`) };
   return {};
 }
@@ -238,6 +251,81 @@ function writeAtomic(file, data) {
 }
 
 // ---- the version
+
+const restore = (ctx, paths) => start(ctx, ["restore", "--staged", "--worktree", "--source=HEAD", "--", ...paths]);
+
+// One commit of `paths` on the run branch, judged by the state it leaves as mergeOne judges a merge: the pinned config, no skipped hook, and HEAD one commit above the old head with a clean tracked tree. It returns null once it landed. A commit that did not land puts the files back, so the tree is as the call found it.
+function commitVersion(ctx, branch, paths, to) {
+  const stop = (why) => ({ stop: oneLine(`version: ${why}`), action: "stop" });
+  const headBefore = shaOf(ctx, "HEAD^{commit}");
+  const undone = (why) => {
+    restore(ctx, paths);
+    return stop(why);
+  };
+  const added = start(ctx, ["add", "--", ...paths]);
+  if (added.status !== 0) return undone(`git add failed: ${firstLine(added.err) || `exit ${added.status}`}`);
+  const made = start(ctx, [...pinnedConfig(branch), "commit", "--no-gpg-sign", "-m", `Set the version to ${to}`], { env: { GIT_TERMINAL_PROMPT: "0" } });
+  if (made.status !== 0) return undone(`the version commit did not land (${firstLine(made.err) || firstLine(made.out) || `exit ${made.status}`})`);
+
+  const bad = landedProblem(ctx, branch, (parents) => parents.length === 2 && parents[1] === headBefore, "HEAD is not one commit above the old head", "an operation is still in progress");
+  return bad === null ? null : stop(`after the version commit: ${bad}`);
+}
+
+// The version commit sits on HEAD while finish.json still describes the tree below it, which is what a stamp that failed or a kill between the commit and the rewrite of finish.json leaves. The commit changes only the version files of the record and the CHANGELOG heading, which no review reads, so that finish.json still matches.
+// A subject and a file list are claims, and a version file such as plugin.json can declare hooks, so a HEAD commit is taken for the version commit only when its content is what the version commit writes: each changed file is a plain modified file of the profile's targets (version.json is a run-folder file, so its list is checked against the profile too) or CHANGELOG.md, a target holds the parent's bytes passed through the rewrite of setTargets at the recorded version, and CHANGELOG.md holds the parent's with the heading renamed to the recorded title. Anything else is false, which sends the call to step9 and a full review.
+function versionCommitOver(ctx, folder, finishTree, config) {
+  const record = readRunFile(ctx.repo, folder, "version.json", validVersion);
+  if (record === null) return false;
+  const [parents, subject] = must(ctx, ["log", "-1", "--format=%P%n%s", "HEAD", "--"]).out.split("\n");
+  if (subject !== `Set the version to ${record.to}` || !HEX.test(parents) || shaOf(ctx, `${parents}^{tree}`) !== finishTree) return false;
+  const targets = targetsOf(ctx.repo, config).map(([name]) => name);
+  if (!record.files.every((f) => targets.includes(f))) return false;
+  const fields = must(ctx, ["diff-tree", "-r", "--raw", "--no-abbrev", "--no-renames", "--no-commit-id", "-z", "HEAD", "--"]).out.split("\0").filter((n) => n !== "");
+  if (fields.length === 0 || fields.length % 2 !== 0) return false;
+  const blob = (id) => must(ctx, ["cat-file", "blob", id]).bytes;
+  for (let i = 0; i < fields.length; i += 2) {
+    const m = /^:(100644|100755) (\1) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) M$/.exec(fields[i]);
+    const name = fields[i + 1];
+    if (m === null) return false;
+    const [was, now] = [m[3], m[4]];
+    try {
+      if (name === "CHANGELOG.md") {
+        if (typeof record.title !== "string" || !headingRenamed(blob(was), blob(now), record.title)) return false;
+      } else if (!(record.files.includes(name) && targets.includes(name) && versionedBytes(ctx.repo, config, name, blob(was), record.to)?.equals(blob(now)) === true)) {
+        return false;
+      }
+    } catch (err) {
+      if (err instanceof StopError) return false;
+      throw err;
+    }
+  }
+  return true;
+}
+
+// version.json is what step 8 resolved from the milestone title. The integration branch may have moved since, so the version set is worked out again from the blobs of origin/<integration>, after the merges, and set in one commit: every target that differs, and the CHANGELOG heading when the title changed. A call that finds every target at the version set makes no commit, which is what a rerun finds. The record then holds the version and title that were set, because a call after a kill reads it back.
+function setVersion(ctx, branch, folder, config) {
+  const stop = (why) => ({ result: { stop: oneLine(why), action: "stop" } });
+  if (lstatOrNull(path.join(folder, "version.json")) === null) return { made: false };
+  const record = readRunFile(ctx.repo, folder, "version.json", validVersion);
+  if (record === null) return stop("version: version.json is unreadable");
+  const paths = [];
+  let plan;
+  try {
+    plan = replan(record, readHeld(ctx.spawn, ctx.repo, config, config.integrationBranch));
+    paths.push(...setTargets(ctx.repo, config, plan.to));
+    if (typeof record.title === "string" && plan.title !== record.title && renameHeading(ctx.repo, record.title, plan.title)) paths.push("CHANGELOG.md");
+  } catch (err) {
+    if (!(err instanceof StopError)) throw err;
+    if (paths.length > 0) restore(ctx, paths);
+    return stop(`version: ${err.message}`);
+  }
+  if (paths.length > 0) {
+    const refused = commitVersion(ctx, branch, paths, plan.to);
+    if (refused !== null) return { result: refused };
+  }
+  if (plan.to !== record.to || plan.title !== record.title) writeAtomic(path.join(folder, "version.json"), `${JSON.stringify({ ...record, to: plan.to, title: plan.title }, null, 2)}\n`);
+  return { made: paths.length > 0 };
+}
 
 // version.json is what the last step 8 resolved, so a run without one has nothing to check against. The files are read from the tree as it will be pushed, with the edit type of the profile alone, because a path that version.json supplies names no edit type and is never opened.
 function versionProblem(repo, folder, config) {
@@ -307,6 +395,7 @@ function check(ctx, branch, canaries, stop) {
   const tree0 = shaOf(ctx, "HEAD^{tree}");
   const before = readRunFile(repo, folder, "finish.json", validFinish);
   const matchedBefore = before !== null && before.tree === tree0;
+  const resumed = before !== null && !matchedBefore && versionCommitOver(ctx, folder, before.tree, config);
 
   const merged = [];
   for (const ref of [runRef, intRef]) {
@@ -320,8 +409,12 @@ function check(ctx, branch, canaries, stop) {
     merged.push(ref);
   }
 
-  // finish.json moves, and the write-up is stamped, only after the one merge of the integration branch that matched before it. A merge of the run branch brings in commits no review saw, so stamping after it would record a review that never happened.
-  const moves = merged.length === 1 && merged[0] === intRef && matchedBefore;
+  // The version commit follows the merges and comes before the tree is read, so the tree that is pushed holds the version set and the review and the gates are judged against it.
+  const versioned = setVersion(ctx, branch, folder, config);
+  if (versioned.result !== undefined) return versioned.result;
+
+  // finish.json moves, and the write-up is stamped, only after the one merge of the integration branch that matched before it, or after the version commit that matched before it, whether that commit was made by this call or by an earlier one whose stamp failed or that was killed before finish.json moved. A merge of the run branch brings in commits no review saw, so stamping after it would record a review that never happened. The version commit changes only the version files and the CHANGELOG heading, which no review reads.
+  const moves = (matchedBefore || resumed) && !merged.includes(runRef) && (merged.length === 1 || versioned.made || resumed);
 
   const head = shaOf(ctx, "HEAD^{commit}");
   const tree = shaOf(ctx, "HEAD^{tree}");
@@ -379,7 +472,10 @@ function check(ctx, branch, canaries, stop) {
   const conflicts = conflictsOf(log);
   const unanswered = decisions(reviewed.findings).find((f) => !conflicts.has(f.id));
   if (unanswered !== undefined) return stop(`decision finding ${unanswered.id} has no Conflict: line in the run branch log`);
-  writeAtomic(path.join(folder, "pr-body.md"), prBody([...issuesOf(log)], gates, reviewed, conflicts));
+  const trailers = [...issuesOf(log)];
+  // `brief` lists the open issues of the run's milestone list, or the one issue of a solve-issue run, in issues.json on every call, so a trailer outside that list closes nothing. No issue-<n>.md says this: brief never deletes the file of an issue that a person moved out of the milestone, and the run folder outlives a rerun. A folder with no list closes nothing.
+  const listed = readRunFile(repo, folder, LISTED, (v) => Array.isArray(v) && v.every((n) => Number.isSafeInteger(n) && n > 0)) ?? [];
+  writeAtomic(path.join(folder, "pr-body.md"), prBody(trailers, gates, reviewed, conflicts, listed));
   return { commit: head, tree, merged };
 }
 

@@ -250,3 +250,71 @@ test("a script run in its own process prints the same line", () => {
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, '{"ok":true,"action":"added"}\n');
 });
+
+// ---- the heading names the title of version.json
+
+const { runFolderOf } = require("../scripts/engine/state.js");
+const { renameHeading, retitleHeading } = require(CHANGELOG);
+
+function record(w, value) {
+  const folder = runFolderOf(w.root, RUN);
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, "version.json"), typeof value === "string" ? value : JSON.stringify(value));
+}
+
+test("the heading is the title of version.json, and a rerun or a later title that equals it adds no second heading or entry", () => {
+  const w = world();
+  fs.writeFileSync(w.log, "# C\n\n## Old\n\n- a\n");
+  record(w, { to: "1.5.0", title: "Sample v1.5.0", files: ["a.json"] });
+  assert.deepEqual(call(w, { title: "Sample v1.4.0" }), { status: 0, line: { ok: true, action: "added" } });
+  const once = fs.readFileSync(w.log, "utf8");
+  assert.equal(once, "# C\n\n## Sample v1.5.0\n\n- Added x\n- Fixed y\n\n## Old\n\n- a\n");
+  assert.deepEqual(call(w, { title: "Sample v1.4.0" }), { status: 0, line: { ok: true, action: "unchanged" } });
+  assert.deepEqual(call(w, { title: "Sample v1.5.0" }), { status: 0, line: { ok: true, action: "unchanged" } });
+  assert.equal(fs.readFileSync(w.log, "utf8"), once);
+});
+
+test("a version.json with no title, a blank title, a title of two lines or no JSON leaves the heading to --title", () => {
+  const values = [{ to: "1.5.0", files: [] }, { to: "1.5.0", title: "  ", files: [] }, { to: "1.5.0", title: "a\nb", files: [] }, { to: "1.5.0", title: 5, files: [] }, "{nope", "[]"];
+  for (const value of values) {
+    const w = world();
+    fs.writeFileSync(w.log, "# C\n");
+    record(w, value);
+    assert.deepEqual(call(w), { status: 0, line: { ok: true, action: "added" } });
+    assert.equal(fs.readFileSync(w.log, "utf8"), `# C\n\n## ${TITLE}\n\n- Added x\n- Fixed y\n`, JSON.stringify(value));
+  }
+});
+
+test("the heading that ready renamed holds the entry, so the changelog commit after it adds no second heading", () => {
+  const w = world();
+  fs.writeFileSync(w.log, "# C\n\n## Sample v1.4.0\n\n- Added x\n- Fixed y\n\n## Old\n");
+  record(w, { to: "1.5.0", title: "Sample v1.5.0", files: [] });
+  assert.equal(renameHeading(w.root, "Sample v1.4.0", "Sample v1.5.0"), true);
+  assert.equal(fs.readFileSync(w.log, "utf8"), "# C\n\n## Sample v1.5.0\n\n- Added x\n- Fixed y\n\n## Old\n");
+  assert.deepEqual(call(w, { title: "Sample v1.4.0" }), { status: 0, line: { ok: true, action: "unchanged" } });
+  assert.equal(renameHeading(w.root, "Sample v1.4.0", "Sample v1.5.0"), false);
+});
+
+test("retitleHeading renames the first heading outside a fence and keeps the line end, a BOM and every other byte", () => {
+  const text = "# C\n\n```\n## A\n```\n\n## A\n\n- a\n\n## A\n";
+  assert.deepEqual(retitleHeading(text, "A", "B"), { changed: true, text: "# C\n\n```\n## A\n```\n\n## B\n\n- a\n\n## A\n" });
+  assert.deepEqual(retitleHeading("\u00ef\u00bb\u00bf# C\r\n## A \r\n", "A", "B"), { changed: true, text: "\u00ef\u00bb\u00bf# C\r\n## B\r\n" });
+  assert.deepEqual(retitleHeading("# C\n\n## Other\n", "A", "B"), { changed: false, text: "# C\n\n## Other\n" });
+  assert.deepEqual(retitleHeading("```\n## A\n", "A", "B"), { changed: false, text: "```\n## A\n" });
+  assert.equal(retitleHeading("# C\n\n## A extra\n## AA\n", "A", "B").changed, false);
+});
+
+test("renameHeading leaves a missing CHANGELOG.md and a file without the line as they are, and a link is a stop", POSIX, () => {
+  const w = world();
+  assert.equal(renameHeading(w.root, "A", "B"), false);
+  assert.equal(fs.existsSync(w.log), false);
+  fs.writeFileSync(w.log, "# C\n\n## Other\n");
+  assert.equal(renameHeading(w.root, "A", "B"), false);
+  assert.equal(fs.readFileSync(w.log, "utf8"), "# C\n\n## Other\n");
+  const real = path.join(w.root, "real.md");
+  fs.writeFileSync(real, "## A\n");
+  fs.renameSync(w.log, path.join(w.root, "moved.md"));
+  fs.symlinkSync(real, w.log);
+  assert.throws(() => renameHeading(w.root, "A", "B"));
+  assert.equal(fs.readFileSync(real, "utf8"), "## A\n");
+});

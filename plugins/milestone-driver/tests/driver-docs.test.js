@@ -505,6 +505,22 @@ test("CHANGELOG names what a person upgrading from 1.35.0 meets, with no issue n
   assert.ok(!/#\d/.test(earlier), "wrong: CHANGELOG holds an issue number");
 });
 
+test("the 2.8.3 entry holds one bullet for each change of the patch: the shipping link, the scope destination, the version bump and the blocker resolver, each as `<change>, because <reason>.`", () => {
+  const entry = sectionOf(changelog(), "2.8.3");
+  const bullets = entry.split("\n").filter((l) => l.startsWith("- "));
+  assert.equal(bullets.length, 4, entry);
+  for (const bullet of bullets) assert.match(bullet, /^- .+, because .+\.$/, bullet);
+  has(bullets[0], "`Closes #<n>` line beside each `Issue: #<n>` line");
+  has(bullets[0], "`Shipped in #<pr> (<merge sha>)`");
+  has(bullets[1], "names where it goes");
+  has(bullets[2], "a milestone that ships in two runs is bumped once");
+  has(bullets[2], "the pull request takes the same title");
+  has(bullets[3], "blocker resolver");
+  has(bullets[3], "a documented platform or framework convention");
+  has(bullets[3], "`## Summary`");
+  assert.ok(!/#\d/.test(entry) && !/[\u2013\u2014]/.test(entry), "the entry names no issue number and holds no dash glyph");
+});
+
 // The files, skills, agents and flags the docs name must exist in the tree.
 function namedFiles(text) {
   return [...text.matchAll(/`([A-Za-z0-9_.\/-]+\.(?:js|json|md))`/g)].map((m) => m[1]);

@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
-const { PROFILE, POSIX, GATE_JS, ready, run, S, BR, OLD, INT, SKIP_HOOKS, HOOKS_PATH, NAMES, PINNED, recorder, commitOn, setup, pushed, folder, sha, treeOf, read, finishPath, gatesPath, bodyPath, writeFinish, writeGates, settled, go, finding, gateAnswer, hasMergeHead, clean } = require("./ready-support.js");
+const { PROFILE, POSIX, GATE_JS, FINISH_JS, ready, run, S, BR, OLD, INT, SKIP_HOOKS, HOOKS_PATH, NAMES, PINNED, recorder, commitOn, setup, pushed, folder, sha, treeOf, read, finishPath, gatesPath, bodyPath, writeFinish, writeGates, settled, go, finding, gateAnswer, hasMergeHead, clean } = require("./ready-support.js");
 
 test("the settled tree exits with {commit, tree, merged} and writes pr-body.md", () => {
   const w = setup();
@@ -436,11 +436,12 @@ const writeRecord = (w, record = { to: "1.3.0", files: LISTED }) => S.writeFile(
 const stopOf = (line) => ({ stop: line, action: "stop" });
 
 // The version files are committed on main before the run branch starts, so a commit of the integration branch can change one without a conflict.
-function versioned({ json = "1.3.0", pattern = "1.3.0" } = {}) {
+function versioned({ json = "1.3.0", pattern = "1.3.0", changelog } = {}) {
   const w = S.world({ profile: { ...PROFILE, versionFiles: VERSION_FILES } });
   commitOn(w, "f.txt", "one\ntwo\nthree\n", "base");
   commitOn(w, "sample.json", sampleJson(json), "sample version");
   commitOn(w, "Version.xcconfig", xcconfig(pattern), "xcconfig version");
+  if (changelog !== undefined) commitOn(w, "CHANGELOG.md", changelog, "changelog");
   w.git("push", "origin", "main");
   w.git("switch", "-c", BR);
   for (const n of [3, 12]) commitOn(w, `a${n}.txt`, `${n}\n`, `feat: issue ${n}\n\nIssue: #${n}`);
@@ -467,46 +468,336 @@ test("version.json with every listed file at `to` goes on to the gates and write
   assert.match(read(bodyPath(w)), /## Gates\n\n- unit: n\/a/);
 });
 
-test("a listed file above or below `to` returns stop with the first such file in the order of files, and no gate.js child starts and no pr-body.md is written", () => {
-  const cases = [
-    [{ json: "1.4.0" }, LISTED, "version: sample.json holds 1.4.0, the title names 1.3.0"],
-    [{ json: "1.2.0" }, LISTED, "version: sample.json holds 1.2.0, the title names 1.3.0"],
-    [{ json: "1.2.0", pattern: "1.4.0" }, LISTED, "version: sample.json holds 1.2.0, the title names 1.3.0"],
-    [{ json: "1.2.0", pattern: "1.4.0" }, [...LISTED].reverse(), "version: Version.xcconfig holds 1.4.0, the title names 1.3.0"],
-  ];
-  for (const [held, files, line] of cases) {
-    const w = versioned(held);
-    writeFinish(w);
-    writeRecord(w, { to: "1.3.0", files });
-    stoppedBeforeGates(w, stopOf(line));
-  }
+// ---- the version commit
+
+const titled = (v) => `Sample v${v}`;
+const recordOf = (to, title = titled(to)) => ({ to, title, files: LISTED });
+const versionOf = (w) => JSON.parse(read(versionPath(w)));
+const subject = (w) => w.git("log", "-1", "--format=%s").trim();
+const versionCommits = (w) => w.git("log", "--format=%s", "origin/main..HEAD").split("\n").filter((s) => s.startsWith("Set the version to ")).length;
+const filesOf = (w, name) => read(w.file(name));
+
+// The title's version, what the integration branch holds, and the version `ready` sets.
+const ROWS = [
+  ["1.3.1", "1.3.0", "1.3.1"],
+  ["1.3.1", "1.3.1", "1.3.2"],
+  ["1.4.0", "1.3.1", "1.4.0"],
+  ["1.4.0", "1.4.0", "1.5.0"],
+  ["2.0.0", "1.5.0", "2.0.0"],
+  ["1.4.0", "1.2.0", "1.4.0"],
+];
+
+for (const [title, develop, set] of ROWS) {
+  test(`title ${title} with ${develop} on the integration branch sets ${set} in one commit before the tree is read, and the rerun makes no second one`, () => {
+    const w = versioned({ json: develop, pattern: develop });
+    settled(w);
+    writeRecord(w, recordOf(title));
+    const reviewed = treeOf(w);
+    const rec = recorder();
+    const r = go(w, { rec });
+    assert.deepEqual(Object.keys(r), ["commit", "tree", "merged"]);
+    assert.equal(filesOf(w, "sample.json"), sampleJson(set));
+    assert.equal(filesOf(w, "Version.xcconfig"), xcconfig(set));
+    assert.equal(subject(w), `Set the version to ${set}`);
+    assert.equal(rec.git("commit").length, 1);
+    assert.equal(r.commit, sha(w));
+    assert.equal(r.tree, treeOf(w));
+    assert.notEqual(r.tree, reviewed);
+    assert.deepEqual(versionOf(w), recordOf(set));
+    assert.equal(clean(w), true);
+
+    // finish.json matched the tree before the commit, so it moved with it and no review is asked for. gates.json was for the old tree, so gate.js ran.
+    assert.equal(JSON.parse(read(finishPath(w))).tree, r.tree);
+    assert.equal(rec.children().filter((c) => c.args[0] === GATE_JS).length, 1);
+    assert.equal(JSON.parse(read(gatesPath(w))).tree, r.tree);
+
+    const again = recorder();
+    const second = go(w, { rec: again });
+    assert.equal(second.commit, r.commit);
+    assert.equal(again.git("commit").length, 0);
+    assert.equal(versionCommits(w), 1);
+    assert.deepEqual(versionOf(w), recordOf(set));
+    assert.equal(again.children().length, 0);
+  });
+}
+
+test("a record that names the version an earlier run of the milestone shipped is held at what the integration branch holds, so the milestone is bumped once, and a rerun changes nothing", () => {
+  const record = { ...recordOf("1.5.0"), shipped: "1.5.0" };
+  const held = versioned({ json: "1.5.0", pattern: "1.5.0" });
+  settled(held);
+  writeRecord(held, record);
+  const rec = recorder();
+  const r = go(held, { rec });
+  assert.deepEqual(Object.keys(r), ["commit", "tree", "merged"]);
+  assert.equal(rec.git("commit").length, 0);
+  assert.equal(versionCommits(held), 0);
+  assert.equal(filesOf(held, "sample.json"), sampleJson("1.5.0"));
+  assert.deepEqual(versionOf(held), record);
+  assert.equal(go(held).commit, r.commit);
+
+  // Another milestone moved the branch on after the first run: that version stands, and this milestone adds none.
+  const past = versioned({ json: "1.6.0", pattern: "1.6.0" });
+  settled(past);
+  writeRecord(past, record);
+  go(past);
+  assert.equal(versionCommits(past), 0);
+  assert.equal(filesOf(past, "Version.xcconfig"), xcconfig("1.6.0"));
+  assert.deepEqual(versionOf(past), { ...record, to: "1.6.0" });
+
+  // The same version with no `shipped` is the table row 1.4.0 over 1.4.0, which another milestone set, so it is bumped.
+  const other = versioned({ json: "1.5.0", pattern: "1.5.0" });
+  settled(other);
+  writeRecord(other, recordOf("1.5.0"));
+  go(other);
+  assert.equal(subject(other), "Set the version to 1.6.0");
 });
 
-test("a differing value in a pattern target returns stop, and the value is the highest the pattern reads", () => {
-  const w = versioned({ pattern: "1.2.0" });
-  writeFinish(w);
-  writeRecord(w);
-  stoppedBeforeGates(w, stopOf("version: Version.xcconfig holds 1.2.0, the title names 1.3.0"));
-
-  const many = versioned();
-  commitOn(many, "Version.xcconfig", "MARKETING_VERSION = 1.3.0\nMARKETING_VERSION = 1.5.0\n", "two matches");
-  writeFinish(many);
-  writeRecord(many);
-  stoppedBeforeGates(many, stopOf("version: Version.xcconfig holds 1.5.0, the title names 1.3.0"));
+test("a record whose shipped version the integration branch no longer holds is planned from its title as any other", () => {
+  const w = versioned({ json: "1.4.0", pattern: "1.4.0" });
+  settled(w);
+  writeRecord(w, { ...recordOf("1.5.0"), shipped: "1.5.0" });
+  go(w);
+  assert.equal(subject(w), "Set the version to 1.5.0");
+  assert.equal(filesOf(w, "sample.json"), sampleJson("1.5.0"));
 });
 
-test("a pattern target with one span at `to` and another below it returns stop with the lower value", () => {
+test("a commit that sets only the files that differ leaves a file that holds the version set as it is", () => {
+  const w = versioned({ json: "1.2.0", pattern: "1.2.0" });
+  commitOn(w, "Version.xcconfig", xcconfig("1.3.0"), "already at the version");
+  settled(w);
+  writeRecord(w, recordOf("1.3.0"));
+  go(w);
+  assert.equal(w.git("show", "--name-only", "--format=", "HEAD").trim(), "sample.json");
+  assert.equal(filesOf(w, "sample.json"), sampleJson("1.3.0"));
+});
+
+test("a version file the branch holds above or below the version set is put at it, because the value of the branch never enters", () => {
   const w = versioned();
-  commitOn(w, "Version.xcconfig", "MARKETING_VERSION = 1.3.0\nMARKETING_VERSION = 1.2.0\n", "extension below the app");
-  writeFinish(w);
-  writeRecord(w);
-  stoppedBeforeGates(w, stopOf("version: Version.xcconfig holds 1.2.0, the title names 1.3.0"));
+  commitOn(w, "sample.json", sampleJson("9.9.9"), "ahead");
+  commitOn(w, "Version.xcconfig", "MARKETING_VERSION = 1.4.0\nMARKETING_VERSION = 1.2.0\n", "spans on both sides");
+  settled(w);
+  writeRecord(w, recordOf("1.3.1"));
+  go(w);
+  assert.equal(filesOf(w, "sample.json"), sampleJson("1.3.1"));
+  assert.equal(filesOf(w, "Version.xcconfig"), "MARKETING_VERSION = 1.3.1\nMARKETING_VERSION = 1.3.1\n");
+  assert.deepEqual(versionOf(w), recordOf("1.3.1", titled("1.3.1")));
+});
 
-  const high = versioned();
-  commitOn(high, "Version.xcconfig", "MARKETING_VERSION = 1.2.0\nMARKETING_VERSION = 1.3.0\nMARKETING_VERSION = 1.4.0\n", "spans on both sides");
+test("a version that another milestone merged into the integration branch moves the bump up, with no conflict in a file the branch never wrote", () => {
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+  settled(w);
+  writeRecord(w, recordOf("1.3.1"));
+  pushed(w, "main", "origin/main", "sample.json", sampleJson("1.3.1"), "another milestone");
+  const r = go(w);
+  assert.deepEqual(r.merged, [INT]);
+  assert.equal(filesOf(w, "sample.json"), sampleJson("1.3.2"));
+  assert.equal(filesOf(w, "Version.xcconfig"), xcconfig("1.3.2"));
+  assert.equal(subject(w), "Set the version to 1.3.2");
+  assert.deepEqual(versionOf(w), recordOf("1.3.2"));
+  assert.equal(r.commit, sha(w));
+});
+
+test("a branch that holds the title's version from an earlier call merges the same version cleanly, and the version moves above it", () => {
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+  commitOn(w, "sample.json", sampleJson("1.3.1"), "Set the version to 1.3.1");
+  commitOn(w, "Version.xcconfig", xcconfig("1.3.1"), "Set the version to 1.3.1");
+  settled(w);
+  writeRecord(w, recordOf("1.3.1"));
+  pushed(w, "main", "origin/main", "sample.json", sampleJson("1.3.1"), "another milestone");
+  const r = go(w);
+  assert.deepEqual(r.merged, [INT]);
+  assert.equal(hasMergeHead(w), false);
+  assert.equal(filesOf(w, "sample.json"), sampleJson("1.3.2"));
+  assert.equal(filesOf(w, "Version.xcconfig"), xcconfig("1.3.2"));
+  assert.deepEqual(versionOf(w), recordOf("1.3.2"));
+});
+
+test("a record with no title is set as it stands, a file the integration branch holds above it is a stop and a file below it is set", () => {
+  const above = versioned({ json: "1.4.0" });
+  writeFinish(above);
+  writeRecord(above);
+  stoppedBeforeGates(above, stopOf("version: sample.json holds 1.4.0, the title names 1.3.0"));
+  assert.equal(versionCommits(above), 0);
+  assert.equal(filesOf(above, "sample.json"), sampleJson("1.4.0"));
+
+  const second = versioned({ json: "1.2.0", pattern: "1.4.0" });
+  writeFinish(second);
+  writeRecord(second);
+  stoppedBeforeGates(second, stopOf("version: Version.xcconfig holds 1.4.0, the title names 1.3.0"));
+
+  const below = versioned({ json: "1.2.0", pattern: "1.2.0" });
+  settled(below);
+  writeRecord(below);
+  go(below);
+  assert.equal(filesOf(below, "sample.json"), sampleJson("1.3.0"));
+  assert.equal(filesOf(below, "Version.xcconfig"), xcconfig("1.3.0"));
+  assert.deepEqual(versionOf(below), { to: "1.3.0", files: LISTED });
+});
+
+test("a title with a prerelease part is set as it stands, and a version the integration branch holds above it is a stop that changes nothing", () => {
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+  settled(w);
+  writeRecord(w, recordOf("1.4.0-rc.1"));
+  go(w);
+  assert.equal(filesOf(w, "sample.json"), sampleJson("1.4.0-rc.1"));
+  assert.equal(subject(w), "Set the version to 1.4.0-rc.1");
+  assert.deepEqual(versionOf(w), recordOf("1.4.0-rc.1"));
+
+  const high = versioned({ json: "1.4.0", pattern: "1.3.0" });
   writeFinish(high);
-  writeRecord(high);
-  stoppedBeforeGates(high, stopOf("version: Version.xcconfig holds 1.4.0, the title names 1.3.0"));
+  writeRecord(high, recordOf("1.4.0-rc.1"));
+  stoppedBeforeGates(high, stopOf("version: sample.json holds 1.4.0, the title names 1.4.0-rc.1"));
+  assert.equal(versionCommits(high), 0);
+  assert.deepEqual(versionOf(high), recordOf("1.4.0-rc.1"));
+});
+
+test("the heading of the CHANGELOG moves to the new title in the version commit, and a CHANGELOG with no such heading or no file is left alone", () => {
+  const log = (heading) => `# C\n\n\`\`\`\n## ${titled("1.3.1")}\n\`\`\`\n\n## ${heading}\n\n- a\n\n## Old\n\n- b\n`;
+  const w = versioned({ json: "1.3.1", pattern: "1.3.1", changelog: log(titled("1.3.1")) });
+  settled(w);
+  writeRecord(w, recordOf("1.3.1"));
+  go(w);
+  assert.equal(filesOf(w, "CHANGELOG.md"), log(titled("1.3.2")).replace(`\`\`\`\n## ${titled("1.3.2")}`, `\`\`\`\n## ${titled("1.3.1")}`));
+  assert.deepEqual(w.git("show", "--name-only", "--format=", "HEAD").trim().split("\n").sort(), ["CHANGELOG.md", "Version.xcconfig", "sample.json"]);
+  assert.deepEqual(versionOf(w), recordOf("1.3.2"));
+
+  const other = versioned({ json: "1.3.1", pattern: "1.3.1", changelog: "# C\n\n## Other\n\n- a\n" });
+  settled(other);
+  writeRecord(other, recordOf("1.3.1"));
+  go(other);
+  assert.equal(filesOf(other, "CHANGELOG.md"), "# C\n\n## Other\n\n- a\n");
+  assert.deepEqual(other.git("show", "--name-only", "--format=", "HEAD").trim().split("\n").sort(), ["Version.xcconfig", "sample.json"]);
+
+  const bare = versioned({ json: "1.3.1", pattern: "1.3.1" });
+  settled(bare);
+  writeRecord(bare, recordOf("1.3.1"));
+  go(bare);
+  assert.equal(fs.existsSync(bare.file("CHANGELOG.md")), false);
+});
+
+test("finish.json that no longer matches the tree before the call is not moved by the version commit, so the review runs again", () => {
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+  writeFinish(w, { tree: "0".repeat(40) });
+  writeRecord(w, recordOf("1.3.1"));
+  const r = go(w);
+  assert.deepEqual(r, { stop: "finish.json is missing, unreadable or for another tree: review the tree again", action: "step9" });
+  assert.equal(subject(w), "Set the version to 1.3.1");
+  assert.equal(JSON.parse(read(finishPath(w))).tree, "0".repeat(40));
+});
+
+test("an open must-fix finding returns step9 after the version commit, and the version stop of an older tree is gone", () => {
+  const w = versioned({ json: "1.2.0" });
+  writeFinish(w, { findings: [finding(1, { mustFix: true })] });
+  writeRecord(w);
+  const rec = recorder();
+  const r = go(w, { rec });
+  assert.deepEqual(r, { stop: "1 must-fix findings are open: review again", action: "step9" });
+  assert.equal(rec.children().filter((c) => c.args[0] === GATE_JS).length, 0);
+  assert.equal(subject(w), "Set the version to 1.3.0");
+  assert.equal(filesOf(w, "sample.json"), sampleJson("1.3.0"));
+});
+
+test("a version commit that a hook refuses is a stop that leaves the files as the call found them and version.json as it was", POSIX, () => {
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+  settled(w);
+  writeRecord(w, recordOf("1.3.1"));
+  S.writeFile(path.join(w.root, ".git", "hooks", "pre-commit"), "#!/bin/sh\necho refused >&2\nexit 1\n");
+  fs.chmodSync(path.join(w.root, ".git", "hooks", "pre-commit"), 0o755);
+  const before = sha(w);
+  const r = go(w);
+  assert.equal(r.action, "stop");
+  assert.match(r.stop, /^version: the version commit did not land \(/);
+  assert.equal(sha(w), before);
+  assert.equal(clean(w), true);
+  assert.equal(filesOf(w, "sample.json"), sampleJson("1.3.0"));
+  assert.deepEqual(versionOf(w), recordOf("1.3.1"));
+  assert.equal(fs.existsSync(bodyPath(w)), false);
+});
+
+test("a stamp that fails after the version commit leaves that commit, and the next call moves finish.json over it with no review asked for and no second commit", () => {
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+  settled(w);
+  writeRecord(w, recordOf("1.3.1"));
+  const reviewed = treeOf(w);
+  const failing = recorder((command, args) => (args[0] === FINISH_JS ? { status: 1, stdout: '{"stop":"no write-up"}\n', stderr: "" } : null));
+  assert.deepEqual(go(w, { rec: failing }), { stop: "finish.js stamp failed: no write-up", action: "stop" });
+  assert.equal(subject(w), "Set the version to 1.3.1");
+  assert.equal(JSON.parse(read(finishPath(w))).tree, reviewed, "the failed stamp put finish.json back");
+
+  const again = recorder();
+  const r = go(w, { rec: again });
+  assert.deepEqual(Object.keys(r), ["commit", "tree", "merged"]);
+  assert.equal(JSON.parse(read(finishPath(w))).tree, r.tree);
+  assert.equal(again.children().filter((c) => c.args[0] === FINISH_JS).length, 1);
+  assert.equal(versionCommits(w), 1);
+});
+
+test("a commit with the subject of a version commit that changes a file no version record lists is no version commit, so finish.json stays stale and the call returns step9", () => {
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+  settled(w);
+  writeRecord(w, recordOf("1.3.0"));
+  commitOn(w, "extra.txt", "x\n", "Set the version to 1.3.0");
+  assert.equal(go(w).action, "step9");
+});
+
+const STEP9 = { stop: "finish.json is missing, unreadable or for another tree: review the tree again", action: "step9" };
+
+test("a stamp that fails after a version commit that renamed the CHANGELOG heading resumes on the next call with no review and no second commit", () => {
+  const log = (heading) => `# C\n\n## ${heading}\n\n- a\n\n## Old\n\n- b\n`;
+  const w = versioned({ json: "1.3.1", pattern: "1.3.1", changelog: log(titled("1.3.1")) });
+  settled(w);
+  writeRecord(w, recordOf("1.3.1"));
+  const failing = recorder((command, args) => (args[0] === FINISH_JS ? { status: 1, stdout: '{"stop":"no write-up"}\n', stderr: "" } : null));
+  assert.equal(go(w, { rec: failing }).action, "stop");
+  assert.equal(filesOf(w, "CHANGELOG.md"), log(titled("1.3.2")));
+  const r = go(w);
+  assert.deepEqual(Object.keys(r), ["commit", "tree", "merged"]);
+  assert.equal(JSON.parse(read(finishPath(w))).tree, r.tree);
+  assert.equal(versionCommits(w), 1);
+});
+
+test("a commit titled as a version commit whose version file holds more than the version is not resumed, so the review runs again", () => {
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+  settled(w);
+  writeRecord(w, recordOf("1.3.0"));
+  commitOn(w, "sample.json", '{"name":"Sample","version":"1.3.0","hooks":{"x":1}}\n', "Set the version to 1.3.0");
+  assert.deepEqual(go(w), STEP9);
+  assert.equal(JSON.parse(read(finishPath(w))).tree !== treeOf(w), true, "finish.json stays on the reviewed tree");
+});
+
+test("a commit titled as a version commit that edits a version file by a second line, or by more than the version, is not resumed", () => {
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+  settled(w);
+  writeRecord(w, recordOf("1.3.0"));
+  commitOn(w, "Version.xcconfig", `${xcconfig("1.3.0")}OTHER_LDFLAGS = -x\n`, "Set the version to 1.3.0");
+  assert.deepEqual(go(w), STEP9);
+});
+
+test("a commit titled as a version commit that changes the CHANGELOG by more than the heading is not resumed", () => {
+  const log = (heading) => `# C\n\n## ${heading}\n\n- a\n`;
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0", changelog: log(titled("1.3.0")) });
+  settled(w);
+  writeRecord(w, recordOf("1.3.0"));
+  commitOn(w, "CHANGELOG.md", `${log(titled("1.3.0"))}\n- injected\n`, "Set the version to 1.3.0");
+  assert.deepEqual(go(w), STEP9);
+});
+
+test("a commit titled as a version commit that renames the CHANGELOG heading to other than the recorded title is not resumed", () => {
+  const log = (heading) => `# C\n\n## ${heading}\n\n- a\n`;
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0", changelog: log(titled("1.2.0")) });
+  settled(w);
+  writeRecord(w, recordOf("1.3.0"));
+  commitOn(w, "CHANGELOG.md", log("Elsewhere"), "Set the version to 1.3.0");
+  assert.deepEqual(go(w), STEP9);
+});
+
+test("a version record that lists a file the profile has no target for is not resumed, even when the commit changes only that file", () => {
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+  commitOn(w, "evil.json", '{"version":"1.0.0"}\n', "add evil");
+  settled(w);
+  writeRecord(w, { ...recordOf("1.3.0"), files: [...LISTED, "evil.json"] });
+  commitOn(w, "evil.json", '{"version":"1.3.0"}\n', "Set the version to 1.3.0");
+  assert.deepEqual(go(w), STEP9);
 });
 
 test("a pattern target whose every span is `to` goes on to the gates", () => {
@@ -515,40 +806,6 @@ test("a pattern target whose every span is `to` goes on to the gates", () => {
   settled(w);
   writeRecord(w);
   assert.deepEqual(Object.keys(go(w)), ["commit", "tree", "merged"]);
-});
-
-test("an open must-fix finding returns step9 while a version file is wrong, and the version stop comes after it", () => {
-  const w = versioned({ json: "1.2.0" });
-  writeFinish(w, { findings: [finding(1, { mustFix: true })] });
-  writeRecord(w);
-  const rec = recorder();
-  const r = go(w, { rec });
-  assert.deepEqual(r, { stop: "1 must-fix findings are open: review again", action: "step9" });
-  assert.equal(rec.children().length, 0);
-
-  writeFinish(w, { findings: [finding(1, { mustFix: true, state: "fixed" })] });
-  stoppedBeforeGates(w, stopOf("version: sample.json holds 1.2.0, the title names 1.3.0"));
-});
-
-test("a version file that the merge of the integration branch changes is judged as it is after the merge", () => {
-  const spoiled = versioned();
-  settled(spoiled);
-  writeRecord(spoiled);
-  pushed(spoiled, "main", "origin/main", "sample.json", sampleJson("1.2.0"), "remote version");
-  const rec = recorder();
-  assert.deepEqual(go(spoiled, { rec }), stopOf("version: sample.json holds 1.2.0, the title names 1.3.0"));
-  assert.equal(rec.git("merge").length, 1);
-  assert.equal(rec.children().filter((c) => c.args[0] === GATE_JS).length, 0);
-  assert.equal(fs.existsSync(bodyPath(spoiled)), false);
-
-  const mended = versioned({ json: "1.2.0" });
-  settled(mended);
-  writeRecord(mended);
-  pushed(mended, "main", "origin/main", "sample.json", sampleJson("1.3.0"), "remote version");
-  const r = go(mended);
-  assert.deepEqual(r.merged, [INT]);
-  assert.equal(r.commit, sha(mended));
-  assert.ok(fs.existsSync(bodyPath(mended)));
 });
 
 test("without version.json the check reads no version file and a wrong one passes", () => {

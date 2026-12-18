@@ -40,6 +40,8 @@ The body goes into the file and never into the reply, because no body may pass t
 
 The file holds this template and nothing before or after it. Section order is locked, and `## Non-goals` is left out together with its heading when the issue records no scope boundary.
 
+A Non-goals entry names where the excluded item goes, as the local tag of a sibling, an issue number the brief names (the backlog parent included), or a milestone's exact title the brief names, and never "later" or "future" with the word milestone and no number or title, because a reader cannot follow a reference that names nothing. An excluded item whose destination none of the siblings and the brief names is left out of Non-goals and is not returned as PRODUCT_GAP, because the criteria already bound the issue and the destination is not a decision the build needs.
+
 ```markdown
 ## Summary
 
@@ -54,7 +56,7 @@ The file holds this template and nothing before or after it. Section order is lo
 
 ## Non-goals
 
-- <a scope boundary the criteria deliberately do not cross>
+- <a scope boundary the criteria deliberately do not cross>: goes to <#<tag> of a sibling, #<n> or the backlog parent #<n> as the brief names it, or a milestone by its exact title as the brief names it>
 
 ## Design (recorded, consistent)
 
