@@ -740,6 +740,66 @@ test("a commit with the subject of a version commit that changes a file no versi
   assert.equal(go(w).action, "step9");
 });
 
+const STEP9 = { stop: "finish.json is missing, unreadable or for another tree: review the tree again", action: "step9" };
+
+test("a stamp that fails after a version commit that renamed the CHANGELOG heading resumes on the next call with no review and no second commit", () => {
+  const log = (heading) => `# C\n\n## ${heading}\n\n- a\n\n## Old\n\n- b\n`;
+  const w = versioned({ json: "1.3.1", pattern: "1.3.1", changelog: log(titled("1.3.1")) });
+  settled(w);
+  writeRecord(w, recordOf("1.3.1"));
+  const failing = recorder((command, args) => (args[0] === FINISH_JS ? { status: 1, stdout: '{"stop":"no write-up"}\n', stderr: "" } : null));
+  assert.equal(go(w, { rec: failing }).action, "stop");
+  assert.equal(filesOf(w, "CHANGELOG.md"), log(titled("1.3.2")));
+  const r = go(w);
+  assert.deepEqual(Object.keys(r), ["commit", "tree", "merged"]);
+  assert.equal(JSON.parse(read(finishPath(w))).tree, r.tree);
+  assert.equal(versionCommits(w), 1);
+});
+
+test("a commit titled as a version commit whose version file holds more than the version is not resumed, so the review runs again", () => {
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+  settled(w);
+  writeRecord(w, recordOf("1.3.0"));
+  commitOn(w, "sample.json", '{"name":"Sample","version":"1.3.0","hooks":{"x":1}}\n', "Set the version to 1.3.0");
+  assert.deepEqual(go(w), STEP9);
+  assert.equal(JSON.parse(read(finishPath(w))).tree !== treeOf(w), true, "finish.json stays on the reviewed tree");
+});
+
+test("a commit titled as a version commit that edits a version file by a second line, or by more than the version, is not resumed", () => {
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+  settled(w);
+  writeRecord(w, recordOf("1.3.0"));
+  commitOn(w, "Version.xcconfig", `${xcconfig("1.3.0")}OTHER_LDFLAGS = -x\n`, "Set the version to 1.3.0");
+  assert.deepEqual(go(w), STEP9);
+});
+
+test("a commit titled as a version commit that changes the CHANGELOG by more than the heading is not resumed", () => {
+  const log = (heading) => `# C\n\n## ${heading}\n\n- a\n`;
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0", changelog: log(titled("1.3.0")) });
+  settled(w);
+  writeRecord(w, recordOf("1.3.0"));
+  commitOn(w, "CHANGELOG.md", `${log(titled("1.3.0"))}\n- injected\n`, "Set the version to 1.3.0");
+  assert.deepEqual(go(w), STEP9);
+});
+
+test("a commit titled as a version commit that renames the CHANGELOG heading to other than the recorded title is not resumed", () => {
+  const log = (heading) => `# C\n\n## ${heading}\n\n- a\n`;
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0", changelog: log(titled("1.2.0")) });
+  settled(w);
+  writeRecord(w, recordOf("1.3.0"));
+  commitOn(w, "CHANGELOG.md", log("Elsewhere"), "Set the version to 1.3.0");
+  assert.deepEqual(go(w), STEP9);
+});
+
+test("a version record that lists a file the profile has no target for is not resumed, even when the commit changes only that file", () => {
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+  commitOn(w, "evil.json", '{"version":"1.0.0"}\n', "add evil");
+  settled(w);
+  writeRecord(w, { ...recordOf("1.3.0"), files: [...LISTED, "evil.json"] });
+  commitOn(w, "evil.json", '{"version":"1.3.0"}\n', "Set the version to 1.3.0");
+  assert.deepEqual(go(w), STEP9);
+});
+
 test("a pattern target whose every span is `to` goes on to the gates", () => {
   const w = versioned();
   commitOn(w, "Version.xcconfig", "MARKETING_VERSION = 1.3.0\nMARKETING_VERSION = 1.3.0\n", "two spans at to");

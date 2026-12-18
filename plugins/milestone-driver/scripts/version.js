@@ -287,6 +287,12 @@ function setTargets(repo, config, to) {
   return differing.map((t) => t.name);
 }
 
+// The bytes setTargets writes over `bytes` of the target `name` when the version set is `to`, or null when the profile has no such target. A file that holds no version throws the StopError of parseTarget. `ready` compares them with a commit that claims to be its version commit, because the subject of a commit proves nothing about its content.
+function versionedBytes(repo, config, name, bytes, to) {
+  const entry = targetsOf(repo, config).find(([n]) => n === name);
+  return entry === undefined ? null : rewrite(parseTarget(name, bytes, entry[1]), to);
+}
+
 // ---- the integration branch
 
 // The bytes of `name` in the tree of `ref`, or null when the tree holds no such path. A link or a folder there is no version file.
@@ -462,6 +468,6 @@ function main(argv) {
   process.exitCode = status;
 }
 
-module.exports = { main, execute, readTargets, versionsOf, versionSet, retitle, setTargets, readHeld, replan };
+module.exports = { main, execute, readTargets, targetsOf, versionedBytes, versionsOf, versionSet, retitle, setTargets, readHeld, replan };
 
 if (require.main === module) main(process.argv.slice(2));

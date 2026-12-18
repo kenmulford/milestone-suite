@@ -12,8 +12,8 @@ const { readConfig } = require("../read-config.js");
 const { flat, oneLine, isObject, firstLine } = require("../shared/text.js");
 const { lstatOrNull, plainFolder } = require("../shared/files.js");
 const { StopError } = require("../shared/cli.js");
-const { readTargets, readHeld, replan, setTargets } = require("../version.js");
-const { renameHeading } = require("../changelog.js");
+const { readTargets, targetsOf, versionedBytes, readHeld, replan, setTargets } = require("../version.js");
+const { renameHeading, headingRenamed } = require("../changelog.js");
 const { HEX, text, engineEnv, start, must, verify } = require("../shared/git.js");
 const { ProbeError, RUN_BRANCH, SAFE_NAME, GATE_NAMES, GATE_STATUS, LISTED, runCanaries, readRunFile, readRunLog, conflictsOf, runFolderOf, issuesOf, openMustFix, FINDING_STATE } = require("./state.js");
 const { trackedChanges, UNFINISHED } = require("./save.js");
@@ -272,13 +272,34 @@ function commitVersion(ctx, branch, paths, to) {
 }
 
 // The version commit sits on HEAD while finish.json still describes the tree below it, which is what a stamp that failed or a kill between the commit and the rewrite of finish.json leaves. The commit changes only the version files of the record and the CHANGELOG heading, which no review reads, so that finish.json still matches.
-function versionCommitOver(ctx, folder, finishTree) {
+// A subject and a file list are claims, and a version file such as plugin.json can declare hooks, so a HEAD commit is taken for the version commit only when its content is what the version commit writes: each changed file is a plain modified file of the profile's targets (version.json is a run-folder file, so its list is checked against the profile too) or CHANGELOG.md, a target holds the parent's bytes passed through the rewrite of setTargets at the recorded version, and CHANGELOG.md holds the parent's with the heading renamed to the recorded title. Anything else is false, which sends the call to step9 and a full review.
+function versionCommitOver(ctx, folder, finishTree, config) {
   const record = readRunFile(ctx.repo, folder, "version.json", validVersion);
   if (record === null) return false;
   const [parents, subject] = must(ctx, ["log", "-1", "--format=%P%n%s", "HEAD", "--"]).out.split("\n");
-  if (!/^Set the version to [0-9A-Za-z.+-]+$/.test(subject) || !HEX.test(parents) || shaOf(ctx, `${parents}^{tree}`) !== finishTree) return false;
-  const changed = must(ctx, ["diff-tree", "-r", "--no-commit-id", "--name-only", "-z", "HEAD", "--"]).out.split("\0").filter((n) => n !== "");
-  return changed.every((n) => n === "CHANGELOG.md" || record.files.includes(n));
+  if (subject !== `Set the version to ${record.to}` || !HEX.test(parents) || shaOf(ctx, `${parents}^{tree}`) !== finishTree) return false;
+  const targets = targetsOf(ctx.repo, config).map(([name]) => name);
+  if (!record.files.every((f) => targets.includes(f))) return false;
+  const fields = must(ctx, ["diff-tree", "-r", "--raw", "--no-abbrev", "--no-renames", "--no-commit-id", "-z", "HEAD", "--"]).out.split("\0").filter((n) => n !== "");
+  if (fields.length === 0 || fields.length % 2 !== 0) return false;
+  const blob = (id) => must(ctx, ["cat-file", "blob", id]).bytes;
+  for (let i = 0; i < fields.length; i += 2) {
+    const m = /^:(100644|100755) (\1) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) M$/.exec(fields[i]);
+    const name = fields[i + 1];
+    if (m === null) return false;
+    const [was, now] = [m[3], m[4]];
+    try {
+      if (name === "CHANGELOG.md") {
+        if (typeof record.title !== "string" || !headingRenamed(blob(was), blob(now), record.title)) return false;
+      } else if (!(record.files.includes(name) && targets.includes(name) && versionedBytes(ctx.repo, config, name, blob(was), record.to)?.equals(blob(now)) === true)) {
+        return false;
+      }
+    } catch (err) {
+      if (err instanceof StopError) return false;
+      throw err;
+    }
+  }
+  return true;
 }
 
 // version.json is what step 8 resolved from the milestone title. The integration branch may have moved since, so the version set is worked out again from the blobs of origin/<integration>, after the merges, and set in one commit: every target that differs, and the CHANGELOG heading when the title changed. A call that finds every target at the version set makes no commit, which is what a rerun finds. The record then holds the version and title that were set, because a call after a kill reads it back.
@@ -374,7 +395,7 @@ function check(ctx, branch, canaries, stop) {
   const tree0 = shaOf(ctx, "HEAD^{tree}");
   const before = readRunFile(repo, folder, "finish.json", validFinish);
   const matchedBefore = before !== null && before.tree === tree0;
-  const resumed = before !== null && !matchedBefore && versionCommitOver(ctx, folder, before.tree);
+  const resumed = before !== null && !matchedBefore && versionCommitOver(ctx, folder, before.tree, config);
 
   const merged = [];
   for (const ref of [runRef, intRef]) {

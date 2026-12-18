@@ -159,6 +159,21 @@ function renameHeading(repo, from, to) {
   return done.changed;
 }
 
+// Whether `after` is `before` with exactly what renameHeading writes for the heading it renamed to `## <to>`: one line differs, and the rename of that line's `## <from>` heading gives `after` byte for byte.
+function headingRenamed(before, after, to) {
+  const b = before.toString("latin1");
+  const a = after.toString("latin1");
+  const old = (b.startsWith(BOM) ? b.slice(BOM.length) : b).split("\n");
+  const now = (a.startsWith(BOM) ? a.slice(BOM.length) : a).split("\n");
+  if (old.length !== now.length) return false;
+  const differing = old.flatMap((l, i) => (l === now[i] ? [] : [i]));
+  if (differing.length !== 1) return false;
+  const line = trimmed(old[differing[0]]);
+  if (!line.startsWith("## ")) return false;
+  const done = retitleHeading(b, line.slice(3), latin1(to));
+  return done.changed && done.text === a;
+}
+
 // ---- git
 
 function start(spawn, repo, args) {
@@ -231,6 +246,6 @@ function main(argv) {
   process.exitCode = status;
 }
 
-module.exports = { main, execute, place, retitleHeading, renameHeading, rangeHoldsChange, writeAtomic };
+module.exports = { main, execute, place, retitleHeading, renameHeading, headingRenamed, rangeHoldsChange, writeAtomic };
 
 if (require.main === module) main(process.argv.slice(2));
