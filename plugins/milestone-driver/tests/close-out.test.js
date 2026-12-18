@@ -23,7 +23,7 @@ const MILESTONE_LIST = 'gh api "repos/{owner}/{repo}/issues?milestone=<number>&s
 // A sentence-by-sentence test leaves most single-sentence edits green, so each file is pinned whole.
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = {
-  "close-out.md": "33f6fbebd0c2cd4f10997969fa7054f46f1501ec3698eab432699dc38379865c",
+  "close-out.md": "00f692aacf9d3cdadf514b1b20cbab68a4316acc1eef954223573508495edf5f",
   "trello.md": "f5e61660e39c3161cb791e3a0874e200074c2b65abc4d9e2cfa4953e13cbe92b",
 };
 
@@ -86,7 +86,7 @@ test("the Trello reference is under 60 lines and close-out.md under 500", () => 
   assert.ok(lineCount(CLOSE) < 500);
 });
 
-const PLACEHOLDERS = ["root", "run folder", "run branch", "integrationBranch", "pr", "number", "issue", "title", "n", "k", "sha", "login", "name"];
+const PLACEHOLDERS = ["root", "run folder", "run branch", "integrationBranch", "pr", "number", "issue", "title", "n", "k", "sha", "login", "name", "new title"];
 
 test("every placeholder of a command line is one the Values paragraph names", () => {
   const values = CLOSE.split("\n").find((l) => l.startsWith("Values:"));
@@ -465,6 +465,24 @@ test("the Close step lists the in progress issues once, removes the label of eac
   assert.ok(!CLOSE.replace(close, "").includes("in progress"), "the label is named in step 7 only");
   assert.match(stepText("Milestone"), /Close the milestone only when the list holds at least one issue and none has state `OPEN`:/);
   assert.match(CLOSE, /\^Issue: #\(\[1-9\]\[0-9\]\*\)\$/);
+});
+
+test("step 8 renames the milestone to the title of version.json after the close line, makes no call for an equal title and renames when the milestone stays open", () => {
+  const step = stepText("Milestone");
+  const spans = spansOf(step);
+  const READ = 'gh api "repos/{owner}/{repo}/milestones/<number>" --jq .title';
+  const RENAME = "gh api -X PATCH \"repos/{owner}/{repo}/milestones/<number>\" -f title='<new title>'";
+  assert.deepEqual(spans, ['gh api -X PATCH "repos/{owner}/{repo}/milestones/<number>" -f state=closed', READ, RENAME]);
+  assert.ok(step.indexOf("-f state=closed") < step.indexOf("-f title="), "the rename follows the close line");
+  assert.match(step, /rename it to the version the run set, also when the milestone stays open, and only after the merge/);
+  assert.match(step, /Read `<run folder>\/version\.json` with the Read tool\. A file that is missing, unreadable or without a `title` string renames nothing\./);
+  assert.match(step, /When that title equals the `title` of the file, make no call\./);
+  assert.match(step, /enters the command in single quotes with each `'` written `'\\''`/);
+  assert.match(step, /A rerun after the rename names the milestone by its number or by its new title\./);
+  assert.match(step, /\n\s*Rerun: the title is read again and an equal title makes no call\./);
+  // No command renames before the merge: the title is written by this step only.
+  assert.deepEqual(spansOf(CLOSE).filter((s) => s.includes("-f title=")), [RENAME]);
+  assert.ok(!read("SKILL.md").includes("-f title="));
 });
 
 test("step 6 posts one comment per issue from the hand-check entries of finish.json, by the dedupe rule of Posting a comment", () => {

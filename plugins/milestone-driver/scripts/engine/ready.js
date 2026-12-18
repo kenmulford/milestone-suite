@@ -1,7 +1,7 @@
 "use strict";
 
 // engine.js ready --run <branch>: the last check before a push.
-// It merges what the remote run branch and the integration branch hold and the run branch lacks, confirms that finish.json and gates.json describe the tree to push and that every version file holds the version step 8 resolved, and writes pr-body.md.
+// It merges what the remote run branch and the integration branch hold and the run branch lacks, makes the version commit that sets every version file to the version step 8 resolved over the integration branch as it is after the fetch, confirms that finish.json and gates.json describe the tree to push, and writes pr-body.md.
 // A result prints {commit, tree, merged} (exit 0). Anything else prints {stop, action} (exit 1) with action `stop`, `fix` or `step9`, because the main session branches on it.
 
 const childProcess = require("node:child_process");
@@ -12,7 +12,8 @@ const { readConfig } = require("../read-config.js");
 const { flat, oneLine, isObject, firstLine } = require("../shared/text.js");
 const { lstatOrNull, plainFolder } = require("../shared/files.js");
 const { StopError } = require("../shared/cli.js");
-const { readTargets } = require("../version.js");
+const { readTargets, readHeld, replan, setTargets } = require("../version.js");
+const { renameHeading } = require("../changelog.js");
 const { HEX, text, engineEnv, start, must, verify } = require("../shared/git.js");
 const { ProbeError, RUN_BRANCH, SAFE_NAME, GATE_NAMES, GATE_STATUS, runCanaries, readRunFile, readRunLog, conflictsOf, runFolderOf, issuesOf, openMustFix, FINDING_STATE } = require("./state.js");
 const { trackedChanges, UNFINISHED } = require("./save.js");
@@ -54,7 +55,9 @@ const validFinish = (v) =>
     (f) => isObject(f) && ["id", "source", "severity", "where", "text"].every((k) => typeof f[k] === "string") && typeof f.mustFix === "boolean" && FINDING_STATE.includes(f.state),
   );
 
-const validVersion = (v) => isObject(v) && typeof v.to === "string" && v.to !== "" && Array.isArray(v.files) && v.files.every((f) => typeof f === "string");
+// `to` stands in a commit message, so it holds only what a version holds. A record that no title stands in is one of an older step 8.
+const validVersion = (v) =>
+  isObject(v) && typeof v.to === "string" && /^[0-9A-Za-z.+-]+$/.test(v.to) && (v.title === undefined || typeof v.title === "string") && Array.isArray(v.files) && v.files.every((f) => typeof f === "string");
 
 // ---- pr-body.md
 
@@ -239,6 +242,58 @@ function writeAtomic(file, data) {
 
 // ---- the version
 
+const restore = (ctx, paths) => start(ctx, ["restore", "--staged", "--worktree", "--source=HEAD", "--", ...paths]);
+
+// One commit of `paths` on the run branch, judged by the state it leaves as mergeOne judges a merge: the pinned config, no skipped hook, and HEAD one commit above the old head with a clean tracked tree. It returns null once it landed. A commit that did not land puts the files back, so the tree is as the call found it.
+function commitVersion(ctx, branch, paths, to) {
+  const stop = (why) => ({ stop: oneLine(`version: ${why}`), action: "stop" });
+  const headBefore = shaOf(ctx, "HEAD^{commit}");
+  const undone = (why) => {
+    restore(ctx, paths);
+    return stop(why);
+  };
+  const added = start(ctx, ["add", "--", ...paths]);
+  if (added.status !== 0) return undone(`git add failed: ${firstLine(added.err) || `exit ${added.status}`}`);
+  const made = start(ctx, [...pinnedConfig(branch), "commit", "--no-gpg-sign", "-m", `Set the version to ${to}`], { env: { GIT_TERMINAL_PROMPT: "0" } });
+  if (made.status !== 0) return undone(`the version commit did not land (${firstLine(made.err) || firstLine(made.out) || `exit ${made.status}`})`);
+
+  const parents = must(ctx, ["rev-list", "--parents", "-n", "1", "HEAD", "--"]).out.trim().split(" ");
+  let bad = null;
+  if (headProblem(ctx, branch) !== null) bad = `HEAD is no longer the run branch ${branch}`;
+  else if (!(parents.length === 2 && parents.every((p) => HEX.test(p)) && parents[1] === headBefore)) bad = "HEAD is not one commit above the old head";
+  else {
+    const changed = trackedChanges(ctx.repo);
+    if (changed.length > 0) bad = `the tree has tracked changes: ${list(changed)}`;
+    else if (openOperation(ctx) !== null) bad = "an operation is still in progress";
+  }
+  return bad === null ? null : stop(`after the version commit: ${bad}`);
+}
+
+// version.json is what step 8 resolved from the milestone title. The integration branch may have moved since, so the version set is worked out again from the blobs of origin/<integration>, after the merges, and set in one commit: every target that differs, and the CHANGELOG heading when the title changed. A call that finds every target at the version set makes no commit, which is what a rerun finds. The record then holds the version and title that were set, because a call after a kill reads it back.
+function setVersion(ctx, branch, folder, config) {
+  const stop = (why) => ({ result: { stop: oneLine(why), action: "stop" } });
+  if (lstatOrNull(path.join(folder, "version.json")) === null) return { made: false };
+  const record = readRunFile(ctx.repo, folder, "version.json", validVersion);
+  if (record === null) return stop("version: version.json is unreadable");
+  const paths = [];
+  let plan;
+  try {
+    plan = replan(record, readHeld(ctx.spawn, ctx.repo, config, config.integrationBranch));
+    paths.push(...setTargets(ctx.repo, config, plan.to));
+    if (typeof record.title === "string" && plan.title !== record.title && renameHeading(ctx.repo, record.title, plan.title)) paths.push("CHANGELOG.md");
+  } catch (err) {
+    if (!(err instanceof StopError)) throw err;
+    if (paths.length > 0) restore(ctx, paths);
+    return stop(`version: ${err.message}`);
+  }
+  if (paths.length > 0) {
+    const refused = commitVersion(ctx, branch, paths, plan.to);
+    if (refused !== null) return { result: refused };
+  }
+  if (plan.to !== record.to || plan.title !== record.title) writeAtomic(path.join(folder, "version.json"), `${JSON.stringify({ ...record, to: plan.to, title: plan.title }, null, 2)}\n`);
+  return { made: paths.length > 0 };
+}
+
 // version.json is what the last step 8 resolved, so a run without one has nothing to check against. The files are read from the tree as it will be pushed, with the edit type of the profile alone, because a path that version.json supplies names no edit type and is never opened.
 function versionProblem(repo, folder, config) {
   if (lstatOrNull(path.join(folder, "version.json")) === null) return null;
@@ -320,8 +375,12 @@ function check(ctx, branch, canaries, stop) {
     merged.push(ref);
   }
 
-  // finish.json moves, and the write-up is stamped, only after the one merge of the integration branch that matched before it. A merge of the run branch brings in commits no review saw, so stamping after it would record a review that never happened.
-  const moves = merged.length === 1 && merged[0] === intRef && matchedBefore;
+  // The version commit follows the merges and comes before the tree is read, so the tree that is pushed holds the version set and the review and the gates are judged against it.
+  const versioned = setVersion(ctx, branch, folder, config);
+  if (versioned.result !== undefined) return versioned.result;
+
+  // finish.json moves, and the write-up is stamped, only after the one merge of the integration branch that matched before it, or after the version commit that matched before it. A merge of the run branch brings in commits no review saw, so stamping after it would record a review that never happened. The version commit changes only the version files and the CHANGELOG heading, which no review reads.
+  const moves = matchedBefore && !merged.includes(runRef) && (merged.length === 1 || versioned.made);
 
   const head = shaOf(ctx, "HEAD^{commit}");
   const tree = shaOf(ctx, "HEAD^{tree}");

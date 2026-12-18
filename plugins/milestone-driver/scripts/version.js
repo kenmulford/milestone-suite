@@ -1,8 +1,9 @@
 "use strict";
 
 // version.js --repo <dir> --run <branch> --title <milestone title>
-// Sets the version the milestone title names in every file of `versionFiles` (the root .claude-plugin/plugin.json when the key is absent) and writes those files only, so the main session makes the commit.
-// It reads every target before it writes any, and records what it resolved in <run folder>/version.json for `ready`.
+// Resolves the version the run sets in every file of `versionFiles` (the root .claude-plugin/plugin.json when the key is absent) and records it in <run folder>/version.json as {to, title, files}. It writes no target, because `ready` makes the version commit after its merge of the integration branch and sets the files then.
+// A title with a plain X.Y.Z version names a bump, which is applied to the highest version the targets hold on origin/<integrationBranch>, so a milestone that began before another one merged never sets a version the integration branch already holds.
+// It reads every target of the branch before it records anything, so a target that cannot be set stops the run with nothing recorded.
 // stdout is one JSON line. {"ok", "action"} is a result (exit 0), {"stop"} a refusal (exit 1), {"error"} a usage problem (exit 2), and a profile error prints on stderr alone (exit 3).
 
 const childProcess = require("node:child_process");
@@ -12,6 +13,7 @@ const path = require("node:path");
 const { readConfig } = require("./read-config.js");
 const { rangeHoldsChange, writeAtomic } = require("./changelog.js");
 const { RUN_BRANCH, runFolderOf } = require("./engine/state.js");
+const { engineEnv } = require("./shared/git.js");
 const { oneLine, isObject, stripBom } = require("./shared/text.js");
 const { lstatOrNull, plainFolder, readPlain, writeAtomic: writeText } = require("./shared/files.js");
 const { EXIT_PROFILE, UsageError, StopError, statusOf, resolveRepo, parseFlags } = require("./shared/cli.js");
@@ -37,8 +39,8 @@ const IDENT = "[0-9A-Za-z-]*[0-9A-Za-z]";
 const CANDIDATE = new RegExp(`[vV]?${PART}(?:\\.${PART}){1,3}(?:-${IDENT}(?:\\.${IDENT})*)?(?:\\+${IDENT}(?:\\.${IDENT})*)?`, "g");
 const TOUCHES = /[0-9A-Za-z.]/;
 
-// The versions a title names, each once and in order. A candidate with a letter, digit or dot against either end is no candidate, which is how 1.02.3, 1.2.3abc and 1.2.3.4.5 name none.
-function versionsOf(title) {
+// Every span of the title that names a version, in order: {version, start, end, marked}, where marked is true for a v in front. A candidate with a letter, digit or dot against either end is no candidate, which is how 1.02.3, 1.2.3abc and 1.2.3.4.5 name none.
+function titleSpans(title) {
   const found = [];
   for (const m of title.matchAll(CANDIDATE)) {
     const start = m.index;
@@ -53,9 +55,19 @@ function versionsOf(title) {
     const edge = start === 0 || end === title.length;
     if (!marked && !(parts === 2 ? start === 0 && end === title.length : edge)) continue;
     const version = parts === 2 ? `${core}.0${body.slice(core.length)}` : body;
-    if (!found.includes(version)) found.push(version);
+    found.push({ version, start, end, marked });
   }
   return found;
+}
+
+// The versions a title names, each once and in order.
+const versionsOf = (title) => [...new Set(titleSpans(title).map((s) => s.version))];
+
+// The title with each span of its one version written as `to`, a v marker and every other byte kept.
+function retitle(title, to) {
+  let out = title;
+  for (const s of titleSpans(title).sort((a, b) => b.start - a.start)) out = `${out.slice(0, s.start)}${s.marked ? title[s.start] : ""}${to}${out.slice(s.end)}`;
+  return out;
 }
 
 // ---- the order of versions
@@ -75,6 +87,20 @@ function isBelow(to, from) {
     if (p !== q) return p < q;
   }
   return a[2] !== undefined && b[2] === undefined;
+}
+
+// ---- the version set
+
+const PLAIN = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+
+// The title's version names a bump: X.0.0 a major one, X.Y.0 a minor one and X.Y.Z with Z above 0 a patch one. The bump is applied to `held`, the highest version the targets hold on the integration branch, and the title's version stands when it is higher, so a milestone whose predecessor never shipped keeps its title. A version with a prerelease or build part, or with other than three numeric parts, names no bump and is set as the title has it.
+function versionSet(titleVersion, held) {
+  const m = PLAIN.exec(titleVersion);
+  if (m === null || held === null || isBelow(held, titleVersion)) return titleVersion;
+  const [, minor, patch] = m.slice(1).map(BigInt);
+  const [a, b = 0n, c = 0n] = /^[0-9]+(?:\.[0-9]+)*/.exec(held)[0].split(".").map(BigInt);
+  const next = patch > 0n ? [a, b, c + 1n] : minor > 0n ? [a, b + 1n, 0n] : [a + 1n, 0n, 0n];
+  return next.join(".");
 }
 
 // ---- the manifest
@@ -185,6 +211,12 @@ function readPattern(name, bytes, source) {
 }
 
 // `value` is the highest version the file holds, which is the one compared with the title's.
+function parseTarget(name, bytes, edit) {
+  const found = Object.hasOwn(edit, "json") ? readJson(name, bytes, edit.json) : readPattern(name, bytes, edit.pattern);
+  const value = found.spans.reduce((high, s) => (isBelow(high, s.value) ? s.value : high), found.spans[0].value);
+  return { ...found, value };
+}
+
 function readTarget(repo, [name, edit]) {
   const file = path.join(repo, name);
   // readPlain guards the file and not its folder, and a write through a linked folder lands outside the repo.
@@ -196,9 +228,7 @@ function readTarget(repo, [name, edit]) {
     throw stop(name, "is a link, no regular file or cannot be read");
   }
   if (read === null) throw stop(name, "no such file");
-  const found = Object.hasOwn(edit, "json") ? readJson(name, read.bytes, edit.json) : readPattern(name, read.bytes, edit.pattern);
-  const value = found.spans.reduce((high, s) => (isBelow(high, s.value) ? s.value : high), found.spans[0].value);
-  return { name, file, mode: read.mode, bytes: read.bytes, ...found, value };
+  return { name, file, mode: read.mode, bytes: read.bytes, ...parseTarget(name, read.bytes, edit) };
 }
 
 // A manifest whose folder is a link or no folder counts as present, so that it stops where it is read and does not pass for a repo with no targets.
@@ -225,6 +255,81 @@ function rewrite(target, to) {
   return Buffer.from(text, target.encoding);
 }
 
+// Writes every target that differs from `to` and returns the names it wrote, none when every target holds `to` already. Every target is read before any is written, so a target that cannot be set changes nothing, and a target that cannot be written puts back the ones before it.
+function setTargets(repo, config, to) {
+  const targets = targetsOf(repo, config).map((entry) => readTarget(repo, entry));
+  const differing = targets.filter((t) => t.spans.some((s) => s.value !== to));
+  const written = [];
+  try {
+    for (const t of differing) {
+      try {
+        writeAtomic(t.file, rewrite(t, to), t.mode, t.name);
+      } catch {
+        throw stop(t.name, "cannot be written");
+      }
+      written.push(t);
+    }
+  } catch (err) {
+    // A target that cannot be put back keeps its new value, and the stop that follows still names the write that failed first.
+    for (const t of written.reverse()) {
+      try {
+        writeAtomic(t.file, t.bytes, t.mode, t.name);
+      } catch {
+        // kept as written, see above
+      }
+    }
+    throw err;
+  }
+  return differing.map((t) => t.name);
+}
+
+// ---- the integration branch
+
+// The bytes of `name` in the tree of `ref`, or null when the tree holds no such path. A link or a folder there is no version file.
+function blobAt(spawn, repo, ref, name) {
+  const git = (args) => {
+    process.env.NoDefaultCurrentDirectoryInExePath = "1";
+    const r = spawn("git", args, { cwd: repo, env: engineEnv(), maxBuffer: Infinity, windowsHide: true });
+    if (r.error) throw new StopError(`git ${args[0]} failed: ${oneLine(r.error.message)}`);
+    return r;
+  };
+  const shown = ref.replace(/^refs\/remotes\//, "");
+  const listed = git(["ls-tree", "-z", "--full-tree", ref, "--", name]);
+  if (listed.status !== 0) throw stop(name, `cannot be read on ${shown}`);
+  const entry = Buffer.from(listed.stdout ?? "").toString("utf8");
+  if (entry === "") return null;
+  const m = /^([0-7]+) (\S+) ([0-9a-f]{40,64})\t/.exec(entry);
+  if (m === null || m[2] !== "blob" || m[1] === "120000") throw stop(name, `is a link or no regular file on ${shown}`);
+  const blob = git(["cat-file", "blob", m[3]]);
+  if (blob.status !== 0) throw stop(name, `cannot be read on ${shown}`);
+  return Buffer.from(blob.stdout);
+}
+
+// [{name, value}] for each target that origin/<integration> holds, with the highest version of the file as `value`. The branch's own files never enter, because a read after the version commit would bump twice, and a target that is absent there holds no version.
+function readHeld(spawn, repo, config, integration) {
+  const ref = `refs/remotes/origin/${integration}`;
+  const held = [];
+  for (const [name, edit] of targetsOf(repo, config)) {
+    const bytes = blobAt(spawn, repo, ref, name);
+    if (bytes !== null) held.push({ name, value: parseTarget(name, bytes, edit).value });
+  }
+  return held;
+}
+
+const highest = (held) => held.reduce((high, f) => (high === null || isBelow(high, f.value) ? f.value : high), null);
+
+// What `ready` sets from the record of the last call and the integration branch as it is now. The record's title carries the version it set, which only grows, and a bump keeps its kind, so the title's bump is the same one on every call. A record whose title holds no plain version is set as it stands and stops when the integration branch holds a higher one.
+function replan(record, held) {
+  const [titleVersion] = typeof record.title === "string" ? versionsOf(record.title) : [];
+  if (titleVersion === undefined || !PLAIN.test(titleVersion)) {
+    const ahead = held.find((f) => isBelow(record.to, f.value));
+    if (ahead !== undefined) throw new StopError(`${oneLine(ahead.name)} holds ${ahead.value}, the title names ${record.to}`);
+    return { to: record.to, title: record.title };
+  }
+  const to = versionSet(titleVersion, highest(held));
+  return { to, title: to === titleVersion ? record.title : retitle(record.title, to) };
+}
+
 const relative = (repo, file) => path.relative(repo, file).split(path.sep).join("/");
 
 // ---- entry
@@ -239,7 +344,7 @@ function dispatch(argv, options) {
 
   const config = readConfig(repo);
 
-  // A write or a delete through a linked folder lands outside the repo, so a run folder with a link in it is left alone. version.json goes first, so every result but a set and an unchanged leaves none.
+  // A write or a delete through a linked folder lands outside the repo, so a run folder with a link in it is left alone. version.json goes first, so every result but a resolved one leaves none.
   const folder = runFolderOf(repo, flags.run);
   const record = path.join(folder, RECORD);
   const folderOk = plainFolder(repo, folder);
@@ -256,45 +361,31 @@ function dispatch(argv, options) {
   if (entries.length === 0) return skipped(config.versioning === true ? NO_FILES : undefined);
   if (!rangeHoldsChange(spawn, repo, config.integrationBranch, flags.run)) return skipped();
 
-  const found = versionsOf(flags.title.replace(/^[ \t]+|[ \t]+$/g, ""));
+  const title = flags.title.replace(/^[ \t]+|[ \t]+$/g, "");
+  const found = versionsOf(title);
   if (found.length === 0) return skipped(config.versioning === true ? "no version in the title" : undefined);
   if (found.length > 1) return skipped(`two versions in the title: ${found[0]}, ${found[1]}`);
-  const to = found[0];
+  const named = found[0];
 
-  // Every target is read before any is written, so a target that cannot be set stops the run with nothing changed.
+  // Every target is read before anything is recorded, so a target that cannot be set stops the run.
   const targets = entries.map((entry) => readTarget(repo, entry));
-  const ahead = targets.find((t) => isBelow(to, t.value));
-  if (ahead !== undefined) return skipped(`${to} is below ${ahead.value} in ${oneLine(ahead.name)}`);
+  let to = named;
+  if (PLAIN.test(named)) {
+    to = versionSet(named, highest(readHeld(spawn, repo, config, config.integrationBranch)));
+  } else {
+    const ahead = targets.find((t) => isBelow(named, t.value));
+    if (ahead !== undefined) return skipped(`${named} is below ${ahead.value} in ${oneLine(ahead.name)}`);
+  }
   if (!folderOk) throw new StopError("the run folder is missing or holds a link");
 
-  const differing = targets.filter((t) => t.spans.some((s) => s.value !== to));
-  const written = [];
+  const files = targets.map((t) => t.name);
+  const renamed = to === named ? title : retitle(title, to);
   try {
-    for (const t of differing) {
-      try {
-        writeAtomic(t.file, rewrite(t, to), t.mode, t.name);
-      } catch {
-        throw stop(t.name, "cannot be written");
-      }
-      written.push(t);
-    }
-    try {
-      writeText(record, `${JSON.stringify({ to, files: targets.map((t) => t.name) }, null, 2)}\n`, StopError);
-    } catch {
-      throw stop(relative(repo, record), "cannot be written");
-    }
-  } catch (err) {
-    // A target that cannot be put back keeps its new value, and the stop that follows still names the write that failed first.
-    for (const t of written.reverse()) {
-      try {
-        writeAtomic(t.file, t.bytes, t.mode, t.name);
-      } catch {
-        // kept as written, see above
-      }
-    }
-    throw err;
+    writeText(record, `${JSON.stringify({ to, title: renamed, files }, null, 2)}\n`, StopError);
+  } catch {
+    throw stop(relative(repo, record), "cannot be written");
   }
-  return differing.length === 0 ? { ok: true, action: "unchanged", version: to } : { ok: true, action: "set", to, files: differing.map((t) => t.name) };
+  return { ok: true, action: "resolved", to, title: renamed, files };
 }
 
 // Exit 0 is a result, 1 a stop, 2 a usage error and 3 a profile error, which prints its message on stderr and nothing on stdout.
@@ -318,6 +409,6 @@ function main(argv) {
   process.exitCode = status;
 }
 
-module.exports = { main, execute, readTargets };
+module.exports = { main, execute, readTargets, versionsOf, versionSet, retitle, setTargets, readHeld, replan };
 
 if (require.main === module) main(process.argv.slice(2));

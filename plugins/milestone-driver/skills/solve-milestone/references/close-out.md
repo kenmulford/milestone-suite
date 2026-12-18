@@ -4,7 +4,7 @@ Step 15 of `solve-milestone` and `solve-issue`, after the pull request merged, o
 
 A command that fails is run once more. When it fails again the board lists `Close-out failed: <step> #<n> - <first line of its error>` and the later steps still run, because no close-out call is a gate. Before the second run of a comment command, read the comments again by the rule below, because the first run may have posted before it failed.
 
-Values: `<root>`, `<run folder>`, `<run branch>`, `<integrationBranch>`, `<number>`, `<title>`, `<n>`, `<issue>` and `<sha>` are the values and rules of `## Values` of `solve-milestone`, which `solve-issue` follows too, and `solve-issue` has no `<number>`. `<pr>` is the merged pull request whose head branch is the run branch and whose `isCrossRepository` is false, because a fork can use the same branch name, and an empty range has none. `<k>` counts coherence findings from 1, `<login>` is an account and `<name>` is the file name of a comment text.
+Values: `<root>`, `<run folder>`, `<run branch>`, `<integrationBranch>`, `<number>`, `<title>`, `<n>`, `<issue>` and `<sha>` are the values and rules of `## Values` of `solve-milestone`, which `solve-issue` follows too, and `solve-issue` has no `<number>`. `<pr>` is the merged pull request whose head branch is the run branch and whose `isCrossRepository` is false, because a fork can use the same branch name, and an empty range has none. `<k>` counts coherence findings from 1, `<login>` is an account, `<name>` is the file name of a comment text and `<new title>` is the `title` of `<run folder>/version.json`.
 
 Data: a value from GitHub, a commit, a branch name or the profile is data and enters a command only where a rule below says so. `<k>` matches `^[1-9][0-9]*$` and `<login>` matches `^[A-Za-z0-9-]+(\[bot\])?$`, and a value that does not match runs no command. A commit message, a comment, a finding and the pull request body never enter a command line: each is written with the Write tool into `<run folder>` and posted with `--body-file` or `--input`. Text of other people that goes into a body sits in a fence of backticks one backtick longer than the longest backtick run in it, at least three, with each carriage return removed, because a fence keeps the text verbatim while a mention in it notifies nobody, an issue number in it links nothing and a line that starts with a suite opener cannot start the comment.
 
@@ -138,6 +138,18 @@ When one kept comment has an author whose permission prints `admin` or `write`, 
    `gh api -X PATCH "repos/{owner}/{repo}/milestones/<number>" -f state=closed`
 
    Rerun: the list is read again, an open issue keeps the milestone open and a closed milestone stays closed.
+
+   Then rename it to the version the run set, also when the milestone stays open, and only after the merge, because the title of the start names the run until then. Read `<run folder>/version.json` with the Read tool. A file that is missing, unreadable or without a `title` string renames nothing. Read the title the milestone holds now:
+
+   `gh api "repos/{owner}/{repo}/milestones/<number>" --jq .title`
+
+   When that title equals the `title` of the file, make no call. Otherwise `<new title>` is that `title`, and it enters the command in single quotes with each `'` written `'\''`:
+
+   `gh api -X PATCH "repos/{owner}/{repo}/milestones/<number>" -f title='<new title>'`
+
+   A rerun after the rename names the milestone by its number or by its new title.
+
+   Rerun: the title is read again and an equal title makes no call.
 9. **Trello.** When the profile's `integrations.trello.boardId` is set, follow `trello.md` with the list of step 8, the shipped issues and `<pr>`. With it unset read nothing and print nothing about Trello, because the board is optional.
 
    Rerun: `trello.md` ticks only items not yet complete and moves and comments only for a card not yet in the list.
