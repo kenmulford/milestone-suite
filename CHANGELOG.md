@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Patch: shipping links, scope destinations and version bumps in driver 2.8.3 and feeder 2.4.1
+
+- Name the shipping pull request on every issue the driver closes (#335)
+- Name where each excluded item goes in a milestone's scope boundary (#336)
+- Apply the milestone's version bump to the version on develop, not the title's number (#337)
+- Release milestone-driver 2.8.3 and milestone-feeder 2.4.1 (#338)
+
 ## Cross-repo issues v2.8.0
 
 - Parse a brief's `## Repos` section with a new `repos.js` script (#305)
