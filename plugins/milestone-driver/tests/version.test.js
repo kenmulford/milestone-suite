@@ -22,6 +22,7 @@ const { readConfig } = require("../scripts/read-config.js");
 const { StopError } = require("../scripts/shared/cli.js");
 const { runFolderOf } = require("../scripts/engine/state.js");
 const POSIX = { skip: process.platform === "win32" && "needs a link" };
+const POSIX_GH = { skip: process.platform === "win32" && "the gh stub is a POSIX executable" };
 const RUN = "milestone-6-version";
 const TITLE = "Sample v0.3.0";
 const APP_TITLE = "SampleApp v1.3.0";
@@ -834,7 +835,7 @@ function secondRun(w, held, run = "milestone-6-version-2") {
   return run;
 }
 
-test("a milestone that ships in two runs is bumped once: the second run finds on origin/main the version the first run set and holds it", () => {
+test("a milestone that ships in two runs is bumped once: the second run finds on origin/main the version the first run set and holds it", POSIX_GH, () => {
   const w = developWorld("1.4.0");
   assert.deepEqual(call(w, { title: "Sample v1.4.0" }), resolved("1.5.0", FILES, SHIPPED_TITLE));
   const run = secondRun(w, "1.5.0");
@@ -847,7 +848,7 @@ test("a milestone that ships in two runs is bumped once: the second run finds on
   assert.deepEqual(call(w, { run, title: SHIPPED_TITLE }), second);
 });
 
-test("a second run keeps the version that another milestone set above the first run's, and does not rename the milestone to it", () => {
+test("a second run keeps the version that another milestone set above the first run's, and does not rename the milestone to it", POSIX_GH, () => {
   const w = developWorld("1.4.0");
   call(w, { title: "Sample v1.4.0" });
   const run = secondRun(w, "1.7.0");
@@ -858,7 +859,7 @@ test("a second run keeps the version that another milestone set above the first 
   });
 });
 
-test("a record that is no earlier ship leaves the bump as for a first run: a run that never merged, another milestone's folder, a number that only starts the same and a record that is no version", () => {
+test("a record that is no earlier ship leaves the bump as for a first run: a run that never merged, another milestone's folder, a number that only starts the same and a record that is no version", POSIX_GH, () => {
   const never = developWorld("1.4.0");
   call(never, { title: "Sample v1.4.0" });
   const run = secondRun(never, "1.4.0");
@@ -879,7 +880,7 @@ test("a record that is no earlier ship leaves the bump as for a first run: a run
   assert.equal(JSON.parse(recordText(w)).shipped, undefined);
 });
 
-test("a record counts as an earlier ship only when its run merged, so a milestone renamed after a run that never merged is still bumped", () => {
+test("a record counts as an earlier ship only when its run merged, so a milestone renamed after a run that never merged is still bumped", POSIX_GH, () => {
   const w = developWorld("1.5.0");
   const folder = runFolderOf(w.root, "milestone-6-old-name");
   fs.mkdirSync(folder, { recursive: true });
@@ -897,7 +898,7 @@ test("a record counts as an earlier ship only when its run merged, so a mileston
   assert.deepEqual(call(w, { title: SHIPPED_TITLE }), resolved("1.6.0", FILES, "Sample v1.6.0"));
 });
 
-test("a read of the merged pull requests that fails is a stop with the probe's text, and only a call that has an earlier record reads them", () => {
+test("a read of the merged pull requests that fails is a stop with the probe's text, and only a call that has an earlier record reads them", POSIX_GH, () => {
   const w = developWorld("1.5.0");
   fs.writeFileSync(path.join(ghStub.dir, "table.json"), JSON.stringify([]));
   const asked = ghStub.argv().length;
