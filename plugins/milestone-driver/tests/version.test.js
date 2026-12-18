@@ -7,6 +7,7 @@ const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 
 const { repoPool } = require("../../../tests/helpers/repo.js");
+const { stubPool } = require("../../../tests/helpers/gh.js");
 const { readRows } = require("./rows.js");
 
 // In-process calls start git from this process, so it holds no GIT_ variable of the session that runs the tests and reads no global config.
@@ -28,6 +29,15 @@ const MANIFEST = ".claude-plugin/plugin.json";
 const NO_FILES = "no version files: set versionFiles in driver.json";
 const newRepo = repoPool();
 
+// The merged pull requests come from gh, so a stub heads PATH for every in-process call of this file and answers the list that `merged` set, none by default.
+const ghStub = stubPool()([]);
+process.env.PATH = [ghStub.dir, process.env.PATH].join(path.delimiter);
+const merged = (...heads) => {
+  const rows = heads.map((head, i) => ({ number: i + 1, headRefName: head, isCrossRepository: false, mergedAt: "2026-01-01T00:00:00Z", body: null }));
+  fs.writeFileSync(path.join(ghStub.dir, "table.json"), JSON.stringify([{ match: ["pr", "list", "--state", "merged"], stdout: JSON.stringify(rows) }]));
+};
+merged();
+
 // Mixed line ends, odd spacing, a nested "version" and a string that holds `"version": "<v>"` make a wrong byte or a wrong key show.
 const manifestText = (version) =>
   '{\r\n\t"name": "sample-plugin",\r\n  "metadata": {"version": "9.9.9"},\r\n  "description": "caf\u00e9 \\"version\\": \\"' +
@@ -38,6 +48,7 @@ const manifestText = (version) =>
 
 // `main` puts files on origin/main before the run branch starts: a string is the file's text and { link } a symbolic link. The files stay on the run branch, so a test changes the branch's own value by writing over it.
 function world({ change = true, versioning, versionFiles, manifest = manifestText("0.2.0"), driver = true, runFolder = true, main = {} } = {}) {
+  merged();
   const repo = newRepo();
   const root = repo.root;
   const folder = runFolderOf(root, RUN);
@@ -827,6 +838,7 @@ test("a milestone that ships in two runs is bumped once: the second run finds on
   const w = developWorld("1.4.0");
   assert.deepEqual(call(w, { title: "Sample v1.4.0" }), resolved("1.5.0", FILES, SHIPPED_TITLE));
   const run = secondRun(w, "1.5.0");
+  merged(RUN);
   const line = { ok: true, action: "resolved", to: "1.5.0", title: SHIPPED_TITLE, files: FILES, shipped: "1.5.0" };
   const second = call(w, { run, title: SHIPPED_TITLE });
   assert.deepEqual(second, { status: 0, line });
@@ -839,6 +851,7 @@ test("a second run keeps the version that another milestone set above the first 
   const w = developWorld("1.4.0");
   call(w, { title: "Sample v1.4.0" });
   const run = secondRun(w, "1.7.0");
+  merged(RUN);
   assert.deepEqual(call(w, { run, title: SHIPPED_TITLE }), {
     status: 0,
     line: { ok: true, action: "resolved", to: "1.7.0", title: SHIPPED_TITLE, files: FILES, shipped: "1.5.0" },
@@ -864,6 +877,38 @@ test("a record that is no earlier ship leaves the bump as for a first run: a run
   record("milestone-6-nover", JSON.stringify({ to: "latest", files: FILES }));
   assert.deepEqual(call(w, { title: SHIPPED_TITLE }), resolved("1.6.0", FILES, "Sample v1.6.0"));
   assert.equal(JSON.parse(recordText(w)).shipped, undefined);
+});
+
+test("a record counts as an earlier ship only when its run merged, so a milestone renamed after a run that never merged is still bumped", () => {
+  const w = developWorld("1.5.0");
+  const folder = runFolderOf(w.root, "milestone-6-old-name");
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, "version.json"), recordOf("1.5.0", FILES, SHIPPED_TITLE));
+  // Another milestone brought origin/main to the version that the unmerged run recorded.
+  merged("milestone-9-other");
+  assert.deepEqual(call(w, { title: SHIPPED_TITLE }), resolved("1.6.0", FILES, "Sample v1.6.0"));
+  assert.equal(JSON.parse(recordText(w)).shipped, undefined);
+
+  merged("milestone-6-old-name");
+  assert.deepEqual(call(w, { title: SHIPPED_TITLE }), { status: 0, line: { ok: true, action: "resolved", to: "1.5.0", title: SHIPPED_TITLE, files: FILES, shipped: "1.5.0" } });
+
+  // A merged pull request of another milestone or from a fork vouches for no folder of this one.
+  merged("milestone-66-old-name", "issue/6-old-name");
+  assert.deepEqual(call(w, { title: SHIPPED_TITLE }), resolved("1.6.0", FILES, "Sample v1.6.0"));
+});
+
+test("a read of the merged pull requests that fails is a stop with the probe's text, and only a call that has an earlier record reads them", () => {
+  const w = developWorld("1.5.0");
+  fs.writeFileSync(path.join(ghStub.dir, "table.json"), JSON.stringify([]));
+  const asked = ghStub.argv().length;
+  assert.deepEqual(call(w, { title: SHIPPED_TITLE }), resolved("1.6.0", FILES, "Sample v1.6.0"));
+  assert.equal(ghStub.argv().length, asked, "no earlier record, so gh was never started");
+  const folder = runFolderOf(w.root, "milestone-6-old-name");
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, "version.json"), recordOf("1.5.0", FILES, SHIPPED_TITLE));
+  const r = call(w, { title: SHIPPED_TITLE });
+  assert.equal(r.status, 1);
+  assert.match(r.line.stop, /^gh pr list: /);
 });
 
 test("the highest version of the targets on origin/main is the one the bump applies to, and a target that main lacks holds none", () => {

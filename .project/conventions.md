@@ -12,6 +12,7 @@ State where each kind of file goes and what one feature's folder holds.
 - `.claude-plugin/marketplace.json` is the marketplace `milestone-suite`.
 - `contracts/` holds the shared contract files that each plugin carries a copy of, `scripts/` the repo tooling, `tests/` the repo-level tests.
 - `docs/briefs/` holds briefs, and `.milestone-config/` the driver and feeder profiles.
+- A script reads a JSON record of a run folder through `readRunFile` of `engine/state.js` with a validator (`gate.js` reads `gates.json` so), because it refuses a link and a folder that case-folds, and a hand-rolled read does not.
 
 ## Test patterns
 State where tests live, how they are named, and what a good test looks like here.

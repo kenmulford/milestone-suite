@@ -3,7 +3,7 @@
 // version.js --repo <dir> --run <branch> --title <milestone title>
 // Resolves the version the run sets in every file of `versionFiles` (the root .claude-plugin/plugin.json when the key is absent) and records it in <run folder>/version.json as {to, title, files}. It writes no target, because `ready` makes the version commit after its merge of the integration branch and sets the files then.
 // A title with a plain X.Y.Z version names a bump, which is applied to the highest version the targets hold on origin/<integrationBranch>, so a milestone that began before another one merged never sets a version the integration branch already holds.
-// A milestone that ships in two runs is bumped once: when the integration branch holds the version that an earlier run of the milestone recorded, that version stands and the record says so in `shipped`.
+// A milestone that ships in two runs is bumped once: when the integration branch holds the version that an earlier run of the milestone recorded and that run merged, that version stands and the record says so in `shipped`.
 // It reads every target of the branch before it records anything, so a target that cannot be set stops the run with nothing recorded.
 // stdout is one JSON line. {"ok", "action"} is a result (exit 0), {"stop"} a refusal (exit 1), {"error"} a usage problem (exit 2), and a profile error prints on stderr alone (exit 3).
 
@@ -13,7 +13,7 @@ const path = require("node:path");
 
 const { readConfig } = require("./read-config.js");
 const { rangeHoldsChange, writeAtomic } = require("./changelog.js");
-const { ProbeError, RUN_BRANCH, runFolderOf } = require("./engine/state.js");
+const { ProbeError, RUN_BRANCH, runFolderOf, readRunFile, mergedPullRequests } = require("./engine/state.js");
 const { start } = require("./shared/git.js");
 const { folderName } = require("./shared/run-folder.js");
 const { oneLine, isObject, stripBom } = require("./shared/text.js");
@@ -90,6 +90,9 @@ function isBelow(to, from) {
   }
   return a[2] !== undefined && b[2] === undefined;
 }
+
+// The highest of the versions, or null for none.
+const highestOf = (values) => values.reduce((high, v) => (high === null || isBelow(high, v) ? v : high), null);
 
 // ---- the version set
 
@@ -215,8 +218,7 @@ function readPattern(name, bytes, source) {
 // `value` is the highest version the file holds, which is the one compared with the title's.
 function parseTarget(name, bytes, edit) {
   const found = Object.hasOwn(edit, "json") ? readJson(name, bytes, edit.json) : readPattern(name, bytes, edit.pattern);
-  const value = found.spans.reduce((high, s) => (isBelow(high, s.value) ? s.value : high), found.spans[0].value);
-  return { ...found, value };
+  return { ...found, value: highestOf(found.spans.map((s) => s.value)) };
 }
 
 function readTarget(repo, [name, edit]) {
@@ -319,10 +321,22 @@ function readHeld(spawn, repo, config, integration) {
   return held;
 }
 
-const highest = (held) => held.reduce((high, f) => (high === null || isBelow(high, f.value) ? f.value : high), null);
+const highest = (held) => highestOf(held.map((f) => f.value));
 
-// The highest version that an earlier run of this milestone recorded, read from the version.json of every other run folder of the milestone number, or null. Such a folder exists only for a run that merged: a run that never merged keeps its branch name and so its folder, which this call has emptied already. A record that is no plain version, a folder that is a link and a number that only starts the same, such as 66 for 6, are never read.
-function earlierVersion(repo, run) {
+const validRecord = (v) => isObject(v) && typeof v.to === "string" && PLAIN.test(v.to);
+
+// The run folders of the pull requests that merged for milestone `number`. A run folder outlives its run and a run that never merged leaves one too, so only a merged head vouches for the record in it.
+function mergedFolders(repo, config, number) {
+  try {
+    return new Set(mergedPullRequests(repo, config, { kind: "milestone", number }, [], false).map((p) => folderName(p.head)));
+  } catch (err) {
+    if (err instanceof ProbeError) throw new StopError(err.message);
+    throw err;
+  }
+}
+
+// The highest version that an earlier run of this milestone recorded, read from the version.json of every other run folder of the milestone number whose run merged, or null. The run branch of a run that never merged keeps its name and so its folder, which this call has emptied already, but a rename of the milestone gives the next run another folder and leaves the old record behind, so a folder counts only when a merged pull request has its name as its head. A record that is no plain version, a folder that is a link or case-folded and a number that only starts the same, such as 66 for 6, are never read. The merged pull requests are read only when a record is there to check.
+function earlierVersion(repo, config, run) {
   const m = /^milestone-([1-9][0-9]*)(?:-|$)/.exec(run);
   if (m === null) return null;
   const driver = path.dirname(runFolderOf(repo, run));
@@ -334,19 +348,15 @@ function earlierVersion(repo, run) {
   } catch {
     return null;
   }
-  let best = null;
+  const recorded = [];
   for (const name of names) {
-    if (name === folderName(run) || !same.test(name) || !plainFolder(repo, path.join(driver, name))) continue;
-    try {
-      const read = readPlain(path.join(driver, name, RECORD), RECORD, StopError);
-      if (read === null) continue;
-      const record = JSON.parse(stripBom(read.bytes.toString("utf8")));
-      if (isObject(record) && typeof record.to === "string" && PLAIN.test(record.to) && (best === null || isBelow(best, record.to))) best = record.to;
-    } catch {
-      // a record that cannot be read names no ship
-    }
+    if (name === folderName(run) || !same.test(name)) continue;
+    const record = readRunFile(repo, path.join(driver, name), RECORD, validRecord);
+    if (record !== null) recorded.push({ name, to: record.to });
   }
-  return best;
+  if (recorded.length === 0) return null;
+  const ran = mergedFolders(repo, config, Number(m[1]));
+  return highestOf(recorded.filter((r) => ran.has(r.name)).map((r) => r.to));
 }
 
 // What `ready` sets from the record of the last call and the integration branch as it is now. The record's title carries the version it set, which only grows, and a bump keeps its kind, so the title's bump is the same one on every call. A record whose title holds no plain version is set as it stands and stops when the integration branch holds a higher one. A record with `shipped` is one of a run that found the version of an earlier run of the milestone on the integration branch: the milestone has taken its bump, so the version that branch holds stands, and a branch that no longer holds that ship is planned from the title as any other.
@@ -403,11 +413,11 @@ function dispatch(argv, options) {
   // Every target is read before anything is recorded, so a target that cannot be set stops the run.
   const targets = entries.map((entry) => readTarget(repo, entry));
   let to = named;
-  // `shipped` is the version an earlier run of this milestone recorded when the integration branch holds it already. The title then names a bump that was applied, so the integration branch's own version stands and the milestone is neither bumped again nor renamed.
+  // `shipped` is the version an earlier run of this milestone recorded and merged, when the integration branch holds it already. The title then names a bump that was applied, so the integration branch's own version stands and the milestone is neither bumped again nor renamed.
   let shipped;
   if (PLAIN.test(named)) {
     const held = highest(readHeld(spawn, repo, config, config.integrationBranch));
-    const earlier = earlierVersion(repo, flags.run);
+    const earlier = earlierVersion(repo, config, flags.run);
     if (held !== null && earlier !== null && !isBelow(held, earlier)) {
       to = held;
       shipped = earlier;

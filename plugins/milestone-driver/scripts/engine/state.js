@@ -18,6 +18,8 @@ const DEFER_TO_CI = "github-ci";
 const LOCK = "milestone-driver.lock";
 // The restated issue numbers of the run folder that no `finish.js update --record` has answered yet.
 const RESTATED = "restated.json";
+// The numbers of the open issues of the run's milestone list as the latest brief read them. The issue-<n>.md files cannot say this, because brief never deletes one of an issue that has left the milestone.
+const LISTED = "issues.json";
 // `commits` is not listed here: gh pr list would ask GitHub for every commit of every pull request and pass its 500,000-node limit.
 const PR_FIELDS = "number,headRefName,isCrossRepository,mergedAt,body";
 // A repo with more merged pull requests than this stops the probe, because the list may be cut.
@@ -891,6 +893,7 @@ module.exports = {
   readRunLog,
   conflictsOf,
   RESTATED,
+  LISTED,
   runFolderOf,
   RUN_BRANCH,
   PR_LIMIT,

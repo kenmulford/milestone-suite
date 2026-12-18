@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
-const { PROFILE, POSIX, GATE_JS, ready, run, S, BR, OLD, INT, SKIP_HOOKS, HOOKS_PATH, NAMES, PINNED, recorder, commitOn, setup, pushed, folder, sha, treeOf, read, finishPath, gatesPath, bodyPath, writeFinish, writeGates, settled, go, finding, gateAnswer, hasMergeHead, clean } = require("./ready-support.js");
+const { PROFILE, POSIX, GATE_JS, FINISH_JS, ready, run, S, BR, OLD, INT, SKIP_HOOKS, HOOKS_PATH, NAMES, PINNED, recorder, commitOn, setup, pushed, folder, sha, treeOf, read, finishPath, gatesPath, bodyPath, writeFinish, writeGates, settled, go, finding, gateAnswer, hasMergeHead, clean } = require("./ready-support.js");
 
 test("the settled tree exits with {commit, tree, merged} and writes pr-body.md", () => {
   const w = setup();
@@ -712,6 +712,32 @@ test("a version commit that a hook refuses is a stop that leaves the files as th
   assert.equal(filesOf(w, "sample.json"), sampleJson("1.3.0"));
   assert.deepEqual(versionOf(w), recordOf("1.3.1"));
   assert.equal(fs.existsSync(bodyPath(w)), false);
+});
+
+test("a stamp that fails after the version commit leaves that commit, and the next call moves finish.json over it with no review asked for and no second commit", () => {
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+  settled(w);
+  writeRecord(w, recordOf("1.3.1"));
+  const reviewed = treeOf(w);
+  const failing = recorder((command, args) => (args[0] === FINISH_JS ? { status: 1, stdout: '{"stop":"no write-up"}\n', stderr: "" } : null));
+  assert.deepEqual(go(w, { rec: failing }), { stop: "finish.js stamp failed: no write-up", action: "stop" });
+  assert.equal(subject(w), "Set the version to 1.3.1");
+  assert.equal(JSON.parse(read(finishPath(w))).tree, reviewed, "the failed stamp put finish.json back");
+
+  const again = recorder();
+  const r = go(w, { rec: again });
+  assert.deepEqual(Object.keys(r), ["commit", "tree", "merged"]);
+  assert.equal(JSON.parse(read(finishPath(w))).tree, r.tree);
+  assert.equal(again.children().filter((c) => c.args[0] === FINISH_JS).length, 1);
+  assert.equal(versionCommits(w), 1);
+});
+
+test("a commit with the subject of a version commit that changes a file no version record lists is no version commit, so finish.json stays stale and the call returns step9", () => {
+  const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+  settled(w);
+  writeRecord(w, recordOf("1.3.0"));
+  commitOn(w, "extra.txt", "x\n", "Set the version to 1.3.0");
+  assert.equal(go(w).action, "step9");
 });
 
 test("a pattern target whose every span is `to` goes on to the gates", () => {

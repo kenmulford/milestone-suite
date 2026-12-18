@@ -9,7 +9,7 @@ const { hasWriteAccess, isOutside } = require("../../contracts/outside.js");
 const { flat: fold, oneLine, isObject } = require("../shared/text.js");
 const { lstatOrNull } = require("../shared/files.js");
 const { folderName, ensureRunFolder } = require("../shared/run-folder.js");
-const { ProbeError, API, LOGIN, RESTATED, git, branchRef, ghJson, ghPages, resolveTarget, loadIssues, issuesOf, readRunLog, readRunFile, RUN_BRANCH } = require("./state.js");
+const { ProbeError, API, LOGIN, RESTATED, LISTED, git, branchRef, ghJson, ghPages, resolveTarget, loadIssues, issuesOf, readRunLog, readRunFile, RUN_BRANCH } = require("./state.js");
 
 const RUN_TARGET = /^(?:milestone-([1-9]\d*)|issue\/([1-9]\d*))(?:-[a-z0-9-]+)?$/;
 const QUERY = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){issue(number:$number){title body lastEditedAt editor{__typename login}}}}";
@@ -263,7 +263,7 @@ function brief(repo, config, args) {
   }
   const sorted = Object.fromEntries(Object.keys(bodies).sort(byNumber).map((k) => [k, bodies[k]]));
   const restatedList = [...restated].sort(byNumber);
-  const all = [...writesList, { file: path.join(folder, BODIES), text: `${JSON.stringify(sorted, null, 2)}\n` }];
+  const all = [...writesList, { file: path.join(folder, BODIES), text: `${JSON.stringify(sorted, null, 2)}\n` }, { file: path.join(folder, LISTED), text: `${JSON.stringify(open.map((i) => i.number))}\n` }];
   if (restatedList.length > 0) all.push({ file: path.join(folder, RESTATED), text: `${JSON.stringify(restatedList)}\n` });
   for (const { file } of all) {
     const s = lstatOrNull(file);
