@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Name where each excluded item goes in a milestone's scope boundary (#336)
 - Apply the milestone's version bump to the version on develop, not the title's number (#337)
 - Release milestone-driver 2.8.3 and milestone-feeder 2.4.1 (#338)
+- Let a platform's documented convention outrank the suite's own code in the blocker resolver (#339)
 
 ## Cross-repo issues v2.8.0
 
