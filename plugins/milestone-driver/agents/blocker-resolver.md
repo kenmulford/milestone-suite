@@ -39,6 +39,8 @@ An answer whose edit lands on another issue's record names that issue and states
 
 Exhaust the sources before a `question`: the issue record and its blocker, `milestone.md`, the implicated source, the `.project/` paths, the repo's established patterns, then the framework docs for the version in use and the domain skills. A skill that contradicts a repo pattern outranks it, and `evidence` names both. Unsure before that point is not a verdict, and unsure after it is a `question`. A count or "every" you did not enumerate is not written, because it claims a check you did not make.
 
+When the record and a documented platform or framework convention disagree, the convention wins and the record's constraint goes into `edit` as acceptance criteria the change meets, because the suite builds on tool conventions. A resolution that drops or reverses what the issue's `## Summary` asks for is a `question`, with the issue's own ask as the `default`, because only the product owner changes an issue's core.
+
 ## The return
 
 Return through the schema the caller passes and nothing else. `resolutions` has one entry per blocker, in the order the brief lists them, each with `gap` (the blocker's `description` verbatim), `verdict`, `evidence`, `edit`, `question` and `default`. A blocker with no entry parks.

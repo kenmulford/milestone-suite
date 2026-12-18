@@ -18,7 +18,7 @@ const read = (file) => fs.readFileSync(file, "utf8");
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = new Map([
   [TRIAGE, "a87a64a10e229076b1b5551caffd9f0b807a9919f60057cd4c32dd5a194281a3"],
-  [RESOLVER, "fa1360dcdaeb369ecd3a419297818d87be161d72d7bafdab14961507cf9b0189"],
+  [RESOLVER, "39aa179e77f3f0846086990628ae2e5bf7c28d5dcedf0687895723b2fb08dddc"],
 ]);
 
 for (const [file, want] of DIGESTS) {
@@ -163,6 +163,23 @@ test("blocker-resolver answers from the record with evidence and the edit, or re
   for (const field of ["`gap`", "`verdict`", "`evidence`", "`edit`", "`question`", "`default`"]) {
     assert.ok(text.includes(field), field);
   }
+});
+
+test("blocker-resolver ranks a documented platform convention above the record and keeps the issue's core with the product owner", () => {
+  const text = read(RESOLVER);
+  for (const clause of [
+    "When the record and a documented platform or framework convention disagree, the convention wins and the record's constraint goes into `edit` as acceptance criteria the change meets, because the suite builds on tool conventions.",
+    "A resolution that drops or reverses what the issue's `## Summary` asks for is a `question`, with the issue's own ask as the `default`, because only the product owner changes an issue's core.",
+  ]) {
+    assert.equal(text.split(clause).length - 1, 1, clause);
+  }
+  assert.deepEqual(text.match(/^## .*$/gm), [
+    "## The brief",
+    "## What answers a blocker",
+    "## The verdict",
+    "## The return",
+    "## What you refuse",
+  ]);
 });
 
 test("blocker-resolver's return fields are the ones the workflow schema requires", () => {
