@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.3
+
+- Close-out posts `Shipped in #<pr> (<merge sha>)` on each issue before it closes the issue, and a note that no pull request shipped it on an empty range, because an issue closed by hand names no pull request on its own page.
+- A pull request body, comment, note or commit body that leaves an item out names where it goes, as an issue number, the backlog parent or a milestone's exact title, and writes no exclusion for an item whose destination the record does not name, because a reader cannot follow "later" or "future" with the word milestone and no number or title.
+- The version of a run is the bump the milestone title names (major, minor or patch) applied to the highest version that `origin/<integrationBranch>` holds, `ready` makes the one version commit after its merges, and close-out renames the milestone to that version after the merge, because a patch merged to the integration branch while an earlier milestone was still running left the run with a version the branch already held.
+
 ## 2.8.2
 
 - Step 5 of the implementer agent stages with one `git add -- <path> ...` command that lists literal paths, and every command of the git sequence is one plain command, because a guard hook commonly allows a plain command and refuses a loop, variable, pipe, `;`, `&&`, `||` or redirection that could build a protected name such as `.env.example`.

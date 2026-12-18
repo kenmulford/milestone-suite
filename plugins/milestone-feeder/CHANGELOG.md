@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.1
+
+- A Non-goals entry of an issue names where the excluded item goes, as the tag of a sibling, an issue number or backlog parent the brief names, or a milestone's exact title, and an item whose destination the brief does not name is left out of Non-goals and is not returned as a product gap, because a reader cannot follow "later" or "future" with the word milestone and no number or title.
+
 ## 2.4.0
 
 - A brief whose last section is `## Repos` plans one milestone per listed repo, and `create` deploys each repo's rows into that repo and then one parent issue in the home repo that links every deployed issue as a sub-issue, because one piece of work spanning several repos had no way to place an issue in each.
