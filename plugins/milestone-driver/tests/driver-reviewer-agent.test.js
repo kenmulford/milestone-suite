@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "aad4acfdbabee3d6bed9bc85e575d887ca3a34c93cf6fa6abb581da28346d6d7";
+const DIGEST = "1fd32b0574248aa7b8a765717e09eecc3eb632eae35a9a5cab74f341b04615ca";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");

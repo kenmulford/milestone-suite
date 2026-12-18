@@ -106,6 +106,16 @@ test("driver keys are exactly the listed keys", () => {
   assert.deepEqual(Object.keys(designer.keys), ["designDocsDir"]);
 });
 
+test("the versioning and versionFiles meanings say the version is the bump of the milestone title applied to the version on origin/<integrationBranch>, as the config page does", () => {
+  const page = fs.readFileSync(path.join(repoRoot, "plugins", "milestone-driver", "docs", "driver-config.md"), "utf8");
+  for (const key of ["versioning", "versionFiles"]) {
+    assert.match(driver.keys[key].meaning, /bump/, key);
+    assert.doesNotMatch(driver.keys[key].meaning, /from the milestone title/, key);
+    assert.ok(page.split("\n").some((line) => line.startsWith(`| \`${key}\` |`) && /bump/.test(line)), `the config page row of ${key}`);
+  }
+  assert.match(driver.keys.versionFiles.meaning, /highest version these files hold on `origin\/<integrationBranch>`/);
+});
+
 test("required is true only on the three required driver keys", () => {
   for (const [name, schema] of Object.entries(schemas)) {
     const required = Object.entries(schema.keys)

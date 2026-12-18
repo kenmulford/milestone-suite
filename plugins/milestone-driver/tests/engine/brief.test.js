@@ -70,6 +70,16 @@ test("run mode writes the three files and prints the line with every field", T, 
   assert.equal(read(out.runFolder, "range.diff"), "");
 });
 
+test("issues.json lists the open issues of the latest call, so an issue that left the milestone drops out while its old file stays", T, () => {
+  const w = world();
+  const first = ok(w, BASIC);
+  assert.deepEqual(JSON.parse(read(first.runFolder, "issues.json")), [5, 6]);
+  assert.ok(!names(first).includes("issues.json"), "a record of the run is no file of the brief for an agent");
+  const second = ok(w, { ...BASIC, issues: [FIVE] });
+  assert.deepEqual(JSON.parse(read(second.runFolder, "issues.json")), [5]);
+  assert.ok(fs.existsSync(path.join(second.runFolder, "issue-6.md")));
+});
+
 test("an account has write access only on admin or write, a failed lookup is no access, and a bad login is never looked up", T, () => {
   const w = world();
   const comments = { 5: [comment("writer", "w"), comment("triager", "t"), comment("admin1", "a"), comment("a b", "x"), comment("nolookup", "n")] };

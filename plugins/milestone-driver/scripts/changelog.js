@@ -2,6 +2,7 @@
 
 // changelog.js --repo <dir> --run <branch> --title <milestone title> --entry-file <path>
 // Adds the entry of a run to CHANGELOG.md and writes the file only, so the main session makes the commit.
+// The heading is `## <title>` with the title of <run folder>/version.json when that file holds one, else --title, so the heading names the version the run sets.
 // stdout is one JSON line. {"ok", "action"} is a result (exit 0), {"stop"} a refusal (exit 1), {"error"} a usage problem (exit 2), and a profile error prints on stderr alone (exit 3).
 
 const childProcess = require("node:child_process");
@@ -9,8 +10,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const { readConfig } = require("./read-config.js");
-const { RUN_BRANCH } = require("./engine/state.js");
-const { oneLine, firstLine, stripBom } = require("./shared/text.js");
+const { RUN_BRANCH, runFolderOf, readRunFile } = require("./engine/state.js");
+const { oneLine, firstLine, stripBom, isObject } = require("./shared/text.js");
 const { readPlain } = require("./shared/files.js");
 const { engineEnv } = require("./shared/git.js");
 const { EXIT_PROFILE, UsageError, StopError, statusOf, resolveRepo, parseFlags } = require("./shared/cli.js");
@@ -96,7 +97,22 @@ function place(text, title, entry) {
   return { action: "added", text: `${bom}${out.join("\n")}\n` };
 }
 
+// The text with the first `## <from>` line outside a fence written as `## <to>`, and whether it was there. Its line end stays.
+function retitleHeading(text, from, to) {
+  const bom = text.startsWith(BOM) ? BOM : "";
+  const lines = text.slice(bom.length).split("\n");
+  const { outside } = scan(lines);
+  const at = lines.findIndex((l, i) => outside[i] && trimmed(l) === `## ${from}`);
+  if (at === -1) return { changed: false, text };
+  lines[at] = `## ${to}${lines[at].endsWith("\r") ? "\r" : ""}`;
+  return { changed: true, text: bom + lines.join("\n") };
+}
+
 // ---- arguments and files
+
+// The title a run's version.json names, which is the milestone's title as the version set will leave it, so the heading of the entry is the one the milestone is renamed to. Without a record that holds one the heading is the title given.
+const titled = (v) => isObject(v) && typeof v.title === "string" && !/^[ \t]*$/.test(v.title) && !/[\r\n\u2028\u2029\0]/.test(v.title);
+const headingTitle = (repo, run, given) => readRunFile(repo, runFolderOf(repo, run), "version.json", titled)?.title.replace(/^[ \t]+|[ \t]+$/g, "") ?? given;
 
 function entryLines(file) {
   const read = readPlain(path.resolve(file), "--entry-file", UsageError);
@@ -131,6 +147,31 @@ function writeAtomic(file, data, mode, label = "CHANGELOG.md") {
     }
     throw new StopError(`${label} could not be written: ${err.code ?? oneLine(err.message)}`);
   }
+}
+
+// Writes CHANGELOG.md with `## <to>` in place of the line `## <from>` and returns true. A missing file and a file without that line are left as they are and return false.
+function renameHeading(repo, from, to) {
+  const file = path.join(repo, "CHANGELOG.md");
+  const read = readPlain(file, "CHANGELOG.md", StopError);
+  if (read === null) return false;
+  const done = retitleHeading(read.bytes.toString("latin1"), latin1(from), latin1(to));
+  if (done.changed) writeAtomic(file, Buffer.from(done.text, "latin1"), read.mode);
+  return done.changed;
+}
+
+// Whether `after` is `before` with exactly what renameHeading writes for the heading it renamed to `## <to>`: one line differs, and the rename of that line's `## <from>` heading gives `after` byte for byte.
+function headingRenamed(before, after, to) {
+  const b = before.toString("latin1");
+  const a = after.toString("latin1");
+  const old = (b.startsWith(BOM) ? b.slice(BOM.length) : b).split("\n");
+  const now = (a.startsWith(BOM) ? a.slice(BOM.length) : a).split("\n");
+  if (old.length !== now.length) return false;
+  const differing = old.flatMap((l, i) => (l === now[i] ? [] : [i]));
+  if (differing.length !== 1) return false;
+  const line = trimmed(old[differing[0]]);
+  if (!line.startsWith("## ")) return false;
+  const done = retitleHeading(b, line.slice(3), latin1(to));
+  return done.changed && done.text === a;
 }
 
 // ---- git
@@ -178,7 +219,8 @@ function dispatch(argv, options) {
   const config = readConfig(repo);
   if (!rangeHoldsChange(spawn, repo, config.integrationBranch, flags.run)) return { ok: true, action: "skipped" };
 
-  const placed = place(read.bytes.toString("latin1"), latin1(flags.title.replace(/^[ \t]+|[ \t]+$/g, "")), entry);
+  const heading = headingTitle(repo, flags.run, flags.title.replace(/^[ \t]+|[ \t]+$/g, ""));
+  const placed = place(read.bytes.toString("latin1"), latin1(heading), entry);
   if (placed.action !== "unchanged") writeAtomic(file, Buffer.from(placed.text, "latin1"), read.mode);
   return { ok: true, action: placed.action };
 }
@@ -204,6 +246,6 @@ function main(argv) {
   process.exitCode = status;
 }
 
-module.exports = { main, execute, place, rangeHoldsChange, writeAtomic };
+module.exports = { main, execute, place, retitleHeading, renameHeading, headingRenamed, rangeHoldsChange, writeAtomic };
 
 if (require.main === module) main(process.argv.slice(2));
