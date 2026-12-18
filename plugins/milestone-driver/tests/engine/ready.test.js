@@ -521,6 +521,46 @@ for (const [title, develop, set] of ROWS) {
   });
 }
 
+test("a record that names the version an earlier run of the milestone shipped is held at what the integration branch holds, so the milestone is bumped once, and a rerun changes nothing", () => {
+  const record = { ...recordOf("1.5.0"), shipped: "1.5.0" };
+  const held = versioned({ json: "1.5.0", pattern: "1.5.0" });
+  settled(held);
+  writeRecord(held, record);
+  const rec = recorder();
+  const r = go(held, { rec });
+  assert.deepEqual(Object.keys(r), ["commit", "tree", "merged"]);
+  assert.equal(rec.git("commit").length, 0);
+  assert.equal(versionCommits(held), 0);
+  assert.equal(filesOf(held, "sample.json"), sampleJson("1.5.0"));
+  assert.deepEqual(versionOf(held), record);
+  assert.equal(go(held).commit, r.commit);
+
+  // Another milestone moved the branch on after the first run: that version stands, and this milestone adds none.
+  const past = versioned({ json: "1.6.0", pattern: "1.6.0" });
+  settled(past);
+  writeRecord(past, record);
+  go(past);
+  assert.equal(versionCommits(past), 0);
+  assert.equal(filesOf(past, "Version.xcconfig"), xcconfig("1.6.0"));
+  assert.deepEqual(versionOf(past), { ...record, to: "1.6.0" });
+
+  // The same version with no `shipped` is the table row 1.4.0 over 1.4.0, which another milestone set, so it is bumped.
+  const other = versioned({ json: "1.5.0", pattern: "1.5.0" });
+  settled(other);
+  writeRecord(other, recordOf("1.5.0"));
+  go(other);
+  assert.equal(subject(other), "Set the version to 1.6.0");
+});
+
+test("a record whose shipped version the integration branch no longer holds is planned from its title as any other", () => {
+  const w = versioned({ json: "1.4.0", pattern: "1.4.0" });
+  settled(w);
+  writeRecord(w, { ...recordOf("1.5.0"), shipped: "1.5.0" });
+  go(w);
+  assert.equal(subject(w), "Set the version to 1.5.0");
+  assert.equal(filesOf(w, "sample.json"), sampleJson("1.5.0"));
+});
+
 test("a commit that sets only the files that differ leaves a file that holds the version set as it is", () => {
   const w = versioned({ json: "1.2.0", pattern: "1.2.0" });
   commitOn(w, "Version.xcconfig", xcconfig("1.3.0"), "already at the version");

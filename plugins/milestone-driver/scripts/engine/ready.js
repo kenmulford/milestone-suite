@@ -57,7 +57,13 @@ const validFinish = (v) =>
 
 // `to` stands in a commit message, so it holds only what a version holds. A record that no title stands in is one of an older step 8.
 const validVersion = (v) =>
-  isObject(v) && typeof v.to === "string" && /^[0-9A-Za-z.+-]+$/.test(v.to) && (v.title === undefined || typeof v.title === "string") && Array.isArray(v.files) && v.files.every((f) => typeof f === "string");
+  isObject(v) &&
+  typeof v.to === "string" &&
+  /^[0-9A-Za-z.+-]+$/.test(v.to) &&
+  (v.title === undefined || typeof v.title === "string") &&
+  (v.shipped === undefined || typeof v.shipped === "string") &&
+  Array.isArray(v.files) &&
+  v.files.every((f) => typeof f === "string");
 
 // ---- pr-body.md
 
@@ -82,8 +88,10 @@ const quoted = (value) =>
     .replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b/gi, (word) => `${word[0]}${ZWSP}${word.slice(1)}`);
 
 // The issue lines, the gate lines, the red lines of the decision findings and the notices are never cut. The open findings are listed in finish.json order until the next would pass the limit; a fixed part that is over the limit by itself is still written whole. A hand-check entry is a person's follow-up after the merge, so no part of the body lists it. `ready` stops before it calls this when a decision finding has no entry in conflicts.
-function prBody(trailers, gates, finish, conflicts = new Map()) {
-  const issues = [...new Set(trailers)].sort((a, b) => a - b).map((n) => `Issue: #${n}\n`);
+// `closing` lists the issues of the run's milestone list. Each gets a `Closes #<n>` line beside its Issue line, so GitHub links the pull request to it and closes it at the merge when the integration branch is the default branch. A trailer outside that list gets its Issue line alone, because a keyword would close an issue the run does not own.
+function prBody(trailers, gates, finish, conflicts = new Map(), closing = []) {
+  const closes = new Set(closing);
+  const issues = [...new Set(trailers)].sort((a, b) => a - b).map((n) => `Issue: #${n}\n${closes.has(n) ? `Closes #${n}\n` : ""}`);
   const gateLines = GATE_NAMES.map((name) => gates.gates.find((g) => g.name === name)).map((g) => `- ${g.name}: ${g.status}${typeof g.command === "string" ? ` ${span(g.command)}` : ""}\n`);
   const reds = decisions(finish.findings).map((f) => {
     const c = conflicts.get(f.id);
@@ -438,7 +446,10 @@ function check(ctx, branch, canaries, stop) {
   const conflicts = conflictsOf(log);
   const unanswered = decisions(reviewed.findings).find((f) => !conflicts.has(f.id));
   if (unanswered !== undefined) return stop(`decision finding ${unanswered.id} has no Conflict: line in the run branch log`);
-  writeAtomic(path.join(folder, "pr-body.md"), prBody([...issuesOf(log)], gates, reviewed, conflicts));
+  const trailers = [...issuesOf(log)];
+  // `brief` writes an issue-<n>.md for each open issue of the run's milestone list and for the one issue of a solve-issue run, so that file is how ready knows a trailer names an issue of the run.
+  const listed = trailers.filter((n) => lstatOrNull(path.join(folder, `issue-${n}.md`))?.isFile() === true);
+  writeAtomic(path.join(folder, "pr-body.md"), prBody(trailers, gates, reviewed, conflicts, listed));
   return { commit: head, tree, merged };
 }
 

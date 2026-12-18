@@ -118,6 +118,8 @@ When one kept comment has an author whose permission prints `admin` or `write`, 
 
    `gh issue edit "<n>" --remove-label "in progress"`
 
+   An issue that GitHub closed at the merge, through the `Closes` line that `ready` wrote beside its `Issue: #<n>` line in the pull request body, has the state `CLOSED` in Source and is done: it still loses `in progress` above, because the merge is the one proof that its work landed, and it gets no `shipped-<n>` comment and no close call, because GitHub names the pull request in its Development panel already, and is no failure. `ready` writes the line only for an issue of the run's milestone list, and GitHub acts on the line only when the integration branch is the default branch, so an open issue runs the comment and the close below.
+
    Then, for each shipped issue of the run that is still open in the state read in Source, name what shipped it and then close it. A `solve-issue` run does the same for its one issue. On a pull request, read its merge commit once:
 
    `gh pr view "<pr>" --json mergeCommit --jq .mergeCommit.oid`

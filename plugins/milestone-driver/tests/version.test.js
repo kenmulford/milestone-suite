@@ -803,6 +803,69 @@ test("a title that is a bare version, a bare two-part version or has text around
   }
 });
 
+const FILES = ["package.json", "VERSION.txt"];
+const SHIPPED_TITLE = "Sample v1.5.0";
+const jsonOf = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+
+// The first run merged, so origin/main holds `held`, and a second run of the milestone starts above it in a run folder of its own.
+function secondRun(w, held, run = "milestone-6-version-2") {
+  w.repo.git(["switch", "main"]);
+  put(w, "package.json", PACKAGE(held));
+  put(w, "VERSION.txt", `v=${held}\n`);
+  w.repo.git(["add", "--", "package.json", "VERSION.txt"]);
+  w.repo.git(["commit", "--allow-empty", "-m", "the first run merged"]);
+  w.repo.git(["push", "origin", "main"]);
+  w.repo.git(["switch", "-c", run]);
+  put(w, "g.txt", "y\n");
+  w.repo.git(["add", "g.txt"]);
+  w.repo.git(["commit", "-m", "change of the second run"]);
+  fs.mkdirSync(runFolderOf(w.root, run), { recursive: true });
+  return run;
+}
+
+test("a milestone that ships in two runs is bumped once: the second run finds on origin/main the version the first run set and holds it", () => {
+  const w = developWorld("1.4.0");
+  assert.deepEqual(call(w, { title: "Sample v1.4.0" }), resolved("1.5.0", FILES, SHIPPED_TITLE));
+  const run = secondRun(w, "1.5.0");
+  const line = { ok: true, action: "resolved", to: "1.5.0", title: SHIPPED_TITLE, files: FILES, shipped: "1.5.0" };
+  const second = call(w, { run, title: SHIPPED_TITLE });
+  assert.deepEqual(second, { status: 0, line });
+  assert.deepEqual(jsonOf(path.join(runFolderOf(w.root, run), "version.json")), { to: "1.5.0", title: SHIPPED_TITLE, files: FILES, shipped: "1.5.0" });
+  assert.equal(recordText(w), recordOf("1.5.0", FILES, SHIPPED_TITLE), "the record of the first run stays as it was");
+  assert.deepEqual(call(w, { run, title: SHIPPED_TITLE }), second);
+});
+
+test("a second run keeps the version that another milestone set above the first run's, and does not rename the milestone to it", () => {
+  const w = developWorld("1.4.0");
+  call(w, { title: "Sample v1.4.0" });
+  const run = secondRun(w, "1.7.0");
+  assert.deepEqual(call(w, { run, title: SHIPPED_TITLE }), {
+    status: 0,
+    line: { ok: true, action: "resolved", to: "1.7.0", title: SHIPPED_TITLE, files: FILES, shipped: "1.5.0" },
+  });
+});
+
+test("a record that is no earlier ship leaves the bump as for a first run: a run that never merged, another milestone's folder, a number that only starts the same and a record that is no version", () => {
+  const never = developWorld("1.4.0");
+  call(never, { title: "Sample v1.4.0" });
+  const run = secondRun(never, "1.4.0");
+  assert.deepEqual(call(never, { run, title: "Sample v1.4.0" }), resolved("1.5.0", FILES, SHIPPED_TITLE), "origin/main is below the version the earlier run recorded");
+
+  const w = developWorld("1.5.0");
+  const record = (name, text) => {
+    const folder = runFolderOf(w.root, name);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, "version.json"), text);
+  };
+  record("milestone-60-other", recordOf("1.5.0", FILES, SHIPPED_TITLE));
+  record("milestone-66-version", recordOf("1.5.0", FILES, SHIPPED_TITLE));
+  record("issue-6-version", recordOf("1.5.0", FILES, SHIPPED_TITLE));
+  record("milestone-6-junk", "stale\n");
+  record("milestone-6-nover", JSON.stringify({ to: "latest", files: FILES }));
+  assert.deepEqual(call(w, { title: SHIPPED_TITLE }), resolved("1.6.0", FILES, "Sample v1.6.0"));
+  assert.equal(JSON.parse(recordText(w)).shipped, undefined);
+});
+
 test("the highest version of the targets on origin/main is the one the bump applies to, and a target that main lacks holds none", () => {
   const w = world({ manifest: null, versionFiles: DEVELOP, main: { "package.json": PACKAGE("1.3.0"), "VERSION.txt": "v=1.3.1\n" } });
   put(w, "package.json", PACKAGE("0.0.1"));
@@ -864,6 +927,17 @@ test("replan applies the bump of the record's own title to what the integration 
   assert.deepEqual(replan({ to: "1.5.0", title: "Sample v1.5.0", files }, held("1.4.0")), { to: "1.5.0", title: "Sample v1.5.0" });
   assert.deepEqual(replan({ to: "1.5.0", title: "Sample v1.5.0", files }, held("1.5.0")), { to: "1.6.0", title: "Sample v1.6.0" });
   assert.deepEqual(replan({ to: "1.4.0", title: "1.4", files }, held("1.4.0")), { to: "1.5.0", title: "1.5.0" });
+});
+
+test("replan holds a record that names an earlier ship at what the integration branch holds, and plans from the title again when the branch no longer holds that ship", () => {
+  const files = [MANIFEST];
+  const held = (v) => [{ name: MANIFEST, value: v }];
+  const record = { to: "1.5.0", title: "Sample v1.5.0", files, shipped: "1.5.0" };
+  assert.deepEqual(replan(record, held("1.5.0")), { to: "1.5.0", title: "Sample v1.5.0" });
+  assert.deepEqual(replan(record, held("1.6.0")), { to: "1.6.0", title: "Sample v1.5.0" });
+  assert.deepEqual(replan(record, held("1.4.0")), { to: "1.5.0", title: "Sample v1.5.0" });
+  assert.deepEqual(replan(record, []), { to: "1.5.0", title: "Sample v1.5.0" });
+  assert.deepEqual(replan({ ...record, shipped: "latest" }, held("1.5.0")), { to: "1.6.0", title: "Sample v1.6.0" });
 });
 
 test("replan sets a record with no plain title version as it stands and stops when the integration branch holds a higher one", () => {

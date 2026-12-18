@@ -23,7 +23,7 @@ const MILESTONE_LIST = 'gh api "repos/{owner}/{repo}/issues?milestone=<number>&s
 // A sentence-by-sentence test leaves most single-sentence edits green, so each file is pinned whole.
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = {
-  "close-out.md": "00f692aacf9d3cdadf514b1b20cbab68a4316acc1eef954223573508495edf5f",
+  "close-out.md": "b4a0df61be3b6a0917932339c88232200d98e074b18b33dec430f73d18ab9278",
   "trello.md": "f5e61660e39c3161cb791e3a0874e200074c2b65abc4d9e2cfa4953e13cbe92b",
 };
 
@@ -586,6 +586,20 @@ test("on an empty range the shipped comment is fixed text that says no pull requ
   const empty = paragraph.slice(paragraph.indexOf("On an empty range"));
   assert.match(empty, /No commit sha is named on that path, because the run branch is local-only and step 10 deletes it/);
   assert.ok(!/<sha>|<merge sha>/.test(empty.slice(0, empty.indexOf("No commit sha is named"))), "no sha is read or written on the empty-range path");
+});
+
+test("the Close step treats an issue that GitHub closed at the merge through the pull request body as done: it still loses `in progress` and gets no comment and no close call", () => {
+  const paragraph = CLOSE_STEP.split("\n\n").find((p) => p.includes("closed at the merge"));
+  assert.ok(paragraph, "a paragraph names the issue that GitHub closed at the merge");
+  for (const clause of [
+    "An issue that GitHub closed at the merge, through the `Closes` line that `ready` wrote beside its `Issue: #<n>` line in the pull request body, has the state `CLOSED` in Source and is done",
+    "it still loses `in progress` above, because the merge is the one proof that its work landed",
+    "gets no `shipped-<n>` comment and no close call, because GitHub names the pull request in its Development panel already",
+    "and is no failure",
+    "GitHub acts on the line only when the integration branch is the default branch, so an open issue runs the comment and the close below",
+  ]) assert.ok(paragraph.includes(clause), clause);
+  assert.ok(CLOSE_STEP.indexOf(paragraph) > CLOSE_STEP.indexOf(LABEL_REMOVE) && CLOSE_STEP.indexOf(paragraph) < CLOSE_STEP.indexOf(MERGE_SHA), "it stands after the label removal and before the comment and the close");
+  assert.match(CLOSE, /A shipped issue is a whole line of the pull request body or of a commit message that matches `\^Issue: #\(\[1-9\]\[0-9\]\*\)\$`, and nothing else names one/);
 });
 
 test("the shipped comment holds no closing keyword and solve-issue follows the same step, so a keyword never closes an issue outside the run", () => {

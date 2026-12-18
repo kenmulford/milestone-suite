@@ -3,6 +3,7 @@
 // version.js --repo <dir> --run <branch> --title <milestone title>
 // Resolves the version the run sets in every file of `versionFiles` (the root .claude-plugin/plugin.json when the key is absent) and records it in <run folder>/version.json as {to, title, files}. It writes no target, because `ready` makes the version commit after its merge of the integration branch and sets the files then.
 // A title with a plain X.Y.Z version names a bump, which is applied to the highest version the targets hold on origin/<integrationBranch>, so a milestone that began before another one merged never sets a version the integration branch already holds.
+// A milestone that ships in two runs is bumped once: when the integration branch holds the version that an earlier run of the milestone recorded, that version stands and the record says so in `shipped`.
 // It reads every target of the branch before it records anything, so a target that cannot be set stops the run with nothing recorded.
 // stdout is one JSON line. {"ok", "action"} is a result (exit 0), {"stop"} a refusal (exit 1), {"error"} a usage problem (exit 2), and a profile error prints on stderr alone (exit 3).
 
@@ -12,8 +13,9 @@ const path = require("node:path");
 
 const { readConfig } = require("./read-config.js");
 const { rangeHoldsChange, writeAtomic } = require("./changelog.js");
-const { RUN_BRANCH, runFolderOf } = require("./engine/state.js");
-const { engineEnv } = require("./shared/git.js");
+const { ProbeError, RUN_BRANCH, runFolderOf } = require("./engine/state.js");
+const { start } = require("./shared/git.js");
+const { folderName } = require("./shared/run-folder.js");
 const { oneLine, isObject, stripBom } = require("./shared/text.js");
 const { lstatOrNull, plainFolder, readPlain, writeAtomic: writeText } = require("./shared/files.js");
 const { EXIT_PROFILE, UsageError, StopError, statusOf, resolveRepo, parseFlags } = require("./shared/cli.js");
@@ -288,21 +290,22 @@ function setTargets(repo, config, to) {
 // The bytes of `name` in the tree of `ref`, or null when the tree holds no such path. A link or a folder there is no version file.
 function blobAt(spawn, repo, ref, name) {
   const git = (args) => {
-    process.env.NoDefaultCurrentDirectoryInExePath = "1";
-    const r = spawn("git", args, { cwd: repo, env: engineEnv(), maxBuffer: Infinity, windowsHide: true });
-    if (r.error) throw new StopError(`git ${args[0]} failed: ${oneLine(r.error.message)}`);
-    return r;
+    try {
+      return start({ spawn, repo }, args);
+    } catch (err) {
+      if (err instanceof ProbeError) throw new StopError(err.message);
+      throw err;
+    }
   };
   const shown = ref.replace(/^refs\/remotes\//, "");
   const listed = git(["ls-tree", "-z", "--full-tree", ref, "--", name]);
   if (listed.status !== 0) throw stop(name, `cannot be read on ${shown}`);
-  const entry = Buffer.from(listed.stdout ?? "").toString("utf8");
-  if (entry === "") return null;
-  const m = /^([0-7]+) (\S+) ([0-9a-f]{40,64})\t/.exec(entry);
+  if (listed.out === "") return null;
+  const m = /^([0-7]+) (\S+) ([0-9a-f]{40,64})\t/.exec(listed.out);
   if (m === null || m[2] !== "blob" || m[1] === "120000") throw stop(name, `is a link or no regular file on ${shown}`);
   const blob = git(["cat-file", "blob", m[3]]);
   if (blob.status !== 0) throw stop(name, `cannot be read on ${shown}`);
-  return Buffer.from(blob.stdout);
+  return Buffer.from(blob.bytes);
 }
 
 // [{name, value}] for each target that origin/<integration> holds, with the highest version of the file as `value`. The branch's own files never enter, because a read after the version commit would bump twice, and a target that is absent there holds no version.
@@ -318,8 +321,38 @@ function readHeld(spawn, repo, config, integration) {
 
 const highest = (held) => held.reduce((high, f) => (high === null || isBelow(high, f.value) ? f.value : high), null);
 
-// What `ready` sets from the record of the last call and the integration branch as it is now. The record's title carries the version it set, which only grows, and a bump keeps its kind, so the title's bump is the same one on every call. A record whose title holds no plain version is set as it stands and stops when the integration branch holds a higher one.
+// The highest version that an earlier run of this milestone recorded, read from the version.json of every other run folder of the milestone number, or null. Such a folder exists only for a run that merged: a run that never merged keeps its branch name and so its folder, which this call has emptied already. A record that is no plain version, a folder that is a link and a number that only starts the same, such as 66 for 6, are never read.
+function earlierVersion(repo, run) {
+  const m = /^milestone-([1-9][0-9]*)(?:-|$)/.exec(run);
+  if (m === null) return null;
+  const driver = path.dirname(runFolderOf(repo, run));
+  if (!plainFolder(repo, driver)) return null;
+  const same = new RegExp(`^milestone-${m[1]}(?:-|$)`);
+  let names;
+  try {
+    names = fs.readdirSync(driver);
+  } catch {
+    return null;
+  }
+  let best = null;
+  for (const name of names) {
+    if (name === folderName(run) || !same.test(name) || !plainFolder(repo, path.join(driver, name))) continue;
+    try {
+      const read = readPlain(path.join(driver, name, RECORD), RECORD, StopError);
+      if (read === null) continue;
+      const record = JSON.parse(stripBom(read.bytes.toString("utf8")));
+      if (isObject(record) && typeof record.to === "string" && PLAIN.test(record.to) && (best === null || isBelow(best, record.to))) best = record.to;
+    } catch {
+      // a record that cannot be read names no ship
+    }
+  }
+  return best;
+}
+
+// What `ready` sets from the record of the last call and the integration branch as it is now. The record's title carries the version it set, which only grows, and a bump keeps its kind, so the title's bump is the same one on every call. A record whose title holds no plain version is set as it stands and stops when the integration branch holds a higher one. A record with `shipped` is one of a run that found the version of an earlier run of the milestone on the integration branch: the milestone has taken its bump, so the version that branch holds stands, and a branch that no longer holds that ship is planned from the title as any other.
 function replan(record, held) {
+  const top = highest(held);
+  if (typeof record.shipped === "string" && SPLIT.test(record.shipped) && top !== null && !isBelow(top, record.shipped)) return { to: top, title: record.title };
   const [titleVersion] = typeof record.title === "string" ? versionsOf(record.title) : [];
   if (titleVersion === undefined || !PLAIN.test(titleVersion)) {
     const ahead = held.find((f) => isBelow(record.to, f.value));
@@ -370,8 +403,17 @@ function dispatch(argv, options) {
   // Every target is read before anything is recorded, so a target that cannot be set stops the run.
   const targets = entries.map((entry) => readTarget(repo, entry));
   let to = named;
+  // `shipped` is the version an earlier run of this milestone recorded when the integration branch holds it already. The title then names a bump that was applied, so the integration branch's own version stands and the milestone is neither bumped again nor renamed.
+  let shipped;
   if (PLAIN.test(named)) {
-    to = versionSet(named, highest(readHeld(spawn, repo, config, config.integrationBranch)));
+    const held = highest(readHeld(spawn, repo, config, config.integrationBranch));
+    const earlier = earlierVersion(repo, flags.run);
+    if (held !== null && earlier !== null && !isBelow(held, earlier)) {
+      to = held;
+      shipped = earlier;
+    } else {
+      to = versionSet(named, held);
+    }
   } else {
     const ahead = targets.find((t) => isBelow(named, t.value));
     if (ahead !== undefined) return skipped(`${named} is below ${ahead.value} in ${oneLine(ahead.name)}`);
@@ -379,13 +421,14 @@ function dispatch(argv, options) {
   if (!folderOk) throw new StopError("the run folder is missing or holds a link");
 
   const files = targets.map((t) => t.name);
-  const renamed = to === named ? title : retitle(title, to);
+  const renamed = to === named || shipped !== undefined ? title : retitle(title, to);
+  const resolved = { to, title: renamed, files, ...(shipped === undefined ? {} : { shipped }) };
   try {
-    writeText(record, `${JSON.stringify({ to, title: renamed, files }, null, 2)}\n`, StopError);
+    writeText(record, `${JSON.stringify(resolved, null, 2)}\n`, StopError);
   } catch {
     throw stop(relative(repo, record), "cannot be written");
   }
-  return { ok: true, action: "resolved", to, title: renamed, files };
+  return { ok: true, action: "resolved", ...resolved };
 }
 
 // Exit 0 is a result, 1 a stop, 2 a usage error and 3 a profile error, which prints its message on stderr and nothing on stdout.

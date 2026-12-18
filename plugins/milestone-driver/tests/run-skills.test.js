@@ -385,8 +385,25 @@ test("step 8 runs version.js before the CHANGELOG commit lines, writes no target
   const reds = redLines(M.body);
   assert.ok(reds.includes("\u{1F534} Version not set: <reason>"));
   assert.ok(reds.indexOf("\u{1F534} Version not set: <reason>") === reds.indexOf("\u{1F534} git switch of <run branch> failed: <first line of its error>") + 1, "the version line follows the switch line");
-  assert.ok(!sectionOf(M.body, "Steps").replace(eight, "").includes("version.js"), "only step 8 runs version.js");
+  assert.ok(!sectionOf(M.body, "Steps").replace(eight, "").includes("scripts/version.js"), "only step 8 runs version.js");
   assert.ok(stepOf(M.body, 10).includes("`ready` made the version commit `Set the version to <to>` when the record of step 8 exists and a target differed"));
+});
+
+test("step 12 titles the pull request with the title of version.json when it exists, and edits a reused pull request whose title differs", () => {
+  const twelve = stepOf(M.body, 12);
+  assert.deepEqual(shellLines(twelve), [
+    'gh pr list --state open --head "<run branch>" --base "<integrationBranch>" --limit 100 --json number,isCrossRepository',
+    CREATE,
+    'gh pr view "<pr>" --json title --jq .title',
+    "gh pr edit \"<pr>\" --title '<title>'",
+  ]);
+  contains(twelve, [
+    "`<title>` of the create line and of the edit line is the `title` of `<run folder>/version.json` when that file exists and holds a `title` string, and otherwise the milestone title of the Values rule",
+    "because `ready` may have set a version past the one the milestone title names, and the squash of step 14 writes the pull request title as the subject of the commit on the integration branch",
+    "A reused pull request whose title differs from that `<title>` gets the edit line",
+    "a title that equals it makes no call",
+  ]);
+  assert.deepEqual(shellLines(M.body).filter((l) => l.startsWith("gh pr edit") && l.includes("--title")), ["gh pr edit \"<pr>\" --title '<title>'"]);
 });
 
 test("the entries at 10, 13 and 15 name the values the run lacks and the one command that gives each", () => {
@@ -716,8 +733,10 @@ test("the criteria fix reads a fresh range, a range that is no longer empty gets
   const nine = stepOf(M.body, 9);
   contains(itemOf(nine, 9), [
     "run the brief line and then the range line again, because `range.diff` is the one of before the fix",
-    "any other `kind` goes back to the CHANGELOG commit of step 8 and then to item 1 of step 9, a full review, not to step 10, because the fix committed code that no review saw",
+    "any other `kind` goes back to the version line and the CHANGELOG commit of step 8 and then to item 1 of step 9, a full review, not to step 10, because the fix committed code that no review saw",
+    "because an empty range at step 8 left no `version.json`, so a return to the CHANGELOG commit alone would reach `ready` with no version to set",
   ]);
+  assert.ok(!itemOf(nine, 9).includes("goes back to the CHANGELOG commit of step 8"), "the return starts at the version line, which an empty range skipped");
   contains(itemOf(nine, 6), ["Run the save line of step 8, because a fix that died with edits leaves an unclean tree, which the gate refuses, then start the gate line again as in item 3, where an empty range starts no gate"]);
   contains(itemOf(nine, 7), ["run the brief line, because the planner reads `range.diff`"]);
 });

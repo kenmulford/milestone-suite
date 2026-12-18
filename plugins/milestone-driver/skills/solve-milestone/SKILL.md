@@ -175,7 +175,7 @@ An entry at 8 starts here. Run the save line, then the status line. Any line of 
 
 A switch that exits non-zero prints the switch line of the red lines, and the run ends. An entry at 8 runs the brief line of step 9 item 1 after the switch, because the folded titles and the `issue-<n>.md` files that the CHANGELOG commit reads come from it.
 
-The version line runs before the CHANGELOG commit. It resolves the version and writes `{"to", "title", "files"}` to `<run folder>/version.json` and no target, because `ready` makes the version commit after its merge of the integration branch, and sets the bump of the title on the highest version the targets hold on `origin/<integrationBranch>`. The `title` of that record is the title the milestone is renamed to after the merge, so the CHANGELOG heading below names it.
+The version line runs before the CHANGELOG commit. It resolves the version and writes `{"to", "title", "files"}` to `<run folder>/version.json` and no target, because `ready` makes the version commit after its merge of the integration branch, and sets the bump of the title on the highest version the targets hold on `origin/<integrationBranch>`. The `title` of that record is the title the milestone is renamed to after the merge, so the CHANGELOG heading below names it. When the integration branch already holds the version that an earlier run of this milestone recorded, the record holds that branch's version and `shipped`, and `ready` and close-out neither bump nor rename again, because the milestone has taken its bump.
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/version.js" --repo "<root>" --run "<run branch>" --title '<title>'`
 
@@ -260,7 +260,7 @@ Each launch below takes `<k>`, which is 1 for the first review and the number af
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" fold --halt --items "<ids>" --run "<run branch>" --repo "<root>"`
 
-9. When the list starts no dispatch, go to step 10. With `empty` as `kind` and nothing open, run the brief line and then the range line again, because `range.diff` is the one of before the fix: still `empty` goes to step 15 and skips steps 10 to 14, and any other `kind` goes back to the CHANGELOG commit of step 8 and then to item 1 of step 9, a full review, not to step 10, because the fix committed code that no review saw.
+9. When the list starts no dispatch, go to step 10. With `empty` as `kind` and nothing open, run the brief line and then the range line again, because `range.diff` is the one of before the fix: still `empty` goes to step 15 and skips steps 10 to 14, and any other `kind` goes back to the version line and the CHANGELOG commit of step 8 and then to item 1 of step 9, a full review, not to step 10, because the fix committed code that no review saw, and because an empty range at step 8 left no `version.json`, so a return to the CHANGELOG commit alone would reach `ready` with no version to set.
 
 ### Step 10
 
@@ -285,11 +285,17 @@ Run the line below. Any non-zero exit is the push line of the red lines, and the
 
 ### Step 12
 
-Read the open pull requests of the run branch and ignore each with `isCrossRepository` true. One left is `<pr>`. More than one is the more-than-one line of the red lines, and the run ends. None runs the create line, whose `<title>` follows the Values rule, then the list line again for `<pr>`. A failed create is the create line of the red lines, and the run ends.
+Read the open pull requests of the run branch and ignore each with `isCrossRepository` true. One left is `<pr>`. More than one is the more-than-one line of the red lines, and the run ends. None runs the create line, then the list line again for `<pr>`. A failed create is the create line of the red lines, and the run ends. `<title>` of the create line and of the edit line is the `title` of `<run folder>/version.json` when that file exists and holds a `title` string, and otherwise the milestone title of the Values rule, because `ready` may have set a version past the one the milestone title names, and the squash of step 14 writes the pull request title as the subject of the commit on the integration branch.
 
 `gh pr list --state open --head "<run branch>" --base "<integrationBranch>" --limit 100 --json number,isCrossRepository`
 
 `gh pr create --base "<integrationBranch>" --title '<title>' --body-file "<run folder>/pr-body.md"`
+
+A reused pull request keeps the title it was opened with, and the version of `ready` can move after that, so read its title. A reused pull request whose title differs from that `<title>` gets the edit line, and a title that equals it makes no call.
+
+`gh pr view "<pr>" --json title --jq .title`
+
+`gh pr edit "<pr>" --title '<title>'`
 
 ### Step 13
 
