@@ -23,7 +23,7 @@ const MILESTONE_LIST = 'gh api "repos/{owner}/{repo}/issues?milestone=<number>&s
 // A sentence-by-sentence test leaves most single-sentence edits green, so each file is pinned whole.
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = {
-  "close-out.md": "b0f386d54d35703be30082a80cd01700be889da05985da4ffbae828749d47cb4",
+  "close-out.md": "33f6fbebd0c2cd4f10997969fa7054f46f1501ec3698eab432699dc38379865c",
   "trello.md": "f5e61660e39c3161cb791e3a0874e200074c2b65abc4d9e2cfa4953e13cbe92b",
 };
 
@@ -105,8 +105,8 @@ test("no comment or issue body enters a command line: every body goes through a 
   const commands = spansOf(CLOSE).filter((s) => /^gh /.test(s));
   for (const c of commands) assert.ok(!/ (--body|-b|-F|-f body|--field) /.test(`${c} `) || c.includes("--body-file"), c);
   const comments = commands.filter((c) => c.startsWith("gh issue comment"));
-  assert.equal(comments.length, 1);
-  assert.match(comments[0], /--body-file "<run folder>\/<name>\.md"$/);
+  assert.equal(comments.length, 2, "the Posting a comment line and the shipped comment of the Close step");
+  for (const c of comments) assert.match(c, /--body-file "<run folder>\/<name>\.md"$/);
   assert.ok(commands.includes('gh api "repos/{owner}/{repo}/issues" --input "<run folder>/coherence-<k>.json" --jq .html_url'));
   assert.match(CLOSE, /Write tool/);
 });
@@ -435,7 +435,8 @@ test("step 6 stands directly before the Close step with its own Rerun line, beca
 
 test("every sentence that names a close-out step number or the order of the steps names the hand checks step", () => {
   assert.match(CLOSE.split("\n")[2], /comments, labels, the coherence issue and the hand checks first, the closes next, the milestone next and the run branch last\./);
-  assert.match(CLOSE, /Steps 2, 5 and 6 post as follows\./);
+  assert.match(CLOSE, /Steps 2, 5, 6 and 7 post as follows\./);
+  assert.ok(!CLOSE.includes("Steps 2, 5 and 6 post"));
   assert.ok(!CLOSE.includes("Steps 2, 5 and 7 post"));
   assert.ok(!CLOSE.includes("Steps 2 and 5 post"));
   assert.match(stepText("Trello"), /follow `trello\.md` with the list of step 8, the shipped issues and `<pr>`/);
@@ -448,15 +449,18 @@ test("every sentence that names a close-out step number or the order of the step
 
 const LABEL_LIST = 'gh issue list --label "in progress" --state all --limit 1000 --json number --jq \'.[].number\'';
 const LABEL_REMOVE = 'gh issue edit "<n>" --remove-label "in progress"';
+const MERGE_SHA = 'gh pr view "<pr>" --json mergeCommit --jq .mergeCommit.oid';
+const SHIPPED_POST = 'gh issue comment "<n>" --body-file "<run folder>/<name>.md"';
+const EMPTY_RANGE_TEXT = "No pull request shipped this: its criteria were already met on the integration branch. The evidence is in the comment above.";
 
-test("the Close step lists the in progress issues once, removes the label of each shipped issue of the run and then closes, so a hand-check-only issue with its trailer closes with the others, and the milestone closes when none is open", () => {
+test("the Close step lists the in progress issues once, removes the label of each shipped issue of the run, names the shipping pull request on each open one and then closes it, so a hand-check-only issue with its trailer closes with the others, and the milestone closes when none is open", () => {
   const close = stepText("Close");
   assert.ok(close.startsWith("7. **Close.** Read the issues that carry the label `in progress` once, which prints nothing on a repo without it:"));
-  assert.deepEqual(spansOf(close), [LABEL_LIST, LABEL_REMOVE, 'gh issue close "<n>" --reason completed']);
+  assert.deepEqual(spansOf(close), [LABEL_LIST, LABEL_REMOVE, MERGE_SHA, SHIPPED_POST, 'gh issue close "<n>" --reason completed']);
   assert.match(close, /For each shipped issue of the run in that output, take the label off before its close, because the merge is the one proof that its work landed and no other step removes it:/);
-  assert.match(close, /Then, for each shipped issue of the run that is still open in the state read in Source:/);
-  assert.match(close, /A failed list or remove call follows the failed-call rule above, and the close line still runs, because a label gates nothing\./);
-  assert.match(close, /Rerun: Source reads the state again, so a closed issue is skipped and an open one is closed\./);
+  assert.match(close, /Then, for each shipped issue of the run that is still open in the state read in Source, name what shipped it and then close it\./);
+  assert.match(close, /A failed list, remove or comment call follows the failed-call rule above, and the close line still runs, because neither a label nor a comment gates anything\./);
+  assert.match(close, /Rerun: Source reads the state again, so a closed issue is skipped, an open one whose shipped comment is posted gets no second comment from the dedupe, and an open one is closed\./);
   assert.deepEqual(spansOf(CLOSE).filter((s) => s.includes("--remove-label")), [LABEL_REMOVE]);
   assert.ok(!CLOSE.replace(close, "").includes("in progress"), "the label is named in step 7 only");
   assert.match(stepText("Milestone"), /Close the milestone only when the list holds at least one issue and none has state `OPEN`:/);
@@ -531,4 +535,50 @@ test("step 6 files no issue, edits no label and writes only the comment of its f
   assert.match(HAND, /This step files no issue and creates and edits no label, and the comment of its first part is its only GitHub write\./);
   assert.match(HAND, /A call or a Write of this step that fails is run once more and then listed by the failed-call rule above, and the later steps still run\./);
   assert.match(HAND, /Rerun: the dedupe finds the posted comment and skips it, and the Write replaces the file with the same text\./);
+});
+
+// ---- step 7, the shipped comment
+
+const CLOSE_STEP = stepText("Close") ?? "";
+
+test("the Close step posts one shipped-<n> comment on each open shipped issue by the dedupe rule, before its close, and the close line keeps its bytes", () => {
+  assert.ok(CLOSE_STEP.indexOf(MERGE_SHA) > 0 && CLOSE_STEP.indexOf(MERGE_SHA) < CLOSE_STEP.indexOf(SHIPPED_POST));
+  assert.ok(CLOSE_STEP.indexOf(SHIPPED_POST) < CLOSE_STEP.indexOf('gh issue close "<n>" --reason completed'));
+  for (const clause of [
+    "name what shipped it and then close it.",
+    "Write `<run folder>/shipped-<n>.md` with the Write tool.",
+    "Post the file with `<name>` `shipped-<n>` by the rule of Posting a comment, before the close, because the issue page then names the pull request without the timeline:",
+  ]) assert.ok(CLOSE_STEP.includes(clause), clause);
+  assert.deepEqual(spansOf(CLOSE).filter((s) => s.startsWith("gh issue close ")), ['gh issue close "<n>" --reason completed']);
+});
+
+test("on a pull request the shipped comment is `Shipped in #<pr> (<merge sha>)`, with the sha kept only when it is 40 or 64 hex digits", () => {
+  assert.match(CLOSE_STEP, /On a pull request it holds exactly `Shipped in #<pr> \(<merge sha>\)`, where `<merge sha>` is the output of the line above when it matches `\^\(\[0-9a-f\]\{40\}\|\[0-9a-f\]\{64\}\)\$`, and otherwise the text is `Shipped in #<pr>`/);
+  const sha = /\^\(\[0-9a-f\]\{40\}\|\[0-9a-f\]\{64\}\)\$/;
+  assert.ok(sha.test(CLOSE_STEP));
+  const pattern = new RegExp("^([0-9a-f]{40}|[0-9a-f]{64})$");
+  assert.ok(pattern.test("a".repeat(40)) && pattern.test("b".repeat(64)));
+  assert.ok(!pattern.test("a".repeat(41)) && !pattern.test("not a sha"));
+});
+
+test("on an empty range the shipped comment is fixed text that says no pull request shipped the issue and names no commit sha, because the run branch is local and step 10 deletes it", () => {
+  assert.ok(CLOSE_STEP.includes("On an empty range, which has no `<pr>`, it holds exactly `" + EMPTY_RANGE_TEXT + "`"));
+  assert.match(CLOSE_STEP, /and without its last sentence when step 5 posted no evidence comment for that issue, because the board already lists `Close-out: #<n> has no evidence`\./);
+  const paragraph = CLOSE_STEP.split("\n\n").find((p) => p.includes("On an empty range, which has no `<pr>`"));
+  const empty = paragraph.slice(paragraph.indexOf("On an empty range"));
+  assert.match(empty, /No commit sha is named on that path, because the run branch is local-only and step 10 deletes it/);
+  assert.ok(!/<sha>|<merge sha>/.test(empty.slice(0, empty.indexOf("No commit sha is named"))), "no sha is read or written on the empty-range path");
+});
+
+test("the shipped comment holds no closing keyword and solve-issue follows the same step, so a keyword never closes an issue outside the run", () => {
+  assert.ok(!/\b(close[sd]?|fix(es|ed)?|resolve[sd]?) #/i.test(CLOSE_STEP));
+  assert.match(CLOSE_STEP, /A `solve-issue` run does the same for its one issue\./);
+  assert.match(read("../solve-issue/SKILL.md"), /Close-out step 1 reads its state with the `<issue>` line of `\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/solve-milestone\/references\/close-out\.md`/);
+  assert.match(CLOSE, /An issue is closed only when it is in the milestone list or is `<issue>`\./);
+});
+
+test("the README names the shipped comment in step 15 and keeps the allow rule section as it was", () => {
+  const readme = fs.readFileSync(path.join(PLUGIN, "README.md"), "utf8");
+  assert.match(readme, /each shipped issue gets a `Shipped in #<pr>` comment, or a note that no pull request shipped it on an empty range, and is closed after it loses `in progress`/);
+  assert.match(readme, /^Allow, Bash: `Bash\(gh pr merge \* --squash --delete-branch --match-head-commit \*\)`, `Bash\(gh issue close \*\)`$/m);
 });
