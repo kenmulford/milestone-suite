@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "96d97fb21e2771ed3a0838ee00c9557db24f87a659dfb609bbe6fea0b2bffa50";
+const DIGEST = "3f69f23c06389b81e9d36c4c4495f3089d619b88fd7bf79cc76da679d49caf68";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");

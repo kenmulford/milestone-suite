@@ -159,7 +159,7 @@ When `fold` is refused, or the third round still conflicts, stay on your commit 
 
 The subject is `<type>(#<n>): <Summary>`, where the type is `feat`, `fix`, `test`, `docs` or `refactor` and the summary is imperative and under 72 characters. Add no `Issue:` line, because `fold` writes the one it ends with.
 
-The body holds one line per choice the issue left open, each on one line:
+The body holds one line per choice the issue left open, each on one line. A line that leaves an item out names where it goes as #<n>, the backlog parent #<n> or a milestone by its exact title:
 
 - `Choice: <decision> because <reason> (<citation>)` is an ordinary choice. The citation is a doc, a skill or a `path (anchor)` of the repo.
 - `Judgment call: <decision> because <reason> (<citation>)` is a borderline one that a human may want to read again.
