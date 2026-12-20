@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "3f69f23c06389b81e9d36c4c4495f3089d619b88fd7bf79cc76da679d49caf68";
+const DIGEST = "ffd0870c0f68224326238bfcb9f3f737cd495a3e68a6b2ad6933bcba1f72c37b";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -356,6 +356,36 @@ test("a comment whose first line is ## Hand checks is not judged and is no work,
   for (const agent of ["triage-reviewer.md", "reviewer.md"]) {
     const other = fs.readFileSync(path.join(PLUGIN, "agents", agent), "utf8");
     assert.ok(other.includes("A comment whose first line is `## Hand checks` is not judged, because it gates nothing."), agent);
+  }
+});
+
+test("the Note rule is one paragraph after the choice bullets, states each clause once inside The commit message, and replaces no bullet the Decision Log reads", () => {
+  const text = read();
+  const section = text.slice(text.indexOf("## The commit message"), text.indexOf("## When to ask"));
+  const clauses = [
+    "The implementer's commit body gains one optional line, `Note: <text>`, at most 120 characters, in plain words with no citation.",
+    "Write it only when the result differs from what the issue says or adds something the issue does not name, and only when a dev manager would want to hear it.",
+    "Most issues have none, and an issue whose result matches what the issue says gets no `Note:` line.",
+    "In `Mode: fix` the implementer writes one `Note:` line per `mustFix` entry whose fix changes what a user or caller sees.",
+    "A note that would run past 120 characters is shortened before it is written, because 120 is the cap of the line.",
+  ];
+  const departure = section.indexOf("- `Departure: <component> at <path> departs from");
+  const none = section.indexOf("- A line that starts with none of these is no choice");
+  assert.ok(departure >= 0 && none > departure);
+  let at = none;
+  for (const clause of clauses) {
+    assert.equal(text.split(clause).length - 1, 1, clause);
+    const next = section.indexOf(clause);
+    assert.ok(next > at, `${clause} stands in The commit message, after the line before it`);
+    at = next;
+  }
+  const paragraph = section.slice(section.indexOf(clauses[0]) - 1).split("\n\n")[0].replace(/^\n/, "");
+  assert.ok(paragraph.startsWith(clauses[0]) && paragraph.endsWith(clauses.at(-1)), "the five clauses are one paragraph");
+  assert.ok(section.includes(`\n\n${clauses[0]}`), "the paragraph follows a blank line, so it is no bullet");
+  const bullets = section.split("\n").filter((l) => l.startsWith("- "));
+  assert.equal(bullets.length, 4, "the four bullets stay and the Note rule is none of them");
+  for (const head of ["- `Choice: ", "- `Judgment call: ", "- `Departure: ", "- A line that starts with none of these is no choice"]) {
+    assert.equal(bullets.filter((l) => l.startsWith(head)).length, 1, head);
   }
 });
 

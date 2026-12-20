@@ -38,6 +38,8 @@ const table = {
     "milestone-designer",
     "milestone-coherence-reviewer",
   ],
+  "estimate.js": ["milestone-driver", "milestone-feeder"],
+  "wave-summary.js": ["milestone-driver", "milestone-feeder"],
   "coherence-result.json": ["milestone-driver", "milestone-coherence-reviewer"],
   "design-set.md": ["milestone-designer", "milestone-feeder"],
   "permission-rules.json": ["milestone-bootstrapper", "milestone-driver"],

@@ -1,8 +1,8 @@
 "use strict";
 
 // cost.js --start
-// cost.js --repo <dir> --run <branch> --since <YYYY-MM-DDTHH:MM:SSZ>
-// The first prints the time a run starts. The second prices this session's transcripts from that time and writes cost-<stamp>.json in the run folder.
+// cost.js --repo <dir> --run <branch> --since <YYYY-MM-DDTHH:MM:SSZ> [--shipped <n>]
+// The first prints the time a run starts. The second prices this session's transcripts from that time and writes cost-<stamp>.json in the run folder, with `shipped` as the last key when the flag is given.
 // stdout is one JSON line. {"ok", ...} is a result (exit 0), {"stop"} a refusal (exit 1) and {"error"} a usage problem (exit 2). It reads no profile, so it never exits 3.
 
 const fs = require("node:fs");
@@ -15,10 +15,11 @@ const { readPlain, lstatOrNull } = require("./shared/files.js");
 const { folderName, ensureRunFolder } = require("./shared/run-folder.js");
 const { UsageError, StopError, statusOf, resolveRepo, parseFlags } = require("./shared/cli.js");
 
-const FLAGS = ["repo", "run", "since"];
+const FLAGS = ["repo", "run", "since", "shipped"];
 const PRICES_FILE = path.join(__dirname, "prices.json");
 const RATES = ["input", "cacheWrite5m", "cacheWrite1h", "cacheRead", "output"];
 const SINCE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const SHIPPED = /^(0|[1-9]\d*)$/;
 // The id enters a path, so nothing that names a folder or leaves one may pass.
 const SESSION = /^[A-Za-z0-9-]+$/;
 
@@ -33,6 +34,13 @@ function parseSince(value) {
   const ms = SINCE.test(value) ? Date.parse(value) : NaN;
   if (Number.isNaN(ms) || formatTime(ms) !== value) throw new UsageError("--since must be a real UTC time as YYYY-MM-DDTHH:MM:SSZ");
   return ms;
+}
+
+// The record holds a JSON number, so a count that Number cannot hold exactly is refused and not rounded.
+function parseShipped(value) {
+  const n = SHIPPED.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(n)) throw new UsageError("--shipped must be 0 or plain digits with no leading zero, as a whole number up to 9007199254740991");
+  return n;
 }
 
 function loadPrices() {
@@ -205,6 +213,7 @@ function dispatch(argv, options) {
   if (typeof flags.run !== "string" || !RUN_BRANCH.test(flags.run)) throw new UsageError("--run must be a run branch name");
   if (typeof flags.since !== "string") throw new UsageError("--since <YYYY-MM-DDTHH:MM:SSZ> is required");
   const sinceMs = parseSince(flags.since);
+  const shipped = Object.hasOwn(flags, "shipped") ? parseShipped(flags.shipped) : undefined;
   const repo = resolveRepo(flags.repo);
 
   const sid = env.CLAUDE_CODE_SESSION_ID;
@@ -225,6 +234,8 @@ function dispatch(argv, options) {
     totalUsd: priced.totalUsd,
     unpriced: priced.unpriced,
   };
+  // Records of earlier runs have no `shipped`, so a run without the flag adds none.
+  if (shipped !== undefined) record.shipped = shipped;
 
   const folder = ensureRunFolder(repo, folderName(flags.run), (message) => new StopError(message));
   const file = path.join(folder, `cost-${flags.since.replace(/[-:]/g, "")}.json`);

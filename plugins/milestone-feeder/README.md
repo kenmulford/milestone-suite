@@ -30,7 +30,14 @@ The milestone title is the one you give, then the `versioning` key, then a versi
 
 `plan` reads the checkout when it is clean and an export of `integrationBranch` when it is dirty, so no worktree or branch is left behind. It stops when an agent run adds a path to the checkout.
 
-It ends with one line, `Plan file: <path>`, and goes straight to `create` when you asked to build.
+`plan` writes the summary from the candidates it already holds, with no agent call and no question, and `plan-file.js render` puts it at the top of the milestone description, above the `- Wave` lines, as a `Goal:` line, the `Added:`, `Changed:` and `Removed:` lines and one `Wave <k>: <label>` line per wave. The last message holds, in order, the `Goal:` line, the `Added:`, `Changed:` and `Removed:` lines with at most 6 names each and `and <k> more` over that, then the `Plan file: <path>` line and the 🔴 lines. It goes straight to `create` when you asked to build. An empty list prints no line. For example:
+
+    Goal: Let a user export the reports page as a CSV file.
+    Added: CsvExporter, ExportButton, ExportController, ExportRoute, ExportSettings, ExportTests and 2 more
+    Changed: ReportsPage
+    Plan file: .milestone-feeder/plan-csv-export-v1-4-0.md
+
+A roadmap plan prints one `<title>: <goal>` line per milestone above `Roadmap file:`, and a plan with repo groups prints one block per repo under its `<owner>/<name>`. A summary that cannot be made prints one line with no red marker, `Summary skipped: <reason>`, and the run goes on, because a summary never gates a run.
 
 ### The roadmap path
 
@@ -54,6 +61,8 @@ Two sets on one step, or an unreadable set, stop `plan` with one 🔴 line befor
 `deploy.js` holds every GitHub write. It matches each row by the number its deploy record holds, then by exact title over every page and state, and never matches an issue from an account without write access. A closed match is listed and never recreated or reopened. An existing milestone is adopted only when the plan holds its number or you confirm its title. A parked row is not created, and neither is a row that depends on one. A rerun on a deployed plan makes zero writes, and a killed run resumes from the record and creates only what is missing.
 
 It prints one `<tag>`, `<number>` and `<status>` row per plan row and ends with `clean` when no body and no description holds a plan tag. A failed GitHub write prints `gh`'s error and the tag, or the issue number for the parent and its links, and exits 4.
+
+After a deploy that exits 0, `create` prints the output of `plan-file.js outline`: one `Wave <k> (<n> issues): <label>` line per wave, a blank line, `Total issues: <n>` and the `Estimated time:` line. It prints this also in the turn that starts the driver, because a driver run that ends before `build` prints no board. A parked or dropped row is not counted. The estimate comes from the cost records of this repo's own driver runs, so a repo with fewer than 3 usable cost records gets the line `Estimated time: not enough past runs in this repo`, and the block of a repo other than the home repo has no estimate line, because that repo's run records are not on hand. A plan with repo groups prints one block per repo under its `<owner>/<name>`, and a manifest one block per milestone under its title. An outline that cannot be made prints one line with no red marker, `Summary skipped: <reason>`, and the run goes on.
 
 A roadmap manifest deploys each milestone in build order and stops at the first failure. It then writes the `md-epic` parent that orders the milestones, with links for the first issue of every milestone and then the rest up to 100, and prints the count left out.
 

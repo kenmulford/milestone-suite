@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.5.0
+
+- `plan-file.js render` writes a summary block at the top of the milestone description, above the `- Wave` lines, with a `Goal:` line, the `Added:`, `Changed:` and `Removed:` lines and one `Wave <k>: <label>` line per wave, because a person who reads larger plans less and less had no short account of what a milestone builds, and the driver reads the same block back to label its waves.
+- The last message of `plan` opens with the `Goal:` line and the `Added:`, `Changed:` and `Removed:` lines, at most 6 names each, and then holds `Plan file: <path>` and the 🔴 lines, because a person who reads only the last message learns what the plan builds without opening the plan file.
+- `create` prints the outline that `plan-file.js outline` makes after a deploy, one `Wave <k> (<n> issues): <label>` line per wave, `Total issues: <n>` and an `Estimated time:` line, also in the turn that starts the driver, because a driver run that ends before `build` prints no board.
+- Existing users: a milestone made by an older feeder shows issue numbers in place of labels in the outline and in the driver's board.
+- Existing users: the estimate appears after 3 recorded runs of the new driver within 30 days, and until then the line reads `Estimated time: not enough past runs in this repo`.
+
 ## 2.4.1
 
 - A Non-goals entry of an issue names where the excluded item goes, as the tag of a sibling, an issue number or backlog parent the brief names, or a milestone's exact title, and an item whose destination the brief does not name is left out of Non-goals and is not returned as a product gap, because a reader cannot follow "later" or "future" with the word milestone and no number or title.
