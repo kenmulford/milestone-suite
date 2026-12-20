@@ -618,3 +618,207 @@ test("parse of a malformed grouped plan exits 2 naming the line or the heading",
     assertExit2(parseText(plain.replace(header, `${header}${line}\n`)), line.split(":")[0]);
   }
 });
+
+const WAVES_HEAD = "## Milestone description (Wave order)\n";
+const sectionOf = (text) => text.slice(text.indexOf(WAVES_HEAD), text.indexOf("\n## Issues\n") + 1);
+
+const SUMMARY = {
+  goal: "Add a CSV export",
+  added: ["export.js", "csv-writer.js"],
+  changed: ["cli.js"],
+  removed: ["legacy-export.js"],
+  waves: ["Writer", "Wire it up"],
+};
+const TWO_WAVES = "- Wave 1: #A\n- Wave 2: #B\n";
+
+test("render writes the summary block above the Wave lines, one blank line between, the Wave lines as given", () => {
+  const text = rendered({ summary: SUMMARY, waves: TWO_WAVES });
+  assert.equal(
+    sectionOf(text),
+    [
+      "## Milestone description (Wave order)",
+      "Goal: Add a CSV export",
+      "Added: export.js, csv-writer.js",
+      "Changed: cli.js",
+      "Removed: legacy-export.js",
+      "Wave 1: Writer",
+      "Wave 2: Wire it up",
+      "",
+      "- Wave 1: #A",
+      "- Wave 2: #B",
+      "",
+      "",
+    ].join("\n"),
+  );
+});
+
+test("render writes each summary line prefix in the order Goal, Added, Changed, Removed, Wave <k>", () => {
+  const lines = sectionOf(rendered({ summary: SUMMARY, waves: TWO_WAVES })).split("\n").slice(1, 7);
+  assert.deepEqual(
+    lines.map((l) => l.split(":")[0]),
+    ["Goal", "Added", "Changed", "Removed", "Wave 1", "Wave 2"],
+  );
+});
+
+test("render writes each repo's summary under its repo heading before that repo's Wave lines", () => {
+  const second = { goal: "Show it", waves: ["Screen", "Polish"] };
+  const first = { ...REPOS[0], summary: { ...SUMMARY, waves: ["Only"] } };
+  const text = rendered({ ...GROUPED, repos: [first, { ...REPOS[1], summary: second }] });
+  assert.equal(
+    sectionOf(text),
+    [
+      "## Milestone description (Wave order)",
+      "### Repo: acme/api",
+      "Goal: Add a CSV export",
+      "Added: export.js, csv-writer.js",
+      "Changed: cli.js",
+      "Removed: legacy-export.js",
+      "Wave 1: Only",
+      "",
+      "- Wave 1: #A, #D",
+      "",
+      "### Repo: acme/app",
+      "Goal: Show it",
+      "Wave 1: Screen",
+      "Wave 2: Polish",
+      "",
+      "- Wave 1: #B",
+      "- Wave 2: #C, #E",
+      "",
+      "",
+    ].join("\n"),
+  );
+  const oneOnly = rendered({ ...GROUPED, repos: [{ ...first, summary: { goal: "x", waves: ["a"] } }, REPOS[1]] });
+  assert.ok(oneOnly.includes("### Repo: acme/app\n- Wave 1: #B\n"), "a repo with no summary renders as today");
+});
+
+test("an empty or absent added, changed, removed or waves prints no line, and a goal-only summary with empty waves text writes the Goal line and the usual blank", () => {
+  const partial = sectionOf(rendered({ summary: { goal: "Just this", added: [], changed: ["a.js"] }, waves: "" }));
+  assert.equal(partial, "## Milestone description (Wave order)\nGoal: Just this\nChanged: a.js\n\n");
+  const only = sectionOf(rendered({ summary: { goal: "Just this", waves: [] }, waves: "" }));
+  assert.equal(only, "## Milestone description (Wave order)\nGoal: Just this\n\n");
+  const nulls = sectionOf(
+    rendered({ summary: { goal: "Just this", added: null, changed: null, removed: null, waves: null }, waves: "" }),
+  );
+  assert.equal(nulls, only);
+  const grouped = rendered({
+    ...GROUPED,
+    repos: [{ repo: "acme/api", role: "Serves", waves: "", summary: { goal: "Just this" } }, { ...REPOS[1] }],
+    issues: [],
+  });
+  assert.ok(grouped.includes("### Repo: acme/api\nGoal: Just this\n\n### Repo: acme/app\n- Wave 1: #B\n"));
+});
+
+test("a render input with no summary, at the top level or in any repos entry, renders as it did and the fixtures round-trip", () => {
+  const plain = rendered({});
+  assert.equal(rendered({ summary: null }), plain);
+  assert.equal(rendered({ summary: undefined }), plain);
+  assert.equal(plain.includes("Goal:"), false);
+  const grouped = rendered(GROUPED);
+  assert.equal(rendered({ ...GROUPED, summary: null }), grouped);
+  assert.equal(rendered({ ...GROUPED, repos: REPOS.map((r) => ({ ...r, summary: null })) }), grouped);
+  for (const name of ["full.md", "minimal.md"]) assert.equal(roundTrip(name).text, fixture(name), name);
+});
+
+test("render exits 2 naming the field and writes no file for a waves count, a limit, a line break or a # the summary refuses", () => {
+  const outDir = path.join(temp("plan-file-"), "out");
+  const s = (extra) => ({ summary: { ...SUMMARY, waves: ["Writer", "Wire it up"], ...extra }, waves: TWO_WAVES });
+  const cases = [
+    [s({ waves: ["Only"] }), "summary.waves"],
+    [s({ waves: ["a", "b", "c"] }), "summary.waves"],
+    [{ summary: { goal: "x", waves: ["a"] }, waves: "" }, "summary.waves"],
+    [{ ...GROUPED, repos: [{ ...REPOS[0], summary: { goal: "x", waves: ["a", "b"] } }, REPOS[1]] }, "repos[0].summary.waves"],
+    [{ ...GROUPED, repos: [{ ...REPOS[0], summary: { goal: "x" } }, REPOS[1]] }, "repos[0].summary.waves"],
+    [{ ...GROUPED, repos: [REPOS[0], { ...REPOS[1], summary: { goal: "x", waves: ["a"] } }] }, "repos[1].summary.waves"],
+    [s({ goal: "g".repeat(241) }), "summary.goal"],
+    [s({ added: ["a".repeat(61)] }), "summary.added[0]"],
+    [s({ changed: ["ok", "c".repeat(61)] }), "summary.changed[1]"],
+    [s({ removed: ["r".repeat(61)] }), "summary.removed[0]"],
+    [s({ waves: ["w".repeat(81), "ok"] }), "summary.waves[0]"],
+    [s({ goal: "two\nlines" }), "summary.goal"],
+    [s({ goal: "two\rlines" }), "summary.goal"],
+    [s({ goal: "see #12" }), "summary.goal"],
+    [s({ added: ["a\nb"] }), "summary.added[0]"],
+    [s({ changed: ["#tag"] }), "summary.changed[0]"],
+    [s({ removed: ["a#b"] }), "summary.removed[0]"],
+    [s({ waves: ["Writer", "Wire\nit"] }), "summary.waves[1]"],
+    [s({ waves: ["Writer", "Wire #1"] }), "summary.waves[1]"],
+    [{ ...GROUPED, repos: [{ ...REPOS[0], summary: { goal: "g".repeat(241) } }, REPOS[1]] }, "repos[0].summary.goal"],
+    [{ ...GROUPED, repos: [REPOS[0], { ...REPOS[1], summary: { goal: "x", added: ["a#"], waves: ["a", "b"] } }] }, "repos[1].summary.added[0]"],
+  ];
+  for (const [extra, needle] of cases) {
+    const { res } = renderInput(extra, ["--out-dir", outDir]);
+    assertExit2(res, needle);
+    assert.equal(fs.existsSync(outDir), false, needle);
+  }
+});
+
+test("render exits 2 naming the field for a summary of the wrong shape and for a top-level summary beside repos", () => {
+  const outDir = path.join(temp("plan-file-"), "out");
+  const ok = { goal: "x", waves: ["a"] };
+  const cases = [
+    [{ summary: "text" }, "summary"],
+    [{ summary: 3 }, "summary"],
+    [{ summary: [] }, "summary"],
+    [{ summary: { waves: ["a"] } }, "summary.goal"],
+    [{ summary: { ...ok, goal: "" } }, "summary.goal"],
+    [{ summary: { ...ok, goal: 3 } }, "summary.goal"],
+    [{ summary: { ...ok, added: "a.js" } }, "summary.added"],
+    [{ summary: { ...ok, changed: {} } }, "summary.changed"],
+    [{ summary: { ...ok, removed: 3 } }, "summary.removed"],
+    [{ summary: { ...ok, waves: "a" } }, "summary.waves"],
+    [{ summary: { ...ok, added: [""] } }, "summary.added[0]"],
+    [{ summary: { ...ok, changed: ["a", 3] } }, "summary.changed[1]"],
+    [{ summary: { ...ok, removed: [null] } }, "summary.removed[0]"],
+    [{ summary: { ...ok, waves: [""] } }, "summary.waves[0]"],
+    [{ summary: { ...ok, waves: [["a"]] } }, "summary.waves[0]"],
+    [{ ...GROUPED, summary: { goal: "x" } }, "summary"],
+    [{ ...GROUPED, repos: [{ ...REPOS[0], summary: "text" }, REPOS[1]] }, "repos[0].summary"],
+    [{ ...GROUPED, repos: [REPOS[0], { ...REPOS[1], summary: { waves: ["a", "b"] } }] }, "repos[1].summary.goal"],
+    [{ ...GROUPED, repos: [REPOS[0], { ...REPOS[1], summary: { goal: "x", added: "a", waves: ["a", "b"] } }] }, "repos[1].summary.added"],
+  ];
+  for (const [extra, needle] of cases) {
+    const { res } = renderInput(extra, ["--out-dir", outDir]);
+    assertExit2(res, needle);
+    assert.equal(fs.existsSync(outDir), false, needle);
+  }
+});
+
+test("a goal of 240 characters, an entry of 60 and a label of 80 are accepted", () => {
+  const goal = "g".repeat(240);
+  const entry = "e".repeat(60);
+  const label = "l".repeat(80);
+  const text = rendered({ summary: { goal, added: [entry], changed: [entry], removed: [entry], waves: [label] } });
+  const lines = sectionOf(text).split("\n");
+  assert.deepEqual(lines.slice(1, 6), [
+    `Goal: ${goal}`,
+    `Added: ${entry}`,
+    `Changed: ${entry}`,
+    `Removed: ${entry}`,
+    `Wave 1: ${label}`,
+  ]);
+  // The limits count characters, so an emoji is one.
+  assert.equal(renderInput({ summary: { goal: "😀".repeat(240), waves: ["a"] } }).res.status, 0);
+  assert.equal(renderInput({ summary: { goal: "😀".repeat(241), waves: ["a"] } }).res.status, 2);
+});
+
+test("parse returns the summary block inside waves, and parse then render is byte-equal for an ungrouped and a grouped plan", () => {
+  const text = rendered({ summary: SUMMARY, waves: TWO_WAVES });
+  const parsed = planRoundTrip(text);
+  assert.equal(
+    parsed.waves,
+    "Goal: Add a CSV export\nAdded: export.js, csv-writer.js\nChanged: cli.js\nRemoved: legacy-export.js\nWave 1: Writer\nWave 2: Wire it up\n\n- Wave 1: #A\n- Wave 2: #B\n",
+  );
+  const goalOnly = planRoundTrip(rendered({ summary: { goal: "Just this" }, waves: "" }));
+  assert.equal(goalOnly.waves, "Goal: Just this\n");
+
+  const second = { goal: "Show it", waves: ["Screen", "Polish"] };
+  const repos = [{ ...REPOS[0], summary: { ...SUMMARY, waves: ["Only"] } }, { ...REPOS[1], summary: second }];
+  const groupedParsed = planRoundTrip(rendered({ ...GROUPED, repos }));
+  assert.equal(groupedParsed.waves, "");
+  assert.equal(
+    groupedParsed.repos[1].waves,
+    "Goal: Show it\nWave 1: Screen\nWave 2: Polish\n\n- Wave 1: #B\n- Wave 2: #C, #E\n",
+  );
+  assert.equal(groupedParsed.repos[0].waves.startsWith("Goal: Add a CSV export\n"), true);
+});

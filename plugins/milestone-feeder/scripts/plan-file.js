@@ -39,6 +39,10 @@ const L = {
   home: "Home repo:",
   card: "Planning card:",
 };
+// A `- Wave ` line is the form build-order.js reads, so the count of these lines is the count of waves.
+const WAVE_LINE = "- Wave ";
+// The limits keep the description short, and `#` is refused because deploy.js rewrites `#<tag>` text in it.
+const LIMIT = { goal: 240, entry: 60, label: 80 };
 
 class PlanFileError extends Error {
   constructor(message, raw = false) {
@@ -276,6 +280,31 @@ function validateInput(data, readBody) {
     model.milestoneNumber = data.milestoneNumber;
   }
   const given = (value) => value !== undefined && value !== null;
+  const limited = (value, name, max) => {
+    if (value.includes("#")) throw fail(`${name} must not contain #`);
+    if ([...value].length > max) throw fail(`${name} must be at most ${max} characters`);
+    return value;
+  };
+  // An absent list reads as empty, as labels does, and the waves labels must match the Wave lines of the same scope.
+  const summaryOf = (value, name, wavesText) => {
+    if (!isObject(value)) throw fail(`${name} must be an object`);
+    const list = (key, max) => {
+      const items = value[key] ?? [];
+      if (!Array.isArray(items)) throw fail(`${name}.${key} must be an array`);
+      return items.map((v, j) => limited(oneLine(v, `${name}.${key}[${j}]`), `${name}.${key}[${j}]`, max));
+    };
+    const summary = {
+      goal: limited(oneLine(value.goal, `${name}.goal`), `${name}.goal`, LIMIT.goal),
+      added: list("added", LIMIT.entry),
+      changed: list("changed", LIMIT.entry),
+      removed: list("removed", LIMIT.entry),
+      waves: list("waves", LIMIT.label),
+    };
+    const lines = toLines(wavesText).filter((l) => l.startsWith(WAVE_LINE)).length;
+    if (summary.waves.length !== lines)
+      throw fail(`${name}.waves holds ${summary.waves.length} labels but the waves text holds ${lines} Wave lines`);
+    return summary;
+  };
   let repos = [];
   if (given(data.repos)) {
     if (!Array.isArray(data.repos)) throw fail("repos must be an array");
@@ -287,7 +316,9 @@ function validateInput(data, readBody) {
         throw fail(`${at}.repo must be <owner>/<name>`);
       if (names.has(r.repo)) throw fail(`duplicate ${at}.repo ${r.repo}`);
       names.add(r.repo);
-      return { repo: r.repo, role: oneLine(r.role, `${at}.role`), waves: text(r.waves, `${at}.waves`) };
+      const row = { repo: r.repo, role: oneLine(r.role, `${at}.role`), waves: text(r.waves, `${at}.waves`) };
+      if (given(r.summary)) row.summary = summaryOf(r.summary, `${at}.summary`, row.waves);
+      return row;
     });
   }
   const grouped = repos.length > 0;
@@ -306,6 +337,10 @@ function validateInput(data, readBody) {
   model.originalBrief = text(data.originalBrief, "originalBrief");
   model.waves = text(data.waves, "waves", grouped ? "" : undefined);
   if (grouped && model.waves !== "") throw fail("waves must be empty when repos is non-empty");
+  if (given(data.summary)) {
+    if (grouped) throw fail("summary must be absent when repos is non-empty");
+    model.summary = summaryOf(data.summary, "summary", model.waves);
+  }
   if (!Array.isArray(data.issues)) throw fail("issues must be an array");
   const seen = new Set();
   model.issues = data.issues.map((e, i) => {
@@ -381,6 +416,22 @@ function headingOf(e) {
   return `${head}   [${items.join(", ")}]${implied}`;
 }
 
+// The summary lines open the scope's waves text, and the blank line after them is written only when Wave text follows.
+function summaryLines(summary, wavesText) {
+  const lines = toLines(wavesText);
+  if (summary === undefined) return lines;
+  const named = (prefix, names) => (names.length === 0 ? [] : [`${prefix} ${names.join(", ")}`]);
+  return [
+    `Goal: ${summary.goal}`,
+    ...named("Added:", summary.added),
+    ...named("Changed:", summary.changed),
+    ...named("Removed:", summary.removed),
+    ...summary.waves.map((label, k) => `Wave ${k + 1}: ${label}`),
+    ...(lines.length === 0 ? [] : [""]),
+    ...lines,
+  ];
+}
+
 function renderPlan(model) {
   const out = [
     `# Milestone plan: ${model.goal}`,
@@ -396,8 +447,8 @@ function renderPlan(model) {
   out.push("", H.brief, ...toLines(model.originalBrief), H.endBrief, "");
   const repos = model.repos ?? [];
   out.push(H.waves);
-  if (repos.length === 0) out.push(...toLines(model.waves), "");
-  for (const r of repos) out.push(`${REPO_HEADING}${r.repo}`, ...toLines(r.waves), "");
+  if (repos.length === 0) out.push(...summaryLines(model.summary, model.waves), "");
+  for (const r of repos) out.push(`${REPO_HEADING}${r.repo}`, ...summaryLines(r.summary, r.waves), "");
   out.push(H.issues);
   if (repos.length === 0) {
     if (model.issues.length === 0) out.push("");
