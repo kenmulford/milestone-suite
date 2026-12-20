@@ -171,15 +171,18 @@ test("a wave is finished when every launched issue is folded, whatever the issue
   assert.equal(out.lines[0], `${ARROW} Wave 1 (1 of 2 issues, 1 not in this run): helper classes`);
 });
 
-test("before it ends with a wave, --wait writes the reported waves and the time and keeps every other key as read", T, () => {
-  const old = { launched: [1, 2, 3, 4, 5, 6], reported: [3], at: "2026-12-20T08:00:00Z", done: [9], notes: ["#4 reuses a helper", { any: "shape" }], extra: { kept: [1] } };
+test("before it ends with a wave, --wait writes the reported waves, the time, the done issues and the notes, and keeps every other key as read", T, () => {
+  const old = { launched: [1, 2, 3, 4, 5, 6], reported: [3], at: "2026-12-20T08:00:00Z", done: [9], notes: [{ issue: 4, text: "reuses a helper" }], extra: { kept: [1] } };
   const { w, folder } = setup({ messages: [1, 2], progressFile: `${JSON.stringify(old, null, 2)}\n` });
   waiting(w);
   const now = recordOf(folder);
   assert.deepEqual(Object.keys(now), Object.keys(old));
   assert.deepEqual(now.reported, [1, 3]);
   assert.equal(now.at, NOW);
-  for (const key of ["launched", "done", "notes", "extra"]) assert.deepEqual(now[key], old[key], key);
+  // The done issues and the notes are saved as every call saves them, and keep what the file held.
+  assert.deepEqual(now.done, [1, 2, 9]);
+  assert.deepEqual(now.notes, old.notes);
+  for (const key of ["launched", "extra"]) assert.deepEqual(now[key], old[key], key);
 });
 
 test("the wave result and progress without --wait carry watch, true when at least 2 waves have launched issues left", T, () => {
@@ -413,7 +416,7 @@ test("a flag other than --run, --repo and --wait, no --run and a value that is n
     [["--wait", "--run", "milestone-6;touch-x"], /--run needs a run branch/],
     [["--wait", "--run", "milestone-6$(x)"], /--run needs a run branch/],
     [["--run", BASE, "--wait", "--launched", "1,2"], /--launched cannot be used with --wait/],
-    [["--run", BASE, "--wait", "--final"], /unknown flag --final/],
+    [["--run", BASE, "--wait", "--final"], /--final cannot be used with --wait/],
     [["--run", BASE, "--wait", "--bogus", "1"], /unknown flag --bogus/],
   ];
   for (const [rest, pattern] of cases) S.usage(call(w, rest).r, pattern);

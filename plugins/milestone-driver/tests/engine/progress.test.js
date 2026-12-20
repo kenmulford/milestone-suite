@@ -130,7 +130,7 @@ test("--launched replaces an old progress.json without reading it, so a damaged 
 });
 
 test("a call without --launched prints the current board and keeps the launched issues, the reported waves and the notes it read", T, () => {
-  const old = { launched: [1, 2, 3, 4, 5, 6], reported: [2], at: "2026-12-20T08:00:00Z", done: [], notes: ["#4 reuses a helper", { any: "shape" }] };
+  const old = { launched: [1, 2, 3, 4, 5, 6], reported: [2], at: "2026-12-20T08:00:00Z", done: [], notes: [{ issue: 4, text: "reuses a helper" }, { issue: null, text: "a fix" }] };
   const { w, folder } = setup({ messages: [trailer(1), trailer(2)], progressFile: `${JSON.stringify(old)}\n` });
   const out = board(w, ["--run", BASE]);
   assert.deepEqual(out.lines, [
@@ -443,7 +443,7 @@ test("a missing --run, a value that is no run branch, an unknown flag, an extra 
     [["--run"], /--run needs a run branch/],
     [["--run", "main"], /--run needs a run branch/],
     [["--run", "milestone-6/x"], /--run needs a run branch/],
-    [["--run", BASE, "--final"], /unknown flag --final/],
+    [["--run", BASE, "--bogus"], /unknown flag --bogus/],
     [["--run", BASE, "extra"], /unexpected argument extra/],
     [["--run", BASE, "--run", BASE], /--run given twice/],
     [["--run", BASE, "--launched", "1", "--launched", "2"], /--launched given twice/],
