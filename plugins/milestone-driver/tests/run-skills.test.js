@@ -936,3 +936,127 @@ test("the red lines list the conflict line of prBody byte for byte, and the boar
     "prints nothing when `pr-body.md` is missing or holds no conflict line, and nothing for a run that did not reach `ready`",
   ]);
 });
+
+const PROGRESS_FILE = path.join(PLUGIN, "skills", "solve-milestone", "references", "progress.md");
+const PROGRESS_REF = "${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/progress.md";
+const PROGRESS_LAUNCH = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" progress --run "<run branch>" --launched "<n>,<n>" --repo "<root>"';
+const PROGRESS_WAIT = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" progress --run "<run branch>" --wait --repo "<root>"';
+const PROGRESS_REVIEW = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" progress --run "<run branch>" --repo "<root>"';
+const SKIPPED = "Summary skipped: <reason>";
+const NEXT = "Next: review and checks";
+const P = fs.existsSync(PROGRESS_FILE) ? read(PROGRESS_FILE) : "";
+const progressSection = (name) => {
+  assert.ok(P !== "", "references/progress.md exists");
+  return sectionOf(P, name);
+};
+
+test("progress.md is a new reference file with the sections Launch, Watcher and Review turn, in plain UTF-8 with LF ends and no em dash, and SKILL.md holds no copy of its lines or headings", () => {
+  assert.ok(fs.existsSync(PROGRESS_FILE), "references/progress.md exists");
+  const raw = fs.readFileSync(PROGRESS_FILE);
+  assert.notEqual(raw[0], 0xef, "a BOM");
+  assert.ok(!raw.includes(0x0d), "a CR");
+  assert.ok(raw.toString("utf8").endsWith("\n"), "a final line feed");
+  assert.ok(!raw.toString("utf8").includes("\u2014"), "an em dash");
+  assert.ok(!fs.existsSync(path.join(PLUGIN, "skills", "solve-milestone", "progress.md")), "progress.md is not beside SKILL.md");
+  assert.deepEqual(P.split("\n").filter((l) => l.startsWith("## ")), ["## Launch", "## Watcher", "## Review turn"]);
+  const lines = M.body.split("\n");
+  for (const heading of ["## Launch", "## Watcher", "## Review turn"]) assert.ok(!lines.includes(heading), `SKILL.md holds ${heading}`);
+  for (const line of [PROGRESS_LAUNCH, PROGRESS_WAIT, PROGRESS_REVIEW]) assert.ok(!spansOf(M.body).includes(line), `SKILL.md holds ${line}`);
+  assert.ok(!spansOf(M.body).some((s) => s.includes(" progress --run ")), "SKILL.md holds a progress line");
+});
+
+test("the three progress lines stand in their sections byte for byte, and each passes only flags progress.js knows and --repo \"<root>\"", () => {
+  assert.deepEqual(shellLines(P), [PROGRESS_LAUNCH, PROGRESS_WAIT, PROGRESS_REVIEW]);
+  assert.deepEqual(shellLines(progressSection("Launch")), [PROGRESS_LAUNCH]);
+  assert.deepEqual(shellLines(progressSection("Watcher")), [PROGRESS_WAIT]);
+  assert.deepEqual(shellLines(progressSection("Review turn")), [PROGRESS_REVIEW]);
+  for (const line of shellLines(P)) {
+    assert.ok(line.includes('--repo "<root>"'), line);
+    const values = Object.fromEntries([...line.matchAll(/<([^<>]+)>/g)].map((m) => [m[1], m[1] === "root" ? ROOT : "1"]));
+    const out = runLine(`${line} --zzz`, values, { cwd: ROOT, env: process.env, pluginRoot: PLUGIN });
+    assert.notEqual(out.status, 0, line);
+    assert.match(out.stdout + out.stderr, /unknown (flag|argument) --zzz/, `${line} -> ${out.stdout}${out.stderr}`);
+  }
+  const progressFlags = read(path.join(PLUGIN, "scripts", "engine", "progress.js"));
+  for (const flag of ["run", "launched", "wait", "repo"]) assert.ok(progressFlags.includes(`"${flag}"`), flag);
+});
+
+test("no line of progress.md starts with the red marker, and the only lines the session writes are the skipped line and the next line", () => {
+  for (const line of P.split("\n")) assert.ok(!line.trimStart().startsWith(RED), `a line starts with the marker: ${line}`);
+  assert.deepEqual([...new Set(spansOf(P).filter((s) => !/^node /.test(s)))].sort(), [NEXT, SKIPPED].sort());
+  contains(P, [
+    "A summary gates nothing, so a failed `progress` line prints the skipped line below and the run goes on, with no red marker",
+    "The session writes no text of its own",
+    "text before a tool call is not the last message",
+  ]);
+});
+
+test("progress.md Launch runs the launch line once, before the build launch, and prints the red lines then the lines in the last message", () => {
+  const launch = progressSection("Launch");
+  ascending(launch, [
+    "in the turn that launches `build`, after the brief line and the Trello start section of step 5 and before the `build` launch",
+    "`<n>,<n>` is the `number` of each issue of that launch joined by commas, because the call replaces the whole `progress.json` of the run folder",
+    `\`${PROGRESS_LAUNCH}\``,
+    "A launch that holds no issue runs no `progress` line and starts no watcher, because step 5 launches no `build` for it",
+    "The last message of that turn holds, after the last tool call of the turn, the \u{1F534} lines the turn printed, each as step 5 printed it, then each entry of `lines` of the result as it is, one to a line, and no other text",
+    "because text before a tool call is not the last message",
+  ]);
+  contains(launch, [
+    "When `watch` of the result is true, the same turn starts the line of `## Watcher` after the `build` launch",
+    "With `watch` false or absent no watcher starts, because a milestone with one wave has none",
+    "a `solve-issue` run has no `lines` and a false `watch`",
+  ]);
+});
+
+test("progress.md Watcher starts the line in the background, reads its end notice as a gate's, and follows each result, failure and the return of build", () => {
+  const watcher = progressSection("Watcher");
+  ascending(watcher, [
+    `\`${PROGRESS_WAIT}\``,
+    "as a background Bash command with `run_in_background: true` and `timeout: 7200000`, as step 9 starts `gate.js`",
+    "keeps the task id it is given for TaskStop",
+    "reads its one JSON line, as for a gate",
+    "A `wave` result starts the next watcher with the line above when its `watch` is true and then prints its `lines` as the last message of that turn, and prints them with no new watcher when `watch` is false",
+    "A watcher that ends with `idle` is started again with the same line and prints nothing",
+    "one that ends with `ended` starts none and prints nothing",
+    "A `progress` line that exits other than 0, a `--wait` `stop` included, prints `Summary skipped: <reason>` with `<reason>` the `stop`, `error` or stderr text folded to one line, and starts no further watcher",
+    "When `build` returns, an `error` and a `build` that does not run included, the run stops the watcher with TaskStop",
+    "a watcher the run can no longer name ends by the `ended` rule",
+    "an end notice that arrives after `build` returned starts no watcher and prints nothing, because step 9 prints the board",
+  ]);
+});
+
+test("progress.md Review turn runs the plain progress line before the gate and the review, and ends the turn with the red lines, the lines and the next line", () => {
+  const review = progressSection("Review turn");
+  ascending(review, [
+    "in the turn of item 3 of step 9 with `<k>` 1, before the gate line and the `review` launch",
+    `\`${PROGRESS_REVIEW}\``,
+    "The last message of that turn holds, after its last tool call, the \u{1F534} lines that step 7 printed for the entries of `parked` and `failed` of `build`, then each entry of `lines`, then `Next: review and checks`, because `build` reports parked and failed issues only when it returns",
+    "A failed `progress` line in that turn, a missing `progress.json` of a run that entered at step 8 included, prints `Summary skipped: <reason>` in place of the lines, and `Next: review and checks` still follows it",
+  ]);
+});
+
+test("steps 5, 6 and 9 and solve-issue point to progress.md in sentences that extend existing lines, and SKILL.md stays under 500 lines", () => {
+  const five = stepOf(M.body, 5);
+  const sentence5 = `A launch that holds at least one issue reads \`${PROGRESS_REF}\` with the Read tool in the same turn and follows its \`## Launch\` section, and a failed \`progress\` line of that file is its skipped line and no red line, because a summary gates nothing and the end rule shows a failed command as a red line otherwise.`;
+  assert.ok(five.trimEnd().endsWith(sentence5), "step 5 ends with the sentence");
+  const line5 = five.split("\n").find((l) => l.includes(sentence5));
+  assert.ok(line5.includes("steps 6 and 7 are marked skipped and the run goes on at step 8."), "the sentence extends the last paragraph of step 5");
+  assert.ok(five.indexOf(sentence5) > five.indexOf("launch `build` in the same turn"), "the sentence follows the launch text");
+
+  const six = stepOf(M.body, 6);
+  const sentence6 = `At each end notice of the watcher, the run follows the \`## Watcher\` section of \`${PROGRESS_REF}\`, and when \`build\` returns it stops the watcher with TaskStop, because step 9 prints the board.`;
+  assert.ok(six.includes(sentence6), "step 6 holds the sentence");
+  assert.ok(six.split("\n").find((l) => l.includes(sentence6)).startsWith("Launch `build` with the launch table."), "the sentence extends the paragraph of step 6");
+
+  const item3 = itemOf(stepOf(M.body, 9), 3);
+  const sentence9 = `When \`<k>\` is 1, follow the \`## Review turn\` section of \`${PROGRESS_REF}\` in this turn, before the gate line and the \`review\` launch, because \`build\` reports parked and failed issues only when it returns.`;
+  ascending(item3, [sentence9, "Wait for the end notice of the gate"]);
+  assert.ok(item3.split("\n").find((l) => l.includes(sentence9)).startsWith("3. In one turn, start the gate line"), "the sentence extends the line of item 3");
+
+  const diff = sectionOf(I.body, "Differences");
+  assert.ok(diff.split("\n").includes("- A `solve-issue` run prints no waves and starts no watcher, even when its issue sits in a milestone, because `progress` returns no `lines` and a false `watch` for an `issue/` run branch."));
+  assert.ok(!I.text.includes("progress.md"), "solve-issue names no file, because it reads the table of solve-milestone");
+  assert.ok(M.text.replace(/\n$/, "").split("\n").length < 500, "SKILL.md stays under 500 lines");
+  assert.equal(TABLE.rows.length, 17);
+  assert.ok(!TABLE.rows.some((r) => r.join(" ").includes("progress")), "no table cell names progress");
+});
