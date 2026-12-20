@@ -68,10 +68,11 @@ function snapshot(folder) {
   return out;
 }
 
-// What a launch call saved as notes, in the order it saved them.
+// What the call after a launch saved as notes, in the order it saved them, because a launch call saves none.
 function notesRead(messages, extra = {}) {
   const { w, folder } = setup({ messages, ...extra });
   board(w, ["--run", BASE, "--launched", "1,2,3,4,5,6"]);
+  board(w, ["--run", BASE]);
   return recordOf(folder).notes;
 }
 
@@ -132,6 +133,7 @@ test("the notes come from origin/main..<run branch> only, so a commit that origi
   S.writeFile(path.join(folder, "milestone.md"), DESC);
   S.writeFile(path.join(folder, "milestone-issues.json"), listing(open(1, 2, 3, 4, 5, 6)));
   board(w, ["--run", BASE, "--launched", "1"]);
+  board(w, ["--run", BASE]);
   assert.deepEqual(recordOf(folder).notes, [{ issue: 1, text: "this run's note" }]);
 });
 
@@ -224,12 +226,14 @@ test("a fix note and an issue note of the same text are two notes, and the same 
   ]);
 });
 
-test("a --launched call replaces the whole file and keeps no note or done issue an earlier call saved, and a later call keeps what it holds", T, () => {
+test("a --launched call replaces the whole file with an empty list of notes and the done issues it reads, and a later call reads the notes again and keeps what it holds", T, () => {
   const old = saved({ done: [4, 5], notes: [{ issue: 4, text: "stale note" }, { issue: null, text: "stale fix" }] });
   const { w, folder } = setup({ messages: [built(1, "fresh")], progressFile: `${JSON.stringify(old)}\n` });
   board(w, ["--run", BASE, "--launched", "1,2"]);
-  assert.deepEqual(recordOf(folder).notes, [{ issue: 1, text: "fresh" }]);
+  assert.deepEqual(recordOf(folder).notes, []);
   assert.deepEqual(recordOf(folder).done, [1]);
+  board(w, ["--run", BASE]);
+  assert.deepEqual(recordOf(folder).notes, [{ issue: 1, text: "fresh" }]);
 
   const bare = setup({ progressFile: `${JSON.stringify(old)}\n` });
   board(bare.w, ["--run", BASE, "--launched", "1,2"]);
@@ -420,7 +424,33 @@ test("--final with the run branch present reads it and saves as every call does"
   const fresh = setup({ messages: [built(1, "kept")] });
   finalOf(fresh.w);
   assert.deepEqual(recordOf(fresh.folder).notes, [{ issue: 1, text: "kept" }]);
-  assert.deepEqual(recordOf(fresh.folder).launched, []);
+  assert.equal(recordOf(fresh.folder).launched, null);
+});
+
+test("a --final call that saved no launch keeps it unknown, so the next --final call prints the same board and no wave says issues are not in this run", T, () => {
+  const { w, folder } = setup({ messages: [built(1)] });
+  const first = finalOf(w).lines;
+  assert.equal(recordOf(folder).launched, null);
+  const second = finalOf(w).lines;
+  assert.deepEqual(second, first);
+  assert.ok(second.includes(`${ARROW} Wave 1 (1 of 2 issues): helper classes`), second.join("|"));
+  assert.ok(!second.some((l) => l.includes("not in this run")), second.join("|"));
+  dropBranch(w);
+  assert.deepEqual(finalOf(w).lines, first);
+  assert.equal(recordOf(folder).launched, null);
+});
+
+test("a progress.json with an unknown launch is read by a plain call and by --wait as a launch of no issue, and keeps launched null", T, () => {
+  const { w, folder } = setup({ messages: [built(1)], progressFile: `${JSON.stringify(saved({ launched: null }))}\n` });
+  const lines = board(w, ["--run", BASE]).lines;
+  assert.ok(lines.some((l) => l.startsWith(`${ARROW} Wave 1 (1 of 2 issues, 1 not in this run)`)), lines.join("|"));
+  assert.equal(recordOf(folder).launched, null);
+  assert.match(direct(w, { wait: true }).stop, /no watcher is needed/);
+  assert.equal(recordOf(folder).launched, null);
+  for (const launched of ["x", [0], {}, undefined]) {
+    const bad = setup({ progressFile: `${JSON.stringify(saved({ launched }))}\n` });
+    S.stopped(call(bad.w, ["--run", BASE]).r, /progress\.json is missing, a link or not the expected shape/);
+  }
 });
 
 test("--final with the run branch deleted reads the notes and done issues saved in progress.json and writes no file", T, () => {
@@ -468,6 +498,20 @@ test("--shipped names the done issues when no progress.json was saved, a saved p
   const out = finalOf(wins.w, ["--shipped", "1,2,6"]).lines;
   assert.ok(!out.includes("- #6 Issue 6"));
   assert.equal(out[1], `${ARROW} Wave 1 (0 of 2 issues): helper classes`);
+});
+
+test("a save call that passes --shipped saves those issues as done, so a board call without it still shows them, where a save call without it leaves --shipped of the board call ignored", T, () => {
+  const stale = () => setup({ rows: [row(1), row(2), row(3)], desc: "- Wave 1: #1, #2\n- Wave 2: #3\n" });
+  const withFlag = stale();
+  finalOf(withFlag.w, ["--shipped", "1,2"]);
+  assert.deepEqual(recordOf(withFlag.folder).done, [1, 2]);
+  dropBranch(withFlag.w);
+  assert.equal(finalOf(withFlag.w, ["--shipped", "1,2"]).lines[0], `${DONE} Wave 1 (2 issues): #1, #2`);
+
+  const without = stale();
+  finalOf(without.w);
+  dropBranch(without.w);
+  assert.equal(finalOf(without.w, ["--shipped", "1,2"]).lines[0], `${ARROW} Wave 1 (0 of 2 issues): #1, #2`);
 });
 
 test("--final reads Goal and the wave labels as they stand and writes none of them", T, () => {

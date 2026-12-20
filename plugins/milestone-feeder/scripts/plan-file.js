@@ -526,7 +526,9 @@ function outlineBlock(wavesText, survivors) {
 
 // Only the home repo has run records on hand, so no other block has an estimate.
 function outlinePlan(plan, root) {
-  const survivors = new Set(plan.issues.filter((i) => !isMarkOnly(i.marker)).map((i) => i.tag));
+  // The rows deploy.js creates, not only the unmarked ones, because it also skips a row whose Dependencies reach a parked or dropped row. deploy-core requires this file, so it is read here and not at the top, because a require at the top would load it half made.
+  const { sortRows } = require("./lib/deploy-core.js");
+  const survivors = new Set(sortRows(plan).rows.map((i) => i.tag));
   const scopes = plan.repos
     ? plan.repos.map((r) => ({ heading: r.repo, waves: r.waves, home: r.repo === plan.home }))
     : [{ heading: undefined, waves: plan.waves, home: true }];

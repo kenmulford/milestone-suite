@@ -943,6 +943,21 @@ test("outline does not count a parked or dropped row, a tag with no surviving ro
   );
 });
 
+test("outline does not count an unmarked row whose Dependencies reach a parked or dropped row, directly or through another such row, as deploy.js skips it", () => {
+  const out = outlineOf({
+    issues: [
+      { tag: "#A", title: "Parked", marker: "parked" },
+      { tag: "#B", title: "Row B", labels: [], body: "Body B\n\n## Dependencies\n\n- Depends on #A - needs it.\n" },
+      { tag: "#C", title: "Row C", labels: [], body: "Body C\n\n## Dependencies\n\n- Depends on #B - through B.\n" },
+      { tag: "#D", title: "Row D", labels: [], body: "Mentions #A outside the dependency lines.\n\n## Dependencies\n\n- Depends on #E - fine.\n" },
+      ...rows("#E"),
+    ],
+    waves: "- Wave 1: #A, #B, #E\n- Wave 2: #C, #D (depends on #E)\n",
+    summary: { goal: "g", waves: ["one", "two"] },
+  });
+  assert.equal(out, ["Wave 1 (1 issue): one", "Wave 2 (1 issue): two", "", "Total issues: 2", NO_ESTIMATE, ""].join("\n"));
+});
+
 test("a plan whose every row is parked or dropped prints no wave line, the blank line, Total issues: 0 and no Estimated time line", () => {
   const cwd = temp("plan-outline-");
   seedRuns(cwd, [10, 20, 30]);
