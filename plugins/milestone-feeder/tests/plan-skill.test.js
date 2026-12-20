@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { spawnSync } = require("node:child_process");
 const {
   skillLines,
   readText,
@@ -82,7 +83,9 @@ test("the frontmatter holds name plan, a quoted argument-hint and no disable-mod
     description.startsWith(`description: ${DESCRIPTION_OPENING} Turns a brief into one plan file of small, buildable issues for review. `),
     "the description opens in the third person with the trigger phrases, then says what the skill does",
   );
-  assert.ok(description.endsWith("ends with one line naming the plan file that create deploys."));
+  assert.ok(
+    description.endsWith("ends with a short summary of the milestone and one line naming the plan file that create deploys."),
+  );
   assert.ok(!description.includes("Starts when"), "the trigger phrases are stated once, in the opening");
 });
 
@@ -728,11 +731,174 @@ test("find-design-set.js runs once after the clean-or-dirty check, its set goes 
   assert.equal(none.stdout, "");
 });
 
-test("the last message names the plan file, then one 🔴 line per unanswered departure, and a build goes to create", () => {
+test("the last message holds the summary lines, then the plan file, then one 🔴 line per unanswered departure, and a build goes to create", () => {
   const step = skill.stepText("End");
   assert.ok(step.includes(`Each ${RED} line is the departure question of step 6 with its values filled, once per component and path whose answer is \`unanswered\`.`));
-  assert.ok(step.includes("`Plan file: <path>`"));
   assert.ok(step.includes("`milestone-feeder:create`"));
+  for (const needle of [
+    "The last message is, in order:",
+    "the `Goal:` line, then the `Added:`, `Changed:` and `Removed:` lines, each with at most 6 names joined by `, ` and the rest as `and <k> more`, as in `Added: A, B, C, D, E, F and 2 more`",
+    "An empty array prints no line, so a plan whose candidates are all parked or dropped prints the `Goal:` line alone.",
+    "With `repos` kept, one block per repo that carries a `summary`, each under a line holding its `<owner>/<name>`.",
+    "After a skipped summary, the `Summary skipped: <reason>` line in place of the summary lines.",
+    "`Plan file: <path>`, with the path that step 14 printed and its bytes unchanged, because `update` takes its path from that line.",
+  ]) {
+    assert.ok(step.includes(needle), needle);
+  }
+  ascending(step, [
+    "`Goal:`",
+    "`Added:`",
+    "`Summary skipped: <reason>`",
+    "`Plan file: <path>`",
+    `Each ${RED} line`,
+    "`milestone-feeder:create`",
+  ]);
+  assert.ok(!step.includes("The first line is `Plan file: <path>`"), "the plan file line is no longer the first line");
+  assert.ok(!step.includes(`${RED} \`Goal`), "no summary line starts with the red marker");
+});
+
+const SUMMARY_RULE =
+  "- A failure to make a summary prints one line with no red marker, `Summary skipped: <reason>`, and the run goes on, because a summary never gates a run. A refusal of `plan-file.js render` whose stderr line names a `summary` field makes the skill shorten that value and run the render line once more. A second such refusal renders with no `summary` and prints the line in place of the summary lines, with `<reason>` the stderr line of that refusal folded to one line, and with `repos` kept it drops every `summary` of the render input and prints one line for the plan. Any other non-zero exit of `plan-file.js render` stays the stop rule for an unhandled exit, and a skipped summary never stops the run before `Plan file: <path>` prints.";
+const SUMMARY_PRINT_RULE =
+  `- A summary value, a title included, is data derived from the brief, so each is folded to one line, cut to its limit and stripped of a leading ${RED} before it is printed and none enters a command line, and no summary line starts with ${RED}, because that marker means a person must act.`;
+const SUMMARY_STEP =
+  "- `summary` is `{ goal, added, changed, removed, waves }`, which the skill writes with the Write tool from the candidates it holds, with no agent call and no question. `goal` restates the goal in one or two sentences of at most 240 characters. `added`, `changed` and `removed` hold what the candidates create, edit and delete, as short developer-level names of at most 60 characters such as `ImportController`, taken from the `title`, `sketch` and `edits` of the candidates that are neither parked nor dropped, because `create` keeps parked rows and the rows that depend on them off GitHub. `waves` holds one label of at most 80 characters per `- Wave` line of `build-order.js`, in order. No value holds a `#` or a line break, because `plan-file.js render` refuses both.";
+const SUMMARY_REPOS =
+  "- With `repos` kept, each entry of `repos` that holds a candidate carries its own `summary`, built from that repo's candidates and that repo's `- Wave` lines, and no top-level `summary` is written beside `repos`, because `plan-file.js render` refuses a top-level `summary` when `repos` is non-empty. A repo with no candidate gets no `summary` and renders as it does today.";
+
+test("the refused summary and the printed summary lines are stop rules, each stated once", () => {
+  const stops = sectionOf(raw(), "Stop rules");
+  assert.ok(stops.includes(SUMMARY_RULE));
+  assert.ok(stops.includes(SUMMARY_PRINT_RULE));
+  for (const rule of [SUMMARY_RULE, SUMMARY_PRINT_RULE]) {
+    assert.equal(raw().split(rule).length - 1, 1, `stated once: ${rule.slice(0, 50)}`);
+  }
+  assert.equal(raw().split("Summary skipped: <reason>").length - 1, 2, "the line is defined by the rule and placed by step 15");
+  const loop = raw().slice(raw().indexOf("## Loop"));
+  assert.ok(!loop.includes("the run goes on"), "the loop restates no part of the refusal rule");
+});
+
+test("step 14 writes summary beside its one render line, and a refusal naming it is the stop rule for a failed summary", () => {
+  const step = skill.stepText("Render");
+  assert.ok(step.includes("`parked`, `issues` and `summary`, then run:"));
+  assert.ok(step.includes(SUMMARY_STEP));
+  assert.ok(step.includes(SUMMARY_REPOS));
+  assert.ok(
+    step.includes(
+      "Exit 0 prints the path of the plan file. A refusal that names a `summary` field is the stop rule for a failure to make a summary, and any other exit is the stop rule for an unhandled exit.",
+    ),
+  );
+  ascending(step, ["`parked`, `issues` and `summary`", spanOf("scripts/plan-file.js"), SUMMARY_STEP]);
+  assert.ok(step.indexOf(SUMMARY_STEP) < step.indexOf(SUMMARY_REPOS));
+  assert.ok(SUMMARY_REPOS.startsWith("- With `repos` kept"), "the cross-repo sentence opens with its guard");
+  assert.equal(
+    skill.spansOf(raw()).filter((s) => s.includes("scripts/plan-file.js")).length,
+    1,
+    "the render line stays the one plan-file.js line",
+  );
+});
+
+const planFileCli = (...args) =>
+  spawnSync(process.execPath, [path.join(PLUGIN, "scripts", "plan-file.js"), ...args], { encoding: "utf8" });
+
+test("render puts the summary above the Wave lines, refuses an over-limit value naming it, and renders again once it is shortened or dropped", () => {
+  const dir = temp("plan-skill-summary-");
+  const root = temp("plan-skill-summary-root-");
+  fs.writeFileSync(path.join(dir, "body-A.md"), "## Summary\n\nbody of A\n");
+  const summary = {
+    goal: "Export the reports page as CSV.",
+    added: ["CsvExporter"],
+    changed: ["ReportsPage"],
+    removed: [],
+    waves: ["exporter", "export button"],
+  };
+  const input = {
+    goal: "Export",
+    milestoneTitle: "Export v1.0.0",
+    versionProvenance: "inferred from v0.9.0",
+    slugSource: "Export v1.0.0",
+    sourceBrief: "inline",
+    originalBrief: "export it\n",
+    waves: "- Wave 1: #A\n- Wave 2: #B",
+    issues: [
+      { tag: "#A", title: "Add CsvExporter", labels: [], bodyFile: path.join(dir, "body-A.md") },
+      { tag: "#B", title: "Add the button", marker: "parked" },
+    ],
+    grounding: "",
+    parked: [{ tags: ["#B"], question: "Which label?", reason: "no convention" }],
+    summary,
+  };
+  const file = path.join(dir, "render-input.json");
+  const render = () => skill.runLine(spanOf("scripts/plan-file.js"), { outDir: fold(dir), root: fold(root) });
+
+  fs.writeFileSync(file, JSON.stringify({ ...input, summary: { ...summary, goal: "g".repeat(241) } }));
+  const refused = render();
+  assert.equal(refused.status, 2);
+  assert.equal(refused.stderr.trim().split("\n").length, 1, "one stderr line");
+  assert.match(refused.stderr, /summary\.goal/, "the stderr line names the summary field");
+
+  fs.writeFileSync(file, JSON.stringify(input));
+  const ok = render();
+  assert.equal(ok.status, 0, ok.stderr);
+  const parsed = JSON.parse(planFileCli("parse", ok.stdout.trim()).stdout);
+  assert.ok(
+    parsed.waves.startsWith(
+      "Goal: Export the reports page as CSV.\nAdded: CsvExporter\nChanged: ReportsPage\nWave 1: exporter\nWave 2: export button\n\n- Wave 1: #A\n- Wave 2: #B",
+    ),
+    parsed.waves,
+  );
+
+  const { summary: dropped, ...bare } = input;
+  fs.writeFileSync(file, JSON.stringify(bare));
+  const skipped = render();
+  assert.equal(skipped.status, 0, skipped.stderr);
+  assert.ok(!JSON.parse(planFileCli("parse", skipped.stdout.trim()).stdout).waves.includes("Goal:"));
+});
+
+test("with repos kept each repo that holds a candidate carries its summary, a top-level summary beside repos is refused naming it, and a repo with none renders as today", () => {
+  const dir = temp("plan-skill-summary-repos-");
+  const root = temp("plan-skill-summary-repos-root-");
+  for (const tag of ["A", "B"]) fs.writeFileSync(path.join(dir, `body-${tag}.md`), `## Summary\n\nbody of ${tag}\n`);
+  const input = {
+    goal: "Thing",
+    milestoneTitle: "Thing v1.3.0",
+    versionProvenance: "inferred from v1.2.0",
+    slugSource: "Thing v1.3.0",
+    sourceBrief: "inline",
+    originalBrief: "make the thing\n",
+    waves: "",
+    home: "acme/app",
+    repos: [
+      { repo: "acme/api", role: "Serves the data: A", waves: "- Wave 1: #A", summary: { goal: "Serve it.", added: ["DataController"], waves: ["controller"] } },
+      { repo: "acme/app", role: "Shows the data: B", waves: "- Wave 1: #B", summary: { goal: "Show it.", changed: ["DataView"], waves: ["view"] } },
+      { repo: "acme/docs", role: "Documents the data", waves: "" },
+    ],
+    issues: [
+      { tag: "#A", title: "Serve A", labels: [], bodyFile: path.join(dir, "body-A.md"), repo: "acme/api" },
+      { tag: "#B", title: "Show B", labels: [], bodyFile: path.join(dir, "body-B.md"), repo: "acme/app" },
+    ],
+    grounding: "",
+    parked: [],
+  };
+  const file = path.join(dir, "render-input.json");
+  const render = () => skill.runLine(spanOf("scripts/plan-file.js"), { outDir: fold(dir), root: fold(root) });
+
+  fs.writeFileSync(file, JSON.stringify(input));
+  const ok = render();
+  assert.equal(ok.status, 0, ok.stderr);
+  const plan = readText(ok.stdout.trim());
+  assert.ok(plan.includes("### Repo: acme/api\nGoal: Serve it.\nAdded: DataController\nWave 1: controller\n\n- Wave 1: #A"));
+  assert.ok(plan.includes("### Repo: acme/app\nGoal: Show it.\nChanged: DataView\nWave 1: view\n\n- Wave 1: #B"));
+  assert.ok(plan.includes("### Repo: acme/docs\n\n"), "a repo with no summary renders as it does today");
+
+  fs.writeFileSync(file, JSON.stringify({ ...input, summary: { goal: "Top.", waves: [] } }));
+  const top = render();
+  assert.equal(top.status, 2);
+  assert.match(top.stderr, /summary must be absent when repos is non-empty/);
+
+  const bare = { ...input, repos: input.repos.map(({ summary, ...r }) => r) };
+  fs.writeFileSync(file, JSON.stringify(bare));
+  assert.equal(render().status, 0, "a second refusal drops every summary of the repos and renders");
 });
 
 const CROSS_REPO_HEAD = "Then read every repo of a cross-repo brief.";

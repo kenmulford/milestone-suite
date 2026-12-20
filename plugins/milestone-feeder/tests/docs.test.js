@@ -263,7 +263,8 @@ test("the live-check section says what passing is for each step", () => {
   const live = section.slice(section.indexOf("\nSteps 20 to "));
 
   const plan = stepOf(live, "`/milestone-feeder:plan <brief text>`");
-  has(plan, "ends with one line, `Plan file: <path>`, naming the plan file");
+  has(plan, "ends with the summary lines and the line `Plan file: <path>`, naming the plan file");
+  assert.ok(!plan.includes("ends with one line"), "wrong: step 21 still says plan ends with one line");
 
   const create = stepOf(live, "`/milestone-feeder:create`");
   has(create, "ending in the line `clean`");
@@ -291,6 +292,12 @@ test("the live-check section says what passing is for each step", () => {
   );
   has(file, "under 5 minutes");
   has(file, "`triage` finds no blocker");
+});
+
+test("the designer section's plan step says plan ends with the summary lines and the plan file line", () => {
+  const line = liveCheck().split("\n").find((l) => l.startsWith("16. Run the line step 14 printed"));
+  assert.ok(line, "missing: the plan step of the designer section");
+  has(line, "Passing is that `plan` ends with the summary lines and the line `Plan file: <path>`, and a `ui` issue of the plan file cites a heading of `docs/designs/reminder-settings/spec.md`.");
 });
 
 test("the live-check section holds no Codex text", () => {

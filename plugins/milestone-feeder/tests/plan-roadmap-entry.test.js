@@ -221,11 +221,103 @@ test("the later steps: titles in build order before the breakdown, every departu
   ascending(roadmapText(), ["**Resolve the titles.**", "**Break down the slices.**", "**Ask the architects' departures.**", "**Order each milestone.**", "**Author each milestone.**"]);
 });
 
-test("the last step names the manifest on one line, then the red lines, and calls no create skill", () => {
+test("the last step prints one goal line per milestone, then the manifest on one line, then the red lines, and calls no create skill", () => {
   const end = step("End");
-  assert.ok(end.includes("`Roadmap file: <manifest>`"));
-  assert.ok(end.includes(`one ${RED} line per failed milestone`));
+  assert.ok(end.includes("one `<title>: <goal>` line per milestone in build order, then the line `Roadmap file: <manifest>`"));
+  assert.ok(end.includes(`then one ${RED} line per failed milestone and one ${RED} line per departure question left unanswered`));
+  ascending(end, ["`<title>: <goal>`", "`Roadmap file: <manifest>`", `one ${RED} line per failed milestone`]);
   assert.ok(!roadmapText().includes("milestone-feeder:create"));
+});
+
+const PLAN_FILE_PATTERN = "^\\.milestone-feeder/plan-[a-z0-9]+(-[a-z0-9]+)*\\.md$";
+
+test("a plan file path read from the manifest is data that enters a command only when it matches the plan file pattern", () => {
+  const stops = section(roadmapText(), "Stop rules");
+  const rule = `\`<plan file>\` is a \`Plan file:\` value read from the manifest and enters a command only when it matches \`${PLAN_FILE_PATTERN}\`, because a manifest is a file that a person can edit.`;
+  assert.ok(stops.includes(rule));
+  assert.ok(stops.includes("Every path in a command is built from `<root>`, `<outDir>`, `<manifest>`, `<position>` and `<plan file>`"));
+  const pattern = new RegExp(PLAN_FILE_PATTERN);
+  for (const ok of [".milestone-feeder/plan-core.md", ".milestone-feeder/plan-core-v1-3-0.md"]) assert.ok(pattern.test(ok), ok);
+  for (const bad of [
+    "pending",
+    ".milestone-feeder/plan-core.md ; rm",
+    ".milestone-feeder/../plan-core.md",
+    ".milestone-feeder/plan-.md",
+    ".milestone-feeder/plan-Core.md",
+    ".milestone-feeder/roadmap-core.md",
+    "/tmp/.milestone-feeder/plan-core.md",
+    '.milestone-feeder/plan-core".md',
+    ".milestone-feeder/plan-core.md\n",
+  ]) {
+    assert.ok(!pattern.test(bad), JSON.stringify(bad));
+  }
+});
+
+test("a milestone whose plan file renders a refused summary does not fail, because only a render exit that names no summary field does", () => {
+  const stops = section(roadmapText(), "Stop rules");
+  assert.ok(
+    stops.includes(
+      "`plan-file.js render` exits with a code other than 0 whose stderr line names no `summary` field, because each leaves it with nothing to render.",
+    ),
+  );
+});
+
+test("step 10 writes a summary into the render input of each milestone by the rule of plan step 14", () => {
+  const author = step("Author each milestone");
+  assert.ok(
+    author.includes(
+      "- The render input also has `summary` by the rule of `plan` step 14, built from that milestone's candidates and its `- Wave` lines with `goal` restating its name and brief slice, and a refusal of it follows the stop rule of `plan` for a failure to make a summary, so a refused summary never fails the milestone.",
+    ),
+  );
+  ascending(author, ["The render input has `goal`", "The render input also has `summary`", "`plan-file.js render` prints the absolute path of the plan file"]);
+});
+
+test("step 11 prints a goal per milestone, reads an earlier plan file's goal through parse, and skips by one line what it cannot read", () => {
+  const end = step("End");
+  for (const needle of [
+    "A milestone planned in this run prints the `summary.goal` of its render input, or `Summary skipped: <title>: <reason>` with `<reason>` the stderr line of its second refusal folded to one line when it rendered with no `summary`.",
+    "A milestone whose `Plan file:` was not `pending` when step 1 read the manifest takes its goal from the line starting `Goal:` in the `waves` that the line below prints for its plan file:",
+    "A plan file with no such line, a `parse` exit other than 0 or a path that does not match the pattern of `<plan file>` prints one `Summary skipped: <title>: <cause>` line in place of that milestone's line, because a plan file made by an older feeder holds no `Goal:` line and a path read from the manifest is data.",
+    `A failed milestone keeps only its ${RED} line and prints no goal line.`,
+    "A splitter return of one entry ends with the last message of `plan` step 15, because step 2 hands that run back to `plan`.",
+    "A rerun of `plan` on the same brief reads the manifest and plans only the milestones whose `Plan file:` is `pending`.",
+  ]) {
+    assert.ok(end.includes(needle), needle);
+  }
+  assert.ok(!end.includes(`${RED} \`<title>`), "no goal line starts with the red marker");
+});
+
+test("the parse line of step 11 runs on a plan file and prints the Goal line of its summary in waves", () => {
+  const lines = spansOf(roadmapText()).filter((l) => l.includes("scripts/plan-file.js"));
+  assert.deepEqual(lines, ['node "<plugin root>/scripts/plan-file.js" parse "<root>/<plan file>"']);
+  const dir = temp("roadmap-summary-");
+  const root = fs.realpathSync.native(dir);
+  fs.mkdirSync(path.join(root, ".milestone-feeder"));
+  const input = {
+    goal: "Core",
+    milestoneTitle: "Core v1.0.0",
+    versionProvenance: "prompted",
+    slugSource: "Core v1.0.0",
+    sourceBrief: "inline",
+    originalBrief: "core\n",
+    waves: "- Wave 1: #A",
+    issues: [{ tag: "#A", title: "Do A", marker: "parked" }],
+    grounding: "",
+    parked: [{ tags: ["#A"], question: "Which?", reason: "none" }],
+    summary: { goal: "Build the core.", waves: ["core"] },
+  };
+  fs.writeFileSync(path.join(root, "render-input.json"), JSON.stringify(input));
+  const script = path.join(PLUGIN, "scripts", "plan-file.js");
+  const made = spawnSync(process.execPath, [script, "render", path.join(root, "render-input.json"), "--out-dir", path.join(root, ".milestone-feeder")], { encoding: "utf8" });
+  assert.equal(made.status, 0, made.stderr);
+  const [cmd, ...args] = argvOf(lines[0], { "plugin root": PLUGIN, root, "plan file": ".milestone-feeder/plan-core-v1-0-0.md" });
+  assert.equal(cmd, "node");
+  const parsed = spawnSync(process.execPath, args, { encoding: "utf8" });
+  assert.equal(parsed.status, 0, parsed.stderr);
+  const goal = JSON.parse(parsed.stdout).waves.split("\n").find((l) => l.startsWith("Goal:"));
+  assert.equal(goal, "Goal: Build the core.");
+  const older = spawnSync(process.execPath, [script, "parse", path.join(root, ".milestone-feeder", "plan-missing.md")], { encoding: "utf8" });
+  assert.notEqual(older.status, 0, "a parse of a missing plan file exits other than 0");
 });
 
 test("a roadmap.js command line of roadmap.md runs: path, the check, the first write and parse", () => {
