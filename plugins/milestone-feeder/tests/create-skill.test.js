@@ -110,6 +110,7 @@ test("each script command is a stand-alone line inside the first 150 lines and n
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" backlink "<plan file>" --repo "<owner>/<name>" "<card url>"',
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" parent "<plan file>"',
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" parent "<plan file>" "<card url>"',
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/plan-file.js" outline "<plan file>"',
   ]);
   const top = head();
   for (const c of [...commands, "git rev-parse --show-prefix"]) assert.ok(top.includes(`\`${c}\``), c);
@@ -321,6 +322,69 @@ test("on a manifest the handoff starts solve-issue with the number of the parent
   assert.ok(stops.includes(`With no answer the last message is the same \`${RED} Milestone #<number> (<state>) has the plan's exact title.`));
   assert.ok(stops.includes("A manifest `.milestone-feeder/roadmap-<slug>.md` takes the place of the plan file in that same position."));
   assert.ok(stops.includes("`^\\.milestone-feeder/(plan|roadmap)-[a-z0-9]+(-[a-z0-9]+)*\\.md$`"));
+});
+
+const OUTLINE_LINE = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/plan-file.js" outline "<plan file>"';
+
+test("the outline line prints a rendered plan's block with exit 0, one block per repo of a plan with repo groups, and stops on a file that is not a plan with one stderr line", () => {
+  const dir = temp("create-outline-");
+  plan(dir, "plan-a.md");
+  groupedPlan(dir, "plan-g.md");
+  fs.writeFileSync(path.join(dir, ".milestone-feeder", "plan-bad.md"), "not a plan\n");
+  const line = skill.stepLine((s) => s.includes("plan-file.js"), "the outline line", "Hand off");
+  assert.equal(line, OUTLINE_LINE);
+  const run = (name) => skill.runLine(line, { "plan file": `.milestone-feeder/${name}` }, { cwd: dir });
+
+  const ok = run("plan-a.md");
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.ok(ok.stdout.split("\n").includes("Total issues: 1"), ok.stdout);
+  assert.ok(!ok.stdout.includes("v1 - Test milestone"), "a plain plan prints its block with no title line");
+
+  const grouped = run("plan-g.md");
+  assert.equal(grouped.status, 0, grouped.stdout + grouped.stderr);
+  const lines = grouped.stdout.split("\n");
+  assert.ok(lines.includes("acme/api") && lines.includes("acme/app"), "each block sits under its <owner>/<name>");
+  assert.equal(lines.filter((l) => l === "Total issues: 1").length, 2, grouped.stdout);
+  for (const out of [ok, grouped]) assert.ok(out.stdout.split("\n").every((l) => !l.startsWith(RED)), "no outline line starts with the red marker");
+
+  const bad = run("plan-bad.md");
+  assert.equal(bad.status, 2, bad.stdout + bad.stderr);
+  assert.equal(bad.stderr.split("\n").filter(Boolean).length, 1, bad.stderr);
+  assert.equal(bad.stdout, "");
+});
+
+test("step 6 prints the outline after the deploy, after any Run line and right before the Skill call, and in the last message when no Skill call is made", () => {
+  const paragraphs = skill.stepText("Hand off").split("\n\n");
+  const [first, command, second, handoff] = paragraphs;
+  assert.ok(first.startsWith("6. **Hand off.** Run the line below after every deploy that exited 0 and print its lines as they are"), "the outline paragraph comes first");
+  assert.equal(command.trim(), `\`${OUTLINE_LINE}\``);
+  assert.ok(handoff.startsWith("   The handoff runs only when the deploy exited 0,"), "the handoff conditions stay as they were");
+  has(first, "because every other exit of `deploy.js deploy` is a stop rule that ends the run before this step");
+  has(first, "The block is printed also when the same turn starts the driver, because a driver run that ends before `build` prints no board.");
+  has(first, "It is printed after any `Run` line and immediately before the Skill call of the handoff, because text before a later tool call is not the last message.");
+  has(first, 'When no Skill call is made (a parked or skipped row, `autoHandoff` exactly `"off"`, or a home repo with no rows), the block is printed in the last message');
+  has(first, "and when the title check below ends the run it is printed above that 🔴 line, which stays the last message.");
+  assert.ok(!first.includes("On a plan with repo groups") && !second.includes("On a plan with repo groups"), "the repo group tests read from that phrase to the end of the step");
+  ascending(skill.stepText("Hand off"), ["outline", "The handoff runs only when the deploy exited 0", "On a plan with repo groups"]);
+});
+
+test("step 6 runs the outline line once for a plan with repo groups and once per milestone line of a manifest, under the title that the parse line reads", () => {
+  const second = skill.stepText("Hand off").split("\n\n")[2];
+  has(second, "A plan with repo groups runs the line once, because the script prints one block per repo under its `<owner>/<name>`, and a plain plan prints its block with no title line.");
+  has(second, "On a manifest the line runs once per `milestone` line of step 4, in that order, with that line's plan file, and each block is printed under the `milestoneTitle` of that plan file on its own line, read with the `parse` line of step 3, folded to one line and stripped of a leading 🔴");
+  const parse = skill.stepLine((s) => s.includes("plan-file.js") && s.includes(" parse "), "the parse line", "Check the plan file");
+  assert.equal(parse, 'node "${CLAUDE_PLUGIN_ROOT}/scripts/plan-file.js" parse "<plan file>"');
+  has(skill.stepText("Check the plan file"), "A manifest skips this step");
+});
+
+test("step 6 states the skipped line once, with no red marker, the first stderr line as its reason, and the handoff and the next manifest entry still running", () => {
+  const text = skill.stepText("Hand off");
+  once(raw(), "Summary skipped: <reason>");
+  has(text, "A failure to make a block prints one line with no red marker, `Summary skipped: <reason>`, in the place of that block, and the run goes on, because a summary never gates a run.");
+  has(text, "A non-zero exit of the outline line, or of the `parse` line that reads a manifest title, gives the first line of its stderr as `<reason>`, and the handoff and the next manifest entry still run.");
+  has(text, "because no line of this step starts with that marker");
+  assert.ok(!sectionOf(raw(), "Stop rules").includes("Summary skipped"), "the skipped line is no stop rule, so no red line carries it");
+  for (const l of raw().split("\n")) if (l.includes("Summary skipped")) assert.ok(!l.startsWith(RED), l);
 });
 
 // Each paragraph that opens `On a plan with repo groups` runs to the end of its step, so a test reads what differs from the plain step there.
