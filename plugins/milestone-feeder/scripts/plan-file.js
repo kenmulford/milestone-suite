@@ -3,11 +3,14 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { slug } = require("../contracts/slug.js");
+const { estimate } = require("../contracts/estimate.js");
+const { parseWaves, capWaves, issueCount } = require("../contracts/wave-summary.js");
 const { fenceMask } = require("./lib/markdown.js");
 const { stripBom, lf, foldPath: fold, isObject, REPO_NAME, readText: readFile, writeAtomic: writeFileAtomic } = require("./lib/text.js");
 
 const USAGE =
-  "usage: plan-file parse <file> | plan-file render <input.json> [--out <file> | --out-dir <dir>]";
+  "usage: plan-file parse <file> | plan-file outline <file> | plan-file render <input.json> [--out <file> | --out-dir <dir>]";
+const NO_ESTIMATE = "not enough past runs in this repo";
 const TAG = /^#[A-Za-z0-9]+$/;
 const ISSUE_HEADING = /^### (#[A-Za-z0-9]+) - (.*)$/;
 const TAG_HEADING = /^### #\S* - /;
@@ -499,16 +502,53 @@ function readText(file, what) {
   }
 }
 
+// The run records that estimate reads sit under the repo root, so a working directory inside the repo finds them.
+function repoRootOf(start) {
+  for (let dir = start; ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, ".git"))) return dir;
+    if (path.dirname(dir) === dir) return start;
+  }
+}
+
+// A wave counts the tags that name a surviving row, so a parked or dropped row and a stale tag add nothing, and a wave with none is not listed.
+function outlineBlock(wavesText, survivors) {
+  const entries = [];
+  let total = 0;
+  for (const wave of parseWaves(wavesText)) {
+    const tags = wave.tags.filter((t) => survivors.has(t));
+    if (tags.length === 0) continue;
+    total += tags.length;
+    const line = `Wave ${wave.number} (${issueCount(tags.length)}): ${wave.label ?? tags.join(", ")}`;
+    entries.push({ number: wave.number, issues: tags.length, finished: false, line });
+  }
+  return { lines: capWaves(entries), total };
+}
+
+// Only the home repo has run records on hand, so no other block has an estimate.
+function outlinePlan(plan, root) {
+  const survivors = new Set(plan.issues.filter((i) => !isMarkOnly(i.marker)).map((i) => i.tag));
+  const scopes = plan.repos
+    ? plan.repos.map((r) => ({ heading: r.repo, waves: r.waves, home: r.repo === plan.home }))
+    : [{ heading: undefined, waves: plan.waves, home: true }];
+  const blocks = scopes.map(({ heading, waves, home }) => {
+    const { lines, total } = outlineBlock(waves, survivors);
+    const out = [...(heading === undefined ? [] : [heading]), ...lines, "", `Total issues: ${total}`];
+    if (home && total > 0) out.push(`Estimated time: ${estimate(root, total) ?? NO_ESTIMATE}`);
+    return out.join("\n");
+  });
+  return `${blocks.join("\n\n")}\n`;
+}
+
 function parseArgs(argv) {
   const [sub, ...rest] = argv;
-  if (sub !== "parse" && sub !== "render") throw fail(USAGE);
+  if (sub !== "parse" && sub !== "outline" && sub !== "render") throw fail(USAGE);
   const positional = [];
   const opts = {};
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (arg === "--out" || arg === "--out-dir") {
       const value = rest[++i];
-      if (sub === "parse" || opts[arg] !== undefined || typeof value !== "string" || value === "")
+      if (sub !== "render" || opts[arg] !== undefined || typeof value !== "string" || value === "")
         throw fail(USAGE);
       opts[arg] = value;
     } else if (arg.startsWith("--")) {
@@ -527,6 +567,10 @@ function run(argv) {
   const { sub, file, out, outDir } = parseArgs(argv);
   if (sub === "parse") {
     process.stdout.write(`${JSON.stringify(parsePlan(readText(file, "file")))}\n`);
+    return;
+  }
+  if (sub === "outline") {
+    process.stdout.write(outlinePlan(parsePlan(readText(file, "file")), repoRootOf(process.cwd())));
     return;
   }
   let data;
