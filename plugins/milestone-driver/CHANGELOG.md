@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.9.0
+
+- `engine.js progress` prints the board of a run, one line per wave with the issues done of it, and the last message of the turn that launches `build` shows it, because nothing showed how far a run was while `build` worked.
+- A background watcher, `engine.js progress --wait`, reads local git every 30 seconds and reports a finished wave while another wave still has issues left, at most once every 10 minutes, with the `Note:` lines of that wave, because a person reading only the last message of each turn learns what is done and what is next without a poll of GitHub.
+- The commit body of an implementer takes an optional `Note:` line of at most 120 characters, written when the result differs from what the issue says, because the board needs one plain line for what changed from the plan.
+- The final board opens with the `Goal:` line, the waves and the sections `Changed from the plan:` and `Added during the build:`, and keeps one line per issue only for an issue that did not ship, because the waves already show each shipped issue.
+- `cost.js --shipped <n>` writes `shipped` into the cost record, and the estimate on the board and in the outline of `create` reads the newest 10 records with `shipped` of 1 or more from the last 30 days, because the time per issue differs between repos and only the repo's own runs predict it.
+- Existing users: a milestone made by an older feeder shows issue numbers in place of labels on the board.
+- Existing users: the estimate appears after 3 recorded runs of the new driver within 30 days, and until then the board prints no time.
+
 ## 2.8.3
 
 - The pull request body holds a `Closes #<n>` line beside each `Issue: #<n>` line for an issue of the run's milestone list, close-out counts an issue that GitHub closed at the merge as done and still removes `in progress`, and it posts `Shipped in #<pr> (<merge sha>)` on an issue it closes itself, or a note that no pull request shipped it on an empty range, because an issue closed by hand names no pull request on its own page.

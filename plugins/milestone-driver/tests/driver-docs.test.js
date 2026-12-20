@@ -521,6 +521,68 @@ test("the 2.8.3 entry holds one bullet for each change of the patch: the shippin
   assert.ok(!/#\d/.test(entry) && !/[\u2013\u2014]/.test(entry), "the entry names no issue number and holds no dash glyph");
 });
 
+test("the 2.9.0 entry holds one bullet for each change of the release: the board, the watcher, the note, the final board and the shipped count, each as `<change>, because <reason>.`, and two `Existing users:` bullets", () => {
+  const entry = sectionOf(changelog(), "2.9.0");
+  const bullets = entry.split("\n").filter((l) => l.startsWith("- "));
+  const existing = bullets.filter((l) => l.startsWith("- Existing users: "));
+  const changes = bullets.filter((l) => !l.startsWith("- Existing users: "));
+  assert.equal(changes.length, 5, entry);
+  assert.equal(existing.length, 2, entry);
+  for (const bullet of changes) assert.match(bullet, /^- .+, because .+\.$/, bullet);
+  for (const bullet of existing) assert.match(bullet, /^- Existing users: .+\.$/, bullet);
+  has(changes[0], "`engine.js progress`");
+  has(changes[0], "the turn that launches `build`");
+  has(changes[1], "`engine.js progress --wait`");
+  has(changes[1], "every 30 seconds");
+  has(changes[1], "every 10 minutes");
+  has(changes[2], "`Note:` line");
+  has(changes[2], "at most 120 characters");
+  has(changes[3], "The final board opens with the `Goal:` line");
+  has(changes[3], "`Changed from the plan:`");
+  has(changes[3], "`Added during the build:`");
+  has(changes[4], "`cost.js --shipped <n>`");
+  has(changes[4], "`shipped` into the cost record");
+  has(changes[4], "the newest 10 records with `shipped` of 1 or more from the last 30 days");
+  has(existing[0], "a milestone made by an older feeder shows issue numbers in place of labels");
+  has(existing[1], "the estimate appears after 3 recorded runs of the new driver within 30 days");
+  assert.ok(changelog().indexOf("\n## 2.9.0\n") < changelog().indexOf("\n## 2.8.3\n"), "wrong: 2.9.0 is not above 2.8.3");
+  assert.ok(!/#\d/.test(entry) && !/[\u2013\u2014]/.test(entry), "the entry names no issue number and holds no dash glyph");
+});
+
+test("README states the progress board, its watcher, the final board, the shipped count and the files that hold board data", () => {
+  const text = readme();
+  const board = sectionOf(text, "Progress board");
+  const headings = text.split("\n").filter((l) => l.startsWith("## "));
+  assert.deepEqual(headings.slice(headings.indexOf("## Cost record"), headings.indexOf("## Hooks") + 1), ["## Cost record", "## Progress board", "## Hooks"]);
+  for (const statement of [
+    "The last message of the `build` launch turn prints the board",
+    "`engine.js progress --run <run branch> --wait`",
+    "reads local git every 30 seconds",
+    "10 minutes have passed since the last board",
+    "It ends with `idle` after 110 minutes",
+    "It ends with `ended` when the run branch is checked out",
+    "`Changed from the plan:`",
+    "`Added during the build:`",
+    "Each section holds at most 3 lines",
+    "    ✅ Wave 1 (2 issues): helper classes",
+    "A milestone with no `- Wave` lines shows `Issues (<d> of <n> done)` and starts no watcher.",
+    "A `solve-issue` run prints no waves and starts no watcher",
+    "prints one line with no red marker, `Summary skipped: <reason>`, and the run goes on",
+  ])
+    has(board, statement);
+  const cost = sectionOf(text, "Cost record");
+  for (const statement of [
+    "`cost.js --shipped <n>` writes `shipped`",
+    "The run passes it only when no issue was folded at its first `brief` of step 3",
+    "reads the newest 10 records with `shipped` of 1 or more from the last 30 days",
+  ])
+    has(cost, statement);
+  has(text, "Git, GitHub and three files in the run folder, `gates.json`, `finish.json` and `version.json`, are the only state it keeps. `progress.json` and `milestone-issues.json` hold board data and never decide a step.");
+  const step = text.split("\n").find((l) => l.startsWith("17. "));
+  has(step, "the goal, the waves and the two sections `Changed from the plan:` and `Added during the build:`, then one line for each issue that did not ship, and one line for every issue of a milestone with no `- Wave` lines and of a `solve-issue` run");
+  assert.ok(!text.includes("every issue with its state"), "wrong: step 17 still lists every issue with its state");
+});
+
 // The files, skills, agents and flags the docs name must exist in the tree.
 function namedFiles(text) {
   return [...text.matchAll(/`([A-Za-z0-9_.\/-]+\.(?:js|json|md))`/g)].map((m) => m[1]);
@@ -538,6 +600,8 @@ const CONSUMER_SIDE = new Set([
   "process-issue.md",
   "process-check.json",
   "md-epic-order.js",
+  "progress.json",
+  "milestone-issues.json",
 ]);
 
 function inPlugin(name) {
