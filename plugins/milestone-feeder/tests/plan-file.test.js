@@ -14,8 +14,8 @@ const fixture = (name) => readText(path.join(FIXTURES, name));
 
 const temp = tempPool();
 
-function cli(args) {
-  return spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" });
+function cli(args, cwd) {
+  return spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", cwd });
 }
 
 function put(dir, name, text) {
@@ -617,4 +617,514 @@ test("parse of a malformed grouped plan exits 2 naming the line or the heading",
   for (const line of ["Home repo: acme/api", "Planning card: https://trello.com/c/abc123"]) {
     assertExit2(parseText(plain.replace(header, `${header}${line}\n`)), line.split(":")[0]);
   }
+});
+
+const WAVES_HEAD = "## Milestone description (Wave order)\n";
+const sectionOf = (text) => text.slice(text.indexOf(WAVES_HEAD), text.indexOf("\n## Issues\n") + 1);
+
+const SUMMARY = {
+  goal: "Add a CSV export",
+  added: ["export.js", "csv-writer.js"],
+  changed: ["cli.js"],
+  removed: ["legacy-export.js"],
+  waves: ["Writer", "Wire it up"],
+};
+const TWO_WAVES = "- Wave 1: #A\n- Wave 2: #B\n";
+
+test("render writes the summary block above the Wave lines, one blank line between, the Wave lines as given", () => {
+  const text = rendered({ summary: SUMMARY, waves: TWO_WAVES });
+  assert.equal(
+    sectionOf(text),
+    [
+      "## Milestone description (Wave order)",
+      "Goal: Add a CSV export",
+      "Added: export.js, csv-writer.js",
+      "Changed: cli.js",
+      "Removed: legacy-export.js",
+      "Wave 1: Writer",
+      "Wave 2: Wire it up",
+      "",
+      "- Wave 1: #A",
+      "- Wave 2: #B",
+      "",
+      "",
+    ].join("\n"),
+  );
+});
+
+test("render writes each summary line prefix in the order Goal, Added, Changed, Removed, Wave <k>", () => {
+  const lines = sectionOf(rendered({ summary: SUMMARY, waves: TWO_WAVES })).split("\n").slice(1, 7);
+  assert.deepEqual(
+    lines.map((l) => l.split(":")[0]),
+    ["Goal", "Added", "Changed", "Removed", "Wave 1", "Wave 2"],
+  );
+});
+
+test("render writes each repo's summary under its repo heading before that repo's Wave lines", () => {
+  const second = { goal: "Show it", waves: ["Screen", "Polish"] };
+  const first = { ...REPOS[0], summary: { ...SUMMARY, waves: ["Only"] } };
+  const text = rendered({ ...GROUPED, repos: [first, { ...REPOS[1], summary: second }] });
+  assert.equal(
+    sectionOf(text),
+    [
+      "## Milestone description (Wave order)",
+      "### Repo: acme/api",
+      "Goal: Add a CSV export",
+      "Added: export.js, csv-writer.js",
+      "Changed: cli.js",
+      "Removed: legacy-export.js",
+      "Wave 1: Only",
+      "",
+      "- Wave 1: #A, #D",
+      "",
+      "### Repo: acme/app",
+      "Goal: Show it",
+      "Wave 1: Screen",
+      "Wave 2: Polish",
+      "",
+      "- Wave 1: #B",
+      "- Wave 2: #C, #E",
+      "",
+      "",
+    ].join("\n"),
+  );
+  const oneOnly = rendered({ ...GROUPED, repos: [{ ...first, summary: { goal: "x", waves: ["a"] } }, REPOS[1]] });
+  assert.ok(oneOnly.includes("### Repo: acme/app\n- Wave 1: #B\n"), "a repo with no summary renders as today");
+});
+
+test("an empty or absent added, changed, removed or waves prints no line, and a goal-only summary with empty waves text writes the Goal line and the usual blank", () => {
+  const partial = sectionOf(rendered({ summary: { goal: "Just this", added: [], changed: ["a.js"] }, waves: "" }));
+  assert.equal(partial, "## Milestone description (Wave order)\nGoal: Just this\nChanged: a.js\n\n");
+  const only = sectionOf(rendered({ summary: { goal: "Just this", waves: [] }, waves: "" }));
+  assert.equal(only, "## Milestone description (Wave order)\nGoal: Just this\n\n");
+  const nulls = sectionOf(
+    rendered({ summary: { goal: "Just this", added: null, changed: null, removed: null, waves: null }, waves: "" }),
+  );
+  assert.equal(nulls, only);
+  const grouped = rendered({
+    ...GROUPED,
+    repos: [{ repo: "acme/api", role: "Serves", waves: "", summary: { goal: "Just this" } }, { ...REPOS[1] }],
+    issues: [],
+  });
+  assert.ok(grouped.includes("### Repo: acme/api\nGoal: Just this\n\n### Repo: acme/app\n- Wave 1: #B\n"));
+});
+
+test("a render input with no summary, at the top level or in any repos entry, renders as it did and the fixtures round-trip", () => {
+  const plain = rendered({});
+  assert.equal(rendered({ summary: null }), plain);
+  assert.equal(rendered({ summary: undefined }), plain);
+  assert.equal(plain.includes("Goal:"), false);
+  const grouped = rendered(GROUPED);
+  assert.equal(rendered({ ...GROUPED, summary: null }), grouped);
+  assert.equal(rendered({ ...GROUPED, repos: REPOS.map((r) => ({ ...r, summary: null })) }), grouped);
+  for (const name of ["full.md", "minimal.md"]) assert.equal(roundTrip(name).text, fixture(name), name);
+});
+
+test("render exits 2 naming the field and writes no file for a waves count, a limit, a line break or a # the summary refuses", () => {
+  const outDir = path.join(temp("plan-file-"), "out");
+  const s = (extra) => ({ summary: { ...SUMMARY, waves: ["Writer", "Wire it up"], ...extra }, waves: TWO_WAVES });
+  const cases = [
+    [s({ waves: ["Only"] }), "summary.waves"],
+    [s({ waves: ["a", "b", "c"] }), "summary.waves"],
+    [{ summary: { goal: "x", waves: ["a"] }, waves: "" }, "summary.waves"],
+    [{ ...GROUPED, repos: [{ ...REPOS[0], summary: { goal: "x", waves: ["a", "b"] } }, REPOS[1]] }, "repos[0].summary.waves"],
+    [{ ...GROUPED, repos: [{ ...REPOS[0], summary: { goal: "x" } }, REPOS[1]] }, "repos[0].summary.waves"],
+    [{ ...GROUPED, repos: [REPOS[0], { ...REPOS[1], summary: { goal: "x", waves: ["a"] } }] }, "repos[1].summary.waves"],
+    [s({ goal: "g".repeat(241) }), "summary.goal"],
+    [s({ added: ["a".repeat(61)] }), "summary.added[0]"],
+    [s({ changed: ["ok", "c".repeat(61)] }), "summary.changed[1]"],
+    [s({ removed: ["r".repeat(61)] }), "summary.removed[0]"],
+    [s({ waves: ["w".repeat(81), "ok"] }), "summary.waves[0]"],
+    [s({ goal: "two\nlines" }), "summary.goal"],
+    [s({ goal: "two\rlines" }), "summary.goal"],
+    [s({ goal: "see #12" }), "summary.goal"],
+    [s({ added: ["a\nb"] }), "summary.added[0]"],
+    [s({ changed: ["#tag"] }), "summary.changed[0]"],
+    [s({ removed: ["a#b"] }), "summary.removed[0]"],
+    [s({ waves: ["Writer", "Wire\nit"] }), "summary.waves[1]"],
+    [s({ waves: ["Writer", "Wire #1"] }), "summary.waves[1]"],
+    [{ ...GROUPED, repos: [{ ...REPOS[0], summary: { goal: "g".repeat(241) } }, REPOS[1]] }, "repos[0].summary.goal"],
+    [{ ...GROUPED, repos: [REPOS[0], { ...REPOS[1], summary: { goal: "x", added: ["a#"], waves: ["a", "b"] } }] }, "repos[1].summary.added[0]"],
+  ];
+  for (const [extra, needle] of cases) {
+    const { res } = renderInput(extra, ["--out-dir", outDir]);
+    assertExit2(res, needle);
+    assert.equal(fs.existsSync(outDir), false, needle);
+  }
+});
+
+test("render exits 2 naming the field for a summary of the wrong shape and for a top-level summary beside repos", () => {
+  const outDir = path.join(temp("plan-file-"), "out");
+  const ok = { goal: "x", waves: ["a"] };
+  const cases = [
+    [{ summary: "text" }, "summary"],
+    [{ summary: 3 }, "summary"],
+    [{ summary: [] }, "summary"],
+    [{ summary: { waves: ["a"] } }, "summary.goal"],
+    [{ summary: { ...ok, goal: "" } }, "summary.goal"],
+    [{ summary: { ...ok, goal: 3 } }, "summary.goal"],
+    [{ summary: { ...ok, added: "a.js" } }, "summary.added"],
+    [{ summary: { ...ok, changed: {} } }, "summary.changed"],
+    [{ summary: { ...ok, removed: 3 } }, "summary.removed"],
+    [{ summary: { ...ok, waves: "a" } }, "summary.waves"],
+    [{ summary: { ...ok, added: [""] } }, "summary.added[0]"],
+    [{ summary: { ...ok, changed: ["a", 3] } }, "summary.changed[1]"],
+    [{ summary: { ...ok, removed: [null] } }, "summary.removed[0]"],
+    [{ summary: { ...ok, waves: [""] } }, "summary.waves[0]"],
+    [{ summary: { ...ok, waves: [["a"]] } }, "summary.waves[0]"],
+    [{ ...GROUPED, summary: { goal: "x" } }, "summary"],
+    [{ ...GROUPED, repos: [{ ...REPOS[0], summary: "text" }, REPOS[1]] }, "repos[0].summary"],
+    [{ ...GROUPED, repos: [REPOS[0], { ...REPOS[1], summary: { waves: ["a", "b"] } }] }, "repos[1].summary.goal"],
+    [{ ...GROUPED, repos: [REPOS[0], { ...REPOS[1], summary: { goal: "x", added: "a", waves: ["a", "b"] } }] }, "repos[1].summary.added"],
+  ];
+  for (const [extra, needle] of cases) {
+    const { res } = renderInput(extra, ["--out-dir", outDir]);
+    assertExit2(res, needle);
+    assert.equal(fs.existsSync(outDir), false, needle);
+  }
+});
+
+test("a goal of 240 characters, an entry of 60 and a label of 80 are accepted", () => {
+  const goal = "g".repeat(240);
+  const entry = "e".repeat(60);
+  const label = "l".repeat(80);
+  const text = rendered({ summary: { goal, added: [entry], changed: [entry], removed: [entry], waves: [label] } });
+  const lines = sectionOf(text).split("\n");
+  assert.deepEqual(lines.slice(1, 6), [
+    `Goal: ${goal}`,
+    `Added: ${entry}`,
+    `Changed: ${entry}`,
+    `Removed: ${entry}`,
+    `Wave 1: ${label}`,
+  ]);
+  // The limits count characters, so an emoji is one.
+  assert.equal(renderInput({ summary: { goal: "😀".repeat(240), waves: ["a"] } }).res.status, 0);
+  assert.equal(renderInput({ summary: { goal: "😀".repeat(241), waves: ["a"] } }).res.status, 2);
+});
+
+test("parse returns the summary block inside waves, and parse then render is byte-equal for an ungrouped and a grouped plan", () => {
+  const text = rendered({ summary: SUMMARY, waves: TWO_WAVES });
+  const parsed = planRoundTrip(text);
+  assert.equal(
+    parsed.waves,
+    "Goal: Add a CSV export\nAdded: export.js, csv-writer.js\nChanged: cli.js\nRemoved: legacy-export.js\nWave 1: Writer\nWave 2: Wire it up\n\n- Wave 1: #A\n- Wave 2: #B\n",
+  );
+  const goalOnly = planRoundTrip(rendered({ summary: { goal: "Just this" }, waves: "" }));
+  assert.equal(goalOnly.waves, "Goal: Just this\n");
+
+  const second = { goal: "Show it", waves: ["Screen", "Polish"] };
+  const repos = [{ ...REPOS[0], summary: { ...SUMMARY, waves: ["Only"] } }, { ...REPOS[1], summary: second }];
+  const groupedParsed = planRoundTrip(rendered({ ...GROUPED, repos }));
+  assert.equal(groupedParsed.waves, "");
+  assert.equal(
+    groupedParsed.repos[1].waves,
+    "Goal: Show it\nWave 1: Screen\nWave 2: Polish\n\n- Wave 1: #B\n- Wave 2: #C, #E\n",
+  );
+  assert.equal(groupedParsed.repos[0].waves.startsWith("Goal: Add a CSV export\n"), true);
+});
+
+// ---- outline
+
+const RED = String.fromCodePoint(0x1f534);
+const rows = (...tags) => tags.map((tag) => ({ tag, title: `Row ${tag}`, labels: [], body: `Body ${tag}\n` }));
+const stamp = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+// The working directory of the command is the repo whose run records give the estimate, so each test makes its own.
+function outline(text, cwd = temp("plan-outline-")) {
+  return cli(["outline", put(temp("plan-file-"), "plan.md", text)], cwd);
+}
+
+function outlineOf(extra, cwd) {
+  const res = outline(rendered(extra), cwd);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stderr, "");
+  return res.stdout;
+}
+
+// One cost record per entry, each of one shipped issue that took that many minutes, finished within the last hour.
+function seedRuns(root, minutes) {
+  const end = Math.floor(Date.now() / 1000) * 1000;
+  minutes.forEach((m, i) => {
+    const dir = path.join(root, ".milestone-config", ".runtime", "driver", `run-${i}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const until = end - (i + 1) * 60000;
+    fs.writeFileSync(
+      path.join(dir, `cost-${i}.json`),
+      JSON.stringify({ since: stamp(until - m * 60000), until: stamp(until), shipped: 1 }),
+    );
+  });
+}
+
+const NO_ESTIMATE = "Estimated time: not enough past runs in this repo";
+const FIVE = {
+  issues: rows("#A", "#B", "#C", "#D", "#E"),
+  waves: "- Wave 1: #A, #B\n- Wave 2: #C (depends on #A, #B)\n- Wave 3 (parallel): #D (depends on #C), #E (depends on #C)\n",
+  summary: { goal: "Export", waves: ["helper classes", "statement view models", "connect views"] },
+};
+
+test("outline prints one Wave line per wave with its label, one blank line, Total issues and the Estimated time line", () => {
+  assert.equal(
+    outlineOf(FIVE),
+    [
+      "Wave 1 (2 issues): helper classes",
+      "Wave 2 (1 issue): statement view models",
+      "Wave 3 (2 issues): connect views",
+      "",
+      "Total issues: 5",
+      NO_ESTIMATE,
+      "",
+    ].join("\n"),
+  );
+});
+
+test("outline counts the tags outside the depends on groups, and (parallel) after Wave <k> is not read", () => {
+  const out = outlineOf({
+    issues: rows("#A", "#B", "#C"),
+    waves: "- Wave 1: #A, #B\n- Wave 2 (parallel): #C (depends on #A, #B)\n",
+    summary: { goal: "g", waves: ["one", "two"] },
+  });
+  assert.equal(out.split("\n").slice(0, 2).join("\n"), "Wave 1 (2 issues): one\nWave 2 (1 issue): two");
+  assert.match(out, /\nTotal issues: 3\n/);
+});
+
+test("outline reads the label of a wave from the Wave <k>: line of its number and never from a - Wave line", () => {
+  const text = rendered({ ...FIVE, summary: { goal: "g", waves: ["one", "two", "three"] } }).replace(
+    "Wave 2: two\n",
+    "- Wave 2: two\n",
+  );
+  const res = outline(text);
+  assert.equal(res.status, 0, res.stderr);
+  // The edited line is now a Wave line of its own, so wave 2 has no label line and prints its tag.
+  assert.match(res.stdout, /^Wave 1 \(2 issues\): one\nWave 2 \(1 issue\): #C\nWave 3 \(2 issues\): three\n/);
+});
+
+test("outline prints the estimate of contracts/estimate.js for the repo of the working directory and the total", () => {
+  const one = { issues: rows("#A"), waves: "- Wave 1: #A\n" };
+  const cases = [
+    [[10, 20, 30], FIVE, 5, "Estimated time: about 1.5 to 2 hours"],
+    [[20, 20, 20], { issues: rows("#A", "#B"), waves: "- Wave 1: #A, #B\n" }, 2, "Estimated time: about 40 minutes"],
+    [[60, 60, 60], one, 1, "Estimated time: about 1 hour"],
+    [[10, 20, 30], one, 1, "Estimated time: about 15 to 25 minutes"],
+  ];
+  for (const [minutes, extra, total, line] of cases) {
+    const cwd = temp("plan-outline-");
+    seedRuns(cwd, minutes);
+    assert.ok(outlineOf(extra, cwd).endsWith(`\nTotal issues: ${total}\n${line}\n`), line);
+  }
+});
+
+test("outline prints the no-estimate line with fewer than 3 past runs in the repo of the working directory", () => {
+  const cwd = temp("plan-outline-");
+  seedRuns(cwd, [10, 20]);
+  assert.ok(outlineOf({ issues: rows("#A"), waves: "- Wave 1: #A\n" }, cwd).endsWith(`\n${NO_ESTIMATE}\n`));
+});
+
+test("outline does not count a parked or dropped row, a tag with no surviving row, or list a wave left with no counted issue", () => {
+  const out = outlineOf({
+    issues: [
+      ...rows("#A", "#C"),
+      { tag: "#B", title: "Parked", marker: "parked" },
+      { tag: "#D", title: "Dropped", marker: "dropped - depends on parked #B" },
+      { tag: "#I", title: "Implied", labels: [], marker: "implied", body: "Body\n" },
+    ],
+    waves: [
+      "- Wave 1: #A, #B, #Z",
+      "- Wave 2: #B",
+      "- Wave 3: #C (depends on #B), #D",
+      "- Wave 4: #D, #Z",
+      "- Wave 5: #I",
+      "",
+    ].join("\n"),
+    summary: { goal: "g", waves: ["one", "two", "three", "four", "five"] },
+  });
+  assert.equal(
+    out,
+    ["Wave 1 (1 issue): one", "Wave 3 (1 issue): three", "Wave 5 (1 issue): five", "", "Total issues: 3", NO_ESTIMATE, ""].join("\n"),
+  );
+});
+
+test("outline does not count an unmarked row whose Dependencies reach a parked or dropped row, directly or through another such row, as deploy.js skips it", () => {
+  const out = outlineOf({
+    issues: [
+      { tag: "#A", title: "Parked", marker: "parked" },
+      { tag: "#B", title: "Row B", labels: [], body: "Body B\n\n## Dependencies\n\n- Depends on #A - needs it.\n" },
+      { tag: "#C", title: "Row C", labels: [], body: "Body C\n\n## Dependencies\n\n- Depends on #B - through B.\n" },
+      { tag: "#D", title: "Row D", labels: [], body: "Mentions #A outside the dependency lines.\n\n## Dependencies\n\n- Depends on #E - fine.\n" },
+      ...rows("#E"),
+    ],
+    waves: "- Wave 1: #A, #B, #E\n- Wave 2: #C, #D (depends on #E)\n",
+    summary: { goal: "g", waves: ["one", "two"] },
+  });
+  assert.equal(out, ["Wave 1 (1 issue): one", "Wave 2 (1 issue): two", "", "Total issues: 2", NO_ESTIMATE, ""].join("\n"));
+});
+
+test("a plan whose every row is parked or dropped prints no wave line, the blank line, Total issues: 0 and no Estimated time line", () => {
+  const cwd = temp("plan-outline-");
+  seedRuns(cwd, [10, 20, 30]);
+  const out = outlineOf(
+    {
+      issues: [
+        { tag: "#A", title: "Parked", marker: "parked" },
+        { tag: "#B", title: "Dropped", marker: "dropped - depends on parked #A" },
+      ],
+      waves: "- Wave 1: #A\n- Wave 2: #B\n",
+    },
+    cwd,
+  );
+  assert.equal(out, "\nTotal issues: 0\n");
+});
+
+test("a wave with no Wave <k>: line shows its counted tags joined by a comma and a space, and a plan with no summary block still prints", () => {
+  const out = outlineOf({
+    issues: [...rows("#A", "#B", "#C"), { tag: "#D", title: "Parked", marker: "parked" }],
+    waves: "- Wave 1: #A, #B, #D\n- Wave 2: #C (depends on #A)\n",
+  });
+  assert.equal(
+    out,
+    ["Wave 1 (2 issues): #A, #B", "Wave 2 (1 issue): #C", "", "Total issues: 3", NO_ESTIMATE, ""].join("\n"),
+  );
+  const mixed = rendered({ ...FIVE }).replace("Wave 2: statement view models\n", "");
+  assert.match(outline(mixed).stdout, /^Wave 1 \(2 issues\): helper classes\nWave 2 \(1 issue\): #C\nWave 3 \(2 issues\): connect views\n/);
+});
+
+const REPO_SUMMARIES = [
+  { ...REPOS[0], summary: { goal: "Serve", waves: ["Core"] } },
+  { ...REPOS[1], summary: { goal: "Show", waves: ["Screen", "Polish"] } },
+];
+
+test("outline of a plan with repo groups prints one block per repo in repos order, each opened by its name, and the estimate only in the home block", () => {
+  const cwd = temp("plan-outline-");
+  seedRuns(cwd, [20, 20, 20]);
+  assert.equal(
+    outlineOf({ ...GROUPED, repos: REPO_SUMMARIES }, cwd),
+    [
+      "acme/api",
+      "Wave 1 (1 issue): Core",
+      "",
+      "Total issues: 1",
+      "Estimated time: about 20 minutes",
+      "",
+      "acme/app",
+      "Wave 1 (1 issue): Screen",
+      "Wave 2 (1 issue): Polish",
+      "",
+      "Total issues: 2",
+      "",
+    ].join("\n"),
+  );
+  const reversed = outlineOf({ ...GROUPED, home: "acme/app", repos: [...REPO_SUMMARIES].reverse() }, cwd);
+  assert.ok(reversed.startsWith("acme/app\n"));
+  assert.ok(reversed.includes("Total issues: 2\nEstimated time: about 40 minutes\n\nacme/api\n"));
+  assert.ok(reversed.endsWith("Total issues: 1\n"));
+});
+
+test("a repo block with no counted issue still prints its name, the blank line and Total issues: 0, and the home block of 0 has no estimate", () => {
+  const out = outlineOf({
+    ...GROUPED,
+    issues: GROUPED.issues.map((e) => (e.tag === "#A" ? { tag: "#A", title: "Parked", marker: "parked", repo: "acme/api" } : e)),
+  });
+  assert.equal(
+    out,
+    ["acme/api", "", "Total issues: 0", "", "acme/app", "Wave 1 (1 issue): #B", "Wave 2 (1 issue): #C", "", "Total issues: 2", ""].join("\n"),
+  );
+});
+
+test("outline of more than 8 counted waves prints 7 wave lines and one Waves <a>-<b> line for the last waves", () => {
+  const tags = Array.from({ length: 10 }, (_, i) => `#T${i + 1}`);
+  const out = outlineOf({
+    issues: rows(...tags),
+    waves: `${tags.map((t, i) => `- Wave ${i + 1}: ${t}`).join("\n")}\n`,
+    summary: { goal: "g", waves: tags.map((_, i) => `label ${i + 1}`) },
+  });
+  assert.equal(
+    out,
+    [
+      ...tags.slice(0, 7).map((_, i) => `Wave ${i + 1} (1 issue): label ${i + 1}`),
+      "Waves 8-10 (3 issues)",
+      "",
+      "Total issues: 10",
+      NO_ESTIMATE,
+      "",
+    ].join("\n"),
+  );
+});
+
+test("outline counts the waves it lists, so 9 Wave lines with one left empty print 8 lines and no fold", () => {
+  const tags = Array.from({ length: 9 }, (_, i) => `#T${i + 1}`);
+  const out = outlineOf({
+    issues: rows(...tags.filter((t) => t !== "#T2")),
+    waves: `${tags.map((t, i) => `- Wave ${i + 1}: ${t}`).join("\n")}\n`,
+  });
+  const lines = out.split("\n");
+  assert.equal(lines.indexOf(""), 8);
+  assert.equal(lines.some((l) => l.startsWith("Waves ")), false);
+  assert.deepEqual(lines.slice(0, 3), ["Wave 1 (1 issue): #T1", "Wave 3 (1 issue): #T3", "Wave 4 (1 issue): #T4"]);
+});
+
+test("a label is folded to one line, cut to 80 characters and stripped of a leading red marker, so no line of the outline starts with it", () => {
+  const text = rendered({
+    issues: rows("#A", "#B", "#C", "#D"),
+    waves: "- Wave 1: #A\n- Wave 2: #B\n- Wave 3: #C\n- Wave 4: #D\n",
+    summary: { goal: "g", waves: [`${RED} act now`, "second", "a\tb", RED] },
+  }).replace("Wave 2: second", `Wave 2: ${"y".repeat(100)}`);
+  const out = outline(text);
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(out.stdout.split("\n").slice(0, 4), [
+    "Wave 1 (1 issue): act now",
+    `Wave 2 (1 issue): ${"y".repeat(80)}`,
+    "Wave 3 (1 issue): a b",
+    "Wave 4 (1 issue): #D",
+  ]);
+  assert.equal(out.stdout.split("\n").some((l) => l.startsWith(RED)), false);
+});
+
+test("a label read from a line with a line separator or a control character prints on one line", () => {
+  const text = rendered(FIVE).replace("Wave 1: helper classes", `Wave 1: helper${String.fromCharCode(0x2028)}classes\u0007`);
+  assert.match(outline(text).stdout, /^Wave 1 \(2 issues\): helper classes\nWave 2/);
+});
+
+test("outline of a plan that parse rejects, or of a file that cannot be read, exits 2 with one stderr line and nothing on stdout", () => {
+  const dir = temp("plan-file-");
+  const damaged = fixture("minimal.md").replace("Source brief: inline\n", "");
+  const bad = outline(damaged);
+  assertExit2(bad, "Source brief:");
+  const parsed = parseText(damaged);
+  assert.equal(bad.stderr, parsed.stderr);
+  assertExit2(cli(["outline", path.join(dir, "absent.md")]), "cannot read file");
+  assert.equal(cli(["outline", path.join(dir, "absent.md")]).stderr, cli(["parse", path.join(dir, "absent.md")]).stderr);
+});
+
+test("outline with no file, two files, --out or --out-dir exits 2 with the usage line, as parse does", () => {
+  const dir = temp("plan-file-");
+  const file = put(dir, "plan.md", rendered({}));
+  const before = fs.readdirSync(dir).sort();
+  for (const args of [
+    ["outline"],
+    ["outline", file, file],
+    ["outline", file, "--out", path.join(dir, "o.txt")],
+    ["outline", file, "--out-dir", dir],
+    ["outline", "--out", path.join(dir, "o.txt")],
+    ["outline", file, "--other"],
+  ]) {
+    const res = cli(args);
+    assertExit2(res, "plan-file outline <file>");
+    assert.equal(res.stderr, cli(["parse"]).stderr, args.join(" "));
+  }
+  assert.deepEqual(fs.readdirSync(dir).sort(), before);
+});
+
+test("outline writes no file and parse and render print what they printed before", () => {
+  const dir = temp("plan-file-");
+  const cwd = temp("plan-outline-");
+  const file = put(dir, "plan.md", fixture("full.md"));
+  assert.equal(cli(["outline", file], cwd).status, 0);
+  assert.deepEqual(fs.readdirSync(cwd), []);
+  assert.deepEqual(fs.readdirSync(dir), ["plan.md"]);
+  const parsed = cli(["parse", file]);
+  assert.equal(parsed.status, 0, parsed.stderr);
+  assert.equal(cli(["render", put(dir, "in.json", parsed.stdout)]).stdout, fixture("full.md"));
+});
+
+test("plan-file.js starts no process, so no printed value reaches a command", () => {
+  assert.doesNotMatch(fs.readFileSync(SCRIPT, "utf8"), /child_process/);
 });

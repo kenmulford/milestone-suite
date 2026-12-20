@@ -18,7 +18,7 @@ The driver reads `.milestone-config/driver.json`, which `/milestone-bootstrapper
 
 `triage` reads its argument by one rule. A number is an issue number and any other text is an exact milestone title. It takes no run lock and applies no label, branch or commit.
 
-A milestone run works on the branch `milestone-<number>-<slug>`. Git, GitHub and three files in the run folder, `gates.json`, `finish.json` and `version.json`, are the only state it keeps. The run folder is `.milestone-config/.runtime/driver/<run branch>/`, with each `/` of the branch written `-`.
+A milestone run works on the branch `milestone-<number>-<slug>`. Git, GitHub and three files in the run folder, `gates.json`, `finish.json` and `version.json`, are the only state it keeps. `progress.json` and `milestone-issues.json` hold board data and never decide a step. The run folder is `.milestone-config/.runtime/driver/<run branch>/`, with each `/` of the branch written `-`.
 
 A milestone deployed from a cross-repo brief is built one repo at a time, and the `## Cross-repo milestones` section says what to run in each repo and what the driver holds.
 
@@ -48,7 +48,7 @@ The run is the 17 steps of `solve-milestone`. Each step names what happens when 
 14. `gh pr merge <pr> --squash --delete-branch --match-head-commit <sha>`.
 15. `engine.js save`, a switch to the integration branch, `git pull --ff-only`, then the close-out: the Decision Log comments, the `## Hand checks` comments gathered into `.milestone-config/.runtime/hand-checks/<run branch>.md` with each `/` written `-`, each shipped issue gets a `Shipped in #<pr>` comment, or a note that no pull request shipped it on an empty range, and is closed after it loses `in progress`, an issue that GitHub closed at the merge through its `Closes #<n>` line only loses `in progress`, the milestone closed when it has issues and none is open, and the Trello card when `integrations.trello.boardId` is set.
 16. `engine.js clean` lists what is left and releases this session's run lock, then `skills/solve-milestone/references/run-end.md` labels each open issue with unmerged work and writes the cost record of the run.
-17. One PushNotification, then the board: every issue with its state, every parked question with its default, every open worktree, stash and saved ref, and the notices.
+17. One PushNotification, then the board: the goal, the waves and the two sections `Changed from the plan:` and `Added during the build:`, then one line for each issue that did not ship, and one line for every issue of a milestone with no `- Wave` lines and of a `solve-issue` run, every parked question with its default, every open worktree, stash and saved ref, and the notices.
 
 Step 5 removes `needs decision`, `needs design` and `blocked` from an issue that triage finds clean, because a labeled issue is triaged again on each run. `triage` applies and removes no label.
 
@@ -141,6 +141,26 @@ Every run ends with a priced cost record and one board line. The run writes its 
 The record is `cost-<stamp>.json` in the run folder, where `<stamp>` is the start time without `-` and `:`. It holds the token counts and the dollars per model and per agent, so the run can be priced again. `<asOf>` is the price date of `prices.json`, which is updated by hand with a new `asOf`. The record leaves with its run folder after 30 days untouched (`MAX_AGE_MS` in `contracts/runtime-dir.js`).
 
 The cost is never in the pull request body, because the pull request opens before the run ends. `solve-issue` writes the record the same way, because it makes the same task items and runs the same step 16.
+
+`cost.js --shipped <n>` writes `shipped`, the count of issues the close-out shipped, into `cost-<stamp>.json`. The run passes it only when no issue was folded at its first `brief` of step 3, because a run that finishes the work of an earlier run holds only part of the time of its issues. The estimate of the board and of the `create` outline reads the newest 10 records with `shipped` of 1 or more from the last 30 days and divides the time from `since` to `until` by `shipped` for each. Its range is the first to third quartile of those times per issue, times the issues left, and it needs 3 such records, so a record of an older driver, which has no `shipped`, is never read.
+
+## Progress board
+
+The board shows how far a milestone run is while `build` works. `engine.js progress` builds it from the run folder and the `Issue: #<n>` trailers of the run branch with no GitHub call, and the main session prints its lines as they are and writes no text of its own, so an update costs little. `brief` writes `milestone-issues.json` for it, and `progress` writes `progress.json`, which holds the launched issues, the waves already reported, the time of the last board, the done issues and the notes.
+
+The last message of the `build` launch turn prints the board, below the red lines of that turn. A wave is `✅` when every issue of it is done, and `▶` marks the first wave that is not and any other that has a done issue. A wave with no label shows its issue numbers, an issue that no `- Wave` line names goes in a last line, `Added after the plan (<k> issues)`, and a `Note:` line of a commit body shows as one `Note: #<n> <text>` line, at most 3 to an update. The board shows at most 8 wave lines and folds the rest into `Waves <first>-<last>` lines. For example:
+
+    ✅ Wave 1 (2 issues): helper classes
+    ▶ Wave 2 (1 of 3 issues): statement view models
+       Wave 3 (1 issue): connect views to view models
+    Note: #12 reuses DateParser instead of a new helper
+    3 of 6 issues left, about 0.5 to 1.5 hours
+
+While `build` runs, a background watcher, `engine.js progress --run <run branch> --wait`, reads local git every 30 seconds and never calls GitHub. It ends when a wave has every launched issue folded, another wave still has launched issues left and 10 minutes have passed since the last board, so waves that finish close together share one update, and the session prints the board and starts the next watcher. It ends with `idle` after 110 minutes, and the session starts it again and prints nothing, because an unattended session stops a background command at 2 hours. It ends with `ended` when the run branch is checked out, which first happens at step 8, and the session starts none. No watcher starts when fewer than 2 waves have launched issues left, because the end of `build` reports the last one. When `build` returns, the session stops the watcher, and the turn of step 9 ends with the board and the line `Next: review and checks`.
+
+The final board of step 17 opens after the `Run:` line with the `Goal:` line and the waves, then `Changed from the plan:`, which holds the `Note:` lines of issue commits, and `Added during the build:`, which holds the shipped issues that no `- Wave` line names, the `Fix:` notes of fix commits and the coherence issues that close-out filed. Each section holds at most 3 lines, ends with `and <k> more` over that and is left out when empty. `progress` runs once more before the merge of step 14, before the close-out on an empty range and at step 16 before `clean`, and saves the done issues and the notes to `progress.json`, because the merge deletes the run branch.
+
+A milestone with no `- Wave` lines shows `Issues (<d> of <n> done)` and starts no watcher. A `solve-issue` run prints no waves and starts no watcher, even when its issue sits in a milestone, and its final board prints the two sections with no goal and no waves. A missing or damaged input of `progress`, such as the run folder of an earlier driver version, which holds no `milestone-issues.json`, prints one line with no red marker, `Summary skipped: <reason>`, and the run goes on, because a summary never gates a run.
 
 ## Hooks
 

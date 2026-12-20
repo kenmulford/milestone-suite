@@ -263,7 +263,8 @@ test("the live-check section says what passing is for each step", () => {
   const live = section.slice(section.indexOf("\nSteps 20 to "));
 
   const plan = stepOf(live, "`/milestone-feeder:plan <brief text>`");
-  has(plan, "ends with one line, `Plan file: <path>`, naming the plan file");
+  has(plan, "ends with the summary lines and the line `Plan file: <path>`, naming the plan file");
+  assert.ok(!plan.includes("ends with one line"), "wrong: step 21 still says plan ends with one line");
 
   const create = stepOf(live, "`/milestone-feeder:create`");
   has(create, "ending in the line `clean`");
@@ -291,6 +292,69 @@ test("the live-check section says what passing is for each step", () => {
   );
   has(file, "under 5 minutes");
   has(file, "`triage` finds no blocker");
+});
+
+test("the designer section's plan step says plan ends with the summary lines and the plan file line", () => {
+  const line = liveCheck().split("\n").find((l) => l.startsWith("16. Run the line step 14 printed"));
+  assert.ok(line, "missing: the plan step of the designer section");
+  has(line, "Passing is that `plan` ends with the summary lines and the line `Plan file: <path>`, and a `ui` issue of the plan file cites a heading of `docs/designs/reminder-settings/spec.md`.");
+});
+
+test("the 2.5.0 entry holds one bullet for each change of the release: the summary block, the last message of plan and the outline of create, each as `<change>, because <reason>.`, and two `Existing users:` bullets", () => {
+  const text = changelog();
+  const entry = sectionOf(text, "2.5.0");
+  const bullets = entry.split("\n").filter((l) => l.startsWith("- "));
+  const existing = bullets.filter((l) => l.startsWith("- Existing users: "));
+  const changes = bullets.filter((l) => !l.startsWith("- Existing users: "));
+  assert.equal(changes.length, 3, entry);
+  assert.equal(existing.length, 2, entry);
+  for (const bullet of changes) assert.match(bullet, /^- .+, because .+\.$/, bullet);
+  for (const bullet of existing) assert.match(bullet, /^- Existing users: .+\.$/, bullet);
+  has(changes[0], "`plan-file.js render` writes a summary block at the top of the milestone description");
+  has(changes[0], "one `Wave <k>: <label>` line per wave");
+  has(changes[1], "The last message of `plan` opens with the `Goal:` line and the `Added:`, `Changed:` and `Removed:` lines, at most 6 names each");
+  has(changes[1], "`Plan file: <path>`");
+  has(changes[2], "`create` prints the outline that `plan-file.js outline` makes after a deploy");
+  has(changes[2], "`Total issues: <n>`");
+  has(changes[2], "an `Estimated time:` line");
+  has(changes[2], "also in the turn that starts the driver");
+  has(existing[0], "a milestone made by an older feeder shows issue numbers in place of labels");
+  has(existing[1], "the estimate appears after 3 recorded runs of the new driver within 30 days");
+  assert.ok(text.indexOf("\n## 2.5.0\n") < text.indexOf("\n## 2.4.1\n"), "wrong: 2.5.0 is not above 2.4.1");
+  assert.ok(!/#\d/.test(entry) && !/[\u2013\u2014]/.test(entry), "the entry names no issue number and holds no dash glyph");
+});
+
+test("the README states the last message of plan, the outline of create and the skipped summary, and the plan skill and the live check say the same last message", () => {
+  const text = readme();
+  const plan = sectionOf(text, "plan");
+  for (const statement of [
+    "The last message holds, in order, the `Goal:` line, the `Added:`, `Changed:` and `Removed:` lines with at most 6 names each and `and <k> more` over that, then the `Plan file: <path>` line and the 🔴 lines.",
+    "It goes straight to `create` when you asked to build.",
+    "    Goal: ",
+    "    Plan file: ",
+    "A roadmap plan prints one `<title>: <goal>` line per milestone above `Roadmap file:`",
+    "a plan with repo groups prints one block per repo under its `<owner>/<name>`",
+    "A summary that cannot be made prints one line with no red marker, `Summary skipped: <reason>`, and the run goes on",
+  ])
+    has(plan, statement);
+  assert.ok(!plan.includes("It ends with one line"), "wrong: plan still ends with one line");
+  const create = sectionOf(text, "create");
+  for (const statement of [
+    "`create` prints the output of `plan-file.js outline`: one `Wave <k> (<n> issues): <label>` line per wave, a blank line, `Total issues: <n>` and the `Estimated time:` line.",
+    "also in the turn that starts the driver",
+    "`Estimated time: not enough past runs in this repo`",
+    "fewer than 3 usable cost records",
+    "the block of a repo other than the home repo has no estimate line",
+  ])
+    has(create, statement);
+
+  const skill = read(PLUGIN, "skills", "plan", "SKILL.md");
+  const end = skill.slice(skill.indexOf("\n15. **End.**"));
+  for (const part of ["`Goal:` line", "`Added:`, `Changed:` and `Removed:` lines", "`and <k> more`", "`Plan file: <path>`"]) has(end, part);
+  const sentence = "ends with the summary lines and the line `Plan file: <path>`";
+  has(liveCheck().split("\n").find((l) => l.startsWith("16. Run the line step 14 printed")) ?? "", sentence);
+  const live = sectionOf(liveCheck(), NAME);
+  has(stepOf(live.slice(live.indexOf("\nSteps 20 to ")), "`/milestone-feeder:plan <brief text>`"), sentence);
 });
 
 test("the live-check section holds no Codex text", () => {

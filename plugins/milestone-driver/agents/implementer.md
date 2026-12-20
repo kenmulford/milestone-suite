@@ -166,6 +166,8 @@ The body holds one line per choice the issue left open, each on one line. A line
 - `Departure: <component> at <path> departs from <the framework's name for it>` names a component that does not follow the framework. New work uses the framework's own answer, the existing component is not touched, and the line is how the board asks about it, because the run cannot stop to ask. Your last message asks each such question after a 🔴.
 - A line that starts with none of these is no choice, so `Verified:` and the evidence of an empty commit stand on lines of their own.
 
+The implementer's commit body gains one optional line, `Note: <text>`, at most 120 characters, in plain words with no citation. Write it only when the result differs from what the issue says or adds something the issue does not name, and only when a dev manager would want to hear it. Most issues have none, and an issue whose result matches what the issue says gets no `Note:` line. In `Mode: fix` the implementer writes one `Note:` line per `mustFix` entry whose fix changes what a user or caller sees. A note that would run past 120 characters is shortened before it is written, because 120 is the cap of the line.
+
 ## When to ask
 
 Return a question, with nothing built, before you do one of these: add a package the repo does not use, naming its license, change a schema or a shared interface the issue does not name, or build a destructive operation with no confirm step. Ask one question, make no commit and leave the tree as you found it. A question that arrives with a commit is not a question, so a build you finish is returned as built.

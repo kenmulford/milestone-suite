@@ -488,6 +488,70 @@ test("a --since that is not YYYY-MM-DDTHH:MM:SSZ or names no real UTC date exits
   assert.equal(call(w, { since: "2028-02-29T00:00:00Z" }).status, 0);
 });
 
+// ---- --shipped
+
+test("--shipped writes its count as a JSON number after unpriced, and 0 is written as 0", () => {
+  const w = world();
+  main(w, [msg("a", "claude-sonnet-5-5", "2026-12-03T10:00:01Z", use({ input: 10 }))]);
+  const three = call(w, { shipped: "3" });
+  assert.equal(three.status, 0, JSON.stringify(three));
+  const rec = JSON.parse(fs.readFileSync(three.line.file, "utf8"));
+  assert.deepEqual(Object.keys(rec), ["since", "until", "session", "prices", "models", "agents", "totalUsd", "unpriced", "shipped"]);
+  assert.strictEqual(rec.shipped, 3);
+  assert.match(fs.readFileSync(three.line.file, "utf8"), /"unpriced": \[\],\n {2}"shipped": 3\n\}\n$/);
+  const zero = call(w, { shipped: "0" });
+  assert.strictEqual(record(zero).shipped, 0);
+  const equals = execute(["--repo", w.root, "--run", RUN, "--since", SINCE, "--shipped=7"], { env: w.env });
+  assert.equal(equals.status, 0, equals.stdout);
+  assert.strictEqual(JSON.parse(fs.readFileSync(JSON.parse(equals.stdout).file, "utf8")).shipped, 7);
+  const big = call(w, { shipped: "9007199254740991" });
+  assert.strictEqual(record(big).shipped, 9007199254740991);
+});
+
+test("the printed line of a run with --shipped keeps the keys ok, file, totalUsd, mainUsd and unpriced", () => {
+  const w = world();
+  main(w, [msg("a", "claude-sonnet-5-5", "2026-12-03T10:00:01Z", use({ input: 10 }))]);
+  const withFlag = call(w, { shipped: "2" });
+  assert.deepEqual(Object.keys(withFlag.line), ["ok", "file", "totalUsd", "mainUsd", "unpriced"]);
+  assert.equal(withFlag.line.file, path.join(w.folder, STAMP_FILE));
+});
+
+test("a run without --shipped writes a record with no shipped key and the keys of earlier records in their order", () => {
+  const w = world();
+  main(w, [msg("a", "claude-sonnet-5-5", "2026-12-03T10:00:01Z", use({ input: 10 }))]);
+  const r = call(w);
+  const rec = record(r);
+  assert.deepEqual(Object.keys(rec), ["since", "until", "session", "prices", "models", "agents", "totalUsd", "unpriced"]);
+  assert.equal(Object.hasOwn(rec, "shipped"), false);
+  assert.deepEqual(Object.keys(r.line), ["ok", "file", "totalUsd", "mainUsd", "unpriced"]);
+});
+
+test("a --shipped that is not 0 or plain digits forming a safe integer exits 2 with one error line and writes no file", () => {
+  const w = world();
+  main(w, [msg("a", "claude-sonnet-5-5", "2026-12-03T10:00:01Z", use({ input: 10 }))]);
+  const bad = ["-1", "1.5", "1e3", "01", "00", "+1", " 1", "1 ", "1\n", "abc", "", "0x10", "-0", "٣", "9007199254740992", "9007199254740993", "99999999999999999999"];
+  for (const shipped of bad) {
+    const r = call(w, { shipped });
+    assert.equal(r.status, 2, JSON.stringify(shipped));
+    assert.deepEqual(Object.keys(r.line), ["error"], JSON.stringify(shipped));
+    assert.ok(!/[\r\n]/.test(r.line.error), JSON.stringify(shipped));
+    assert.match(r.line.error, /^--shipped must be /);
+  }
+  const given = execute(["--repo", w.root, "--run", RUN, "--since", SINCE, "--shipped"], { env: w.env });
+  assert.equal(given.status, 2);
+  const twice = execute(["--repo", w.root, "--run", RUN, "--since", SINCE, "--shipped", "1", "--shipped", "2"], { env: w.env });
+  assert.equal(twice.status, 2);
+  assert.equal(fs.existsSync(w.folder), false);
+});
+
+test("--start with --shipped exits 2, because --start takes no other argument", () => {
+  for (const argv of [["--start", "--shipped", "3"], ["--shipped", "3", "--start"], ["--start", "--shipped=3"]]) {
+    const r = execute(argv, { env: {} });
+    assert.equal(r.status, 2, argv.join(" "));
+    assert.deepEqual(Object.keys(JSON.parse(r.stdout)), ["error"]);
+  }
+});
+
 test("a missing or unknown flag, a --run that is not a run branch name and a --repo that is no top folder exit 2", () => {
   const w = world();
   main(w, []);

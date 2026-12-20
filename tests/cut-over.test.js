@@ -23,12 +23,12 @@ const DESCRIPTIONS = {
 };
 const PLUGINS = Object.keys(DESCRIPTIONS);
 
-// The release of the shipping-link, scope-destination and version-bump patch in driver 2.8.3 and feeder 2.4.1; the next release moves these values.
+// The release of the run summaries in driver 2.9.0 and feeder 2.5.0; the next release moves these values.
 const VERSIONS = {
   "milestone-bootstrapper": "1.4.1",
   "milestone-designer": "1.0.6",
-  "milestone-feeder": "2.4.1",
-  "milestone-driver": "2.8.3",
+  "milestone-feeder": "2.5.0",
+  "milestone-driver": "2.9.0",
   "milestone-coherence-reviewer": "1.1.3",
 };
 
