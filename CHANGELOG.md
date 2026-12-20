@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Run summaries
+
+- Record shipped issues in the cost record and add the shared estimate contract (#345)
+- Render the plan summary block above the Wave lines in `plan-file.js` (#346)
+- Write `milestone-issues.json` from `engine.js brief` (#347)
+- Let the implementer add one plain `Note:` line to a commit body (#348)
+- Print a plan's waves and time estimate with `plan-file.js outline` (#349)
+- Add `engine.js progress` to print the wave board of a run (#350)
+- Add `progress --wait` to report each wave as it completes (#351)
+- Collect commit notes and build the completed summary in `engine.js progress` (#352)
+- Pass the shipped count to the cost record at the end of a run (#353)
+- Write the summary in `plan` and end its last message with it (#354)
+- Print the wave outline when `create` deploys a plan (#355)
+- Show the board and run the wave watcher while the driver builds (#356)
+- Open the driver's final board with the completed summary (#357)
+- Release milestone-feeder 2.5.0 and milestone-driver 2.9.0 with the run summaries (#358)
+
 ## Patch: shipping links, scope destinations and version bumps in driver 2.8.3 and feeder 2.4.1
 
 - Name the shipping pull request on every issue the driver closes (#335)
