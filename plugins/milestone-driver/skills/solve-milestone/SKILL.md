@@ -320,7 +320,7 @@ A spent bound at the fold of a red result runs the halt line of step 9 with the 
 
 ### Step 14
 
-Write `departures.md` by the end rule first. `<sha>` is the local commit `ready` passed. The main session runs it, as the end rules say. Exit 0 goes on to step 15. A non-zero exit reads the pull request once with the view line: `MERGED` goes on to step 15, and anything else is the not-merged line of the red lines, with the pull request left open, no retry and no other form of the merge command.
+Write `departures.md` by the end rule first. `<sha>` is the local commit `ready` passed. The main session runs it, as the end rules say. Before the merge line, read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/progress.md` with the Read tool and run the save line of its `## Final board` section, because the merge deletes the run branch. Exit 0 goes on to step 15. A non-zero exit reads the pull request once with the view line: `MERGED` goes on to step 15, and anything else is the not-merged line of the red lines, with the pull request left open, no retry and no other form of the merge command.
 
 `gh pr merge "<pr>" --squash --delete-branch --match-head-commit "<sha>"`
 
@@ -328,7 +328,7 @@ Write `departures.md` by the end rule first. `<sha>` is the local commit `ready`
 
 ### Step 15
 
-Write `departures.md` by the end rule first. Run the save line and the status line of step 8. Any line of the status output means tracked changes are left: print `Tracked changes remain, so no switch and no pull: <files>.` and skip to the close-out. Otherwise run the switch and pull lines. A failed pull is one line, `git pull --ff-only failed: <first line of its error>`, and the run goes on. Then read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/close-out.md` with the Read tool and follow it with the values of this run. Its Trello step reads `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/trello.md` only when `integrations.trello.boardId` is set in the profile.
+Write `departures.md` by the end rule first. On an empty range, read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/progress.md` with the Read tool and run the save line of its `## Final board` section before the close-out, because the close-out deletes the run branch. Run the save line and the status line of step 8. Any line of the status output means tracked changes are left: print `Tracked changes remain, so no switch and no pull: <files>.` and skip to the close-out. Otherwise run the switch and pull lines. A failed pull is one line, `git pull --ff-only failed: <first line of its error>`, and the run goes on. Then read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/close-out.md` with the Read tool and follow it with the values of this run. Write `filed: <k>:<n>` into the text of the task item of this step for each coherence issue that step 4 of `close-out.md` files, with `<n>` the number at the end of the URL it printed, because a value held only in context is lost at compaction. Its Trello step reads `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/trello.md` only when `integrations.trello.boardId` is set in the profile.
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" save --run "<run branch>" --repo "<root>"`
 
@@ -340,13 +340,13 @@ Write `departures.md` by the end rule first. Run the save line and the status li
 
 ### Step 16
 
-Write `departures.md` by the end rule first. The line below prints `left`, `unmerged`, `lock` and `failed`. Leave out `--run "<run branch>"` when `state` printed no run branch. Print one line with the lock outcome and the names in `failed`, and keep `left` for the board. Then read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-end.md` with the Read tool and follow it with `unmerged` and the `unmerged work:` text of the task item of step 7, after the lock line and before step 17. An exit other than 0 is the line `Clean failed: <line>` in place of the lock line, and `run-end.md` still runs with the `unmerged work:` text alone, because a failed `clean` loses only `unmerged`, which the task item names as well. Step 17 runs after it.
+Write `departures.md` by the end rule first. When the run branch still exists, read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/progress.md` with the Read tool and run the save line of its `## Final board` section before `clean`, because a run that stops earlier reaches only this step. The line below prints `left`, `unmerged`, `lock` and `failed`. Leave out `--run "<run branch>"` when `state` printed no run branch. Print one line with the lock outcome and the names in `failed`, and keep `left` for the board. Then read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-end.md` with the Read tool and follow it with `unmerged` and the `unmerged work:` text of the task item of step 7, after the lock line and before step 17. An exit other than 0 is the line `Clean failed: <line>` in place of the lock line, and `run-end.md` still runs with the `unmerged work:` text alone, because a failed `clean` loses only `unmerged`, which the task item names as well. Step 17 runs after it.
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" clean --run "<run branch>" --repo "<root>"`
 
 ### Step 17
 
-Call the PushNotification tool once with the outcome and the number of red lines, then print the final board as the last message, because text before a tool call is not the last message and the board asks the questions. A PushNotification that fails is one line before the board. The run ends there.
+Read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/progress.md` with the Read tool and run the board line of its `## Final board` section first, so its `lines` open the board. Call the PushNotification tool once with the outcome and the number of red lines, then print the final board as the last message, because text before a tool call is not the last message and the board asks the questions. A PushNotification that fails is one line before the board. The run ends there.
 
 ## Entries
 
@@ -481,8 +481,8 @@ Each line below is printed alone on its line. `<line>` is the `stop`, `error` or
 
 Call the PushNotification tool first, then print these lines in this order, each starting with its words and holding agent text folded to one line. The board is the last message, and the last message asks each question after a red marker.
 
-- `Run: <run branch>, <outcome>.` with the outcome one of `merged as pull request #<pr>`, `no pull request, empty range`, `halted before the PR` or `stopped at step <n>`.
-- One line for every issue with its state, from the line below and the facts of the run: `#<n> shipped.`, `#<n> built, not merged.`, `#<n> parked.`, `#<n> blocked.`, `#<n> held, depends on #<m>.`, `#<n> outside.`, `#<n> not triaged.` or `#<n> not built.`
+- `Run: <run branch>, <outcome>.` with the outcome one of `merged as pull request #<pr>`, `no pull request, empty range`, `halted before the PR` or `stopped at step <n>`. Right after it, print each entry of `lines` of the step 17 board line, one to a line and as returned, and add no text of the session's own, because `progress` folds and caps each line before it returns them. A `lines` that is empty prints nothing between this line and the next.
+- One line for every issue with its state, from the line below and the facts of the run: `#<n> shipped.`, `#<n> built, not merged.`, `#<n> parked.`, `#<n> blocked.`, `#<n> held, depends on #<m>.`, `#<n> outside.`, `#<n> not triaged.` or `#<n> not built.` Read `<run folder>/milestone.md` with the Read tool: when it holds a `- Wave` line and the summary printed, `#<n> shipped.` is printed for no issue, because the waves already show the shipped issues, and every other line is as before. A `solve-issue` run, a milestone with no `- Wave` line, a missing `milestone.md` and a skipped summary keep `#<n> shipped.` for every shipped issue, because no wave line shows it.
 
   `gh api "repos/{owner}/{repo}/issues?milestone=<number>&state=all&per_page=100" --paginate --jq '.[] | select(has("pull_request") | not) | {number, state: (.state | ascii_upcase), labels: [.labels[].name]}'`
 

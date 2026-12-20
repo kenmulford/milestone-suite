@@ -942,6 +942,8 @@ const PROGRESS_REF = "${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/pr
 const PROGRESS_LAUNCH = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" progress --run "<run branch>" --launched "<n>,<n>" --repo "<root>"';
 const PROGRESS_WAIT = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" progress --run "<run branch>" --wait --repo "<root>"';
 const PROGRESS_REVIEW = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" progress --run "<run branch>" --repo "<root>"';
+const PROGRESS_SAVE = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" progress --run "<run branch>" --final --repo "<root>"';
+const PROGRESS_BOARD = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" progress --run "<run branch>" --final --filed "<k>:<n>,<k>:<n>" --shipped "<n>,<n>" --repo "<root>"';
 const SKIPPED = "Summary skipped: <reason>";
 const NEXT = "Next: review and checks";
 const P = fs.existsSync(PROGRESS_FILE) ? read(PROGRESS_FILE) : "";
@@ -950,7 +952,7 @@ const progressSection = (name) => {
   return sectionOf(P, name);
 };
 
-test("progress.md is a new reference file with the sections Launch, Watcher and Review turn, in plain UTF-8 with LF ends and no em dash, and SKILL.md holds no copy of its lines or headings", () => {
+test("progress.md is a new reference file with the sections Launch, Watcher, Review turn and Final board, in plain UTF-8 with LF ends and no em dash, and SKILL.md holds no copy of its lines or of the first three headings", () => {
   assert.ok(fs.existsSync(PROGRESS_FILE), "references/progress.md exists");
   const raw = fs.readFileSync(PROGRESS_FILE);
   assert.notEqual(raw[0], 0xef, "a BOM");
@@ -958,18 +960,20 @@ test("progress.md is a new reference file with the sections Launch, Watcher and 
   assert.ok(raw.toString("utf8").endsWith("\n"), "a final line feed");
   assert.ok(!raw.toString("utf8").includes("\u2014"), "an em dash");
   assert.ok(!fs.existsSync(path.join(PLUGIN, "skills", "solve-milestone", "progress.md")), "progress.md is not beside SKILL.md");
-  assert.deepEqual(P.split("\n").filter((l) => l.startsWith("## ")), ["## Launch", "## Watcher", "## Review turn"]);
+  assert.deepEqual(P.split("\n").filter((l) => l.startsWith("## ")), ["## Launch", "## Watcher", "## Review turn", "## Final board"]);
   const lines = M.body.split("\n");
+  // The final board of SKILL.md has its own `## Final board` heading, so only the three older headings are checked there.
   for (const heading of ["## Launch", "## Watcher", "## Review turn"]) assert.ok(!lines.includes(heading), `SKILL.md holds ${heading}`);
-  for (const line of [PROGRESS_LAUNCH, PROGRESS_WAIT, PROGRESS_REVIEW]) assert.ok(!spansOf(M.body).includes(line), `SKILL.md holds ${line}`);
+  for (const line of [PROGRESS_LAUNCH, PROGRESS_WAIT, PROGRESS_REVIEW, PROGRESS_SAVE, PROGRESS_BOARD]) assert.ok(!spansOf(M.body).includes(line), `SKILL.md holds ${line}`);
   assert.ok(!spansOf(M.body).some((s) => s.includes(" progress --run ")), "SKILL.md holds a progress line");
 });
 
-test("the three progress lines stand in their sections byte for byte, and each passes only flags progress.js knows and --repo \"<root>\"", () => {
-  assert.deepEqual(shellLines(P), [PROGRESS_LAUNCH, PROGRESS_WAIT, PROGRESS_REVIEW]);
+test("the five progress lines stand in their sections byte for byte, and each passes only flags progress.js knows and --repo \"<root>\"", () => {
+  assert.deepEqual(shellLines(P), [PROGRESS_LAUNCH, PROGRESS_WAIT, PROGRESS_REVIEW, PROGRESS_SAVE, PROGRESS_BOARD]);
   assert.deepEqual(shellLines(progressSection("Launch")), [PROGRESS_LAUNCH]);
   assert.deepEqual(shellLines(progressSection("Watcher")), [PROGRESS_WAIT]);
   assert.deepEqual(shellLines(progressSection("Review turn")), [PROGRESS_REVIEW]);
+  assert.deepEqual(shellLines(progressSection("Final board")), [PROGRESS_SAVE, PROGRESS_BOARD]);
   for (const line of shellLines(P)) {
     assert.ok(line.includes('--repo "<root>"'), line);
     const values = Object.fromEntries([...line.matchAll(/<([^<>]+)>/g)].map((m) => [m[1], m[1] === "root" ? ROOT : "1"]));
@@ -978,7 +982,7 @@ test("the three progress lines stand in their sections byte for byte, and each p
     assert.match(out.stdout + out.stderr, /unknown (flag|argument) --zzz/, `${line} -> ${out.stdout}${out.stderr}`);
   }
   const progressFlags = read(path.join(PLUGIN, "scripts", "engine", "progress.js"));
-  for (const flag of ["run", "launched", "wait", "repo"]) assert.ok(progressFlags.includes(`"${flag}"`), flag);
+  for (const flag of ["run", "launched", "wait", "final", "filed", "shipped", "repo"]) assert.ok(progressFlags.includes(`"${flag}"`), flag);
 });
 
 test("no line of progress.md starts with the red marker, and the only lines the session writes are the skipped line and the next line", () => {
@@ -1059,4 +1063,134 @@ test("steps 5, 6 and 9 and solve-issue point to progress.md in sentences that ex
   assert.ok(M.text.replace(/\n$/, "").split("\n").length < 500, "SKILL.md stays under 500 lines");
   assert.equal(TABLE.rows.length, 17);
   assert.ok(!TABLE.rows.some((r) => r.join(" ").includes("progress")), "no table cell names progress");
+});
+
+const FINAL_READ = (what) => `read \`${PROGRESS_REF}\` with the Read tool and run the ${what} line of its \`## Final board\` section`;
+const SENT14 = `Before the merge line, ${FINAL_READ("save")}, because the merge deletes the run branch.`;
+const SENT15 = `On an empty range, ${FINAL_READ("save")} before the close-out, because the close-out deletes the run branch.`;
+const FILED15 = "Write `filed: <k>:<n>` into the text of the task item of this step for each coherence issue that step 4 of `close-out.md` files, with `<n>` the number at the end of the URL it printed, because a value held only in context is lost at compaction.";
+const SENT16 = `When the run branch still exists, ${FINAL_READ("save")} before \`clean\`, because a run that stops earlier reaches only this step.`;
+const SENT17 = `${FINAL_READ("board").replace(/^read/, "Read")} first, so its \`lines\` open the board.`;
+const RUN_BULLET = "Right after it, print each entry of `lines` of the step 17 board line, one to a line and as returned, and add no text of the session's own, because `progress` folds and caps each line before it returns them. A `lines` that is empty prints nothing between this line and the next.";
+const SHIPPED_BULLET = "Read `<run folder>/milestone.md` with the Read tool: when it holds a `- Wave` line and the summary printed, `#<n> shipped.` is printed for no issue, because the waves already show the shipped issues, and every other line is as before. A `solve-issue` run, a milestone with no `- Wave` line, a missing `milestone.md` and a skipped summary keep `#<n> shipped.` for every shipped issue, because no wave line shows it.";
+const ISSUE_BULLET = "- The final board prints the two sections `Changed from the plan:` and `Added during the build:` of the summary and no goal or waves, because an `issue/` run branch has no waves, and keeps `#<n> shipped.` for its one issue.";
+
+test("progress.md ends with a Final board section that holds the save line and the board line byte for byte, and progress.js accepts both", () => {
+  const sections = P.split("\n").filter((l) => l.startsWith("## "));
+  assert.equal(sections.at(-1), "## Final board");
+  assert.equal(sections.filter((s) => s === "## Final board").length, 1);
+  const board = progressSection("Final board");
+  assert.deepEqual(spansOf(board), [PROGRESS_SAVE, PROGRESS_BOARD]);
+  for (const line of [PROGRESS_SAVE, PROGRESS_BOARD]) {
+    const values = { "run branch": "milestone-1", root: ROOT, k: "1", n: "1" };
+    const out = runLine(line, values, { cwd: ROOT, env: process.env, pluginRoot: PLUGIN });
+    // The run folder of milestone 1 does not exist, so the call stops on that and not on its arguments.
+    assert.equal(out.status, 1, `${line} -> ${out.stdout}${out.stderr}`);
+    assert.match(out.stdout, /run folder is missing/, `${line} -> ${out.stdout}${out.stderr}`);
+    assert.ok(!/unknown flag|needs |cannot be used|is required|takes no value/.test(out.stdout + out.stderr), `${line} -> ${out.stdout}${out.stderr}`);
+  }
+});
+
+test("progress.md Final board states the rules of the save line, the board line, the flags, the skipped line and the red marker once", () => {
+  const board = progressSection("Final board");
+  contains(board, [
+    "Steps 14, 15, 16 and 17 of `SKILL.md` each read this file with the Read tool before their `progress` line, because an entry at step 15 runs no earlier step and a file read before compaction is lost with it.",
+    "because the merge of step 14 and the close-out on an empty range at step 15 delete the run branch and a run that stops earlier reaches only step 16",
+    "- The save line prints nothing of its result, because `progress` saves the done issues and the notes to `progress.json` on each call and the board line reads them back after the run branch is gone.",
+    "- The board line runs at step 17 before the PushNotification, and its `lines` open the final board right after the `Run:` line, as the `Run:` bullet of `SKILL.md` says.",
+    "- Each `filed: <k>:<n>` entry of the task item of step 15 goes into one `--filed` value joined by commas, with `<k>` the number of the finding as `close-out.md` counts it from 1 and `<n>` the number of the issue it filed. A finding that close-out skips because its title exists prints no number and is not passed, and a run that filed none leaves `--filed` out.",
+    "- A run that entered at step 15 passes the shipped issues of close-out as `--shipped \"<n>,<n>\"`, so the sections hold what GitHub shows when no `progress.json` was saved, and a run that entered earlier leaves `--shipped` out, because its `progress.json` holds them.",
+    "- With no run branch from `state`, no `progress` line runs and the board prints `Summary skipped: no run branch`, as `run-end.md` does for the cost record.",
+    "- The failure rule above holds for each `progress` line of steps 14 to 17, a save line included: a failure to make one prints one line with no red marker, `Summary skipped: <reason>`, and the run goes on, because the end rule would show a failed command as a red line. A failed board line prints that line in place of `lines`, and a run folder of an earlier driver version, which holds no `milestone-issues.json`, makes a `--final` call exit 1, so its board prints the skipped line and the per-issue line for every issue, which is the discovery path for an existing run.",
+    "- The summary is skipped when no board line ran or the board line failed, and the per-issue line then stays for every issue, shipped ones included, because no wave line shows them. A failed save line alone skips nothing more, because the board line reads what earlier calls saved.",
+    "- No summary line starts with \u{1F534}, because that marker means a person must act, and the `lines` print as returned because `progress` strips a leading \u{1F534} before it returns them.",
+  ]);
+  ascending(board, [
+    "Steps 14, 15, 16 and 17 of `SKILL.md` each read this file",
+    `\`${PROGRESS_SAVE}\``,
+    `\`${PROGRESS_BOARD}\``,
+    "- The save line prints nothing of its result",
+    "- The board line runs at step 17",
+    "- Each `filed: <k>:<n>` entry",
+    "- A run that entered at step 15 passes",
+    "- With no run branch from `state`",
+    "- The failure rule above holds",
+    "- The summary is skipped when",
+    "- No summary line starts with",
+  ]);
+  for (const line of P.split("\n")) assert.ok(!line.trimStart().startsWith(RED), `a line starts with the marker: ${line}`);
+  assert.ok(!board.includes("\u2014"), "an em dash");
+  // The session still writes only the skipped line and the next line of its own, so the new section adds no text line.
+  assert.deepEqual([...new Set(spansOf(P).filter((s) => !/^node /.test(s)))].sort(), [NEXT, SKIPPED].sort());
+});
+
+test("steps 14, 15, 16 and 17 read progress.md and run their progress line in sentences that extend existing lines, in the order the brief fixes", () => {
+  const lineOf = (text, sentence) => {
+    const found = text.split("\n").filter((l) => l.includes(sentence));
+    assert.equal(found.length, 1, `exactly one line holds: ${sentence}`);
+    return found[0];
+  };
+
+  const fourteen = stepOf(M.body, 14);
+  const line14 = lineOf(fourteen, SENT14);
+  assert.ok(line14.startsWith("Write `departures.md` by the end rule first."), "step 14 sentence extends the first line");
+  ascending(fourteen, ["Write `departures.md` by the end rule first.", "The main session runs it, as the end rules say.", SENT14, "Exit 0 goes on to step 15."]);
+  assert.ok(fourteen.indexOf(SENT14) < fourteen.indexOf(`\`${MERGE}\``), "the save line runs before the merge line");
+
+  const fifteen = stepOf(M.body, 15);
+  const line15 = lineOf(fifteen, SENT15);
+  assert.ok(line15.startsWith("Write `departures.md` by the end rule first."), "step 15 sentence extends the first line");
+  ascending(fifteen, ["Write `departures.md` by the end rule first.", SENT15, "Run the save line and the status line of step 8.", "Then read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/close-out.md`", FILED15, "Its Trello step reads"]);
+  assert.equal(lineOf(fifteen, FILED15), line15, "the filed sentence extends the same line");
+
+  const sixteen = stepOf(M.body, 16);
+  const line16 = lineOf(sixteen, SENT16);
+  assert.ok(line16.startsWith("Write `departures.md` by the end rule first."), "step 16 sentence extends the first line");
+  ascending(sixteen, ["Write `departures.md` by the end rule first.", SENT16, "The line below prints `left`, `unmerged`, `lock` and `failed`."]);
+
+  const seventeen = stepOf(M.body, 17);
+  const line17 = lineOf(seventeen, SENT17);
+  ascending(seventeen, [SENT17, "Call the PushNotification tool once with the outcome", "then print the final board as the last message", "because text before a tool call is not the last message and the board asks the questions"]);
+  assert.ok(line17.includes("Call the PushNotification tool once"), "step 17 sentence extends the one line");
+
+  // A progress line is named by its section and never typed into a step, so the steps keep their code spans.
+  assert.deepEqual(spansOf(fourteen), [MERGE, 'gh pr view "<pr>" --json state --jq .state']);
+  assert.deepEqual(spansOf(sixteen), ['node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" clean --run "<run branch>" --repo "<root>"']);
+  assert.ok(!spansOf(M.body).some((s) => s.includes("--final")), "SKILL.md holds no --final line");
+  assert.ok(!fourteen.includes("--final") && !fifteen.includes("--final") && !sixteen.includes("--final") && !seventeen.includes("--final"));
+  for (const text of [fourteen, fifteen, sixteen, seventeen]) for (const l of text.split("\n")) assert.ok(!l.trimStart().startsWith(RED), `a line starts with the marker: ${l}`);
+  assert.ok(M.text.replace(/\n$/, "").split("\n").length <= 496, "SKILL.md adds no line");
+  const first = M.body.slice(0, M.body.indexOf("\n## Values\n"));
+  assert.ok(first.length <= 15000, `${first.length} characters before ## Values`);
+  assert.equal(TABLE.rows.length, 17);
+  assert.ok(!TABLE.rows.some((r) => r.join(" ").includes("--final")), "no table cell names a progress line");
+});
+
+test("the final board prints the lines after the Run line and drops the shipped line only under a wave, and every other bullet keeps its place", () => {
+  const board = sectionOf(M.body, "Final board");
+  const bullets = board.split("\n").filter((l) => l.startsWith("- "));
+  assert.equal(bullets.length, 10, "the final board holds the same ten bullets");
+  const run = bullets[0];
+  assert.ok(run.startsWith("- `Run: <run branch>, <outcome>.` with the outcome one of `merged as pull request #<pr>`, `no pull request, empty range`, `halted before the PR` or `stopped at step <n>`."), run);
+  assert.ok(run.endsWith(` ${RUN_BULLET}`), "the Run bullet ends with the sentences");
+  const per = bullets[1];
+  assert.ok(per.startsWith("- One line for every issue with its state, from the line below and the facts of the run: `#<n> shipped.`, `#<n> built, not merged.`, `#<n> parked.`, `#<n> blocked.`, `#<n> held, depends on #<m>.`, `#<n> outside.`, `#<n> not triaged.` or `#<n> not built.`"), per);
+  assert.ok(per.endsWith(` ${SHIPPED_BULLET}`), "the per-issue bullet ends with the sentences");
+  assert.ok(bullets[2].startsWith("- Print the notices"));
+  assert.ok(board.includes("Call the PushNotification tool first, then print these lines in this order"));
+  assert.ok(!run.includes(RED) && !per.includes(RED), "the two bullets hold no red marker");
+});
+
+test("solve-issue prints the two sections of the summary through one new bullet beside the one that lists its issue", () => {
+  const diff = sectionOf(I.body, "Differences");
+  const bullets = diff.split("\n").filter((l) => l.startsWith("- "));
+  const at = bullets.findIndex((b) => b.startsWith("- The board lists the one issue"));
+  assert.ok(at >= 0, "the bullet that lists the one issue stays");
+  assert.equal(bullets[at], "- The board lists the one issue, from `gh issue view \"<issue>\" --json state,labels`, and no milestone line.");
+  assert.equal(bullets[at + 1], ISSUE_BULLET);
+  assert.equal(bullets.length - 1, at + 1, "the new bullet is the last of the section");
+  assert.equal(bullets.filter((b) => b === ISSUE_BULLET).length, 1);
+  assert.ok(!I.text.includes("progress.md"), "solve-issue names no file, because it reads the table of solve-milestone");
+  assert.ok(!ISSUE_BULLET.includes(RED));
+  assert.ok(I.text.replace(/\n$/, "").split("\n").length < 500, "SKILL.md stays under 500 lines");
 });

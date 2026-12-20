@@ -1,6 +1,6 @@
 # Progress
 
-Step 5, step 6 and step 9 of `solve-milestone` and `solve-issue` read this file. It holds the board and the watcher that show how far a run is while `build` works, and its rules stand here because `SKILL.md` stays under 500 lines. A summary gates nothing, so a failed `progress` line prints the skipped line below and the run goes on, with no red marker, because that marker means a person must act and a summary asks for nothing:
+Steps 5, 6, 9 and 14 to 17 of `solve-milestone` and `solve-issue` read this file. It holds the board and the watcher that show how far a run is while `build` works and the summary that opens the final board, and its rules stand here because `SKILL.md` stays under 500 lines. A summary gates nothing, so a failed `progress` line prints the skipped line below and the run goes on, with no red marker, because that marker means a person must act and a summary asks for nothing:
 
 `Summary skipped: <reason>`
 
@@ -42,3 +42,20 @@ The last message of that turn holds, after its last tool call, the 🔴 lines th
 `Next: review and checks`
 
 A failed `progress` line in that turn, a missing `progress.json` of a run that entered at step 8 included, prints `Summary skipped: <reason>` in place of the lines, and `Next: review and checks` still follows it.
+
+## Final board
+
+Steps 14, 15, 16 and 17 of `SKILL.md` each read this file with the Read tool before their `progress` line, because an entry at step 15 runs no earlier step and a file read before compaction is lost with it. The save line below writes the done issues and the notes of the run to `progress.json`, and the board line reads them back after the run branch is gone, because the merge of step 14 and the close-out on an empty range at step 15 delete the run branch and a run that stops earlier reaches only step 16. `<k>` is the number of a coherence finding and `<n>` the number of an issue:
+
+`node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" progress --run "<run branch>" --final --repo "<root>"`
+
+`node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" progress --run "<run branch>" --final --filed "<k>:<n>,<k>:<n>" --shipped "<n>,<n>" --repo "<root>"`
+
+- The save line prints nothing of its result, because `progress` saves the done issues and the notes to `progress.json` on each call and the board line reads them back after the run branch is gone.
+- The board line runs at step 17 before the PushNotification, and its `lines` open the final board right after the `Run:` line, as the `Run:` bullet of `SKILL.md` says.
+- Each `filed: <k>:<n>` entry of the task item of step 15 goes into one `--filed` value joined by commas, with `<k>` the number of the finding as `close-out.md` counts it from 1 and `<n>` the number of the issue it filed. A finding that close-out skips because its title exists prints no number and is not passed, and a run that filed none leaves `--filed` out.
+- A run that entered at step 15 passes the shipped issues of close-out as `--shipped "<n>,<n>"`, so the sections hold what GitHub shows when no `progress.json` was saved, and a run that entered earlier leaves `--shipped` out, because its `progress.json` holds them.
+- With no run branch from `state`, no `progress` line runs and the board prints `Summary skipped: no run branch`, as `run-end.md` does for the cost record.
+- The failure rule above holds for each `progress` line of steps 14 to 17, a save line included: a failure to make one prints one line with no red marker, `Summary skipped: <reason>`, and the run goes on, because the end rule would show a failed command as a red line. A failed board line prints that line in place of `lines`, and a run folder of an earlier driver version, which holds no `milestone-issues.json`, makes a `--final` call exit 1, so its board prints the skipped line and the per-issue line for every issue, which is the discovery path for an existing run.
+- The summary is skipped when no board line ran or the board line failed, and the per-issue line then stays for every issue, shipped ones included, because no wave line shows them. A failed save line alone skips nothing more, because the board line reads what earlier calls saved.
+- No summary line starts with 🔴, because that marker means a person must act, and the `lines` print as returned because `progress` strips a leading 🔴 before it returns them.

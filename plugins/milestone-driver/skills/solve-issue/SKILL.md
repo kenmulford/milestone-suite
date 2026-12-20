@@ -19,6 +19,7 @@ description: This skill should be used when the user types "/milestone-driver:so
 - Where a red line holds `<number>`, the halt line and the second title line, the line is printed as it is and `<number>` is the issue number, because the brief fixes that text.
 - Steps 3 and 4 triage the one issue, and the `brief` and `build` lines are those of `solve-milestone`, which pass `--run "<run branch>"`.
 - The board lists the one issue, from `gh issue view "<issue>" --json state,labels`, and no milestone line.
+- The final board prints the two sections `Changed from the plan:` and `Added during the build:` of the summary and no goal or waves, because an `issue/` run branch has no waves, and keeps `#<n> shipped.` for its one issue.
 
 ## Epic parents
 
