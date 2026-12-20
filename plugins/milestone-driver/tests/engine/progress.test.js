@@ -81,11 +81,11 @@ test("progress.js and its tests require Node built-ins and the plugin's own scri
   }
 });
 
-test("a launch prints the board as one JSON line with only lines, and makes no GitHub call", T, () => {
+test("a launch prints the board as one JSON line with the lines and watch, and makes no GitHub call", T, () => {
   const { w } = setup({ messages: [trailer(1), trailer(2), trailer(3)] });
   const { r, stub } = call(w, ["--run", BASE, "--launched", "1,2,3,4,5,6"]);
   const out = S.parsed(r);
-  assert.deepEqual(Object.keys(out), ["lines"]);
+  assert.deepEqual(Object.keys(out), ["lines", "watch"]);
   assert.deepEqual(out.lines, [
     `${DONE} Wave 1 (2 issues): helper classes`,
     `${ARROW} Wave 2 (1 of 2 issues): statement view models`,
@@ -336,6 +336,7 @@ test("a run branch issue/<n> prints no lines and still writes progress.json", T,
   const record = recordOf(folder);
   assert.deepEqual([record.launched, record.reported, record.done, record.notes], [[5], [], [5], []]);
   assert.deepEqual(linesOf(w, ["--run", ISSUE_BRANCH]), []);
+  assert.equal(board(w, ["--run", ISSUE_BRANCH]).watch, false);
 });
 
 test("a run branch that does not exist, a missing run folder and a missing or linked milestone.md each stop with no file written", T, () => {
@@ -442,7 +443,6 @@ test("a missing --run, a value that is no run branch, an unknown flag, an extra 
     [["--run"], /--run needs a run branch/],
     [["--run", "main"], /--run needs a run branch/],
     [["--run", "milestone-6/x"], /--run needs a run branch/],
-    [["--run", BASE, "--wait"], /unknown flag --wait/],
     [["--run", BASE, "--final"], /unknown flag --final/],
     [["--run", BASE, "extra"], /unexpected argument extra/],
     [["--run", BASE, "--run", BASE], /--run given twice/],
