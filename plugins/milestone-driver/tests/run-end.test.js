@@ -133,6 +133,20 @@ test("the cost line passes only flags cost.js knows and stands in the form its r
   assert.ok(fs.readFileSync(path.join(PLUGIN, "scripts", "cost.js"), "utf8").includes('const FLAGS = ["repo", "run", "since", "shipped"];'));
 });
 
+test("the cost line appends --shipped only for a run that began with no folded issue and shipped a counted issue, in its own span", () => {
+  const flag = '`--shipped "<shipped>"`';
+  for (const s of [
+    'Append `--shipped "<shipped>"` after `--since "<since>"` only when the text of the step 1 task item holds `folded: none` and `<shipped>` matches `^[1-9][0-9]*$`',
+    "`<shipped>` is the count of the issues that step 1 of `close-out.md` lists as shipped, each once and without an issue it lists as outside this run, because `<n>` above is an issue number and not a count",
+    "A run that shipped nothing, ended before the close-out, or whose close-out listed no shipped issue appends no `--shipped`, so its record has no `shipped` key and the estimate never sees it",
+    "A run whose first `brief` of step 3 listed a folded issue wrote no `folded: none`, and neither did a run that entered at step 8, 10 or 15, which ran no step 3, or one that began under an earlier driver version",
+  ]) assert.ok(COST_SECTION.includes(s), s);
+  assert.ok(COST_SECTION.includes(flag), "--shipped stands in its own inline code span");
+  assert.ok(COST_SECTION.indexOf(flag) > COST_SECTION.indexOf(`\`${COST}\``));
+  assert.ok(!spansOf(RUN_END).some((s) => s.includes("--shipped")), "no script line carries --shipped, so the cost line is the one cost.js line");
+  assert.equal(spansOf(RUN_END).filter((s) => s.includes("cost.js")).length, 1);
+});
+
 const jqFound = spawnSync("jq", ["--version"], { encoding: "utf8" }).status === 0;
 
 test("the view line's jq prints the state and the label names", { skip: !jqFound && "jq is not installed" }, () => {

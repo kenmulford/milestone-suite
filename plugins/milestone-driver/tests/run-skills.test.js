@@ -720,6 +720,11 @@ const contains = (text, strings) => {
 const TRIAGE = read(path.join(PLUGIN, "skills", "triage", "SKILL.md"));
 const CLOSE = read(path.join(PLUGIN, "skills", "solve-milestone", "references", "close-out.md"));
 
+test("step 3 writes folded: none beside since when the first brief lists no folded issue, and adds no line to SKILL.md", () => {
+  contains(stepOf(M.body, 3), ["When `folded` of the first `brief` of this step is `[]`, the run writes `folded: none` into the text of the step 1 task item beside `since`, because a value held only in context is lost at compaction"]);
+  assert.ok(M.body.split("\n").length < 500, "SKILL.md stays under 500 lines");
+});
+
 test("triage, remediation, parking, label removal and build leave out the folded issues, because build refuses one", () => {
   contains(stepOf(M.body, 3), ["`issues` in that file and in steps 4 and 5 means the `issues` of the brief without each number its `folded` lists, because a folded issue is built already and `build` refuses it"]);
   contains(itemOf(stepOf(M.body, 5), 5), ["that its `folded` does not list"]);
