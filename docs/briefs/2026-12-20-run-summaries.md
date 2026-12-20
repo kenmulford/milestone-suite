@@ -67,8 +67,8 @@ Total issues: 6
 Estimated time: about 1 to 2.5 hours
 ```
 
-- When `create` starts the driver in the same turn, it skips the block, because the driver's first board in section 3 shows the same lines.
-- A manifest or a plan with repo groups prints one block per milestone, under its title or its repo.
+- `create` always prints the block, also when it starts the driver in the same turn, because a driver run that ends before `build` prints no board.
+- A manifest or a plan with repo groups prints one block per milestone, under its title or its repo. The block of a repo other than the home repo has no estimate line, because that repo's run records are not on hand.
 
 **The estimate** comes from the repo's own runs, because the time per issue differs widely between repos and runs. Ken's recorded runs of 3 or more issues have a median near 20 minutes per issue, with the middle half at about 10 to 30.
 
