@@ -80,6 +80,111 @@ test("issues.json lists the open issues of the latest call, so an issue that lef
   assert.ok(fs.existsSync(path.join(second.runFolder, "issue-6.md")));
 });
 
+const listed = (folder) => JSON.parse(read(folder, "milestone-issues.json"));
+const MIXED = [
+  issue(9, { title: "Nine" }),
+  issue(7, { state: "closed", state_reason: "not_planned", title: "Seven" }),
+  issue(8, { state: "closed", state_reason: "completed", title: "A\nB C\rD" }),
+  issue(10, { state: "closed", title: "Ten" }),
+  issue(11, { state: "closed", state_reason: null, title: "Eleven" }),
+  issue(12, { state: "closed", state_reason: 5, title: "Twelve" }),
+  issue(13, { state: "closed", state_reason: { reason: "completed" }, title: "Thirteen" }),
+  issue(14, { title: "Parent", labels: labels("MD-Epic") }),
+  issue(15, { title: "A pull request", pull_request: { url: "x" } }),
+  issue(16, { title: "Sixteen", state_reason: "reopened" }),
+];
+
+test("milestone-issues.json lists every issue of the list, open and closed, ascending, with a one-line title and a null state_reason unless GitHub gives a string", T, () => {
+  const w = world();
+  const { r, stub } = brief(w, { issues: MIXED });
+  const out = S.parsed(r);
+  assert.equal(
+    read(out.runFolder, "milestone-issues.json"),
+    `${JSON.stringify(
+      [
+        { number: 7, title: "Seven", state: "closed", state_reason: "not_planned" },
+        { number: 8, title: "A B C D", state: "closed", state_reason: "completed" },
+        { number: 9, title: "Nine", state: "open", state_reason: null },
+        { number: 10, title: "Ten", state: "closed", state_reason: null },
+        { number: 11, title: "Eleven", state: "closed", state_reason: null },
+        { number: 12, title: "Twelve", state: "closed", state_reason: null },
+        { number: 13, title: "Thirteen", state: "closed", state_reason: null },
+        { number: 16, title: "Sixteen", state: "open", state_reason: "reopened" },
+      ],
+      null,
+      2,
+    )}\n`,
+  );
+  assert.ok(!names(out).includes("milestone-issues.json"), "a record of the run is no file of the brief for an agent");
+  assert.deepEqual(out.issues.map((i) => i.number), [9, 16]);
+  const closed = [7, 8, 10, 11, 12, 13];
+  const named = stub.argv().filter((a) => a.some((part) => closed.some((n) => new RegExp(`issues/${n}(?:/|$)|number=${n}$`).test(String(part)))));
+  assert.deepEqual(named, [], "no gh call names a closed issue");
+});
+
+test("a milestone whose list holds no issue writes an empty array, and one with only closed issues lists them", T, () => {
+  const w = world();
+  assert.equal(read(ok(w, { issues: [] }).runFolder, "milestone-issues.json"), "[]\n");
+  const out = ok(w, { issues: [issue(5, { state: "closed", state_reason: "completed" })] });
+  assert.deepEqual(listed(out.runFolder), [{ number: 5, title: "issue 5", state: "closed", state_reason: "completed" }]);
+});
+
+test("--milestone, --issue and --run issue/<n>-<slug> write milestone-issues.json in their run folder, and an issue run lists the one issue, closed or open", T, () => {
+  const w = world({ branch: false });
+  w.git("branch", "issue/5-five", "origin/main");
+  const viaMilestone = ok(w, { issues: MIXED.slice(0, 3) }, ["--milestone", "6"]);
+  assert.equal(viaMilestone.runFolder, triage(w));
+  assert.deepEqual(listed(triage(w)).map((i) => i.number), [7, 8, 9]);
+  const closedFive = issue(5, { state: "closed", state_reason: "not_planned", title: "Five" });
+  const viaIssue = ok(w, { single: closedFive, issues: [] }, ["--issue", "5"]);
+  assert.equal(viaIssue.runFolder, triage(w, 5));
+  assert.deepEqual(listed(triage(w, 5)), [{ number: 5, title: "Five", state: "closed", state_reason: "not_planned" }]);
+  const viaRun = ok(w, { single: FIVE }, ["--run", "issue/5-five"]);
+  assert.equal(viaRun.runFolder, folderOf(w, "issue/5-five"));
+  assert.deepEqual(listed(viaRun.runFolder), [{ number: 5, title: "Five", state: "open", state_reason: null }]);
+});
+
+test("a later brief overwrites milestone-issues.json with its own list, and a run folder of an earlier brief gains the file with no other file changing", T, () => {
+  const w = world();
+  const first = ok(w, { ...BASIC, issues: [FIVE, SIX, issue(7, { state: "closed", state_reason: "completed" })] });
+  assert.deepEqual(listed(first.runFolder).map((i) => i.number), [5, 6, 7]);
+  const second = ok(w, { ...BASIC, issues: [FIVE] });
+  assert.deepEqual(listed(second.runFolder).map((i) => i.number), [5]);
+
+  const before = Object.fromEntries(fs.readdirSync(second.runFolder).filter((n) => n !== "milestone-issues.json").map((n) => [n, read(second.runFolder, n)]));
+  fs.rmSync(path.join(second.runFolder, "milestone-issues.json"));
+  const third = ok(w, { ...BASIC, issues: [FIVE] });
+  assert.deepEqual(listed(third.runFolder).map((i) => i.number), [5]);
+  assert.deepEqual(Object.fromEntries(fs.readdirSync(third.runFolder).filter((n) => n !== "milestone-issues.json").map((n) => [n, read(third.runFolder, n)])), before);
+});
+
+test("a milestone-issues.json that is a link or not a regular file is one stop line naming it and writes no file", POSIX, () => {
+  const w = world();
+  const first = ok(w, { issues: [FIVE], description: "d" });
+  const file = path.join(first.runFolder, "milestone-issues.json");
+  const real = path.join(w.home, "real.json");
+  fs.writeFileSync(real, "keep\n");
+  const before = Object.fromEntries(fs.readdirSync(first.runFolder).map((n) => [n, n === "milestone-issues.json" ? null : read(first.runFolder, n)]));
+  for (const make of [() => fs.symlinkSync(real, file), () => fs.mkdirSync(file)]) {
+    fs.rmSync(file, { recursive: true, force: true });
+    make();
+    S.stopped(brief(w, { issues: [issue(5, { title: "Changed" })], description: "d2" }).r, /milestone-issues\.json/);
+    assert.equal(fs.readFileSync(real, "utf8"), "keep\n");
+    for (const [n, text] of Object.entries(before)) if (text !== null) assert.equal(read(first.runFolder, n), text);
+    assert.deepEqual(fs.readdirSync(first.runFolder).filter((n) => n.endsWith(".tmp")), []);
+  }
+});
+
+test("milestone-issues.json is written through the temporary-file rename, and a failed write leaves no .tmp file", T, () => {
+  const w = world();
+  const folder = folderOf(w);
+  // The write opens <file>.<pid>.tmp with the flag wx, so a file already there fails it, and the in-process call has the pid of this test.
+  S.writeFile(path.join(folder, `milestone-issues.json.${process.pid}.tmp`), "in the way\n");
+  S.stopped(brief(w, { issues: [FIVE] }).r, /milestone-issues\.json.*cannot be written/);
+  assert.deepEqual(fs.readdirSync(folder).filter((n) => n.endsWith(".tmp")), []);
+  assert.ok(!fs.existsSync(path.join(folder, "milestone-issues.json")));
+});
+
 test("an account has write access only on admin or write, a failed lookup is no access, and a bad login is never looked up", T, () => {
   const w = world();
   const comments = { 5: [comment("writer", "w"), comment("triager", "t"), comment("admin1", "a"), comment("a b", "x"), comment("nolookup", "n")] };

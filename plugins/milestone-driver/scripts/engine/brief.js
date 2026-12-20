@@ -14,6 +14,7 @@ const { ProbeError, API, LOGIN, RESTATED, LISTED, git, branchRef, ghJson, ghPage
 const RUN_TARGET = /^(?:milestone-([1-9]\d*)|issue\/([1-9]\d*))(?:-[a-z0-9-]+)?$/;
 const QUERY = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){issue(number:$number){title body lastEditedAt editor{__typename login}}}}";
 const BODIES = "bodies.json";
+const MILESTONE_ISSUES = "milestone-issues.json";
 
 const sha256 = (text) => crypto.createHash("sha256").update(text, "utf8").digest("hex");
 const byNumber = (a, b) => a - b;
@@ -171,7 +172,8 @@ function brief(repo, config, args) {
   }
 
   const t = resolveTarget(repo, target);
-  const open = loadIssues(repo, t).filter((i) => i.state === "open").sort((a, b) => a.number - b.number);
+  const everyIssue = loadIssues(repo, t).sort((a, b) => a.number - b.number);
+  const open = everyIssue.filter((i) => i.state === "open");
   const milestoneNumber = t.kind === "milestone" ? t.number : isObject(t.item.milestone) ? t.item.milestone.number : null;
   let description = "";
   if (milestoneNumber !== null) {
@@ -263,7 +265,14 @@ function brief(repo, config, args) {
   }
   const sorted = Object.fromEntries(Object.keys(bodies).sort(byNumber).map((k) => [k, bodies[k]]));
   const restatedList = [...restated].sort(byNumber);
-  const all = [...writesList, { file: path.join(folder, BODIES), text: `${JSON.stringify(sorted, null, 2)}\n` }, { file: path.join(folder, LISTED), text: `${JSON.stringify(open.map((i) => i.number))}\n` }];
+  // `validIssue` does not check `state_reason`, so a value that is no string is null here and never fails the brief.
+  const summary = everyIssue.map((i) => ({ number: i.number, title: fold(i.title), state: i.state, state_reason: typeof i.state_reason === "string" ? i.state_reason : null }));
+  const all = [
+    ...writesList,
+    { file: path.join(folder, BODIES), text: `${JSON.stringify(sorted, null, 2)}\n` },
+    { file: path.join(folder, LISTED), text: `${JSON.stringify(open.map((i) => i.number))}\n` },
+    { file: path.join(folder, MILESTONE_ISSUES), text: `${JSON.stringify(summary, null, 2)}\n` },
+  ];
   if (restatedList.length > 0) all.push({ file: path.join(folder, RESTATED), text: `${JSON.stringify(restatedList)}\n` });
   for (const { file } of all) {
     const s = lstatOrNull(file);
