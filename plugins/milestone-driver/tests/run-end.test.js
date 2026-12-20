@@ -130,7 +130,7 @@ test("the cost line passes only flags cost.js knows and stands in the form its r
   const out = runLine(`${COST} --zzz`, values, { cwd: ROOT, env: process.env, pluginRoot: PLUGIN });
   assert.notEqual(out.status, 0);
   assert.match(out.stdout + out.stderr, /unknown (flag|argument) --zzz/);
-  assert.ok(fs.readFileSync(path.join(PLUGIN, "scripts", "cost.js"), "utf8").includes('const FLAGS = ["repo", "run", "since"];'));
+  assert.ok(fs.readFileSync(path.join(PLUGIN, "scripts", "cost.js"), "utf8").includes('const FLAGS = ["repo", "run", "since", "shipped"];'));
 });
 
 const jqFound = spawnSync("jq", ["--version"], { encoding: "utf8" }).status === 0;
