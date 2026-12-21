@@ -38,7 +38,7 @@ Append `--shipped "<shipped>"` after `--since "<since>"` only when the text of t
 
 An exit 0 prints `ok`, `file`, `totalUsd`, `mainUsd` and `unpriced`. Print the line below with `<totalUsd>` and `<mainUsd>` at two decimals and `<file>` the `file` that was printed. `<asOf>` is `asOf` of `${CLAUDE_PLUGIN_ROOT}/scripts/prices.json`, which the Read tool reads at the same path under the plugin root, because it substitutes no plugin-root variable:
 
-`Cost: $<totalUsd> at the prices of <asOf>, main session $<mainUsd>. Record: <file>`
+`Cost: $<totalUsd> at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>`
 
 Print the line below only when `unpriced` is not empty, with `<models>` the names joined by `, `:
 

@@ -97,14 +97,16 @@ const rowOf = (rows, key, name) => rows.find((r) => r[key] === name);
 
 // ---- prices.json
 
-test("prices.json holds the source, the date and the five rates of the three models", () => {
+test("prices.json holds the source, the date and the five rates of the five models", () => {
   assert.deepEqual(PRICES, {
     source: "https://platform.claude.com/docs/en/about-claude/pricing",
-    asOf: "2026-12-03",
+    asOf: "2026-12-21",
     models: {
       "claude-fable-5-2": { input: 8, cacheWrite5m: 10, cacheWrite1h: 16, cacheRead: 0.2, output: 40 },
       "claude-opus-5-5": { input: 4, cacheWrite5m: 5, cacheWrite1h: 8, cacheRead: 0.2, output: 20 },
+      "claude-opus-5-6": { input: 4, cacheWrite5m: 5, cacheWrite1h: 8, cacheRead: 0.2, output: 20 },
       "claude-sonnet-5-5": { input: 2, cacheWrite5m: 2.5, cacheWrite1h: 4, cacheRead: 0.1, output: 10 },
+      "claude-sonnet-5-6": { input: 2, cacheWrite5m: 2.5, cacheWrite1h: 4, cacheRead: 0.1, output: 10 },
     },
   });
 });
@@ -234,6 +236,22 @@ test("fast mode, inference_geo us and an unknown model go to unpriced with their
   // A line with no speed and no inference_geo is priced.
   assert.deepEqual(rec.models.map((m) => [m.model, m.messages]), [["claude-opus-5-5", 1], ["claude-sonnet-5-5", 1]]);
   close(rec.totalUsd, dollars("claude-sonnet-5-5", { input: 10, output: 5 }) + dollars("claude-opus-5-5", { input: 4, output: 1 }));
+});
+
+test("an Opus 5.6 and a Sonnet 5.6 message are priced at their rates and neither is unpriced", () => {
+  const w = world();
+  const counts = { input: 1_000_000, w5: 1_000_000, w1: 1_000_000, read: 1_000_000, output: 1_000_000 };
+  main(w, [
+    msg("o", "claude-opus-5-6", "2026-12-03T10:00:01Z", use(counts)),
+    msg("s", "claude-sonnet-5-6", "2026-12-03T10:00:02Z", use(counts)),
+  ]);
+  const r = call(w);
+  const rec = record(r);
+  close(rowOf(rec.models, "model", "claude-opus-5-6").usd, 4 + 5 + 8 + 0.2 + 20);
+  close(rowOf(rec.models, "model", "claude-sonnet-5-6").usd, 2 + 2.5 + 4 + 0.1 + 10);
+  close(rec.totalUsd, 37.2 + 18.6);
+  assert.deepEqual(rec.unpriced, []);
+  assert.deepEqual(r.line.unpriced, []);
 });
 
 test("the model is matched exactly against the keys of prices.json", () => {
