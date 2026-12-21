@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.0
+
+- The delorenj server is no longer supported and the steps call only the tools of the official Trello server, because each step calls only the tools of the official server's call table.
+- `integrations.trello.customField` is no longer supported and a shared board marks a project with `integrations.trello.labels`, because `integrations.trello.customField` has no reader.
+- Existing users: a project on the delorenj server connects the official server once with `claude mcp add --transport http <name> https://mcp.trello.com/v1` and signs in through `/mcp`, and a project with `integrations.trello.customField` set marks its cards with `integrations.trello.labels` instead.
+
 ## 2.5.0
 
 - `plan-file.js render` writes a summary block at the top of the milestone description, above the `- Wave` lines, with a `Goal:` line, the `Added:`, `Changed:` and `Removed:` lines and one `Wave <k>: <label>` line per wave, because a person who reads larger plans less and less had no short account of what a milestone builds, and the driver reads the same block back to label its waves.
