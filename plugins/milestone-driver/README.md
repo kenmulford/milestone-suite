@@ -104,7 +104,7 @@ An issue whose body holds `Depends on <owner>/<name>#<n>` waits on that issue of
 
 `Notice: #<n> waits on <owner>/<name>#<m>, whose state could not be read.`
 
-A same-repo dependent is held by the existing `dependsOn` rule, and `solve-issue` follows the same steps.
+A `Depends on #<n>` that names an issue outside the milestone is read and held the same way, inside the milestone the `dependsOn` order applies, and `solve-issue` follows the same steps.
 
 ## Process check
 
