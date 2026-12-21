@@ -341,16 +341,18 @@ test("every held directive of the shared boards brief is in trello.md in the wor
   assert.ok(!TRELLO.includes("preflight"), "green-commands names a script path, so trello.md does not carry it");
 });
 
-test("the README and the three mark rows of the config page say the start move and the close-out skip a card that lacks a mark and that the custom field needs server 1.8.1", () => {
+test("the README and the labels row of the config page say the start move and the close-out skip a card that lacks a mark, and name no custom field or server 1.8.1", () => {
   const readme = readText(path.join(PLUGIN, "README.md"));
-  const paragraph = readme.split("\n\n").find((p) => p.includes("`integrations.trello.customField`"));
-  assert.ok(paragraph, "a README paragraph names the mark keys");
-  for (const s of ["skip a card that lacks a mark, which its owner marks on the board", "`Trello: card skipped - not marked for this project`", "the custom field needs server 1.8.1 or later"]) assert.ok(paragraph.includes(s), s);
+  const paragraph = readme.split("\n\n").find((p) => p.includes("`integrations.trello.labels`"));
+  assert.ok(paragraph, "a README paragraph names the mark key");
+  for (const s of ["skip a card that lacks a mark, which its owner marks on the board", "`Trello: card skipped - not marked for this project`", "With the key unset, the card is found by its back-link alone"]) assert.ok(paragraph.includes(s), s);
   const rows = readText(path.join(PLUGIN, "docs", "driver-config.md")).split("\n");
-  for (const key of ["integrations.trello.customField.name", "integrations.trello.customField.value", "integrations.trello.labels"]) {
-    const row = rows.find((l) => l.startsWith(`| \`${key}\` |`));
-    assert.ok(row, key);
-    assert.ok(row.includes("The start move and the close-out skip a card that lacks a mark, which its owner marks on the board, and the custom field needs server 1.8.1 or later."), row);
+  const row = rows.find((l) => l.startsWith("| `integrations.trello.labels` |"));
+  assert.ok(row, "integrations.trello.labels");
+  assert.ok(row.includes("The start move and the close-out skip a card that lacks a mark, which its owner marks on the board."), row);
+  for (const [name, text] of [["the README paragraph", paragraph], ["the labels row", row]]) {
+    assert.ok(!text.includes("customField"), `${name} names customField`);
+    assert.ok(!text.includes("server 1.8.1"), `${name} names server 1.8.1`);
   }
 });
 

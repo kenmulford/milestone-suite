@@ -65,7 +65,6 @@ test("all three files present print the ten keys as the files set them", () => {
         trello: {
           boardId: "b1",
           lists: { inProgress: "Doing", inReview: "Review", queue: "Todo" },
-          customField: { name: "Project", value: "Storefront" },
           labels: ["Storefront", "Web"],
         },
       },
@@ -89,7 +88,6 @@ test("all three files present print the ten keys as the files set them", () => {
       trello: {
         boardId: "b1",
         lists: { inProgress: "Doing", inReview: "Review", queue: "Todo" },
-        customField: { name: "Project", value: "Storefront" },
         labels: ["Storefront", "Web"],
       },
     },
@@ -125,14 +123,14 @@ test("an absent feeder.json and designer.json print the schema defaults and crea
         inReview: trello["integrations.trello.lists.inReview"].default,
         queue: trello["integrations.trello.lists.queue"].default,
       },
-      customField: { name: null, value: null },
       labels: [],
     },
   });
   assert.match(
     res.stdout,
-    /"lists":\{"inProgress":"In Progress","inReview":"In Review","queue":"Queue"\},"customField":\{"name":null,"value":null\},"labels":\[\]/,
+    /"lists":\{"inProgress":"In Progress","inReview":"In Review","queue":"Queue"\},"labels":\[\]/,
   );
+  assert.ok(!res.stdout.includes("customField"), res.stdout);
   assert.deepEqual(fs.readdirSync(path.join(repo, ".milestone-config")), [
     "driver.json",
   ]);
@@ -205,33 +203,6 @@ test("a value of the wrong type exits 3 and names the file and the key", () => {
         },
       },
       "driver.json: integrations.trello.labels must be an array of strings",
-    ],
-    [
-      {
-        driver: {
-          ...REQUIRED,
-          integrations: { trello: { customField: "Project" } },
-        },
-      },
-      "driver.json: integrations.trello.customField must be an object",
-    ],
-    [
-      {
-        driver: {
-          ...REQUIRED,
-          integrations: { trello: { customField: { name: 7 } } },
-        },
-      },
-      "driver.json: integrations.trello.customField.name must be a string",
-    ],
-    [
-      {
-        driver: {
-          ...REQUIRED,
-          integrations: { trello: { customField: { value: ["Storefront"] } } },
-        },
-      },
-      "driver.json: integrations.trello.customField.value must be a string",
     ],
   ];
   for (const [files, line] of cases) {
@@ -306,32 +277,40 @@ test("a trello block holds the keys the file sets and the default of each list n
   assert.deepEqual(set({ boardId: "b" }).trello, {
     boardId: "b",
     lists: { inProgress: "In Progress", inReview: "In Review", queue: "Queue" },
-    customField: { name: null, value: null },
     labels: [],
   });
   assert.deepEqual(set({ lists: { queue: "Q", inProgress: "x" } }).trello, {
     boardId: null,
     lists: { inProgress: "x", inReview: "In Review", queue: "Q" },
-    customField: { name: null, value: null },
     labels: [],
   });
   assert.deepEqual(
-    set({
-      boardId: "b1",
-      customField: { name: "Project", value: "Storefront" },
-      labels: ["Storefront", "Web"],
-    }).trello,
+    set({ boardId: "b1", labels: ["Storefront", "Web"] }).trello,
     {
       boardId: "b1",
       lists: { inProgress: "In Progress", inReview: "In Review", queue: "Queue" },
-      customField: { name: "Project", value: "Storefront" },
       labels: ["Storefront", "Web"],
     },
   );
-  assert.deepEqual(set({ customField: { name: "Project" } }).trello.customField, {
-    name: "Project",
-    value: null,
-  });
+});
+
+test("a leftover customField of a driver.json is ignored and printed nowhere", () => {
+  const leftovers = [{ name: "Project", value: "Storefront" }, {}, "Project", 5, ["name"], null];
+  for (const customField of leftovers) {
+    const res = read(
+      repoWith({
+        driver: { ...REQUIRED, integrations: { trello: { boardId: "b1", customField } } },
+      }),
+    );
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stderr, "");
+    assert.ok(!res.stdout.includes("customField"), res.stdout);
+    assert.deepEqual(JSON.parse(res.stdout).integrations.trello, {
+      boardId: "b1",
+      lists: { inProgress: "In Progress", inReview: "In Review", queue: "Queue" },
+      labels: [],
+    });
+  }
 });
 
 test("--repo reads that folder and the working directory is the default", () => {

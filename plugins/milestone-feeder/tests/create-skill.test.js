@@ -300,7 +300,8 @@ test("the README Trello paragraph and key row state the three keys, the every-ma
   has(para, "the custom field needs server 1.8.1 or later");
   const row = readme.split("\n").find((l) => l.startsWith("| `integrations.trello` |"));
   assert.ok(row, "the key row");
-  for (const name of ["`boardId`", "`lists.queue`", "`customField`", "`labels`"]) assert.ok(row.includes(name), name);
+  for (const name of ["`boardId`", "`lists.queue`", "`labels`"]) assert.ok(row.includes(name), name);
+  assert.ok(!row.includes("customField"), "the key row names no custom field");
 });
 
 test("the plugin root is stated as CLAUDE_PLUGIN_ROOT for the printed adopt command, for trello.md and for parent-card.md", () => {

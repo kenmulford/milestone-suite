@@ -121,7 +121,7 @@ The parent card's URL is the final line of the parent issue's body, which a reru
 | `nonNegotiables` | `driver.json` | Constraints the architect and every author must keep. |
 | `domainSkills` | `driver.json` | The skills the architect and the authors invoke first. |
 | `testDestinations` | `driver.json` | Named places a test runs. `file` hands the author the names, and the driver reads the commands. |
-| `integrations.trello` | `driver.json` | `boardId`, `lists.queue`, `customField` and `labels` of the Trello mirror. |
+| `integrations.trello` | `driver.json` | `boardId`, `lists.queue` and `labels` of the Trello mirror. |
 
 An absent `feeder.json` or `designer.json` means defaults. An absent `driver.json` stops `plan`, `create`, `update` and `file` with one line naming `/milestone-bootstrapper:plan`.
 

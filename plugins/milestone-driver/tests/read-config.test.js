@@ -84,7 +84,6 @@ test("a valid profile exits 0 and prints one JSON line of the keys read", () => 
       trello: {
         boardId: "b1",
         lists: { inProgress: "l0", inReview: "l1" },
-        customField: { name: "Project", value: "Storefront" },
         labels: ["Storefront", "Web"],
       },
     },
@@ -833,10 +832,6 @@ test("a node of integrations that is not an object exits 3 and names that node",
     [{ integrations: { trello: [] } }, "integrations.trello"],
     [{ integrations: { trello: { lists: "x" } } }, "integrations.trello.lists"],
     [{ integrations: { trello: { lists: null } } }, "integrations.trello.lists"],
-    [
-      { integrations: { trello: { customField: "Project" } } },
-      "integrations.trello.customField",
-    ],
   ];
   for (const [extra, node] of cases) {
     assertRejected(read(repoWithProfile({ ...REQUIRED, ...extra })), node);
@@ -879,7 +874,7 @@ test("an old-driver profile exits 0 and prints none of its dropped keys", () => 
   });
 });
 
-test("only the six trello leaves are kept next to dropped ones", () => {
+test("only the four trello leaves are kept next to dropped ones", () => {
   const res = read(
     repoWithProfile({
       ...REQUIRED,
@@ -900,36 +895,56 @@ test("only the six trello leaves are kept next to dropped ones", () => {
     trello: {
       boardId: "b1",
       lists: { inProgress: "l0", inReview: "l1" },
-      customField: { name: "Project", value: "Storefront" },
       labels: ["Storefront", "Web"],
     },
   });
+  assert.ok(!res.stdout.includes("customField"), res.stdout);
 });
 
 const trelloProfile = (trello) => ({ ...REQUIRED, integrations: { trello } });
 
-test("a profile that leaves out customField and labels prints neither", () => {
+test("a profile that leaves out labels prints no labels", () => {
   const res = read(repoWithProfile(trelloProfile({ boardId: "b1" })));
   assert.equal(res.status, 0, res.stderr);
   assert.equal(res.stderr, "");
   assert.deepEqual(JSON.parse(res.stdout).integrations, {
     trello: { boardId: "b1" },
   });
-  assert.ok(!res.stdout.includes("customField"), res.stdout);
   assert.ok(!res.stdout.includes("labels"), res.stdout);
 });
 
-test("a customField of {} prints no customField and no trello node when nothing else is held", () => {
-  const withBoard = read(
-    repoWithProfile(trelloProfile({ boardId: "b1", customField: {} })),
-  );
-  assert.equal(withBoard.status, 0, withBoard.stderr);
-  assert.deepEqual(JSON.parse(withBoard.stdout).integrations, {
-    trello: { boardId: "b1" },
-  });
-  const alone = read(repoWithProfile(trelloProfile({ customField: {} })));
-  assert.equal(alone.status, 0, alone.stderr);
-  assert.ok(!("integrations" in JSON.parse(alone.stdout)));
+// A retired key a consumer's file still holds, of every type, is ignored like an unknown key.
+const LEFTOVER_CUSTOM_FIELDS = [
+  { name: "Project", value: "Storefront" },
+  {},
+  "Project",
+  5,
+  ["name"],
+  null,
+];
+
+test("a leftover customField of any type exits 0 with no stderr and prints no customField", () => {
+  for (const customField of LEFTOVER_CUSTOM_FIELDS) {
+    const res = read(
+      repoWithProfile(trelloProfile({ boardId: "b1", customField })),
+    );
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stderr, "");
+    assert.deepEqual(JSON.parse(res.stdout).integrations, {
+      trello: { boardId: "b1" },
+    });
+    assert.ok(!res.stdout.includes("customField"), res.stdout);
+  }
+});
+
+test("a profile whose only trello content is customField prints no integrations node", () => {
+  for (const customField of LEFTOVER_CUSTOM_FIELDS) {
+    const res = read(repoWithProfile(trelloProfile({ customField })));
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stderr, "");
+    assert.ok(!("integrations" in JSON.parse(res.stdout)), res.stdout);
+    assert.ok(!res.stdout.includes("customField"), res.stdout);
+  }
 });
 
 test("a labels of [] is held and prints as \"labels\":[]", () => {
@@ -942,32 +957,23 @@ test("a labels of [] is held and prints as \"labels\":[]", () => {
   assert.ok(res.stdout.includes('"labels":[]'), res.stdout);
 });
 
-test("customField.name alone, customField.value alone and labels alone are each kept alone", () => {
-  const cases = [
-    [{ customField: { name: "Project" } }, { customField: { name: "Project" } }],
-    [
-      { customField: { value: "Storefront" } },
-      { customField: { value: "Storefront" } },
-    ],
-    [{ labels: ["Storefront"] }, { labels: ["Storefront"] }],
-  ];
-  for (const [trello, expected] of cases) {
-    const res = read(repoWithProfile(trelloProfile(trello)));
-    assert.equal(res.status, 0, res.stderr);
-    assert.equal(res.stderr, "");
-    assert.deepEqual(JSON.parse(res.stdout).integrations, { trello: expected });
-  }
+test("labels alone is kept alone", () => {
+  const res = read(repoWithProfile(trelloProfile({ labels: ["Storefront"] })));
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stderr, "");
+  assert.deepEqual(JSON.parse(res.stdout).integrations, {
+    trello: { labels: ["Storefront"] },
+  });
 });
 
-test("trello prints boardId, lists, customField, labels and customField prints name then value, whatever order the file holds", () => {
+test("trello prints boardId, lists, labels, whatever order the file holds", () => {
   const forward =
     '{"integrationBranch":"develop","protectedBranch":"main","sourceGlobs":["src/**"],' +
     '"integrations":{"trello":{"boardId":"b1","lists":{"inProgress":"l0","inReview":"l1"},' +
-    '"customField":{"name":"Project","value":"Storefront"},"labels":["Storefront","Web"]}}}';
+    '"labels":["Storefront","Web"]}}}';
   const reversed =
     '{"sourceGlobs":["src/**"],"protectedBranch":"main","integrationBranch":"develop",' +
     '"integrations":{"trello":{"labels":["Storefront","Web"],' +
-    '"customField":{"value":"Storefront","name":"Project"},' +
     '"lists":{"inReview":"l1","inProgress":"l0"},"boardId":"b1"}}}';
   const a = read(repoWith(forward));
   const b = read(repoWith(reversed));
@@ -976,7 +982,6 @@ test("trello prints boardId, lists, customField, labels and customField prints n
   assert.ok(
     a.stdout.includes(
       '"trello":{"boardId":"b1","lists":{"inProgress":"l0","inReview":"l1"},' +
-        '"customField":{"name":"Project","value":"Storefront"},' +
         '"labels":["Storefront","Web"]}',
     ),
     a.stdout,
@@ -992,26 +997,15 @@ test("a labels that is not an array of strings exits 3 with the one line and no 
   }
 });
 
-test("a customField that is not an object exits 3 with the one line and no stdout", () => {
-  const line = "driver.json: integrations.trello.customField must be an object";
-  for (const bad of ["Project", null, 5, ["name"]]) {
-    const res = read(repoWithProfile(trelloProfile({ customField: bad })));
-    assertRejected(res, line);
-    assert.equal(stderrLine(res), line);
-  }
-});
-
-test("a customField.name or customField.value that is not a string exits 3 naming the key", () => {
-  for (const leaf of ["name", "value"]) {
-    const line = `driver.json: integrations.trello.customField.${leaf} must be a string`;
-    for (const bad of [5, true, null, ["x"], { a: 1 }]) {
-      const res = read(
-        repoWithProfile(trelloProfile({ customField: { [leaf]: bad } })),
-      );
-      assertRejected(res, line);
-      assert.equal(stderrLine(res), line);
-    }
-  }
+test("a leftover customField beside a labels that is not an array of strings still exits 3 on labels", () => {
+  const line = "driver.json: integrations.trello.labels must be an array of strings";
+  const res = read(
+    repoWithProfile(
+      trelloProfile({ customField: { name: 5 }, labels: "Storefront" }),
+    ),
+  );
+  assertRejected(res, line);
+  assert.equal(stderrLine(res), line);
 });
 
 test("equal branch names exit 0 and print both unchanged", () => {
