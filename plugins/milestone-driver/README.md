@@ -140,7 +140,11 @@ Every run ends with a priced cost record and one board line. The record prices A
 
 `Cost: $<totalUsd> at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>`
 
-`Unpriced: <models>` follows it when a message has a model that `prices.json` lacks, or ran at a speed or in a region whose price differs from the standard one. A record that fails prints `Cost record skipped: <reason>` and the run goes on, because the record asks nothing of you.
+A run with an unpriced message prints the partial line instead, because its total leaves that message out. A message is unpriced when `prices.json` lacks its model, or when it ran at a speed or in a region whose price differs from the standard one.
+
+`Cost: $<totalUsd> (partial) at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>`
+
+`Unpriced: <models>` follows it and names the models. A record that fails prints `Cost record skipped: <reason>` and the run goes on, because the record asks nothing of you.
 
 The record is `cost-<stamp>.json` in the run folder, where `<stamp>` is the start time without `-` and `:`. It holds the token counts and the dollars per model and per agent, so the run can be priced again. `<asOf>` is the price date of `prices.json`, which is updated by hand with a new `asOf`. The record leaves with its run folder after 30 days untouched (`MAX_AGE_MS` in `contracts/runtime-dir.js`).
 
