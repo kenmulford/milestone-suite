@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.1
+
+- A `<d> of <n>` count on the progress board always ends in `issues`, as in `0 of 1 issues` and `1 of 1 issues left`, because the noun belongs to the whole and not to the number `n` alone. A bare count still agrees with its number, as in `1 issue` and `2 issues`.
+
 ## 3.0.0
 
 - The delorenj server is no longer supported and the steps call only the tools of the official Trello server, because each step calls only the tools of the official server's call table.
