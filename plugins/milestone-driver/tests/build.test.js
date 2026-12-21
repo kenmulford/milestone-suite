@@ -492,6 +492,7 @@ test("an edge to a folded issue is satisfied even when it is open, and one to a 
   assert.deepEqual(r.result.cuts, [{ issue: 2, dependsOn: 9, why: "closed" }]);
   assert.deepEqual(r.result.held, []);
   assert.equal(r.calls.filter((c) => c.fn === "log" && String(c.args[0]).includes("#2") && String(c.args[0]).includes("#9")).length, 1);
+  assert.equal(r.calls.filter((c) => c.fn === "log" && c.args[0] === "edge #2 to #9 cut: #9 is not open in this run").length, 1);
 });
 
 test("the inner edges of a cycle are cut once each and the cycle builds in ascending number, and an outside issue keeps its edge", async () => {

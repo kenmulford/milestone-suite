@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.2
+
+- A `Depends on #<n>` that names an issue outside the milestone being driven now holds the issue until that issue is closed, `engine.js brief` lists it in `waits` with the state it reads, and the log line of an edge to an issue that is not open in the run reads `#<b> is not open in this run`, because a consumer models a human gate as an issue outside the milestone and its dependents built as if the gate were closed.
+- Existing users: an issue that names an open issue outside its milestone with `Depends on #<n>` now waits until that issue is closed.
+
 ## 3.0.1
 
 - A `<d> of <n>` count on the progress board always ends in `issues`, as in `0 of 1 issues` and `1 of 1 issues left`, because the noun belongs to the whole and not to the number `n` alone. A bare count still agrees with its number, as in `1 issue` and `2 issues`.

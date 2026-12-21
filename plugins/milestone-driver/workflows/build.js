@@ -273,7 +273,7 @@ async function run() {
       else if (openSet.has(b)) outside.get(n).add(b);
       else {
         cuts.push({ issue: n, dependsOn: b, why: 'closed' });
-        log(`edge #${n} to #${b} cut: #${b} is closed or does not exist`);
+        log(`edge #${n} to #${b} cut: #${b} is not open in this run`);
       }
     }
   }

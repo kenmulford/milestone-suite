@@ -154,8 +154,9 @@ function resolveTarget(repo, target) {
 }
 
 // Every issue of the list, open and closed. The milestone's count holds its pull requests, so it is compared with the list before they are dropped: a list GitHub cut short would build only part of the milestone. A shorter list is read against the count once more, because an item can leave the milestone between the two reads; a longer one holds an item added after the count was read.
-function loadIssues(repo, t) {
-  if (t.kind === "issue") return [t.item];
+// `members` holds every number of the list, pull requests and parents too, because a `Depends on` that names one of them is an edge inside the milestone that the workflow cuts, never an issue outside it.
+function loadListing(repo, t) {
+  if (t.kind === "issue") return { issues: [t.item], members: new Set([t.item.number]) };
   const args = ["api", `${API}issues?milestone=${t.number}&state=all&per_page=100`, "--paginate", "--slurp"];
   const listed = ghPages(repo, args, (i) => isObject(i) && (i.pull_request !== undefined || validIssue(i)));
   const count = listed.length < t.count ? countOf(ghJson(repo, ["api", `${API}milestones/${t.number}`], validMilestone)) : t.count;
@@ -163,8 +164,10 @@ function loadIssues(repo, t) {
     throw new ProbeError(probeName(args), `milestone #${t.number} counts ${count} issues and pull requests, but the list returned ${listed.length}`);
   const rows = listed.filter((i) => i.pull_request === undefined);
   // A parent is driven, never built.
-  return rows.filter((i) => !i.labels.some((l) => l.name.toLowerCase() === "md-epic"));
+  return { issues: rows.filter((i) => !i.labels.some((l) => l.name.toLowerCase() === "md-epic")), members: new Set(listed.map((i) => i.number)) };
 }
+
+const loadIssues = (repo, t) => loadListing(repo, t).issues;
 
 const slugOf = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
@@ -886,6 +889,7 @@ module.exports = {
   ghPages,
   resolveTarget,
   loadIssues,
+  loadListing,
   mergedPullRequests,
   hasOpenPullRequest,
   trailerIssues,
