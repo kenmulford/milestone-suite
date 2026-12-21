@@ -489,7 +489,7 @@ test("README states what the driver builds and holds for a cross-repo milestone,
     "`solve-milestone` holds an issue whose dependency is not closed, as it holds an issue changed after its triage, because building ahead of an unknown dependency can ship a client before its API.",
     "`Notice: #<n> waits on <owner>/<name>#<m>, which is open.`",
     "`Notice: #<n> waits on <owner>/<name>#<m>, whose state could not be read.`",
-    "A same-repo dependent is held by the existing `dependsOn` rule, and `solve-issue` follows the same steps.",
+    "A `Depends on #<n>` that names an issue outside the milestone is read and held the same way, inside the milestone the `dependsOn` order applies, and `solve-issue` follows the same steps.",
   ])
     has(section, statement);
   const start = sectionOf(text, "Start").trimEnd().split("\n\n").at(-1);

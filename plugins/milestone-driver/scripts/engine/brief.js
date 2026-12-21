@@ -9,7 +9,7 @@ const { hasWriteAccess, isOutside } = require("../../contracts/outside.js");
 const { flat: fold, oneLine, isObject } = require("../shared/text.js");
 const { lstatOrNull } = require("../shared/files.js");
 const { folderName, ensureRunFolder } = require("../shared/run-folder.js");
-const { ProbeError, API, LOGIN, RESTATED, LISTED, git, branchRef, ghJson, ghPages, resolveTarget, loadIssues, issuesOf, readRunLog, readRunFile, RUN_BRANCH } = require("./state.js");
+const { ProbeError, API, LOGIN, RESTATED, LISTED, git, branchRef, ghJson, ghPages, resolveTarget, loadListing, issuesOf, readRunLog, readRunFile, RUN_BRANCH } = require("./state.js");
 
 const RUN_TARGET = /^(?:milestone-([1-9]\d*)|issue\/([1-9]\d*))(?:-[a-z0-9-]+)?$/;
 const QUERY = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){issue(number:$number){title body lastEditedAt editor{__typename login}}}}";
@@ -18,6 +18,7 @@ const MILESTONE_ISSUES = "milestone-issues.json";
 
 const sha256 = (text) => crypto.createHash("sha256").update(text, "utf8").digest("hex");
 const byNumber = (a, b) => a - b;
+const byRepo = (a, b) => (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : a.number - b.number);
 
 // What a `Depends on` line names, outside a fenced code block: after white space and a list marker, `Depends on`, then `#<n>` or `<owner>/<name>#<n>` up to the first other word. `numbers` are the same-repo issues and `foreign` the issues of another repo, so `edges` never holds a number that is not this repo's. The owner and name patterns are the ones GitHub allows, with `.` and `..` refused because the name goes into an API path.
 function parseEdges(number, body) {
@@ -51,7 +52,7 @@ function parseEdges(number, body) {
       rest = rest.slice(x[0].length);
     }
   }
-  const foreign = [...other.values()].sort((a, b) => (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : a.number - b.number));
+  const foreign = [...other.values()].sort(byRepo);
   return { numbers: [...found].sort(byNumber), foreign };
 }
 
@@ -172,7 +173,8 @@ function brief(repo, config, args) {
   }
 
   const t = resolveTarget(repo, target);
-  const everyIssue = loadIssues(repo, t).sort((a, b) => a.number - b.number);
+  const listing = loadListing(repo, t);
+  const everyIssue = listing.issues.sort((a, b) => a.number - b.number);
   const open = everyIssue.filter((i) => i.state === "open");
   const milestoneNumber = t.kind === "milestone" ? t.number : isObject(t.item.milestone) ? t.item.milestone.number : null;
   let description = "";
@@ -197,18 +199,31 @@ function brief(repo, config, args) {
   const edges = [];
   const waits = [];
   const states = new Map();
-  // The owner comes from the same placeholder path every other read of the run uses, so a transfer or a fork gives one answer with them. It is read once, on the first reference a writer made, and a failed read leaves it unknown, so no reference matches.
-  let homeOwner;
-  const sameOwner = (slug) => {
-    if (homeOwner === undefined) {
+  const inMilestone = listing.members;
+  // The owner and name come from the same placeholder path every other read of the run uses, so a transfer or a fork gives one answer with them. They are read once, on the first reference that needs them, and a failed read leaves them unknown, so no reference matches. The name goes into an API path, so a value that is no repo name counts as a failed read.
+  let home;
+  const homeRepo = () => {
+    if (home === undefined) {
       try {
-        homeOwner = ghJson(repo, ["api", "repos/{owner}/{repo}", "--jq", "{owner: .owner.login}"], (v) => isObject(v) && typeof v.owner === "string" && v.owner !== "").owner.toLowerCase();
+        const v = ghJson(repo, ["api", "repos/{owner}/{repo}", "--jq", "{owner: .owner.login, name: .name}"], (x) => isObject(x) && typeof x.owner === "string" && x.owner !== "" && typeof x.name === "string" && /^[A-Za-z0-9._-]+$/.test(x.name) && x.name !== "." && x.name !== "..");
+        home = { owner: v.owner.toLowerCase(), slug: `${v.owner}/${v.name}` };
       } catch (err) {
         if (!(err instanceof ProbeError)) throw err;
-        homeOwner = null;
+        home = null;
       }
     }
-    return homeOwner !== null && slug.split("/")[0].toLowerCase() === homeOwner;
+    return home;
+  };
+  const sameOwner = (slug) => {
+    const h = homeRepo();
+    return h !== null && slug.split("/")[0].toLowerCase() === h.owner;
+  };
+  // GitHub names are not case sensitive, so the home repo written in another case is the same issue as the short form.
+  const named = (slug) => (home && slug.toLowerCase() === home.slug.toLowerCase() ? home.slug : slug);
+  const readState = (ref) => {
+    const key = `${ref.repo}#${ref.number}`;
+    if (!states.has(key)) states.set(key, foreignState(repo, ref));
+    return states.get(key);
   };
   let omitted = 0;
   for (const item of open) {
@@ -221,17 +236,25 @@ function brief(repo, config, args) {
     if (isOut) outside.push({ number: item.number, login });
     const { numbers: dependsOn, foreign } = parseEdges(item.number, f.body);
     if (dependsOn.length > 0) edges.push({ issue: item.number, dependsOn });
-    // `open` is ascending by number and `foreign` sorted, so `waits` is in the documented order, and each reference is read once. The read runs with the operator's token, so only a writer's text may steer it, and only to the owner of the repo the run reads: any other reference is "unknown" and holds the issue. An unedited body has no editor, so `editorWrites` is false for it and only an edit asks for it.
+    // `open` is ascending by number and an issue's entries are sorted below, so `waits` is in the documented order, and each reference is read once. The read runs with the operator's token, so only a writer's text may steer it, and only to the owner of the repo the run reads: any other reference is "unknown" and holds the issue. An unedited body has no editor, so `editorWrites` is false for it and only an edit asks for it.
     const trusted = !isOut && (f.lastEditedAt === null || editorWrites);
-    for (const ref of foreign) {
-      const key = `${ref.repo}#${ref.number}`;
-      let state = "unknown";
-      if (trusted && sameOwner(ref.repo)) {
-        if (!states.has(key)) states.set(key, foreignState(repo, ref));
-        state = states.get(key);
-      }
-      waits.push({ issue: item.number, repo: ref.repo, number: ref.number, state });
+    const entries = new Map();
+    const put = (slug, number, state) => {
+      const key = `${slug}#${number}`;
+      if (!entries.has(key)) entries.set(key, { issue: item.number, repo: slug, number, state });
+    };
+    // A short reference to an issue outside the milestone is an issue of the home repo that the run does not build, so it waits like a full one. One inside the milestone keeps the `dependsOn` order, which `edges` carries. The short references go first so the home name is known when a full reference is named.
+    for (const number of dependsOn) {
+      if (inMilestone.has(number)) continue;
+      const h = homeRepo();
+      put(h === null ? "{owner}/{repo}" : h.slug, number, trusted && h !== null ? readState({ repo: h.slug, number }) : "unknown");
     }
+    for (const ref of foreign) {
+      const owned = trusted && sameOwner(ref.repo);
+      const slug = named(ref.repo);
+      put(slug, ref.number, owned ? readState({ repo: slug, number: ref.number }) : "unknown");
+    }
+    waits.push(...[...entries.values()].sort(byRepo));
   }
 
   // Everything is computed above and read below before the first write.

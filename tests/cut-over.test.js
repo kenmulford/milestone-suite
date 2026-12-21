@@ -28,7 +28,7 @@ const VERSIONS = {
   "milestone-bootstrapper": "1.4.2",
   "milestone-designer": "1.0.7",
   "milestone-feeder": "3.0.0",
-  "milestone-driver": "3.0.1",
+  "milestone-driver": "3.0.2",
   "milestone-coherence-reviewer": "1.1.4",
 };
 
