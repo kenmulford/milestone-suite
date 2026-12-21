@@ -156,7 +156,7 @@ const seed = (n, extra = {}) =>
 function argv(w, o = {}) {
   const f = { repo: w.root, run: w.run, issue: "7", destination: "Tablet", phase: "build-1", ...o };
   const tests = o.tests ?? TESTS;
-  return ["run", "--repo", f.repo, "--run", f.run, "--issue", f.issue, "--destination", f.destination, "--phase", f.phase, ...tests.flatMap((t) => ["--test", t])];
+  return ["run", "--repo", f.repo, "--run", f.run, "--issue", f.issue, "--destination", f.destination, "--phase", f.phase, ...tests.flatMap((t) => ["--test", t]), ...(o.rerun ? ["--rerun"] : [])];
 }
 const cli = (w, o = {}, env = {}, cwd = w.root) => spawnSync(NODE, [DEST, ...argv(w, o)], { cwd, env: { ...w.repo.env, ...env }, encoding: "utf8", timeout: 60000 });
 // The in-process call shortens the wait and the polling, and the worker it starts reads them from its argument line.
@@ -529,6 +529,219 @@ test("a diagnose phase is refused when its number is out of range or its spellin
   }
   assert.equal(count(w, "t"), 0);
   assert.deepEqual(listing(w), before);
+});
+
+// ---- reruns
+
+const ONE = [TESTS[1]];
+const BOUND_LINE = '{"status":"bound","exitCode":null,"log":null,"left":0}\n';
+const ENTRY_KEYS = ["issue", "destination", "phase", "tests", "status", "exitCode", "log"];
+
+// Nothing of the run folder changes: no entry, no new file.
+async function refusedRerun(w, o, pattern) {
+  const read = () => (fs.existsSync(runsPath(w)) ? fs.readFileSync(runsPath(w), "utf8") : null);
+  const before = read();
+  const files = listing(w);
+  refused(await inproc(w, { rerun: true, ...o }), 2, pattern);
+  assert.equal(read(), before);
+  assert.deepEqual(listing(w), files);
+}
+
+test("a rerun after a full run starts the command with its selectors alone and appends an entry whose last key is rerun, which a full run's entry lacks", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: cmd(w, "env", w.file("env.json"), "MILESTONE_TESTS") } });
+  ok(await inproc(w));
+  const out = ok(await inproc(w, { tests: ONE, rerun: true }));
+  assert.deepEqual(out, { status: "pass", exitCode: 0, log: logPath(w, 7, 2), left: 4 });
+  assert.deepEqual(JSON.parse(fs.readFileSync(w.file("env.json"), "utf8")), { MILESTONE_TESTS: TESTS[1] });
+  const { runs } = readRuns(w);
+  assert.deepEqual(Object.keys(runs[0]), ENTRY_KEYS);
+  assert.deepEqual(Object.keys(runs[1]), [...ENTRY_KEYS, "rerun"]);
+  assert.deepEqual(runs[1], { issue: 7, destination: "Tablet", phase: "build-1", tests: ONE, status: "pass", exitCode: 0, log: out.log, rerun: true });
+});
+
+test("--rerun stands anywhere among the flags, and a value or a second --rerun exits 2 with one line and starts nothing", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  seedRuns(w, seed(1));
+  const files = listing(w);
+  const good = argv(w, { tests: ONE });
+  for (const [extra, pattern] of [
+    [["--rerun=1"], /^--rerun takes no value$/],
+    [["--rerun="], /^--rerun takes no value$/],
+    [["--rerun", "--rerun"], /^--rerun given twice$/],
+    [["--rerun", "yes"], /^unknown argument yes$/],
+  ]) {
+    refused(await execute([...good, ...extra]), 2, pattern);
+  }
+  assert.equal(count(w, "t"), 0);
+  assert.deepEqual(listing(w), files);
+  for (const at of [1, 3, good.length]) ok(await execute(good.toSpliced(at, 0, "--rerun"), { pollMs: 20, waitMs: 8000 }));
+  assert.deepEqual(
+    readRuns(w).runs.map((r) => r.rerun),
+    [undefined, true, true, true],
+  );
+});
+
+test("the usage line and the header comment of destination.js name --rerun", async () => {
+  refused(await execute(["start"]), 2, /^usage: .* \[--rerun\]$/);
+  assert.match(fs.readFileSync(DEST, "utf8").split("\nconst fs")[0], /\[--rerun\]/);
+});
+
+test("a rerun with no full run of the issue and destination is refused at once, starts nothing and writes nothing", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  const line = /^--rerun needs a full run of issue 7 on Tablet first: run every test without --rerun$/;
+  await refusedRerun(w, {}, line);
+  for (const runs of [[], seed(1, { rerun: true }), seed(1, { issue: 8 }), seed(1, { destination: "Desktop" })]) {
+    seedRuns(w, runs);
+    await refusedRerun(w, {}, line);
+  }
+  // The refusal comes before a worker starts, so a held lock of the run does not turn it into busy.
+  fs.writeFileSync(lockPath(w), `${process.pid}\n`);
+  await refusedRerun(w, {}, line);
+  assert.equal(count(w, "t"), 0);
+});
+
+test("a rerun with a selector outside the newest full run of the issue and destination is refused, though an older full run holds it", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  seedRuns(w, [
+    ...seed(1),
+    ...seed(1, { phase: "fix-1", tests: [TESTS[0]], status: "timeout" }),
+    ...seed(1, { phase: "fix-1", tests: ONE, rerun: true }),
+    ...seed(1, { issue: 8 }),
+    ...seed(1, { destination: "Desktop" }),
+  ]);
+  const line = new RegExp(`^--rerun refused: ${TESTS[1]} is not in the newest full run of issue 7 on Tablet$`);
+  for (const phase of ["build-1", "fix-1", "diagnose-fix-1"]) await refusedRerun(w, { phase }, line);
+  await refusedRerun(w, { phase: "build-2", tests: ONE }, line);
+  assert.equal(count(w, "t"), 0);
+  // The newest full run of one phase serves the reruns of another.
+  assert.equal(ok(await inproc(w, { phase: "build-2", tests: [TESTS[0]], rerun: true })).status, "pass");
+});
+
+test("a rerun counts toward the bound, and a build or fix phase with one run left refuses it while the line without --rerun runs", async () => {
+  for (const phase of ["build-1", "fix-1"]) {
+    const w = world();
+    profile(w, { Tablet: { cmd: counted(w, "t") } });
+    seedRuns(w, seed(4, { phase }));
+    assert.equal(ok(await inproc(w, { phase, tests: ONE, rerun: true })).left, 1);
+    await waitFor(() => !fs.existsSync(claimPath(w)));
+    await refusedRerun(w, { phase, tests: ONE }, new RegExp(`^--rerun refused: the last run of ${phase} is kept for the full set: run every test without --rerun$`));
+    assert.equal(count(w, "t"), 1);
+    assert.equal(ok(await inproc(w, { phase, tests: ONE })).left, 0);
+    assert.equal(count(w, "t"), 2);
+  }
+});
+
+test("a diagnose phase keeps no run back, so a rerun takes its seventh run", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  seedRuns(w, seed(6, { phase: "diagnose-build-1" }));
+  assert.deepEqual(ok(await inproc(w, { phase: "diagnose-build-1", tests: ONE, rerun: true })), { status: "pass", exitCode: 0, log: logPath(w, 7, 7), left: 0 });
+  assert.equal(count(w, "t"), 1);
+});
+
+test("a rerun with no run left prints bound and exits 1, whatever its selectors are", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  for (const runs of [seed(6), seed(6, { rerun: true })]) {
+    seedRuns(w, runs);
+    for (const tests of [ONE, ["Other/testNotInTheFullRun"]]) {
+      const r = await inproc(w, { tests, rerun: true });
+      assert.equal(r.stdout, BOUND_LINE);
+      assert.equal(r.status, 1);
+      assert.equal(r.stderr, "");
+    }
+  }
+  assert.equal(count(w, "t"), 0);
+});
+
+test("a repeated line joins a worker at work only when both have --rerun or both lack it, and a line that differs by the flag alone gets busy", { timeout: 60000 }, async () => {
+  for (const rerun of [true, false]) {
+    const w = world();
+    profile(w, { Tablet: { cmd: waiting(w, "t") } });
+    seedRuns(w, seed(1));
+    assert.equal(ok(await inproc(w, { rerun }, { waitMs: 300 })).status, "running");
+    await waitFor(() => count(w, "t") === 1);
+    assert.equal(JSON.parse(fs.readFileSync(workerPath(w), "utf8")).rerun, rerun || undefined);
+    assert.deepEqual(ok(await inproc(w, { rerun: !rerun }, { waitMs: 20000 })), { status: "busy", exitCode: null, log: null, left: 5 });
+    const joined = inproc(w, { rerun }, { waitMs: 20000 });
+    await sleep(150);
+    release(w, "t", 0);
+    assert.equal(ok(await joined).status, "pass");
+    assert.equal(count(w, "t"), 1);
+    assert.equal(readRuns(w).runs.length, 2);
+    assert.equal(readRuns(w).runs[1].rerun, rerun || undefined);
+    await waitFor(() => !fs.existsSync(claimPath(w)));
+  }
+});
+
+test("a worker word with no rerun key is that of a full run", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  seedRuns(w, seed(1));
+  leftBehind(w, "running", Date.now() + 60000);
+  assert.equal(ok(await inproc(w, { rerun: true }, { waitMs: 20000 })).status, "busy");
+  assert.equal(ok(await inproc(w, {}, { waitMs: 300 })).status, "running");
+  assert.equal(count(w, "t"), 0);
+});
+
+test("a finished rerun that outlasted the wait is delivered once to its line, also with one run left, and not to the line without --rerun", { timeout: 60000 }, async () => {
+  const finished = async () => {
+    const w = world();
+    profile(w, { Tablet: { cmd: waiting(w, "t") } });
+    seedRuns(w, seed(4));
+    assert.equal(ok(await inproc(w, { rerun: true }, { waitMs: 300 })).status, "running");
+    await waitFor(() => count(w, "t") === 1);
+    release(w, "t", 0);
+    await waitFor(() => !fs.existsSync(claimPath(w)));
+    assert.equal(JSON.parse(fs.readFileSync(workerPath(w), "utf8")).status, "done");
+    return w;
+  };
+  const same = await finished();
+  assert.deepEqual(ok(await inproc(same, { rerun: true })), { status: "pass", exitCode: 0, log: logPath(same, 7, 5), left: 1 });
+  assert.equal(count(same, "t"), 1);
+  await refusedRerun(same, {}, /kept for the full set/);
+  const other = await finished();
+  assert.deepEqual(ok(await inproc(other)), { status: "pass", exitCode: 0, log: logPath(other, 7, 6), left: 0 });
+  assert.equal(count(other, "t"), 2);
+});
+
+test("a rerun that waited for gate.lock is judged again under it, and starts no command when a selector or its spare run is gone", { timeout: 60000 }, async () => {
+  for (const [later, pattern] of [
+    [[...seed(1), ...seed(1, { tests: [TESTS[0]] })], /^--rerun refused: .* is not in the newest full run of issue 7 on Tablet$/],
+    [seed(5), /^--rerun refused: the last run of build-1 is kept for the full set/],
+  ]) {
+    const w = world();
+    profile(w, { Tablet: { cmd: counted(w, "t") } });
+    seedRuns(w, seed(1));
+    fs.writeFileSync(lockPath(w), `${process.pid}\n`);
+    const call = inproc(w, { tests: ONE, rerun: true }, { waitMs: 20000 });
+    await waitFor(() => fs.existsSync(workerPath(w)));
+    seedRuns(w, later);
+    const before = fs.readFileSync(runsPath(w), "utf8");
+    fs.rmSync(lockPath(w));
+    refused(await call, 2, pattern);
+    assert.equal(count(w, "t"), 0);
+    assert.equal(fs.readFileSync(runsPath(w), "utf8"), before);
+    await waitFor(() => !fs.existsSync(claimPath(w)));
+    lockGone(w);
+  }
+});
+
+test("a run record whose rerun is not true is no record", async () => {
+  const { validDestinationRuns } = require(path.resolve(__dirname, "..", "scripts", "engine", "state.js"));
+  assert.equal(validDestinationRuns({ runs: seed(1, { rerun: true }) }), true);
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  for (const rerun of [false, null, "true", 1]) {
+    assert.equal(validDestinationRuns({ runs: seed(1, { rerun }) }), false, String(rerun));
+    seedRuns(w, seed(1, { rerun }));
+    refused(await inproc(w), 2, /destinations\.json/);
+  }
+  assert.equal(count(w, "t"), 0);
 });
 
 // ---- the lock and the worker
