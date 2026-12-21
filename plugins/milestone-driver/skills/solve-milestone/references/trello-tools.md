@@ -7,7 +7,7 @@ Each step calls the official tool of this table, and no other Trello tool is cal
 | Today | Official tool and action | Arguments | Fields the steps compare |
 | --- | --- | --- | --- |
 | none | `<p>trelloReadBoard` `get` | `boardId` holding `https://trello.com/b/<boardId>` | `id` |
-| none | `<p>trelloReadBoard` `list` | `filter: "all"`, `cursor` | `cards.nodes[].id` |
+| none | `<p>trelloReadBoard` `list` | `filter: "all"`, `cursor` | `cards.nodes[]` holds the boards: `.id`; paging in `pageInfo` |
 | `get_lists` | `<p>trelloReadList` `list_by_board` | `boardId`, `cursor` | `lists[].id`, `.name` |
 | `get_cards_by_list_id` | `<p>trelloReadCard` `list_by_list` | `listId`, `cursor` | `cards.nodes[].id`, `.name`, `.url`, `.labels[].id` |
 | `get_card` | `<p>trelloReadCard` `get` | `cardIdOrUrl` | `id`, `url`, `board.id`, `list.name`, `labels[].id` |

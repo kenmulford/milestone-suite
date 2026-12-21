@@ -272,6 +272,14 @@ test("the Trello reference calls only tools of trello-tools.md, each written as 
   assert.ok(TRELLO.includes("The driver creates, renames or deletes no label and changes no mark of a card."));
 });
 
+test("the board-list row of trello-tools.md names the array the server returns the boards in, the board id the step compares and the paging field", () => {
+  const row = TOOLS.split("\n").find((l) => l.includes("`<p>trelloReadBoard` `list` |"));
+  assert.ok(row, "the board-list row");
+  assert.ok(row.includes("`cards.nodes[]` holds the boards"), "the array is named as the one that holds boards, because the server names it for cards");
+  assert.ok(row.includes("`.id`"), "the board id is the field the step compares");
+  assert.ok(row.includes("`pageInfo`"), "the paging field is named");
+});
+
 const STEP_1 = TRELLO.slice(TRELLO.indexOf("1. **Card.**"), TRELLO.indexOf("2. **Board.**"));
 const STEP_2 = TRELLO.slice(TRELLO.indexOf("2. **Board.**"), TRELLO.indexOf("3. **Ticks.**"));
 const STEP_3 = TRELLO.slice(TRELLO.indexOf("3. **Ticks.**"), TRELLO.indexOf("4. **Move.**"));

@@ -245,6 +245,23 @@ test("trello.md calls the official tools in the order of steps 1 to 6, each as t
   has(readText(TRELLO_FILE), "Each step calls the official tool of the table in `<plugin root>/skills/create/references/trello-tools.md`, beside this file, and no other Trello tool is called");
 });
 
+test("trello.md tells the agent to read trello-tools.md before step 1, and its board-list row names the array of boards, the board id and the paging field", () => {
+  const text = readText(TRELLO_FILE);
+  has(text, "Read `trello-tools.md` beside this file with the Read tool before step 1, because the table holds the arguments of every call.");
+  assert.ok(text.indexOf("Read `trello-tools.md` beside this file") < text.indexOf("## Steps"), "the read comes before step 1");
+  const row = readText(TOOLS_FILE).split("\n").find((l) => l.includes("`<p>trelloReadBoard` `list` |"));
+  assert.ok(row, "the board-list row");
+  assert.ok(row.includes("`cards.nodes[]` holds the boards"), "the array is named as the one that holds boards");
+  assert.ok(row.includes("`.id`") && row.includes("`pageInfo`"), "the board id and the paging field are named");
+});
+
+test("step 4 compares the board.id of a back-linked card with the board ARI of step 2 and stops with one line when they differ", () => {
+  const s4 = trelloStep(4);
+  has(s4, "The card counts only when its `board.id` equals the board ARI of step 2, and a card of another board prints `Trello: card skipped: the back-linked card is not on board <boardId>` and stops");
+  has(s4, "Trello: card skipped: the back-linked card is not on board <boardId>");
+  ascending(s4, ["`<p>trelloReadCard` `get`", "its `board.id` equals the board ARI of step 2", "Trello: card skipped: the back-linked card is not on board <boardId>", "is not marked for this project"]);
+});
+
 test("step 1 makes no call, finds the server by a tool that ends in __trelloReadList and prints the one line when there is none", () => {
   const s1 = trelloStep(1);
   has(s1, "The server is present when the session has a tool whose name ends in `__trelloReadList`, because the consumer picks the server's name (`trello-official`, a claude.ai connector name, or `trello`). The prefix `<p>` is that tool name with `trelloReadList` removed.");
@@ -835,6 +852,12 @@ test("step 2 reads the parent body with gh, reads the back-linked card with get 
   assert.ok(!s2.includes("get_card"), "step 2 names no old tool");
   ascending(s2, ["`gh issue view", "`<p>trelloReadCard` `get`", "A final line that is not a back-link"]);
   assert.equal(JSON.parse(readText(path.join(PLUGIN, "contracts", "trello.json"))).backLink, "<!-- trello: <card-url> -->");
+});
+
+test("step 2 compares the board.id of the back-linked card with the board ARI of step 1 and stops with the card line when they differ", () => {
+  const s2 = parentStep(2);
+  has(s2, "The card counts only when its `board.id` equals the board ARI of step 1, and one that differs prints `Trello: card skipped: the back-linked card is not on board <boardId>` and the later steps do not run, because the card stays on the old board after `boardId` changes.");
+  ascending(s2, ["`<p>trelloReadCard` `get`", "its `board.id` equals the board ARI of step 1", "A final line that is not a back-link"]);
 });
 
 test("step 3 reads the labels with list_labels, takes the one label of each repo name and stops on a name of more than one label", () => {
