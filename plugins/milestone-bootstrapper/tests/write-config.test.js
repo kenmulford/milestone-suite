@@ -348,16 +348,8 @@ test("a dotted --set of lists.inProgress writes the key and keeps boardId", () =
   });
 });
 
-test("a dotted --set of each shared-board key writes the key and keeps boardId and lists.queue", () => {
+test("a dotted --set of the shared-board key writes the key and keeps boardId and lists.queue", () => {
   const cases = [
-    [
-      'integrations.trello.customField.name="Project"',
-      { customField: { name: "Project" } },
-    ],
-    [
-      'integrations.trello.customField.value="Storefront"',
-      { customField: { value: "Storefront" } },
-    ],
     [
       'integrations.trello.labels=["Storefront","Web"]',
       { labels: ["Storefront", "Web"] },
@@ -382,7 +374,7 @@ test("a dotted --set of each shared-board key writes the key and keeps boardId a
   }
 });
 
-// The real schema retires no dotted key, so the dotted --unset cases run a copy of the script beside a fixture schema that does.
+// The dotted --unset cases below run a copy of the script beside a fixture schema that retires a made-up key, so they hold whatever the real schema retires; the real dotted retired keys have their own case after them.
 const DOTTED_KEY = "integrations.trello.lists.sample";
 
 function runDottedUnset(root, content) {
@@ -432,6 +424,47 @@ test("a dotted --unset removes the leaf and keeps its parents, and exits 0 with 
       const { r, target } = runDottedUnset(root, content);
       assert.equal(r.status, 0, r.stderr);
       assert.equal(fs.readFileSync(target, "utf8"), content);
+    });
+  }
+});
+
+test("--unset of a dotted retired key of the real schema removes the leaf and keeps boardId and lists.queue, and --set of it exits 1 with is retired", () => {
+  for (const leaf of ["name", "value"]) {
+    const key = `integrations.trello.customField.${leaf}`;
+    withRoot((root) => {
+      seed(
+        root,
+        canon({
+          integrations: {
+            trello: {
+              boardId: "b1",
+              lists: { queue: "Queue" },
+              customField: { name: "Project", value: "Storefront" },
+            },
+          },
+        }),
+      );
+      const r = run(root, "driver", "--unset", key);
+      assert.equal(r.status, 0, r.stderr);
+      const kept = { name: "Project", value: "Storefront" };
+      delete kept[leaf];
+      assert.deepEqual(readJson(file(root)), {
+        integrations: {
+          trello: {
+            boardId: "b1",
+            lists: { queue: "Queue" },
+            customField: kept,
+          },
+        },
+      });
+    });
+    withRoot((root) => {
+      const target = seed(root, canon({ parallel: true }));
+      const before = fs.readFileSync(target);
+      const r = run(root, "driver", "--set", `${key}="x"`);
+      assertRefused(r, /is retired/);
+      assert.match(r.stderr, new RegExp(key.replaceAll(".", "\\.")));
+      assertSameBytes(target, before);
     });
   }
 });

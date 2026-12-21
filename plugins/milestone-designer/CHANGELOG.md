@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.7
+
+- The `driver.schema.json` copy follows the contract, because the contract retired `integrations.trello.customField.name` and `integrations.trello.customField.value`.
+
 ## 1.0.6
 
 - The `driver.schema.json` copy follows the contract, because the contract's `versionFiles` meaning says an empty object is the same as absent.

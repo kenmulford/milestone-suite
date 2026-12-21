@@ -15,7 +15,7 @@ None. GitHub access is the `gh` CLI's own login, and the suite stores no token.
 ## Third-party API keys
 Record each third-party key name and where it is sourced.
 
-None. Trello is reached through the session's Trello MCP server (`mcp__trello__*`), so the suite holds no key.
+None. Trello is reached through the official Trello MCP server at `https://mcp.trello.com/v1`, signed in through `/mcp`, so the suite holds no key.
 
 ## Notification targets
 Record the email, SMS and push settings, including the sender address.

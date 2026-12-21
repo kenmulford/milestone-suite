@@ -159,8 +159,7 @@ test("the README describes cross-repo briefs, from the Repos section to the pare
     "makes no parent card and starts no driver, while the repo cards already made stay.",
     "The parent card is named `Parent: <title>`, is made last in the `lists.queue` list of the home repo's board, and holds as its description the output of `deploy.js parent-card`:",
     "the parent issue's URL, the planning card's URL when the brief names one, the plan's goal and a table with one row per repo giving its `Role:` line, its milestone card URL and its milestone URL.",
-    "It carries one label per repo named exactly the repo's `<name>`, found on the board by exact name or created when the session has a tool for it, and otherwise `Trello: no label \"<name>\" on the board` is printed and the card is made without it.",
-    "It carries the home repo's custom-field value only, because a custom field holds one value and a label per repo shows the card under every repo it spans.",
+    "It carries one label per repo named exactly the repo's `<name>`, found on the board by exact name or created with no color, and when the server refuses that call `Trello: no label \"<name>\" on the board, so add it with no color` is printed and the card is made without it.",
     "The parent card's URL is the final line of the parent issue's body, which a rerun reads to find the card again.",
     "No step moves the parent card.",
     "Each repo's milestone card is made from that repo's own `integrations.trello` settings and moved by that repo's driver as before.",
@@ -178,6 +177,22 @@ test("the README describes cross-repo briefs, from the Repos section to the pare
   for (const name of ["`backlink` (and the flag `--repo`)", "`parent`", "`parent-card`"]) has(deploy, name);
   has(bullet("- `config.js`"), "`repos.js`");
   assert.ok(bullet("- `config.js`").endsWith("which read, order and check."), "wrong: the config.js bullet");
+});
+
+test("the README names the official Trello MCP server as the only one, with the connect step, the sign-in and the delorenj removal, before the last paragraph of create", () => {
+  const text = readme();
+  const paragraphs = sectionOf(text, "create").trimEnd().split("\n\n");
+  const paragraph = paragraphs.find((p) => p.includes("claude mcp add --transport http"));
+  assert.ok(paragraph, "missing: the connect paragraph in ## create");
+  assert.ok(paragraphs.indexOf(paragraph) < paragraphs.length - 1, "wrong: the connect paragraph is the last of ## create");
+  has(paragraph, "The official Trello MCP server `https://mcp.trello.com/v1` is the only Trello server `create` supports.");
+  has(paragraph, "`claude mcp add --transport http <name> https://mcp.trello.com/v1`");
+  has(paragraph, "sign in through `/mcp`");
+  has(paragraph, "removes that entry from `.mcp.json`");
+  has(text, "`integrations.trello.labels` alone marks this project's cards");
+  assert.ok(!text.includes("mcp__trello__"), "wrong: the README names mcp__trello__");
+  assert.ok(!text.includes("customField"), "wrong: the README names customField");
+  assert.ok(!text.includes("1.8.1"), "wrong: the README names server 1.8.1");
 });
 
 test("the README has no Codex heading", () => {

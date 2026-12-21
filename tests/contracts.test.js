@@ -512,3 +512,20 @@ test("the repo has no drift", () => {
     `${drift.map((d) => `${d.path}: ${d.problem}`).join("\n")}\nan unexpected folder or link, and a folder at a copy's path, are removed by hand, an unexpected file is removed by node scripts/contracts.js, a file with no table row gets one in scripts/contracts.js, every other drift is fixed by node scripts/contracts.js`,
   );
 });
+
+// No plugin reads another's folder, so each plugin carries its own copy and
+// this test is what keeps the two from drifting.
+test("the two trello-tools.md copies are byte-equal", () => {
+  const copies = [
+    "plugins/milestone-driver/skills/solve-milestone/references/trello-tools.md",
+    "plugins/milestone-feeder/skills/create/references/trello-tools.md",
+  ];
+  for (const rel of copies) {
+    assert.ok(fs.existsSync(path.join(repoRoot, rel)), `${rel} is missing`);
+  }
+  const [a, b] = copies.map((rel) => fs.readFileSync(path.join(repoRoot, rel)));
+  assert.ok(
+    a.equals(b),
+    `${copies[0]} and ${copies[1]} differ, copy one over the other`,
+  );
+});

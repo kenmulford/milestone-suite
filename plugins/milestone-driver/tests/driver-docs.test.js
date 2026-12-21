@@ -158,6 +158,36 @@ test("README states the requirements, the install line and how to start", () => 
   has(text, "It takes no run lock and applies no label, branch or commit.");
 });
 
+test("README names the official Trello MCP server as the only one, with the connect step, the sign-in, the delorenj removal and the not-connected line, and the config page row says the same", () => {
+  const text = readme();
+  const boardId = text.indexOf("With `integrations.trello.boardId` set, the card of the milestone moves");
+  assert.ok(boardId >= 0, "missing: the boardId paragraph");
+  const paragraphs = text.slice(boardId).split("\n\n");
+  const paragraph = paragraphs[1];
+  has(paragraph, "The official Trello MCP server `https://mcp.trello.com/v1` is the only Trello server the driver supports.");
+  has(paragraph, "`claude mcp add --transport http <name> https://mcp.trello.com/v1`");
+  has(paragraph, "sign in through `/mcp`");
+  has(paragraph, "removes that entry from `.mcp.json`");
+  has(paragraph, "`Trello: card skipped - the official Trello MCP server is not connected` and makes no call");
+  assert.ok(!paragraph.includes("integrations.trello.labels"), "wrong: the paragraph names a mark key");
+
+  const row = configPage().split("\n").find((l) => l.startsWith("| `integrations.trello.boardId` |"));
+  assert.ok(row, "missing: the boardId row");
+  has(row, "Unset, nothing about Trello is read or printed.");
+  assert.ok(
+    row.trimEnd().endsWith("The official Trello MCP server `https://mcp.trello.com/v1` is the only Trello server the driver supports. |"),
+    "wrong: the boardId row does not end with the server sentence",
+  );
+
+  // #362 moves the two customField rows to ## Retired keys, which names them on purpose.
+  const config = configPage();
+  const retired = sectionOf(config, "Retired keys");
+  for (const [label, body] of [["README", text], ["config page", config.replace(retired, "")]]) {
+    assert.ok(!body.includes("mcp__trello__"), `wrong: the ${label} names mcp__trello__`);
+    assert.ok(!body.includes("customField"), `wrong: the ${label} names customField`);
+  }
+});
+
 test("README states auto mode with its reason, resume, epics and the process check", () => {
   const text = readme();
   has(
@@ -602,6 +632,7 @@ const CONSUMER_SIDE = new Set([
   "md-epic-order.js",
   "progress.json",
   "milestone-issues.json",
+  ".mcp.json",
 ]);
 
 function inPlugin(name) {

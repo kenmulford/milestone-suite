@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.0
+
+- The delorenj server is no longer supported and the steps call only the tools of the official Trello server, because each step calls only the tools of the official server's call table.
+- `integrations.trello.customField` is no longer supported and a shared board marks a project with `integrations.trello.labels`, because `integrations.trello.customField` has no reader.
+- Existing users: a project on the delorenj server connects the official server once with `claude mcp add --transport http <name> https://mcp.trello.com/v1` and signs in through `/mcp`, and a project with `integrations.trello.customField` set marks its cards with `integrations.trello.labels` instead.
+
 ## 2.9.0
 
 - `engine.js progress` prints the board of a run, one line per wave with the issues done of it, and the last message of the turn that launches `build` shows it, because nothing showed how far a run was while `build` worked.
