@@ -750,39 +750,74 @@ test("parent-card.md holds the six steps in order and takes the inputs that step
     names.map((m) => [Number(m[1]), m[2]]),
     PARENT_STEPS.map((n, i) => [i + 1, n]),
   );
-  has(text, "The inputs are `boardId`, the `lists.queue` name (default `Queue`), `customField.name`, `customField.value`, the parent number, the `<name>` of each repo in `repo` line order, `planningCard` (null when absent) and `milestoneTitle`.");
+  has(text, "The inputs are `boardId`, the `lists.queue` name (default `Queue`), the parent number, the `<name>` of each repo in `repo` line order, `planningCard` (null when absent) and `milestoneTitle`.");
   has(text, "and runs on the one `<plan file>` of the loop, because the labels and the table are per repo");
   has(text, "`<plugin root>` in a path below is the plugin root that `create` names when it sends you here");
   has(text, "The home repo's `labels` key is not applied, because the card's labels are one per repo");
   assert.ok(!text.includes("${CLAUDE_PLUGIN_ROOT}"));
 });
 
-test("parent-card.md calls the tools in the order of the steps and none that moves a card or creates a list, a custom field or an option", () => {
+test("parent-card.md takes <p> as trello.md does, calls only the tools of the call table in the order of the steps and holds no old server, health or custom field string", () => {
   const text = parentCard();
-  const order = ["get_health", "get_lists", "get_board_labels", "get_board_custom_fields", "create_label", "add_card_to_list", "update_card_custom_field", "get_card_comments", "add_comment"].map((t) => `mcp__trello__${t}`);
-  ascending(text, order);
-  assert.deepEqual([...new Set(text.match(/mcp__trello__[a-z_]+/g))].sort(), [...order].sort());
-  assert.ok(!text.includes("mcp__trello__move_card"));
-  has(text, "No call moves the card or creates a list, a custom field or an option, and the one create besides the card is a repo label of step 3, because the board's owner keeps its lists and fields.");
+  has(text, "`<p>` in this file is the prefix of the session tool whose name ends in `__trelloReadList`, as step 1 of `trello.md` takes it.");
+  has(text, "Each step calls the official tool of the table in `<plugin root>/skills/create/references/trello-tools.md`, and no other Trello tool is called, because the table holds the arguments the server accepts.");
+  const steps = text.slice(text.indexOf("## Steps"));
+  ascending(steps, [
+    "1. **Probe and find the list.**",
+    "2. **Find the card.**",
+    "`<p>trelloReadCard` `get`",
+    "3. **Resolve the marks.**",
+    "`<p>trelloReadBoard` `list_labels`",
+    "`<p>trelloWriteBoard` `create_label`",
+    "4. **Make the card.**",
+    "`<p>trelloWriteCard` `create`",
+    "`attach_label`",
+    "5. **Write the back-link.**",
+    "6. **Comment on the planning card.**",
+    "`<p>trelloReadCard` `get`",
+    "`<p>trelloReadCard` `list_comments`",
+    "`<p>trelloWriteCard` `add_comment`",
+  ]);
+  const table = readText(TOOLS_FILE);
+  const tableTools = new Set([...table.matchAll(/`<p>([A-Za-z]+)`/g)].map((m) => m[1]));
+  const used = new Set([...text.matchAll(/<p>([A-Za-z]+)/g)].map((m) => m[1]));
+  assert.deepEqual([...used].sort(), ["trelloReadBoard", "trelloReadCard", "trelloWriteBoard", "trelloWriteCard"]);
+  for (const tool of used) assert.ok(tableTools.has(tool), `${tool} is a tool of trello-tools.md`);
+  assert.ok(!/trello[A-Z][A-Za-z]*/.test(text.replace(/<p>[A-Za-z]+/g, "").replace(/__trelloReadList/, "")), "no tool is named without the prefix");
+  for (const old of ["mcp__trello__", "get_health", "customField", "custom field", "custom-field", "get_lists", "get_board_labels", "add_card_to_list"]) {
+    assert.ok(!text.toLowerCase().includes(old.toLowerCase()), `parent-card.md holds no ${old} string`);
+  }
+  has(text, "No call moves the card or creates a list, and the one create besides the card is a repo label of step 3, because the board's owner keeps its lists.");
   has(text, "Calls run in this order.");
 });
 
-test("any failing step of parent-card.md prints one Trello line and ends the rest, except the custom field call, and the deploy result and handoff stay as they were", () => {
+test("every list action of parent-card.md pages to its end, and a card that starts from a URL is read first with get and its id used after", () => {
+  const text = parentCard();
+  has(text, "Every list action pages until `pageInfo.hasNextPage` or `hasMore` is false, because pages hold 25 items by default. (brief: Trello through the official server only, section 1 (Paging))");
+  has(text, "Each card the steps start from a URL (the driver's back-link, the feeder's back-link in `trello.md` step 4 and `parent-card.md` step 2, and the `planningCard` URL in `parent-card.md` step 6) is read first with `<p>trelloReadCard` `get` and `cardIdOrUrl` `https://trello.com/c/<shortLink>`, and its `id` is used for every later call. (brief: Trello through the official server only, section 1 (Ids))");
+  has(parentStep(3), "`list_labels`, paged");
+  has(parentStep(6), "`list_comments`, paged");
+  assert.ok(!text.includes("exactly 50"), "no rule on a read of 50 labels");
+  assert.ok(!/\b50\b/.test(text), "no page size of 50");
+});
+
+test("any failing step of parent-card.md prints one Trello line and ends the rest, except the attach_label call and the color refusal, and the deploy result and handoff stay as they were", () => {
   const failure = sectionOf(parentCard(), "Failure");
   has(failure, "Any step that fails prints one line, `Trello: <step> skipped: <error>`, and the remaining steps do not run, because a Trello failure never changes the deploy result or the handoff, which stay as they were.");
-  has(failure, "The failed custom field call of step 4 is the one failure that does not end the remaining steps, because the back-link is what stops a second card.");
+  has(failure, "Trello stays optional and never a gate: every failure prints one line and the run goes on.");
+  has(failure, "Two failures do not end the remaining steps: the failed `attach_label` call of step 4, because the back-link is what stops a second card, and the color refusal of step 3, because the card is made without that label.");
   ascending(parentCard(), ["## Failure", "## Steps"]);
 });
 
-test("step 1 runs steps 1 and 2 of trello.md for the home board and stops where they stop", () => {
+test("step 1 runs steps 1 and 2 of trello.md for the home board with no health call, keeps the board ARI and the queue list id and stops where they stop", () => {
   const s1 = parentStep(1);
-  has(s1, "Run steps 1 and 2 of `<plugin root>/skills/create/references/trello.md` for the home board: call `mcp__trello__get_health`, then `mcp__trello__get_lists` with `boardId` and take the list named by the `lists.queue` name.");
-  has(s1, "Stop where they stop, so an absent `mcp__trello__*` tool or a missing queue list prints the line `trello.md` prints and no parent card is made.");
+  has(s1, "Run steps 1 and 2 of `<plugin root>/skills/create/references/trello.md` for the home board, which make no health call, and keep the board ARI and the queue list id.");
+  has(s1, "Stop where they stop, so an absent official server prints the line step 1 of `trello.md` prints and no parent card is made.");
   has(trelloStep(1), "Trello: the official Trello MCP server is not connected, so no Trello step ran");
   has(trelloStep(2), 'Trello: no list named "<name>" on the board, so no card was made');
 });
 
-test("step 2 reads the parent body with gh, uses a card its back-link names with no search, and lets any other final line run step 3", { skip }, () => {
+test("step 2 reads the parent body with gh, reads the back-linked card with get on its short link with no search, and lets any other final line run step 3", { skip }, () => {
   const s2 = parentStep(2);
   const line = skill.spansOf(s2).find((s) => s.startsWith("gh issue view"));
   assert.equal(line, 'gh issue view "<parent>" --json body --jq .body');
@@ -791,43 +826,44 @@ test("step 2 reads the parent body with gh, uses a card its back-link names with
   const out = skill.runLine(line, { parent: "7" }, { cwd: temp("create-parent-view-"), gh: stub });
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(stub.argv(), [argv]);
-  has(s2, "A failed call prints `Trello: card skipped: <error>` and the later steps do not run.");
-  has(s2, "A final line of the body that is the Trello back-link of `<plugin root>/contracts/trello.json` names the card by the segment after `/c/` of its URL.");
-  has(s2, "The card is used as the URL names it, with no search of the lists, because a person can move the card off the queue list and a search of that list would open a second one, and steps 3 to 5 make no call, so a rerun makes no second card and no label call.");
+  has(s2, "A failed `gh issue view` or card read prints `Trello: card skipped: <error>` and the later steps do not run.");
+  has(s2, "A final line of the body that is the Trello back-link of `<plugin root>/contracts/trello.json` names the card, and `<shortLink>` is the segment after `/c/` of its URL.");
+  has(s2, "Read the card with `<p>trelloReadCard` `get` and `cardIdOrUrl` `https://trello.com/c/<shortLink>`, and a card it finds is used with no search of the lists, because a person can move the card off the queue list and a search of that list would open a second one, and steps 3 to 5 make no call, so a rerun makes no second card.");
   has(s2, "A final line that is not a back-link, or an empty body, finds no card and step 3 runs.");
   has(s2, "The URL of the card that this step found or step 4 made is the parent card URL of the later steps.");
+  assert.ok(!s2.includes("get_card"), "step 2 names no old tool");
+  ascending(s2, ["`gh issue view", "`<p>trelloReadCard` `get`", "A final line that is not a back-link"]);
   assert.equal(JSON.parse(readText(path.join(PLUGIN, "contracts", "trello.json"))).backLink, "<!-- trello: <card-url> -->");
 });
 
-test("step 3 reads the labels, takes the one label of each repo name, creates a missing one last and never reads a cut list as a miss", () => {
+test("step 3 reads the labels with list_labels, takes the one label of each repo name and stops on a name of more than one label", () => {
   const s3 = parentStep(3);
-  has(s3, "Call `mcp__trello__get_board_labels` with `boardId`. For each `<name>`, take the `id` of the label whose `name` equals `<name>`, with case counted, when exactly one does");
+  has(s3, "Read the board's labels with `<p>trelloReadBoard` `list_labels`, paged, with the board ARI as `boardId`. For each `<name>`, take the `id` of the label whose `name` equals `<name>`, with case counted, when exactly one does.");
   has(s3, "A label name, an id and everything the board returns enter only an MCP argument or a comparison, never a command line.");
   has(s3, 'A `<name>` that equals the `name` of more than one label prints `Trello: selector skipped: <count> labels named "<name>"` and no card is made, as `trello.md` step 3 treats a label name that does not resolve to one label.');
-  has(s3, 'A `<name>` with no such label is created with `mcp__trello__create_label` with `boardId`, `name` `<name>` and `color` `"null"` when the session has that tool, after every read of this step has resolved, and the `id` it returns is kept, because the brief asks for the label to be found or created, Trello requires a `color` and the server lists `"null"` as one.');
-  has(s3, 'Without that tool print `Trello: no label "<name>" on the board`, and the card is made without that label.');
-  has(s3, 'A read that returns exactly 50 labels creates no label and prints `Trello: no label "<name>" on the board` for a name it lacks, because the server returns at most 50 labels and a cut list cannot show a label absent.');
-  has(s3, "A failed `get_board_labels` or `create_label` call prints `Trello: selector skipped: <error>` and no card is made.");
-  ascending(s3, ["mcp__trello__get_board_labels", "mcp__trello__get_board_custom_fields", "mcp__trello__create_label"]);
+  has(s3, "Every read comes first, so a step that stops makes no label.");
 });
 
-test("step 3 resolves the custom field as trello.md does when both keys are set, stops on one key and calls nothing with none", () => {
+test("step 3 creates a label with no color after the read, keeps its id, and a color refusal makes the card without it", () => {
   const s3 = parentStep(3);
-  has(s3, "With `customField.name` and `customField.value` both set, call `mcp__trello__get_board_custom_fields` with `boardId` and resolve the field and its option as step 3 of `trello.md` does, with its five reasons and the line `Trello: selector skipped: <reason>`, and a card is made only when it resolves.");
-  has(s3, "With only one of them set, print `Trello: selector skipped: customField needs both name and value` and no card is made.");
-  has(s3, "With neither set, call no `mcp__trello__get_board_custom_fields` and set no field.");
-  has(trelloStep(3), "Trello: selector skipped: <reason>");
+  has(s3, "A `<name>` with no label on the board is created with `<p>trelloWriteBoard` `create_label` with `boardId` and `name` `<name>` and no `color`, after the label read has resolved, and the `id` it returns is kept.");
+  has(s3, "No color is ever passed, because a colored label is not what the board owner chose. (brief: Trello through the official server only, section 2)");
+  has(s3, 'When the server refuses the `create_label` call for a missing `color`, step 3 creates no label, prints `Trello: no label "<name>" on the board, so add it with no color`, and the card is made without that label.');
+  has(s3, "A failed `list_labels` call, or a `create_label` call that fails for a reason other than the missing `color`, prints `Trello: selector skipped: <error>` and no card is made.");
+  ascending(s3, ["`list_labels`", "`create_label`", "no `color`", "so add it with no color", "A failed `list_labels` call"]);
+  assert.ok(!s3.includes('"null"'), "no color value is passed");
+  assert.ok(!/`color` `/.test(s3), "no color argument is given a value");
 });
 
-test("step 4 makes the card named Parent: <title> with the description, the label ids and the custom field, and a failed parent-card line makes none", () => {
+test("step 4 makes the card named Parent: <title> in the queue list with create, then attaches each label id, and a failed parent-card line makes none", () => {
   const s4 = parentStep(4);
   const line = skill.spansOf(s4).find((s) => s.includes("parent-card"));
   assert.equal(line, 'node "<plugin root>/scripts/deploy.js" parent-card "<plan file>"');
   has(s4, "An exit other than 0 prints `Trello: card skipped: <error>` with the line it printed on stderr, and no card is made.");
-  has(s4, "call `mcp__trello__add_card_to_list` with the queue list id as `listId`, `Parent: <title>` as `name`, its stdout as `description` and the label ids in `## Repos` order as `labels`, because the prefix keeps the card from matching a milestone title");
+  has(s4, "On exit 0 make the card in the queue list with `<p>trelloWriteCard` `create` with the queue list id as `listId`, `Parent: <title>` as `name` and the stdout of the script as `desc`, because the prefix keeps the card from matching a milestone title, then call `attach_label` once per label id in `## Repos` order with the card's `id` as `cardId` and the label id as `labelId`.");
   has(parentCard(), "`<title>` is `milestoneTitle`");
-  has(s4, "call `mcp__trello__update_card_custom_field` with the card's id, the field's id, `type` `list` and the option's id as `value`");
-  has(s4, "A failed call prints `Trello: custom field skipped: <error>`, runs step 5 and then prints `Trello: set \"<customField.name>\" to \"<customField.value>\" on the card by hand`, because the back-link is what stops a second card.");
+  has(s4, 'A failed `attach_label` call prints `Trello: label skipped: <error>`, runs step 5 and then prints `Trello: add label "<name>" to the card by hand`, because the back-link is what stops a second card.');
+  assert.ok(!s4.includes("description"), "the create call takes desc");
 
   const dir = temp("create-parent-card-line-");
   plan(dir, "plan-a.md");
@@ -844,21 +880,24 @@ test("step 5 runs the parent line of SKILL.md that ends in the card URL, and a c
   const parentLine = spanIn("Mirror to Trello", 'deploy.js" parent "<plan file>" "<card url>"');
   assert.ok(parentLine.endsWith('"<card url>"'), parentLine);
   assert.ok(!parentCard().includes("deploy.js\" parent \""), "parent-card.md holds no command with the plugin variable of SKILL.md");
+  const contract = JSON.parse(readText(path.join(PLUGIN, "contracts", "trello.json")));
+  assert.deepEqual(contract, { backLink: "<!-- trello: <card-url> -->", checklistName: "Issues", checklistItem: "#<n> - <issue title>" });
 });
 
 test("step 6 reads the planning card's comments before it adds the one comment, and a missing planning card, a missing parent card URL or a failed call changes nothing else", () => {
   const text = parentCard();
   const s6 = parentStep(6);
   ascending(text, ['run the `parent` line of step 5 of `SKILL.md` that ends in `"<card url>"`', "6. **Comment on the planning card.**"]);
-  ascending(s6, ["mcp__trello__get_card_comments", "mcp__trello__add_comment"]);
-  assert.equal(s6.split("mcp__trello__add_comment").length - 1, 2, "add_comment is named in the no-call clause and in the call clause only");
-  for (const tool of ["update_comment", "delete_comment"]) assert.ok(!text.includes(`mcp__trello__${tool}`), tool);
+  ascending(s6, ["`<p>trelloReadCard` `get`", "`<p>trelloReadCard` `list_comments`", "`<p>trelloWriteCard` `add_comment`"]);
+  assert.equal(s6.split("`<p>trelloWriteCard` `add_comment`").length - 1, 2, "the prefixed add_comment is named once in the id clause and once in the no-call clause");
+  for (const tool of ["update_comment", "delete_comment"]) assert.ok(!text.includes(tool), tool);
   assert.ok(!/[–—]/.test(text), "no dash glyph");
   has(s6, "With `planningCard` null, or with no parent card URL because an earlier step ended on its printed line, make no call and print no line");
-  has(s6, "the segment after `/c/` of the `planningCard` URL, and call `mcp__trello__get_card_comments` with it as `cardId`");
-  has(s6, "A comment whose text contains the parent card URL ends the step with no `mcp__trello__add_comment` call and no printed line, because a rerun finds the URL already there.");
-  has(s6, "call `mcp__trello__add_comment` once with the planning card id as `cardId` and `Parent card: <parent card url>` as `text`, because the comment is the planning card's link to the work");
-  has(s6, "A failed `get_card_comments` or `add_comment` call prints `Trello: planning card comment skipped: <error>`, and a failed read is followed by no `add_comment` call, because a comment may already exist.");
+  has(s6, "Otherwise read the `planningCard` URL with `<p>trelloReadCard` `get`, and use its ARI `id` for `<p>trelloReadCard` `list_comments`, paged, as `cardIdOrUrl` and for `<p>trelloWriteCard` `add_comment`.");
+  has(s6, "A comment whose text contains the parent card URL ends the step with no `<p>trelloWriteCard` `add_comment` call and no printed line, because a rerun finds the URL already there.");
+  has(s6, "Otherwise call `add_comment` once with the planning card's `id` as `cardId` and `Parent card: <parent card url>` as `text`, because the comment is the planning card's link to the work");
+  has(s6, "A failed `list_comments` or `add_comment` call prints `Trello: planning card comment skipped: <error>`, and a failed read is followed by no `add_comment` call, because a comment may already exist.");
+  has(s6, "A failed read of the planning card prints the same line and ends the step.");
   has(s6, "The id, the URL and every comment text the board returns enter only an MCP argument or a comparison, never a command line.");
   has(skill.stepText("Check the plan file"), "`home` and `planningCard` (null when absent)");
   has(skill.stepText("Mirror to Trello"), "`planningCard` (null when absent) and `milestoneTitle`");
