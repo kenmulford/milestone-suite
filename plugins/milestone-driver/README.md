@@ -134,9 +134,9 @@ The runner appends each finished run, with its issue, destination, phase, tests,
 
 ## Cost record
 
-Every run ends with a priced cost record and one board line. The run writes its start time into the step 1 task item with `cost.js --start`, and step 16 runs `cost.js` after `clean` and the labels, so a run that went on after compaction still prices from its start. The board line is:
+Every run ends with a priced cost record and one board line. The record prices API token usage at list prices and is not a bill, and the cost is far less on a Pro, Max or Ultra subscription. The run writes its start time into the step 1 task item with `cost.js --start`, and step 16 runs `cost.js` after `clean` and the labels, so a run that went on after compaction still prices from its start. The board line is:
 
-`Cost: $<totalUsd> at the prices of <asOf>, main session $<mainUsd>. Record: <file>`
+`Cost: $<totalUsd> at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>`
 
 `Unpriced: <models>` follows it when a message has a model that `prices.json` lacks, or ran at a speed or in a region whose price differs from the standard one. A record that fails prints `Cost record skipped: <reason>` and the run goes on, because the record asks nothing of you.
 

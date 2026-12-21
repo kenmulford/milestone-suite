@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.3
+
+- The cost record prices `claude-opus-5-6` and `claude-sonnet-5-6`, because a run on those models recorded a cost of $0.
+- The cost line says that its figure is at API token prices and that a Pro, Max or Ultra subscriber pays far less, because the record is not a bill.
+- Existing users: a run on `claude-opus-5-6` or `claude-sonnet-5-6` now records its dollars, and the cost line reads `Cost: $<totalUsd> at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>`.
+
 ## 3.0.2
 
 - A `Depends on #<n>` that names an issue outside the milestone being driven now holds the issue until that issue is closed, `engine.js brief` lists it in `waits` with the state it reads, and the log line of an edge to an issue that is not open in the run reads `#<b> is not open in this run`, because a consumer models a human gate as an issue outside the milestone and its dependents built as if the gate were closed.

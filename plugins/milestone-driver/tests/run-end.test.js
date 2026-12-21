@@ -112,7 +112,7 @@ test("with no run branch or no start time the cost record runs no cost.js line a
 });
 
 test("a record prints the Cost line with two decimals and the price date of prices.json, Unpriced only for a non-empty list, and any other exit prints the skip line and goes on", () => {
-  const cost = "`Cost: $<totalUsd> at the prices of <asOf>, main session $<mainUsd>. Record: <file>`";
+  const cost = "`Cost: $<totalUsd> at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>`";
   const unpriced = "`Unpriced: <models>`";
   assert.deepEqual(spansOf(COST_SECTION).filter((s) => /^(Cost|Unpriced)/.test(s)), [cost.slice(1, -1), unpriced.slice(1, -1)]);
   for (const s of [
