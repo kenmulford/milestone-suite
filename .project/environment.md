@@ -20,7 +20,7 @@ None.
 
 ## External services & integrations
 List each third-party service the app depends on and what it is used for.
-GitHub, through the `gh` CLI and the GitHub MCP tools. Trello is optional, through `integrations.trello` in `driver.json` and the Trello MCP tools.
+GitHub, through the `gh` CLI and the GitHub MCP tools. Trello is optional, through `integrations.trello` in `driver.json` and the official Trello MCP server `https://mcp.trello.com/v1`, the only Trello server the suite supports.
 
 ## Runtime & hosting
 Pin the runtime and language versions the app needs and the regions it runs in.

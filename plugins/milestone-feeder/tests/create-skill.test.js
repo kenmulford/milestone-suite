@@ -17,7 +17,7 @@ const PARENT_CARD_FILE = path.join(PLUGIN, "skills", "create", "references", "pa
 const README_FILE = path.join(PLUGIN, "README.md");
 const DESCRIPTION_OPENING = "This skill should be used when the user types /milestone-feeder:create or asks to deploy the approved plan.";
 const TOOLS_FILE = path.join(PLUGIN, "skills", "create", "references", "trello-tools.md");
-const MARKS = ["customField.name", "customField.value", "labels"];
+const MARKS = ["labels"];
 // What step 1 of SKILL.md keeps and step 5 hands on: the retired customField is in neither.
 const HANDS = ["boardId", "lists.queue", "labels"];
 const RED = "🔴";
@@ -367,15 +367,16 @@ test("trello.md keeps the bytes of the back-link, the checklist name and the ite
   assert.ok(!text.includes("<!-- trello:"), "the back-link line is written by deploy.js, never by a step");
 });
 
-test("the README Trello paragraph and key row state the three keys, the every-mark rule and the server version", () => {
+test("the README Trello paragraph and key row state the one mark key and the every-mark rule, and name no custom field or server version", () => {
   const readme = readText(README_FILE);
   const para = readme.split("\n").find((l) => l.startsWith("With `integrations.trello.boardId` set, `create`"));
   assert.ok(para, "the Trello paragraph");
   for (const key of MARKS) assert.ok(para.includes(`\`integrations.trello.${key}\``), key);
   has(para, "A card must carry every mark to be used");
-  has(para, "A missing field, option or label is never created");
-  has(para, "A card that already exists is marked by its owner on the board before the keys are set");
-  has(para, "the custom field needs server 1.8.1 or later");
+  has(para, "A missing label is never created");
+  has(para, "A card that already exists is marked by its owner on the board before the key is set");
+  assert.ok(!para.includes("customField"), "the paragraph names no custom field");
+  assert.ok(!para.includes("1.8.1"), "the paragraph names no server version");
   const row = readme.split("\n").find((l) => l.startsWith("| `integrations.trello` |"));
   assert.ok(row, "the key row");
   for (const name of ["`boardId`", "`lists.queue`", "`labels`"]) assert.ok(row.includes(name), name);
