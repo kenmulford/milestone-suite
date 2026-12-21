@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Trello through the official server
+
+- Retire `integrations.trello.customField` from the schema, `read-config.js`, the entries and the config-page rows (#362)
+- Add the `trello-tools.md` call table to the driver and the feeder as byte-equal copies (#368)
+- Move the driver's Trello steps to the official server (#363)
+- Move the feeder's create Trello steps to the official server (#364)
+- Move the parent-card steps to the official server and create repo labels with no color (#365)
+- Name the official Trello server as the only server in the docs (#366)
+- Release milestone-driver 3.0.0 and milestone-feeder 3.0.0 with the schema-copy patches (#367)
+
 ## Run summaries
 
 - Record shipped issues in the cost record and add the shared estimate contract (#345)
