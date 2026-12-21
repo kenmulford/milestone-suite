@@ -360,7 +360,7 @@ test("the waves of the final board are capped at 8 lines as the board is", T, ()
   const { w } = setup({ desc, rows, messages: [1, 2, 3, 4, 5].map((n) => built(n)), progressFile: savedText({ launched: rows.map((r) => r.number) }) });
   assert.deepEqual(finalOf(w).lines, [
     `${DONE} Waves 1-5 (5 issues)`,
-    `${ARROW} Wave 6 (0 of 1 issue): #6`,
+    `${ARROW} Wave 6 (0 of 1 issues): #6`,
     ...[7, 8, 9, 10, 11].map((k) => `   Wave ${k} (1 issue): #${k}`),
     "Waves 12-14 (3 issues)",
   ]);
@@ -485,7 +485,7 @@ test("--shipped names the done issues when no progress.json was saved, a saved p
   assert.deepEqual(lines, [
     "Goal: Export statements",
     `${DONE} Wave 1 (2 issues): helper classes`,
-    `${ARROW} Wave 2 (0 of 1 issue): statement view models`,
+    `${ARROW} Wave 2 (0 of 1 issues): statement view models`,
     "",
     "Added during the build:",
     "- #6 Issue 6",
@@ -643,7 +643,7 @@ test("a progress.json that is a link reads as missing for --final", POSIX, () =>
   dropBranch(w);
   fs.writeFileSync(path.join(w.root, "real.json"), savedText({ done: [1], notes: [{ issue: 1, text: "linked" }] }));
   fs.symlinkSync(path.join(w.root, "real.json"), path.join(folder, "progress.json"));
-  assert.deepEqual(finalOf(w).lines, [`${ARROW} Wave 1 (0 of 1 issue): #1`]);
+  assert.deepEqual(finalOf(w).lines, [`${ARROW} Wave 1 (0 of 1 issues): #1`]);
 });
 
 test("progress.js starts no command of its own, so no note, title or filed value reaches a command line", () => {

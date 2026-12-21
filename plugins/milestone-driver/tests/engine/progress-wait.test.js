@@ -147,7 +147,7 @@ test("every unreported wave that is finished at the poll is in the same wave res
   const first = setup({ desc, messages: [1, 2], progressFile: launched });
   const { out } = waiting(first.w);
   assert.equal(out.result, "wave");
-  assert.deepEqual(out.lines.slice(0, 3), [`${DONE} Wave 1 (1 issue): #1`, `${DONE} Wave 2 (1 issue): #2`, `${ARROW} Wave 3 (0 of 1 issue): #3`]);
+  assert.deepEqual(out.lines.slice(0, 3), [`${DONE} Wave 1 (1 issue): #1`, `${DONE} Wave 2 (1 issue): #2`, `${ARROW} Wave 3 (0 of 1 issues): #3`]);
   assert.deepEqual(recordOf(first.folder).reported, [1, 2]);
   const later = setup({ desc, messages: [1, 2], progressFile: recordText({ launched: [1, 2, 3, 4], reported: [1] }) });
   assert.equal(waiting(later.w).out.result, "wave");

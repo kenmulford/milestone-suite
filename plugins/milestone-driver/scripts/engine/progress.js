@@ -183,6 +183,9 @@ function readRun(repo, config, runBranch, ref, { given = null, final = false, sh
   return { folder, prior, listed, text, counted, isDone, done, saveDone, notes, waves, members };
 }
 
+// A `<d> of <n>` count always says "issues", because the noun belongs to the whole and `issueCount` agrees it with `n` alone, which would print "0 of 1 issue".
+const ofCount = (d, n) => `${d} of ${n} issues`;
+
 // The wave lines of the board, capped. `launched` is null when the launch is not known, and no wave then says that issues are outside the run.
 function waveLines(run, launched) {
   const { isDone, members } = run;
@@ -194,7 +197,7 @@ function waveLines(run, launched) {
     const next = !finished && (i === first || d > 0);
     const marker = finished ? `${DONE} ` : next ? `${NEXT} ` : "   ";
     const outside = launchedSet === null ? 0 : w.issues.filter((n) => !isDone(n) && !launchedSet.has(n)).length;
-    const size = next ? `${d} of ${issueCount(w.issues.length)}` : issueCount(w.issues.length);
+    const size = next ? ofCount(d, w.issues.length) : issueCount(w.issues.length);
     const label = w.label ?? w.issues.map((n) => `#${n}`).join(", ");
     return { number: w.number, issues: w.issues.length, finished, line: `${marker}Wave ${w.number} (${size}${outside > 0 ? `, ${outside} not in this run` : ""}): ${label}` };
   });
@@ -218,7 +221,7 @@ function boardLines(run, launched, { repo, now, checkedOut, noteLines = [] }) {
   const left = mine.filter((n) => !isDone(n)).length;
   if (left > 0 && !checkedOut()) {
     const time = estimate(repo, left, now);
-    lines.push(`${left} of ${issueCount(mine.length)} left${time === null ? "" : `, ${time}`}`);
+    lines.push(`${ofCount(left, mine.length)} left${time === null ? "" : `, ${time}`}`);
   }
   return lines;
 }

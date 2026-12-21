@@ -179,7 +179,7 @@ test("an issue is done by a trailer or by closed as completed, and an issue clos
   const out = board(w, ["--run", BASE, "--launched", "1,2,3,4,5,6"]);
   assert.deepEqual(out.lines, [
     `${DONE} Wave 1 (2 issues): helper classes`,
-    `${ARROW} Wave 3 (0 of 1 issue): connect views`,
+    `${ARROW} Wave 3 (0 of 1 issues): connect views`,
     "   Added after the plan (1 issue)",
     "2 of 4 issues left",
   ]);
@@ -190,7 +190,7 @@ test("a wave counts the numbers outside its depends on groups that the issue lis
   const desc = ["- Wave 1: #1, #77, #A", "- Wave 2: #88 (depends on #1)", "- Wave 3: #3 (depends on #1, #2), #4", ""].join("\n");
   const { w } = setup({ desc, rows: open(1, 2, 3, 4) });
   assert.deepEqual(linesOf(w, ["--run", BASE, "--launched", "1,2,3,4"]), [
-    `${ARROW} Wave 1 (0 of 1 issue): #1`,
+    `${ARROW} Wave 1 (0 of 1 issues): #1`,
     "   Wave 3 (2 issues): #3, #4",
     "   Added after the plan (1 issue)",
     "4 of 4 issues left",
@@ -220,7 +220,15 @@ test("a wave with open issues outside the launch says how many, inside the paren
   ]);
 });
 
-test("a wave label is read through the contract: folded, cut to 80 characters, stripped of a leading red mark, and the issue numbers stand in for a missing or empty label", T, () => {
+test("a <d> of <n> count ends in issues for one issue too, in a wave line and in the issues left line", T, () => {
+  const { w } = setup({ desc: "- Wave 1: #1\n", rows: open(1) });
+  assert.deepEqual(linesOf(w, ["--run", BASE, "--launched", "1"]), [
+    `${ARROW} Wave 1 (0 of 1 issues): #1`,
+    "1 of 1 issues left",
+  ]);
+});
+
+test("a wave label is read through the contract:folded, cut to 80 characters, stripped of a leading red mark, and the issue numbers stand in for a missing or empty label", T, () => {
   const long = `${"x".repeat(79)}${RED}${RED}`;
   const desc = [
     "Wave 1: ",
@@ -260,7 +268,7 @@ test("over 8 wave lines the finished waves fold first and then the last waves, a
   const lines = linesOf(w, ["--run", BASE, "--launched", rows.map((r) => r.number).join(",")]);
   assert.deepEqual(lines, [
     `${DONE} Waves 1-5 (5 issues)`,
-    `${ARROW} Wave 6 (0 of 1 issue): #6`,
+    `${ARROW} Wave 6 (0 of 1 issues): #6`,
     ...[7, 8, 9, 10, 11].map((k) => `   Wave ${k} (1 issue): #${k}`),
     "Waves 12-14 (3 issues)",
     "   Added after the plan (1 issue)",
@@ -272,7 +280,7 @@ test("every counted issue that no Wave line names forms the last group, for seve
   const desc = "- Wave 1: #1\n- Wave 2: #3 (depends on #2)\n";
   const several = setup({ desc, rows: open(1, 2, 3, 4) });
   assert.deepEqual(linesOf(several.w, ["--run", BASE, "--launched", "1,2,3,4"]), [
-    `${ARROW} Wave 1 (0 of 1 issue): #1`,
+    `${ARROW} Wave 1 (0 of 1 issues): #1`,
     "   Wave 2 (1 issue): #3",
     "   Added after the plan (2 issues)",
     "4 of 4 issues left",
@@ -287,7 +295,7 @@ test("a milestone with no Wave line prints one line of done issues over the open
   const rows = [row(1), row(2, "closed", "completed"), row(3, "closed", "not_planned"), row(4)];
   for (const desc of ["", "Goal: only a goal\nWave 1: a label\n"]) {
     const { w } = setup({ desc, rows });
-    assert.deepEqual(linesOf(w, ["--run", BASE, "--launched", "1"]), ["Issues (1 of 3 done)", "1 of 1 issue left"]);
+    assert.deepEqual(linesOf(w, ["--run", BASE, "--launched", "1"]), ["Issues (1 of 3 done)", "1 of 1 issues left"]);
   }
   const { w } = setup({ desc: "", rows });
   board(w, ["--run", BASE, "--launched", "1"]);
@@ -303,7 +311,7 @@ test("the issues left line counts launched issues that are not done, with the ti
   assert.equal(out.lines.at(-1), "3 of 6 issues left, about 1 hour");
   const one = setup({ desc: DESC, rows: open(1, 2, 3, 4, 5, 6) });
   plantCosts(one.w);
-  assert.equal(direct(one.w, BASE, "5").lines.at(-1), "1 of 1 issue left, about 20 minutes");
+  assert.equal(direct(one.w, BASE, "5").lines.at(-1), "1 of 1 issues left, about 20 minutes");
 });
 
 test("the issues left line leaves the time out with no estimate, and leaves out a launched issue that is not counted", T, () => {
