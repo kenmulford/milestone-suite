@@ -830,7 +830,7 @@ test("the launch of step 5 leaves out an issue whose cross-repo dependency is op
     "once per entry, so an issue with two such entries prints two notices and is left out once",
     "An issue in `changed` and in `waits` prints both notices, because each names its own reason",
     "An entry whose `issue` the `folded` list holds prints nothing, because that issue is built already and `build` refuses it, and an empty `waits` holds no issue and prints no notice",
-    "The hold reads `waits` alone and never `edges` or `dependsOn`, because the existing `dependsOn` rule holds same-repo dependents",
+    "The hold reads `waits` alone and never `edges` or `dependsOn`, because `waits` lists a dependency outside the milestone, same repo or not, and the `dependsOn` rule holds one inside it",
     "A waiting issue is still triaged, remediated and parked as before, and only the `build` launch leaves it out, because the hold is a board notice and the run never waits on a person",
     "the final board lists each held issue as `#<n> not built.`",
   ]);

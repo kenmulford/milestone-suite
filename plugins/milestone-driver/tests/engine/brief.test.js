@@ -823,6 +823,21 @@ test("a short Depends on inside the milestone, open or closed, has no waits entr
   assert.deepEqual(ownerReads(run.stub), []);
 });
 
+test("a short Depends on that names an md-epic parent or a pull request of the milestone has no waits entry and starts no state read", T, () => {
+  const w = world();
+  const issues = [
+    issue(10, { title: "Parent", labels: labels("md-epic") }),
+    issue(12, { title: "A pull request", pull_request: { url: "x" } }),
+    issue(11, { body: "Depends on #10, #12\n" }),
+  ];
+  const run = brief(w, { issues });
+  const out = S.parsed(run.r);
+  assert.deepEqual(out.edges, [{ issue: 11, dependsOn: [10, 12] }]);
+  assert.deepEqual(out.waits, []);
+  assert.deepEqual(foreignCalls(run.stub), []);
+  assert.deepEqual(ownerReads(run.stub), []);
+});
+
 test("a short outside reference of an outside issue or an issue an outsider edited waits as unknown with no state read of the number", T, () => {
   const cases = {
     "outside issue": { issue: issue(6, { user: { login: "stranger" }, body: "Depends on #9\n" }), edit: {} },
