@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.2
+
+- The `driver.schema.json` copy follows the contract, because the contract retired `integrations.trello.customField.name` and `integrations.trello.customField.value`, and `update` asks one yes for each key before it removes it from `driver.json`.
+
 ## 1.4.1
 
 - The gem pattern of the `versionFiles` row of `entries.md` is `^\s*VERSION = "([^"]*)"`, because the unanchored pattern also matched `RUBY_VERSION`.

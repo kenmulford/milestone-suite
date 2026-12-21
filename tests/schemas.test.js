@@ -94,8 +94,6 @@ test("driver keys are exactly the listed keys", () => {
       "integrations.trello.lists.inProgress",
       "integrations.trello.lists.inReview",
       "integrations.trello.lists.queue",
-      "integrations.trello.customField.name",
-      "integrations.trello.customField.value",
       "integrations.trello.labels",
     ].sort(),
   );
@@ -201,6 +199,8 @@ test("retired keys are exactly the listed keys, each with a string reason", () =
       "designReviewAgent",
       "blockerResolverAgent",
       "coherenceReviewAgent",
+      "integrations.trello.customField.name",
+      "integrations.trello.customField.value",
     ].sort(),
   );
   assert.deepEqual(

@@ -34,7 +34,7 @@ argument-hint: "[plan file]"
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/config.js" --repo "<root>"`
 
-   Exit 0 prints one JSON line. Keep `autoHandoff` and `integrations.trello` (its `boardId`, null when absent, `lists.queue`, `customField.name` and `customField.value`, null when absent, and `labels`, empty when absent). Any other exit is the stop rule for the config.
+   Exit 0 prints one JSON line. Keep `autoHandoff` and `integrations.trello` (its `boardId`, null when absent, `lists.queue` and `labels`, empty when absent). Any other exit is the stop rule for the config.
 2. **Choose the plan file.** An argument is the plan file, and the skill runs no choice. With no argument run:
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" pending`
@@ -54,7 +54,7 @@ argument-hint: "[plan file]"
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" deploy "<plan file>" --adopt-milestone "<number>"`
 
    On a plan with repo groups the stdout holds the line `repo\t<owner>/<name>` before each repo's rows, repos in the order of `repos`, then `clean`. A row belongs to the repo of the nearest `repo` line above it and takes its title from `issues` by its `tag`. A non-zero exit follows the stop rules above, so no Trello call, no `deploy.js parent` and no driver start follow it, because the milestones are not whole.
-5. **Mirror to Trello.** Skip this step with no output when `boardId` is null, because no board means no Trello call and no Trello line, whatever the three marks hold. With `boardId` set, read `${CLAUDE_PLUGIN_ROOT}/skills/create/references/trello.md` and follow it with `boardId`, the `lists.queue` name, `customField.name`, `customField.value`, `labels`, `milestoneTitle` and one `<n>` and `<issue title>` pair per row of step 4 that has a number, in plan order. The step runs after any deploy that exited 0, whether or not rows were parked, and before the handoff. On a manifest it runs once per `milestone` line of step 4, in that order: that line's plan file, the `milestoneTitle` from the parse line of step 3 run on that plan file, and the rows under it. One entry's Trello failure leaves the next entry to run. It reads and writes the back-link with these lines, and `trello.md` says when:
+5. **Mirror to Trello.** Skip this step with no output when `boardId` is null, because no board means no Trello call and no Trello line, whatever labels holds. With `boardId` set, read `${CLAUDE_PLUGIN_ROOT}/skills/create/references/trello.md` and follow it with `boardId`, the `lists.queue` name, `labels`, `milestoneTitle` and one `<n>` and `<issue title>` pair per row of step 4 that has a number, in plan order. The step runs after any deploy that exited 0, whether or not rows were parked, and before the handoff. On a manifest it runs once per `milestone` line of step 4, in that order: that line's plan file, the `milestoneTitle` from the parse line of step 3 run on that plan file, and the rows under it. One entry's Trello failure leaves the next entry to run. It reads and writes the back-link with these lines, and `trello.md` says when:
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" backlink "<plan file>"`
 
@@ -74,7 +74,7 @@ argument-hint: "[plan file]"
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/config.js" --repo "<dir>"`
 
-   A repo whose `boardId` is null prints nothing and makes no Trello call. With `boardId` set, make that repo's milestone card by following `${CLAUDE_PLUGIN_ROOT}/skills/create/references/trello.md` with that repo's own `boardId`, `lists.queue`, `customField.name`, `customField.value`, `labels`, the `milestoneTitle` and the `<n>` and `<issue title>` pairs of that repo's rows, in plan order. On a plan with repo groups the two lines below are the first and second `backlink` line that `trello.md` names, because `trello.md` stays as it is:
+   A repo whose `boardId` is null prints nothing and makes no Trello call. With `boardId` set, make that repo's milestone card by following `${CLAUDE_PLUGIN_ROOT}/skills/create/references/trello.md` with that repo's own `boardId`, `lists.queue`, `labels`, the `milestoneTitle` and the `<n>` and `<issue title>` pairs of that repo's rows, in plan order. On a plan with repo groups the two lines below are the first and second `backlink` line that `trello.md` names, because `trello.md` stays as it is:
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" backlink "<plan file>" --repo "<owner>/<name>"`
 
@@ -86,7 +86,7 @@ argument-hint: "[plan file]"
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" parent "<plan file>"`
 
-   With the home repo's `boardId` set, then read `${CLAUDE_PLUGIN_ROOT}/skills/create/references/parent-card.md` and follow it with `boardId`, the `lists.queue` name, `customField.name`, `customField.value`, the parent number, the `repo` of each entry of `repos` in order, `planningCard` (null when absent) and `milestoneTitle`. With `boardId` null it runs no parent card step and prints no Trello line. The line below writes the card URL into the parent, and it stands alone because `${CLAUDE_PLUGIN_ROOT}` is substituted only in this file, and a card URL enters a command only as that one double-quoted `"<card url>"`:
+   With the home repo's `boardId` set, then read `${CLAUDE_PLUGIN_ROOT}/skills/create/references/parent-card.md` and follow it with `boardId`, the `lists.queue` name, the parent number, the `repo` of each entry of `repos` in order, `planningCard` (null when absent) and `milestoneTitle`. With `boardId` null it runs no parent card step and prints no Trello line. The line below writes the card URL into the parent, and it stands alone because `${CLAUDE_PLUGIN_ROOT}` is substituted only in this file, and a card URL enters a command only as that one double-quoted `"<card url>"`:
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" parent "<plan file>" "<card url>"`
 
