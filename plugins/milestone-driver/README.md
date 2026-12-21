@@ -128,9 +128,11 @@ A row is kept only when its quote occurs exactly once in its file, its replaceme
 
 `testDestinations` of `.milestone-config/driver.json` names the places a test runs, such as a simulator or a browser. Each name maps to a `cmd` that runs there the tests listed in the variable `MILESTONE_TESTS`, and to an optional `env` and `timeoutSeconds` (see the [config page](docs/driver-config.md)). A profile with no `testDestinations` starts no runner, and a criterion that needs a device is judged as before.
 
-An issue is tied to a destination when a line of its acceptance criteria holds the destination's name. For each such criterion the implementer writes the test, runs it through `scripts/destination.js` before any source change and reads the log, so the bug is shown failing, then changes the source and runs the same line until it passes, so the fix is shown passing. This runs whatever `testsAtEnd` holds, because the runner takes the run's lock. A test that passes before the fix does not show the criterion, so the implementer rewrites it once, and a second pass parks the issue with one question that quotes the criterion and the selector while the build goes on.
+An issue is tied to a destination when a line of its acceptance criteria holds the destination's name. For each such criterion the implementer writes the test, runs it through `scripts/destination.js` before any source change and reads the log, so the bug is shown failing, then changes the source. A fix reruns the failing tests alone with `--rerun` and then proves itself with one full run, a run of every test of the issue without the flag, so a test that passed is not run again on each try and the fix is still shown passing with the rest. This runs whatever `testsAtEnd` holds, because the runner takes the run's lock. A test that passes before the fix does not show the criterion, so the implementer rewrites it once, and a second pass parks the issue with one question that quotes the criterion and the selector while the build goes on.
 
-The runner appends each finished run, with its issue, destination, phase, tests, status, exit code and log, to `<run folder>/destinations.json`. It starts no command for the seventh run of one issue, destination and phase: it prints `bound` and exits 1, and the implementer ends the try with the log path as its failure. That is the bound of 6 runs per issue, destination and phase, because a loop of device runs that has not converged in 6 costs minutes a run and will not in a seventh.
+The runner appends each finished run, with its issue, destination, phase, tests, status, exit code, log and, for a rerun alone, `rerun`, to `<run folder>/destinations.json`. It starts no command for the seventh run of one issue, destination and phase: it prints `bound` and exits 1, and the implementer ends the try with the log path as its failure. That is the bound of 6 runs per issue, destination and phase, because a loop of device runs that has not converged in 6 costs minutes a run and will not in a seventh.
+
+The runner refuses a rerun with no full run of the same issue and destination, or with a test outside the newest one, because the full set must be known before part of it is run: it starts no command and exits 2 with one line. A rerun counts toward the bound, and the last run of a `build-` or `fix-` phase is kept for the full set, so a rerun that would take it is refused the same way, because a fix with no full run is not proved. The destination gate reads full runs only, so it still runs every test of each issue.
 
 ## Cost record
 
@@ -138,7 +140,11 @@ Every run ends with a priced cost record and one board line. The record prices A
 
 `Cost: $<totalUsd> at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>`
 
-`Unpriced: <models>` follows it when a message has a model that `prices.json` lacks, or ran at a speed or in a region whose price differs from the standard one. A record that fails prints `Cost record skipped: <reason>` and the run goes on, because the record asks nothing of you.
+A run with an unpriced message prints the partial line instead, because its total leaves that message out. A message is unpriced when `prices.json` lacks its model, or when it ran at a speed or in a region whose price differs from the standard one.
+
+`Cost: $<totalUsd> (partial) at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>`
+
+`Unpriced: <models>` follows it and names the models. A record that fails prints `Cost record skipped: <reason>` and the run goes on, because the record asks nothing of you.
 
 The record is `cost-<stamp>.json` in the run folder, where `<stamp>` is the start time without `-` and `:`. It holds the token counts and the dollars per model and per agent, so the run can be priced again. `<asOf>` is the price date of `prices.json`, which is updated by hand with a new `asOf`. The record leaves with its run folder after 30 days untouched (`MAX_AGE_MS` in `contracts/runtime-dir.js`).
 

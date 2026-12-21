@@ -545,6 +545,8 @@ test("the README states the cost record, its file, its price date, the hand-upda
     "`cost.js --start`",
     "step 16 runs `cost.js` after `clean` and the labels",
     "`Cost: $<totalUsd> at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>`",
+    "A run with an unpriced message prints the partial line instead",
+    "`Cost: $<totalUsd> (partial) at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>`",
     "`Unpriced: <models>` follows it",
     "`Cost record skipped: <reason>`",
     "The record is `cost-<stamp>.json` in the run folder",

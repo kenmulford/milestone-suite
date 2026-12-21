@@ -36,11 +36,17 @@ With no run branch from `state`, run no `cost.js` line and print `Cost record sk
 
 Append `--shipped "<shipped>"` after `--since "<since>"` only when the text of the step 1 task item holds `folded: none` and `<shipped>` matches `^[1-9][0-9]*$`, because a run that began with no folded issue holds the whole time of its issues, which the estimate divides by the count. `<shipped>` is the count of the issues that step 1 of `close-out.md` lists as shipped, each once and without an issue it lists as outside this run, because `<n>` above is an issue number and not a count. A run that shipped nothing, ended before the close-out, or whose close-out listed no shipped issue appends no `--shipped`, so its record has no `shipped` key and the estimate never sees it. A run whose first `brief` of step 3 listed a folded issue wrote no `folded: none`, and neither did a run that entered at step 8, 10 or 15, which ran no step 3, or one that began under an earlier driver version, so each appends no `--shipped`, because it holds only part of the time.
 
-An exit 0 prints `ok`, `file`, `totalUsd`, `mainUsd` and `unpriced`. Print the line below with `<totalUsd>` and `<mainUsd>` at two decimals and `<file>` the `file` that was printed. `<asOf>` is `asOf` of `${CLAUDE_PLUGIN_ROOT}/scripts/prices.json`, which the Read tool reads at the same path under the plugin root, because it substitutes no plugin-root variable:
+An exit 0 prints `ok`, `file`, `totalUsd`, `mainUsd` and `unpriced`. Print exactly one of the two `Cost:` lines below, with `<totalUsd>` and `<mainUsd>` at two decimals and `<file>` the `file` that was printed. `<asOf>` is `asOf` of `${CLAUDE_PLUGIN_ROOT}/scripts/prices.json`, which the Read tool reads at the same path under the plugin root, because it substitutes no plugin-root variable. `unpriced` alone chooses the line and `totalUsd` never does, because a total of `$0.00` is complete when no message was counted and partial when no counted message has a price.
+
+Print the line below only when `unpriced` is empty:
 
 `Cost: $<totalUsd> at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>`
 
-Print the line below only when `unpriced` is not empty, with `<models>` the names joined by `, `:
+Print the line below only when `unpriced` is not empty, because its total leaves a message out and would otherwise read as complete:
+
+`Cost: $<totalUsd> (partial) at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>`
+
+Print the line below only when `unpriced` is not empty, with `<models>` the names joined by `, `, after the partial cost line, because it names what is missing:
 
 `Unpriced: <models>`
 
