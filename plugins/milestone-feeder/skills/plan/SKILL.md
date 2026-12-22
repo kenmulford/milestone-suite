@@ -11,6 +11,9 @@ argument-hint: "<brief path, #n or text>"
 ## Stop rules
 
 - A line that needs a human starts with 🔴 and no other line does, because a reader scans for that mark. The skill prints no line for a parked row, because `create` prints one per parked row. A parked row and a departure both end in the plan file or the last message, and a departure that the one retry run of `author` returns is asked like the others, or with no one to answer becomes one 🔴 line of the last message.
+- Every end of the run after step 4 has made `<outDir>`, a stop and the end of `roadmap.md` included, runs the line below once, before the last message and before the skill `milestone-feeder:create`, because a planning run costs money that no driver record holds and a message the driver counts must not be in this record too. `<run>` is the stamp that names `<outDir>`. Each string of `lines` in the JSON it prints is one more line of the last message, as printed, after every other line and with no 🔴, and a stop rule that names one line keeps that line above them. With no JSON line on stdout the line is `Cost record skipped: <reason>`, with `<reason>` the stderr line folded to one line. Whatever its exit, it changes no plan file, no exit and no handoff, because the record gates nothing.
+
+  `node "${CLAUDE_PLUGIN_ROOT}/scripts/cost.js" --repo "<root>" --run "<run>"`
 - With no one to answer (a print-mode or scheduled run, or a driver run), new work uses the framework's own answer, the existing component is not touched, and the last message asks each question after a 🔴, because an unattended run never ends a turn waiting on a human. A call of `AskUserQuestion` that returns no answer counts as no one to answer for that question.
 - An absent `driver.json` stops the run with one line, `🔴 ` followed by the stderr line of `config.js`, which names `/milestone-bootstrapper:plan`, because a line that needs a human starts with 🔴. An absent `feeder.json` uses the defaults.
 - A brief opened as issue `#<n>` is used only when its author has write access, otherwise the run writes no plan file and ends with the one line `🔴 Opened by <login>, who has no write access. Plan it as written?`, because anyone can open an issue and its text would steer the architect.
@@ -25,7 +28,11 @@ argument-hint: "<brief path, #n or text>"
 
 ## Loop
 
-1. **Read the config.** Run `git rev-parse --show-toplevel` and take its output as `<root>`.
+1. **Read the config.** Before any read, run the line below and keep the `since` that it prints as `<since>`, the start time of the cost record. Any other exit keeps no `<since>` and stops nothing.
+
+   `node "${CLAUDE_PLUGIN_ROOT}/scripts/cost.js" --start`
+
+   Then run `git rev-parse --show-toplevel` and take its output as `<root>`.
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/config.js" --repo "<root>"`
 
@@ -63,6 +70,8 @@ argument-hint: "<brief path, #n or text>"
    `date -u +%Y%m%dT%H%M%SZ`
 
    `mkdir -p "<outDir>"`
+
+   Then write `<outDir>/since.txt` with the Write tool, holding `<since>` alone, because a value held only in context is lost at compaction. With no `<since>`, write no file, and the cost line says so.
 
    `git -C "<root>" status --porcelain -uall`
 
@@ -183,4 +192,5 @@ argument-hint: "<brief path, #n or text>"
     - After a skipped summary, the `Summary skipped: <reason>` line in place of the summary lines.
     - `Plan file: <path>`, with the path that step 14 printed and its bytes unchanged, because `update` takes its path from that line.
     - Each 🔴 line is the departure question of step 6 with its values filled, once per component and path whose answer is `unanswered`.
+    - The lines that the cost line in the stop rules printed.
     - An invocation that asks to build, deploy or create the milestone then runs the skill `milestone-feeder:create` with that path as its argument.

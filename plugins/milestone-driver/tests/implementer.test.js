@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "b548687b6abe5da54b382e7e06b50dc9bbac7624856447bd8ef151d5dc23c7c8";
+const DIGEST = "f0a8055c8015787776d84831ed002de54aea5c6f5ac4635fa2f1d21591570999";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -218,6 +218,12 @@ test("Mode: fix shows each must-fix review entry by a test before the source cha
   assert.ok(text.includes("With `Tests at end: true` write the tests and run none."));
 });
 
+test("Mode: fix runs a destination test of an issue with the list of its newest full run, so no earlier test drops out of the gate", () => {
+  const clause =
+    "The selectors of that issue are those the newest entry of `destinations.json` with no `rerun` key lists for that issue and destination, and each test this call adds, bar one it renames or deletes, because the gate runs only the list of the newest full run and a full run without an earlier test drops that test from it.";
+  assert.equal(read().split(clause).length - 1, 1);
+});
+
 test("Mode: fix leaves an entry whose only fix breaks a criterion of a folded issue unfixed with a Conflict line, once, right after the Not reproduced bullet, and commits empty when every entry conflicts", () => {
   const text = read();
   const build = text.slice(text.indexOf("## The build"), text.indexOf("\n## Diagnose\n"));
@@ -405,6 +411,23 @@ test("the Mode: fix sentence stands before step 1 of the git sequence", () => {
   assert.equal(text.split(sentence).length - 1, 1);
   assert.ok(text.indexOf("## The git sequence") < text.indexOf(sentence));
   assert.ok(text.indexOf(sentence) < text.indexOf("\n1. At width 1 only"));
+});
+
+test("a Mode: fix prompt with an Engine: line is one group, which builds on the run tip in its own worktree and lands with fold --group", () => {
+  const text = read();
+  const at = text.indexOf("A `Mode: fix` prompt that also has an `Engine:` line is one group of a longer fix list");
+  assert.ok(at > text.indexOf("A prompt that says `Mode: fix` replaces the fold steps"));
+  const group = text.slice(at, text.indexOf("\nThe brief's width decides the sequence."));
+  for (const clause of [
+    "Run steps 2 and 3 before you read or change a file, because other groups land on the run branch while you work. A group is never width 1, so step 1 is not run",
+    "Work only on the entries of its `List:` line, because another call has each of the others.",
+    "Step 8 and the conflict rules after it stand as at a higher width",
+    "`folded` true only when the line above printed `folded`",
+  ]) {
+    assert.equal(text.split(clause).length - 1, 1, clause);
+    assert.ok(group.includes(clause), clause);
+  }
+  assert.deepEqual(spansOf(group), ['node "<engine>" fold --repo "<own checkout>" --run "<run branch>" --group']);
 });
 
 const SPANS = spansOf(read());

@@ -107,4 +107,4 @@ function estimate(repo, issues, now = Date.now()) {
   }
 }
 
-module.exports = { estimate };
+module.exports = { estimate, timeOf };

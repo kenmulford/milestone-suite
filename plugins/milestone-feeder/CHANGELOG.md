@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.1
+
+- A `plan` run that gets as far as its run folder writes its own cost record and prints a `Cost:` line in its last message, because a planning run costs money that no driver record holds.
+- Existing users: the last message of `plan` now holds a `Cost:` line, and the record is written to `.milestone-config/.runtime/feeder/<run>/cost-<stamp>.json`.
+
 ## 3.0.0
 
 - The delorenj server is no longer supported and the steps call only the tools of the official Trello server, because each step calls only the tools of the official server's call table.

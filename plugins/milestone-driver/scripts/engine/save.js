@@ -1,8 +1,11 @@
 "use strict";
 
+const childProcess = require("node:child_process");
+
 const { runGit } = require("../../hooks/guard/profile.js");
 const { readConfig } = require("../read-config.js");
 const { oneLine } = require("../shared/text.js");
+const { isAncestor } = require("../shared/git.js");
 const { ProbeError, git, verifyRef, branchRef, runFolderOf, readRunFile, RUN_BRANCH } = require("./state.js");
 
 const LIST = "untracked.json";
@@ -60,12 +63,6 @@ function aboveAnotherRun(repo, run, originRef, tipRef) {
   return mine.some((c) => theirs.has(c));
 }
 
-function isAncestor(repo, a, b) {
-  const r = tryGit(repo, ["merge-base", "--is-ancestor", a, b]);
-  if (r.error || (r.status !== 0 && r.status !== 1)) throw new ProbeError("git merge-base", r.error ? r.error.message : lines(r.stderr || "")[0] || `exit ${r.status}`);
-  return r.status === 0;
-}
-
 function currentBranch(repo) {
   const r = tryGit(repo, ["symbolic-ref", "-q", "HEAD"]);
   if (r.error || (r.status !== 0 && r.status !== 1)) throw new ProbeError("git symbolic-ref", r.error ? r.error.message : lines(r.stderr || "")[0] || `exit ${r.status}`);
@@ -106,7 +103,8 @@ function saveRun(repo, config, run) {
   const origin = verifyRef(repo, `refs/remotes/origin/${config.integrationBranch}`);
   let acts = onRun;
   if (detachedAt !== null && tip !== null) {
-    const onRunBranch = isAncestor(repo, tip, detachedAt) || (isAncestor(repo, detachedAt, tip) && !(origin !== null && isAncestor(repo, detachedAt, origin)));
+    const ctx = { repo, spawn: childProcess.spawnSync };
+    const onRunBranch = isAncestor(ctx, tip, detachedAt) || (isAncestor(ctx, detachedAt, tip) && !(origin !== null && isAncestor(ctx, detachedAt, origin)));
     acts = onRunBranch && !aboveAnotherRun(repo, run, origin === null ? null : `refs/remotes/origin/${config.integrationBranch}`, tipRef);
   }
   const kept = [];

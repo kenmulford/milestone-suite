@@ -30,7 +30,7 @@ The milestone title is the one you give, then the `versioning` key, then a versi
 
 `plan` reads the checkout when it is clean and an export of `integrationBranch` when it is dirty, so no worktree or branch is left behind. It stops when an agent run adds a path to the checkout.
 
-`plan` writes the summary from the candidates it already holds, with no agent call and no question, and `plan-file.js render` puts it at the top of the milestone description, above the `- Wave` lines, as a `Goal:` line, the `Added:`, `Changed:` and `Removed:` lines and one `Wave <k>: <label>` line per wave. The last message holds, in order, the `Goal:` line, the `Added:`, `Changed:` and `Removed:` lines with at most 6 names each and `and <k> more` over that, then the `Plan file: <path>` line and the 🔴 lines. It goes straight to `create` when you asked to build. An empty list prints no line. For example:
+`plan` writes the summary from the candidates it already holds, with no agent call and no question, and `plan-file.js render` puts it at the top of the milestone description, above the `- Wave` lines, as a `Goal:` line, the `Added:`, `Changed:` and `Removed:` lines and one `Wave <k>: <label>` line per wave. The last message holds, in order, the `Goal:` line, the `Added:`, `Changed:` and `Removed:` lines with at most 6 names each and `and <k> more` over that, then the `Plan file: <path>` line and the 🔴 lines. It goes straight to `create` when you asked to build. The cost line of the `## Cost record` section below comes after the 🔴 lines. An empty list prints no line. For example:
 
     Goal: Let a user export the reports page as a CSV file.
     Added: CsvExporter, ExportButton, ExportController, ExportRoute, ExportSettings, ExportTests and 2 more
@@ -53,6 +53,18 @@ A brief that spans several releases is split once by the `roadmap-splitter` agen
 4. `<designDocsDir>/<slug>/`.
 
 Two sets on one step, or an unreadable set, stop `plan` with one 🔴 line before the architect. An inline brief goes in as `--inline <file>`. The set reaches the architect and every author run, a roadmap brief included, and each `ui` issue cites its `spec.md` headings and screen files and copies the `Control` cells of what it builds. A set outside the repo is quoted and never cited. With no design set `plan` prints no message.
+
+## Cost record
+
+Every `plan` run that gets as far as its run folder, a stopped one included, ends with a priced cost record, because a planning run costs money that no driver record holds. A roadmap run writes one record for the whole run. The record prices API token usage at list prices and is not a bill, and the cost is far less on a Pro, Max or Ultra subscription. The line of the last message is:
+
+`Cost: $<totalUsd> at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>`
+
+A record with a message that has no price (`unpriced`) is partial, so its line reads:
+
+`Cost: $<totalUsd> (partial) at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>`
+
+`Unpriced: <models>` follows it and names the models. A record that fails prints `Cost record skipped: <reason>`, and no plan file, exit or handoff changes. The record is `cost-<stamp>.json` in `.milestone-config/.runtime/feeder/<run>/`, where `<stamp>` is the start time without `-` and `:`.
 
 ## create
 
@@ -134,5 +146,6 @@ An absent `feeder.json` or `designer.json` means defaults. An absent `driver.jso
 - `deploy.js`, the only writer to GitHub, with the subcommands `deploy` (and the flag `--adopt-milestone`), `pending`, `backlink` (and the flag `--repo`), `parent`, `parent-card`, `read-body`, `reconcile`, `file` and `apply-body`.
 - `plan-file.js` and `roadmap.js`, the only writers and readers of plan files and manifests.
 - `config.js`, `repos.js`, `build-order.js`, `check-issue-body.js`, `check-remediation.js` and `find-design-set.js`, which read, order and check.
+- `cost.js`, which stamps the start of a `plan` run and writes its cost record.
 
 Plan files, manifests and deploy records stay in `.milestone-feeder/`. Scratch is `.milestone-config/.runtime/feeder/<run>/`.

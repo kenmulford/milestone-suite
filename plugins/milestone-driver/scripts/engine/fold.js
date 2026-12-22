@@ -6,12 +6,12 @@ const path = require("node:path");
 
 const { readConfig } = require("../read-config.js");
 const { oneLine, firstLine } = require("../shared/text.js");
-const { HEX, start, must, verify } = require("../shared/git.js");
+const { HEX, start, must, verify, isAncestor } = require("../shared/git.js");
 const { ProbeError, trailerIssues } = require("./state.js");
 const { saveRun } = require("./save.js");
 
-// --fix, --redesign and --halt are flags with no value.
-const BOOLEAN = ["fix", "redesign", "halt"];
+// --fix, --redesign, --halt and --group are flags with no value.
+const BOOLEAN = ["fix", "redesign", "halt", "group"];
 // 3 implementer dispatches and 1 planner dispatch per milestone end (Ken, 2026-11-23).
 const FIX_CAP = 3;
 const REDESIGN_CAP = 1;
@@ -112,7 +112,7 @@ function noopCommit(ctx, range, issue) {
   return null;
 }
 
-function buildCommit(ctx, tip, head, tree, issue) {
+function buildCommit(ctx, tip, head, tree, rewrite) {
   // The author and the date come first and the message after the third NUL, which the message itself never holds.
   const log = must(ctx, ["-c", "log.showSignature=false", "log", "-1", "-z", "--format=%an%x00%ae%x00%ad%x00%B", "--date=raw", "--encoding=UTF-8", head, "--"], "git log");
   const bytes = Buffer.isBuffer(log.bytes) ? log.bytes : Buffer.from(log.out, "utf8");
@@ -127,16 +127,17 @@ function buildCommit(ctx, tip, head, tree, issue) {
     ctx,
     ["-c", "i18n.commitEncoding=UTF-8", "commit-tree", "--no-gpg-sign", "-p", tip, "-F", "-", tree],
     "git commit-tree",
-    { input: Buffer.from(foldedMessage(message, issue), "latin1"), env: { GIT_AUTHOR_NAME: meta[0], GIT_AUTHOR_EMAIL: meta[1], GIT_AUTHOR_DATE: meta[2] } },
+    { input: Buffer.from(rewrite(message), "latin1"), env: { GIT_AUTHOR_NAME: meta[0], GIT_AUTHOR_EMAIL: meta[1], GIT_AUTHOR_DATE: meta[2] } },
   ).out.trim();
   if (!HEX.test(made)) throw new ProbeError("git commit-tree", "no commit on its output");
   return made;
 }
 
+// With `group`, the commit is one of a milestone-end fix: it closes no issue, so it gets no trailer and no noop check.
 function fold(options) {
-  const { repo, branch, issue } = options;
+  const { repo, branch, issue, group = false } = options;
   const ctx = { repo, spawn: options.git ?? childProcess.spawnSync };
-  const out = (status, extra) => ({ command: "fold", status, branch, issue, ...extra });
+  const out = (status, extra) => ({ command: "fold", ...(group ? { mode: "group" } : {}), status, branch, ...(group ? {} : { issue }), ...extra });
   const refuse = (stop) => out("refused", { stop: oneLine(stop) });
   const problem = branchProblem(branch);
   if (problem !== null) return refuse(problem);
@@ -150,25 +151,31 @@ function fold(options) {
       if (row.symref !== "") return refuse(`branch ${branch} is a symbolic ref`);
       const tip = row.sha;
       if (checkedOut(ctx, ref)) return refuse(`branch ${branch} is checked out in a worktree`);
-      config ??= readConfig(repo);
-      const origin = `refs/remotes/origin/${config.integrationBranch}`;
-      if (verify(ctx, origin) === null) return refuse(`origin/${config.integrationBranch} is missing; fetch it first`);
-      const existing = noopCommit(ctx, `${origin}..${ref}`, issue);
-      if (existing !== null) return out("noop", { commit: existing });
+      if (!group) {
+        config ??= readConfig(repo);
+        const origin = `refs/remotes/origin/${config.integrationBranch}`;
+        if (verify(ctx, origin) === null) return refuse(`origin/${config.integrationBranch} is missing; fetch it first`);
+        const existing = noopCommit(ctx, `${origin}..${ref}`, issue);
+        if (existing !== null) return out("noop", { commit: existing });
+      }
       const head = verify(ctx, "HEAD");
       if (head === null) return refuse("HEAD has no commit");
-      if (Number(must(ctx, ["rev-list", "--count", `${tip}..${head}`, "--"], "git rev-list").out.trim()) === 0) {
-        return refuse(`HEAD has no commit beyond the tip of ${branch}`);
+      const beyond = (...flags) => Number(must(ctx, ["rev-list", "--count", ...flags, `${tip}..${head}`, "--"], "git rev-list").out.trim());
+      if (beyond() === 0) return refuse(`HEAD has no commit beyond the tip of ${branch}`);
+      // A group's commit that already stands on the tip moves the ref as it is, so a merge commit keeps both parents.
+      let commit = group && isAncestor(ctx, tip, head) ? head : null;
+      if (commit === null) {
+        if (group && beyond("--merges") > 0) return refuse(`HEAD holds a merge commit and ${branch} moved, so a rebuilt commit would drop a parent`);
+        let merged;
+        try {
+          merged = mergeTree(ctx, tip, head);
+        } catch (err) {
+          if (err instanceof ProbeError) return refuse(err.message);
+          throw err;
+        }
+        if (merged.files !== undefined) return out("conflict", { files: merged.files, stop: oneLine(`conflict in ${merged.files.join(", ")}`) });
+        commit = buildCommit(ctx, tip, head, merged.tree, group ? (message) => message : (message) => foldedMessage(message, issue));
       }
-      let merged;
-      try {
-        merged = mergeTree(ctx, tip, head);
-      } catch (err) {
-        if (err instanceof ProbeError) return refuse(err.message);
-        throw err;
-      }
-      if (merged.files !== undefined) return out("conflict", { files: merged.files, stop: oneLine(`conflict in ${merged.files.join(", ")}`) });
-      const commit = buildCommit(ctx, tip, head, merged.tree, issue);
       const swap = start(ctx, ["update-ref", "--no-deref", ref, commit, tip]);
       if (swap.status === 0) return out("folded", { commit });
       // Every failed swap is a lost attempt, the tip moved or not: git gives up on a ref's lock after 100 ms, so the loser of a lock race still reads the old tip. Only after the last one does the tip say which line to print.
@@ -291,7 +298,7 @@ function usageProblem(args) {
   if (Array.isArray(args._) && args._.length > 0) return `unexpected argument ${oneLine(args._[0])}`;
   if (typeof args.run !== "string" || args.run === "") return "--run <branch> is required";
   const modes = BOOLEAN.filter((m) => Object.hasOwn(args, m));
-  if (modes.length > 1) return "give one of --fix, --redesign and --halt";
+  if (modes.length > 1) return "give one of --fix, --redesign, --halt and --group";
   if (modes.length === 1) {
     const [mode] = modes;
     if (args[mode] !== true) return `--${mode} takes no value`;
@@ -309,6 +316,7 @@ function run(args) {
   const problem = usageProblem(args);
   if (problem !== null) return { error: problem };
   const mode = BOOLEAN.find((m) => args[m] === true);
+  if (mode === "group") return fold({ repo: args.repo, branch: args.run, group: true });
   if (mode !== undefined) return endFold({ repo: args.repo, branch: args.run, mode, items: mode === "halt" ? itemsOf(args.items) : null });
   return fold({ repo: args.repo, branch: args.run, issue: Number(args.issue) });
 }
