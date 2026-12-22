@@ -123,11 +123,11 @@ test("a record prints one of the two Cost lines by unpriced, with two decimals a
   ]) assert.ok(COST_SECTION.includes(`${condition}\n\n\`${line}\``), condition);
   for (const s of [
     "Print exactly one of the two `Cost:` lines below, with `<totalUsd>` and `<mainUsd>` at two decimals",
-    "`<asOf>` is `asOf` of `${CLAUDE_PLUGIN_ROOT}/scripts/prices.json`",
+    "`<asOf>` is `asOf` of `${CLAUDE_PLUGIN_ROOT}/contracts/prices.json`",
     "`unpriced` alone chooses the line and `totalUsd` never does",
     "An exit other than 0 prints `Cost record skipped: <line>`, where `<line>` is its `stop`, `error` or stderr text folded to one line, and the run goes on to step 17, because the record gates nothing.",
   ]) assert.ok(COST_SECTION.includes(s), s);
-  const prices = JSON.parse(fs.readFileSync(path.join(PLUGIN, "scripts", "prices.json"), "utf8"));
+  const prices = JSON.parse(fs.readFileSync(path.join(PLUGIN, "contracts", "prices.json"), "utf8"));
   assert.match(prices.asOf, /^\d{4}-\d{2}-\d{2}$/);
 });
 

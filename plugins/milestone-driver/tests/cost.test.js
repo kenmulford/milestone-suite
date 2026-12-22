@@ -13,7 +13,7 @@ const { tempPool } = require("../../../tests/helpers/temp.js");
 isolateGit();
 
 const COST = path.resolve(__dirname, "..", "scripts", "cost.js");
-const PRICES_FILE = path.resolve(__dirname, "..", "scripts", "prices.json");
+const PRICES_FILE = path.resolve(__dirname, "..", "contracts", "prices.json");
 const { execute } = require(COST);
 const POSIX = { skip: process.platform === "win32" && "needs a mode or a link" };
 const RUN = "milestone-6-cost";
@@ -325,7 +325,7 @@ test("a Haiku 5.5 message in fast mode or with inference_geo us stays unpriced a
   close(rec.totalUsd, haikuUsd(SHORT_HAIKU, { input: 10 }));
 });
 
-// loadPrices reads the file beside the script, so an edited prices.json needs a copy of the plugin.
+// The rates are read from the plugin's own contracts folder, so an edited prices.json needs a copy of the plugin.
 test("a longPrompt that is no object, has no positive whole above or lacks a rate of 0 or more stops with no record", () => {
   const copy = newTemp("cost-plugin-");
   for (const part of ["scripts", "hooks", "contracts"]) fs.cpSync(path.resolve(__dirname, "..", part), path.join(copy, part), { recursive: true });
@@ -335,7 +335,7 @@ test("a longPrompt that is no object, has no positive whole above or lacks a rat
   // `text` is the JSON of longPrompt as written, because JSON.stringify cannot write a number that reads back as Infinity.
   const runWith = (text) => {
     const models = { ...PRICES.models, "claude-haiku-5-5": { ...SHORT_HAIKU, longPrompt: "LONG" } };
-    fs.writeFileSync(path.join(copy, "scripts", "prices.json"), JSON.stringify({ ...PRICES, models }).replace('"LONG"', () => text));
+    fs.writeFileSync(path.join(copy, "contracts", "prices.json"), JSON.stringify({ ...PRICES, models }).replace('"LONG"', () => text));
     const r = copied.execute(["--repo", w.root, "--run", RUN, "--since", SINCE], { env: w.env });
     return { status: r.status, line: JSON.parse(r.stdout) };
   };
