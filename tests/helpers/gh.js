@@ -46,6 +46,16 @@ if (badHost) {
 }
 `;
 
+// Under the variable this process reads win32, so a test skipped by its own platform condition skips here as it does on the Windows shards; child processes keep the real platform.
+const simulated = process.env.MILESTONE_SUITE_TEST_PLATFORM === "win32";
+if (simulated) Object.defineProperty(process, "platform", { value: "win32" });
+
+// The simulated stub answers nothing and calls no real gh, so a check run never reaches GitHub with a developer's token.
+const REACHED_SOURCE = `#!/usr/bin/env node
+process.stderr.write('gh stub: reached under win32 without skip\\n');
+process.exitCode = 97;
+`;
+
 const skip =
   process.platform === "win32" ? "the gh stub is a POSIX executable" : false;
 
@@ -64,7 +74,7 @@ function installProgram(target) {
   if (program === undefined) {
     const dir = makeTemp("gh-stub-program-");
     program = path.join(dir, "gh");
-    fs.writeFileSync(program, STUB_SOURCE, { mode: 0o755 });
+    fs.writeFileSync(program, simulated ? REACHED_SOURCE : STUB_SOURCE, { mode: 0o755 });
     process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
   }
   try {
