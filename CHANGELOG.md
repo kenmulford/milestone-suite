@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Patch: parallel fix groups, plan cost record and gh stub check in driver 3.0.5 and feeder 3.0.1
+
+- Split a long fix list into groups that run in parallel (#389)
+- Record the cost of a plan run, which no cost record covers (#388)
+- Catch a test that reaches the `gh` stub without `skip` before the Windows CI shards do (#342)
+- Release milestone-driver 3.0.5 and milestone-feeder 3.0.1 (#390)
+
 ## Patch: Haiku price, partial cost mark and failing-only device reruns in driver 3.0.4
 
 - Price Haiku 5.5 at two tiers by prompt length in `cost.js` (#381)
