@@ -164,6 +164,42 @@ test("a failed cost call prints the skipped line with its reason and writes noth
   }
 });
 
+const LINKS = { skip: process.platform === "win32" && "creating a link needs elevated rights on Windows" };
+
+test("a link in the export or a clone of the run folder still gets its record", LINKS, () => {
+  const w = world();
+  main(w, [msg("m1", 1_000_000)]);
+  const outside = newTemp("feeder-cost-outside-");
+  for (const rel of ["export", "repos/sample"]) {
+    fs.mkdirSync(path.join(w.folder, rel), { recursive: true });
+    fs.symlinkSync(outside, path.join(w.folder, rel, "linked"));
+  }
+  const r = call(w);
+  assert.equal(r.status, 0, JSON.stringify(r));
+  assert.equal(r.line.file, path.join(w.folder, RECORD));
+  assert.deepEqual(fs.readdirSync(outside), []);
+});
+
+test("a link on the path of the run folder or at the record name stops the record, and nothing is written through it", LINKS, () => {
+  const outside = newTemp("feeder-cost-outside-");
+
+  const moved = world();
+  main(moved, [msg("m1", 1)]);
+  const target = path.join(outside, "run");
+  fs.renameSync(moved.folder, target);
+  fs.symlinkSync(target, moved.folder);
+  assert.equal(call(moved).status, 1);
+  assert.deepEqual(fs.readdirSync(target), ["since.txt"]);
+
+  const named = world();
+  main(named, [msg("m1", 1)]);
+  const victim = path.join(outside, "victim.json");
+  fs.writeFileSync(victim, "kept");
+  fs.symlinkSync(victim, path.join(named.folder, RECORD));
+  assert.equal(call(named).status, 1);
+  assert.equal(fs.readFileSync(victim, "utf8"), "kept");
+});
+
 test("the time estimate is the same before and after a feeder record", () => {
   const w = world();
   main(w, [msg("m1", 1_000_000)]);

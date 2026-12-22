@@ -9,7 +9,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const { CostError, formatTime, timeOf, readRegular, priceSession, writeRecord, resultOf } = require("../contracts/cost.js");
-const { runtimeDir } = require("../contracts/runtime-dir.js");
 const { oneLine } = require("./lib/text.js");
 
 const USAGE = "usage: node cost.js --start | node cost.js --repo <dir> --run <stamp of the run folder>";
@@ -25,6 +24,18 @@ function linesOf({ file, totalUsd, mainUsd, unpriced }, asOf) {
   return lines;
 }
 
+// Only the parts down to the run folder are checked, because runtimeDir walks the whole feeder folder for links, and the export and the clones of a run hold the links of their own trees.
+function runFolderOf(repo, run) {
+  let folder = fs.realpathSync(repo);
+  for (const part of [".milestone-config", ".runtime", "feeder", run]) {
+    folder = path.join(folder, part);
+    const st = fs.lstatSync(folder, { throwIfNoEntry: false });
+    if (st === undefined) throw new CostError(`no run folder ${run}`);
+    if (!st.isDirectory()) throw new CostError(`${folder} must be a real folder, not a link or a file`);
+  }
+  return folder;
+}
+
 function dispatch(argv, options) {
   const now = options.now ?? Date.now;
   if (argv.length === 1 && argv[0] === "--start") return { ok: true, since: formatTime(now()) };
@@ -32,8 +43,7 @@ function dispatch(argv, options) {
   const [repoFlag, repo, runFlag, run] = argv;
   if (argv.length !== 4 || repoFlag !== "--repo" || runFlag !== "--run" || !RUN.test(run)) throw new UsageError(USAGE);
 
-  const folder = path.join(runtimeDir("feeder", repo), run);
-  if (!fs.existsSync(folder)) throw new CostError(`no run folder ${run}`);
+  const folder = runFolderOf(repo, run);
   const since = (readRegular(path.join(folder, "since.txt"), "since.txt") ?? "").trim();
   if (Number.isNaN(timeOf(since))) throw new CostError("no start time");
 

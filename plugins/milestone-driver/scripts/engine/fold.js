@@ -6,7 +6,7 @@ const path = require("node:path");
 
 const { readConfig } = require("../read-config.js");
 const { oneLine, firstLine } = require("../shared/text.js");
-const { HEX, start, must, verify } = require("../shared/git.js");
+const { HEX, start, must, verify, isAncestor } = require("../shared/git.js");
 const { ProbeError, trailerIssues } = require("./state.js");
 const { saveRun } = require("./save.js");
 
@@ -112,12 +112,6 @@ function noopCommit(ctx, range, issue) {
   return null;
 }
 
-function isAncestor(ctx, older, newer) {
-  const r = start(ctx, ["merge-base", "--is-ancestor", older, newer]);
-  if (r.status !== 0 && r.status !== 1) throw new ProbeError("git merge-base", firstLine(r.err) || `exit ${r.status}`);
-  return r.status === 0;
-}
-
 function buildCommit(ctx, tip, head, tree, rewrite) {
   // The author and the date come first and the message after the third NUL, which the message itself never holds.
   const log = must(ctx, ["-c", "log.showSignature=false", "log", "-1", "-z", "--format=%an%x00%ae%x00%ad%x00%B", "--date=raw", "--encoding=UTF-8", head, "--"], "git log");
@@ -133,7 +127,7 @@ function buildCommit(ctx, tip, head, tree, rewrite) {
     ctx,
     ["-c", "i18n.commitEncoding=UTF-8", "commit-tree", "--no-gpg-sign", "-p", tip, "-F", "-", tree],
     "git commit-tree",
-    { input: Buffer.from(rewrite(message), "latin1"),env: { GIT_AUTHOR_NAME: meta[0], GIT_AUTHOR_EMAIL: meta[1], GIT_AUTHOR_DATE: meta[2] } },
+    { input: Buffer.from(rewrite(message), "latin1"), env: { GIT_AUTHOR_NAME: meta[0], GIT_AUTHOR_EMAIL: meta[1], GIT_AUTHOR_DATE: meta[2] } },
   ).out.trim();
   if (!HEX.test(made)) throw new ProbeError("git commit-tree", "no commit on its output");
   return made;

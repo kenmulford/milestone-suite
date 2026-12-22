@@ -6,10 +6,11 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
+const { timeOf } = require("./estimate.js");
+
 const PRICES_FILE = path.join(__dirname, "prices.json");
 const PROMPT = ["input", "cacheWrite5m", "cacheWrite1h", "cacheRead"];
 const RATES = [...PROMPT, "output"];
-const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 // The id enters a path, so nothing that names a folder or leaves one may pass.
 const SESSION = /^[A-Za-z0-9-]+$/;
 // Windows has no O_NOFOLLOW; there the lstat before each open is the only check.
@@ -24,29 +25,36 @@ const formatTime = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 const byName = (key) => (a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0);
 const count = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
 
-// The value is read back through the formatter, because Date.parse rolls 30 February over to March and reads T24:00:00Z as the next day.
-function timeOf(value) {
-  const ms = TIME.test(value) ? Date.parse(value) : NaN;
-  return Number.isNaN(ms) || formatTime(ms) !== value ? NaN : ms;
-}
-
 // ---- the files
 
-// The text of a regular file, or null when it is missing. A link is never followed.
-function readRegular(file, what) {
+// {bytes, mode} of a regular file, or null when it is missing. The file is never followed when it is a link, and any other failure is a `Fail` that names `what`. The driver's shared/files.js hands this on, so there is one reader.
+function readPlain(file, what, Fail) {
+  let st;
   try {
-    if (!fs.lstatSync(file).isFile()) throw new CostError(`${what} is not a regular file`);
+    st = fs.lstatSync(file);
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw new Fail(`${what} cannot be read: ${oneLine(err.message)}`);
+  }
+  if (!st.isFile()) throw new Fail(`${what} is not a regular file`);
+  try {
     const fd = fs.openSync(file, fs.constants.O_RDONLY | NOFOLLOW);
     try {
-      return fs.readFileSync(fd, "utf8");
+      return { bytes: fs.readFileSync(fd), mode: st.mode & 0o777 };
     } finally {
       fs.closeSync(fd);
     }
   } catch (err) {
-    if (err instanceof CostError) throw err;
+    // The file went between the lstat and the open.
     if (err.code === "ENOENT") return null;
-    throw new CostError(`${what} cannot be read: ${oneLine(err.message)}`);
+    throw new Fail(`${what} cannot be read: ${oneLine(err.message)}`);
   }
+}
+
+// The text of a file as readPlain reads it, or null when it is missing.
+function readRegular(file, what) {
+  const read = readPlain(file, what, CostError);
+  return read === null ? null : read.bytes.toString("utf8");
 }
 
 const hasRates = (v) => isObject(v) && RATES.every((r) => Number.isFinite(v[r]) && v[r] >= 0);
@@ -248,8 +256,11 @@ function priceSession({ since, env = process.env, home, now = Date.now }) {
 function writeRecord(folder, record) {
   const file = path.join(folder, `cost-${record.since.replace(/[-:]/g, "")}.json`);
   try {
+    // A link at the name would take the write to its target.
+    if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new CostError(`${path.basename(file)} must not be a link`);
     fs.writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
   } catch (err) {
+    if (err instanceof CostError) throw err;
     throw new CostError(`${path.basename(file)} could not be written: ${err.code ?? oneLine(err.message)}`);
   }
   return file;
@@ -260,4 +271,4 @@ function resultOf(file, record) {
   return { ok: true, file, totalUsd: record.totalUsd, mainUsd: main === undefined ? 0 : main.usd, unpriced: record.unpriced.map((u) => u.model) };
 }
 
-module.exports = { CostError, formatTime, timeOf, readRegular, priceSession, writeRecord, resultOf };
+module.exports = { CostError, formatTime, timeOf, readPlain, readRegular, priceSession, writeRecord, resultOf };

@@ -981,6 +981,29 @@ test("groups: they run at the width build uses, and a width of 1 runs them one a
   }
 });
 
+test("groups: with destinations the grouping call names them, so entries that can touch the destination tests of one issue share a group, and with none it holds no line", async () => {
+  for (const [destinations, want] of [[["Tablet", "Desktop"], ['Destinations: ["Tablet","Desktop"]']], [[], []]]) {
+    const { calls } = await goLong(LONG, { over: { destinations } });
+    const lines = promptLines(byType(calls, PLANNER)[0].args[0]);
+    assert.deepEqual(lines.filter((l) => l.startsWith("Destinations:")), want);
+  }
+});
+
+test("groups: with destinations and no usable grouping the groups run one at a time, because two of them can test one issue", async () => {
+  for (const [destinations, width] of [[["Tablet"], 1], [[], 4]]) {
+    let live = 0;
+    let most = 0;
+    const impl = async () => {
+      most = Math.max(most, ++live);
+      await new Promise((r) => setImmediate(r));
+      live--;
+      return LANDED;
+    };
+    await goLong(LONG, { impl, planner: null, over: { destinations } });
+    assert.equal(most, width, JSON.stringify(destinations));
+  }
+});
+
 test("groups: each group holds the redesign entries of its own ids, and the planner reads them all", async () => {
   const redesign = [{ id: "review-2", where: "src/f2.js (run)", change: "move the check" }];
   const { calls } = await goLong(LONG, { over: { redesign, range: RANGE } });

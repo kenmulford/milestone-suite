@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "bd3790e834155f6b27fe5ac270c8d1ad8cdad26f7800f69ae92adabfb7ce6690";
+const DIGEST = "2dbf0d0bfa108cd9ab93731384d8bd904efc9fbc1e1f2dcdc1ee687a9d9ad2b0";
 
 test("planner.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -77,6 +77,7 @@ test("planner: in group mode it puts one file or one likely cause in one group, 
     "Every entry is in exactly one group, bar a covered `gate` entry, because a dropped finding is a lost finding.",
     "name its id in `covered` and in no group",
     "`{groups: [[id]], covered: [id]}`",
+    "With a `Destinations:` line, entries that can touch the destination tests of one issue go in one group",
   ]) {
     assert.equal(text.split(clause).length - 1, 1, clause);
   }

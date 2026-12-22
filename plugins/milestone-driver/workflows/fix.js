@@ -4,6 +4,7 @@
 //
 // A fix list of more than 8 entries is split. One planner call groups it, each merge entry is built alone and first, then one implementer per group, at the width of build, each in its own worktree.
 // Each of those lands with fold --group, which is refused while the run branch is checked out, so the caller detaches first.
+// With destinations, the planner puts the entries that can test one issue on a destination in one group. With no usable grouping the groups run in order instead, because the script cannot tell which of them those are.
 //
 // args (a field that is missing or mistyped returns {error} naming it, and no agent is called):
 //   run         the run branch name, in the form milestone-<number>[-slug] or issue/<n>[-slug]
@@ -324,6 +325,7 @@ async function grouping(entries) {
     `Issue files: ${data(args.issues)}`,
     `List: ${data(entries)}`,
     ...(named ? [`Redesign: ${data(redesign)}`] : []),
+    ...(args.destinations.length > 0 ? [`Destinations: ${data(args.destinations)}`] : []),
     dataNote(['List', ...(named ? ['Redesign'] : []), 'Issue files', 'Run folder']),
   ].join('\n');
   let cause = 'the reply is not the groups and covered shape';
@@ -379,7 +381,10 @@ async function fixGroups(list) {
   const merges = list.filter((e) => e.source === 'merge');
   const others = list.filter((e) => e.source !== 'merge');
   phase('Group');
-  const groups = others.length > 0 ? groupsOf(others, await grouping(others)) : [];
+  const reply = others.length > 0 ? await grouping(others) : null;
+  const groups = groupsOf(others, reply);
+  // The runner keys its runs by issue and the gate runs the newest full run alone, so groups that may test one issue on a destination run in order.
+  const width = reply === null && args.destinations.length > 0 ? 1 : widthOf(args.config);
   phase('Fix');
   const open = new Set();
   let landed = 0;
@@ -388,7 +393,7 @@ async function fixGroups(list) {
     else for (const e of entries) open.add(e.id);
   };
   for (const merge of merges) await build([merge]);
-  await pooled(groups, widthOf(args.config), build);
+  await pooled(groups, width, build);
   if (landed === 0) return { dispatched: true, ran: false, ...unverified(list) };
   phase('Verify');
   const checked = await verify(list);

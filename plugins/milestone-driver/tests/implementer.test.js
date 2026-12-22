@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "dbab1c14aa6ba5d6d9df95d5b1fc004d5bf8996c9eaf104bfc695afb9c0c8d17";
+const DIGEST = "f0a8055c8015787776d84831ed002de54aea5c6f5ac4635fa2f1d21591570999";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -216,6 +216,12 @@ test("Mode: fix shows each must-fix review entry by a test before the source cha
   assert.ok(build.includes("never `unitTestCmd`, `e2eTestCmd` or a `cmd` of `testDestinations`"));
   assert.ok(text.includes("run only the unit test files the issue touches, with a timeout of 600000 ms"));
   assert.ok(text.includes("With `Tests at end: true` write the tests and run none."));
+});
+
+test("Mode: fix runs a destination test of an issue with the list of its newest full run, so no earlier test drops out of the gate", () => {
+  const clause =
+    "The selectors of that issue are those the newest entry of `destinations.json` with no `rerun` key lists for that issue and destination, and each test this call adds, bar one it renames or deletes, because the gate runs only the list of the newest full run and a full run without an earlier test drops that test from it.";
+  assert.equal(read().split(clause).length - 1, 1);
 });
 
 test("Mode: fix leaves an entry whose only fix breaks a criterion of a folded issue unfixed with a Conflict line, once, right after the Not reproduced bullet, and commits empty when every entry conflicts", () => {
