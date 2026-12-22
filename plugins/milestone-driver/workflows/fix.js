@@ -2,6 +2,10 @@
 //
 // The main session runs fold --fix (or fold --redesign) first and launches this once, because a workflow has no shell.
 //
+// A fix list of more than 8 entries is split. One planner call groups it, each merge entry is built alone and first, then one implementer per group, at the width of build, each in its own worktree.
+// Each of those lands with fold --group, which is refused while the run branch is checked out, so the caller detaches first.
+// With destinations, the planner puts the entries that can test one issue on a destination in one group. With no usable grouping the groups run in order instead, because the script cannot tell which of them those are.
+//
 // args (a field that is missing or mistyped returns {error} naming it, and no agent is called):
 //   run         the run branch name, in the form milestone-<number>[-slug] or issue/<n>[-slug]
 //   runFolder   absolute path of the run folder, which holds finish.json, range.diff and the issue files
@@ -13,11 +17,14 @@
 //   runner      fix mode only: absolute path of scripts/destination.js, on one line without a double quote, dollar sign or backtick, because the implementer types it in double quotes; it enters as an argument because a workflow script has no filesystem
 //   destinations  fix mode only: the names of the profile's testDestinations, [] when it has none, each a non-empty single-line string
 //   round       fix mode only: the fix round, an integer from 1 to 99, because the implementer's phase is fix-<round> and the runner accepts fix-1 to fix-99
+//   engine      fix mode only: absolute path of scripts/engine.js, under the same rule as runner, because a group implementer types it to land its commit
+//   config      fix mode only: { parallel?, maxParallelWorkers?, unitTestCmd? } of the profile, which sets the width of the groups as it does for build
 // The list, the redesign and the paths are data: each enters a prompt only as one JSON line, with U+0085, U+2028 and U+2029 escaped, so no value can start a prompt line of its own.
 //
 // Returns {dispatched: false} when the list holds no entry or only nit entries, and then calls no agent.
 // Otherwise fix mode returns {dispatched, ran, verified, answers, introduced} and redesign mode returns {dispatched, ran, redesign}, or {error}.
-// ran is false when the implementer reply was null, empty, "Skill execution completed" or a throw (no verify call is made) and when the planner reply was unusable.
+// ran is false when the implementer reply was null, empty, "Skill execution completed" or a throw, or no group of a split list landed (no verify call is made then), and when the planner reply was unusable.
+// The entries of a group that did not land stay "open" whatever the verify reply holds.
 // verified is true only when the verify call gave a usable reply, and a reply that gives no list id an answer is not usable. The implementer may have committed even when ran is false, so no review saw those commits then.
 // answers holds one {id, state} per list id in list order; state is "fixed" or "decision" only on an unambiguous answer of the verify reply, else "open", and an unverified result is never "decision".
 // introduced holds the {where, text} new must-fix problems of the verify reply, and a malformed entry makes the whole reply unusable, because a dropped finding is a lost finding.
@@ -26,9 +33,10 @@
 // A throw out of the script drops every result, so none leaves it.
 export const meta = {
   name: 'fix',
-  description: 'Fix the milestone-end list with one implementer dispatch and one verify review, or plan one redesign',
+  description: 'Fix the milestone-end list and verify it with one review, a long list in parallel groups, or plan one redesign',
   phases: [
-    { title: 'Fix', detail: 'one implementer call on the run branch' },
+    { title: 'Group', detail: 'one planner call, for a list of more than 8 entries' },
+    { title: 'Fix', detail: 'one implementer call on the run branch, or one per group of a long list' },
     { title: 'Verify', detail: 'one reviewer call in verify mode' },
     { title: 'Redesign', detail: 'one planner call' },
   ],
@@ -42,6 +50,9 @@ const STATES = ['fixed', 'open', 'decision'];
 const LIST_TEXT = ['source', 'severity', 'where', 'text'];
 const SKILL_DONE = /^Skill execution completed\.?$/;
 const LINE_BREAKS = new RegExp('[\\u0085\\u2028\\u2029]', 'g');
+// A list this long or shorter costs more to split than to fix.
+const SPLIT_OVER = 8;
+const FALLBACK_WIDTH = 4;
 
 const VERIFY_SCHEMA = {
   type: 'object',
@@ -71,6 +82,21 @@ const REDESIGN_SCHEMA = {
     },
   },
   required: ['redesign'],
+};
+
+const GROUP_SCHEMA = {
+  type: 'object',
+  properties: {
+    groups: { type: 'array', items: { type: 'array', items: { type: 'string' } } },
+    covered: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['groups', 'covered'],
+};
+
+const GROUP_FIX_SCHEMA = {
+  type: 'object',
+  properties: { commit: { type: 'string' }, folded: { type: 'boolean' }, failure: { type: 'string' } },
+  required: ['commit', 'folded', 'failure'],
 };
 
 // The commit steps of the implementer file name an issue number, a per-issue message file and an earlier commit, and a fix has none of them, so these lines fix each value.
@@ -144,6 +170,12 @@ function check(a) {
     if (!isPath(a.runner)) return 'args.runner must be an absolute path on one line without a double quote, dollar sign or backtick';
     if (!Array.isArray(a.destinations) || !a.destinations.every(isLine)) return 'args.destinations must be an array of non-empty single-line strings';
     if (!isRound(a.round)) return 'args.round must be an integer from 1 to 99';
+    if (!isPath(a.engine)) return 'args.engine must be an absolute path on one line without a double quote, dollar sign or backtick';
+    const c = a.config;
+    if (!isObject(c)) return 'args.config must be an object';
+    if (c.parallel !== undefined && typeof c.parallel !== 'boolean') return 'args.config.parallel must be a boolean';
+    if (c.maxParallelWorkers !== undefined && typeof c.maxParallelWorkers !== 'number') return 'args.config.maxParallelWorkers must be a number';
+    if (c.unitTestCmd !== undefined && typeof c.unitTestCmd !== 'string') return 'args.config.unitTestCmd must be a string';
   }
   const redesigned = a.redesign !== undefined && a.redesign.length > 0;
   if (a.mode === 'fix' || a.range !== undefined || redesigned) return rangeProblem(a, redesigned);
@@ -152,21 +184,26 @@ function check(a) {
 
 const allOpen = (list) => list.map((e) => ({ id: e.id, state: 'open' }));
 
-async function implement(list) {
-  const named = args.redesign !== undefined && args.redesign.length > 0;
-  const prompt = [
+function fixPrompt(entries, redesign, extra) {
+  const named = redesign.length > 0;
+  return [
     `Fix the findings on the run branch ${args.run}.`,
     'Mode: fix',
     `Run branch: ${args.run}`,
+    ...extra,
     `Runner: ${args.runner}`,
     `Destinations: ${args.destinations.length > 0 ? data(args.destinations) : 'none'}`,
     `Phase: fix-${args.round}`,
     `Issue files: ${data(args.issues)}`,
-    `List: ${data(list)}`,
-    ...(named ? [`Redesign: ${data(args.redesign)}`] : []),
+    `List: ${data(entries)}`,
+    ...(named ? [`Redesign: ${data(redesign)}`] : []),
     ...FIX_COMMIT_LINES,
     dataNote(named ? ['List', 'Redesign', 'Issue files'] : ['List', 'Issue files']),
   ].join('\n');
+}
+
+async function implement(list) {
+  const prompt = fixPrompt(list, args.redesign ?? [], []);
   let reply;
   try {
     reply = await agent(prompt, { agentType: 'milestone-driver:implementer', label: 'fix', phase: 'Fix' });
@@ -233,7 +270,138 @@ function unverified(list) {
   return { verified: false, answers: allOpen(list), introduced: [{ where: args.range, text: UNVERIFIED_TEXT }] };
 }
 
+// The file an entry names, which two entries of one group share. A criteria entry starts with its issue file and then words, a review entry is path (anchor).
+function fileOf(e) {
+  if (e.source === 'gate' || e.source === 'merge') return null;
+  const issue = args.issues.find((path) => e.where.startsWith(path));
+  if (issue) return issue;
+  const named = e.where.split(' (')[0].trim().replace(/^\.\//, '').replace(/:\d+(?:[-:]\d+)?$/, '');
+  return /\s/.test(named) ? null : named;
+}
+
+// The planner's answer is a proposal: the script alone decides that each entry is in exactly one group and that one file is in one group.
+function groupsOf(entries, reply) {
+  const gates = new Set(entries.filter((e) => e.source === 'gate').map((e) => e.id));
+  // Gate entries cover nothing for each other, so a list of gates alone is built.
+  const covered = new Set(reply && gates.size < entries.length ? reply.covered.filter((id) => gates.has(id)) : []);
+  const rest = entries.filter((e) => !covered.has(e.id));
+  const index = new Map(rest.map((e, i) => [e.id, i]));
+  const parent = rest.map((_, i) => i);
+  const root = (i) => (parent[i] === i ? i : (parent[i] = root(parent[i])));
+  const join = (a, b) => {
+    parent[root(b)] = root(a);
+  };
+  const placed = new Set();
+  for (const group of reply ? reply.groups : []) {
+    const members = (Array.isArray(group) ? group : []).filter((id) => index.has(id) && !placed.has(id));
+    for (const id of members) {
+      placed.add(id);
+      join(index.get(members[0]), index.get(id));
+    }
+  }
+  const files = new Map();
+  rest.forEach((e, i) => {
+    const file = fileOf(e);
+    if (file === null) return;
+    if (files.has(file)) join(files.get(file), i);
+    else files.set(file, i);
+  });
+  const groups = new Map();
+  rest.forEach((e, i) => {
+    const key = root(i);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(e);
+  });
+  return [...groups.values()];
+}
+
+async function grouping(entries) {
+  const redesign = args.redesign ?? [];
+  const named = redesign.length > 0;
+  const prompt = [
+    `Group the fix list of the run branch ${args.run}.`,
+    'Mode: group',
+    `Run folder: ${data(args.runFolder)}`,
+    `Issue files: ${data(args.issues)}`,
+    `List: ${data(entries)}`,
+    ...(named ? [`Redesign: ${data(redesign)}`] : []),
+    ...(args.destinations.length > 0 ? [`Destinations: ${data(args.destinations)}`] : []),
+    dataNote(['List', ...(named ? ['Redesign'] : []), 'Issue files', 'Run folder']),
+  ].join('\n');
+  let cause = 'the reply is not the groups and covered shape';
+  try {
+    const reply = await agent(prompt, { agentType: 'milestone-driver:planner', schema: GROUP_SCHEMA, label: 'group', phase: 'Group' });
+    if (isObject(reply) && Array.isArray(reply.groups) && Array.isArray(reply.covered)) return reply;
+  } catch (err) {
+    cause = `the call threw: ${oneLine(err && err.message)}`;
+  }
+  log(`grouping failed, so only entries that name one file share a group: ${cause}`);
+  return null;
+}
+
+// True when the group landed on the run branch. A group that did not is left open and stops no other group.
+async function fixGroup(entries) {
+  const ids = entries.map((e) => e.id);
+  const prompt = fixPrompt(entries, (args.redesign ?? []).filter((e) => ids.includes(e.id)), [
+    `Engine: ${args.engine}`,
+    'This call is one group of a longer list: the List holds only its entries, and other calls build the rest.',
+  ]);
+  let cause = 'the reply was null or not the commit, folded and failure shape';
+  try {
+    const reply = await agent(prompt, { agentType: 'milestone-driver:implementer', schema: GROUP_FIX_SCHEMA, label: `fix ${ids.join(', ')}`, phase: 'Fix', isolation: 'worktree' });
+    if (isObject(reply)) {
+      if (reply.folded === true) return true;
+      if (isText(reply.failure)) cause = reply.failure;
+    }
+  } catch (err) {
+    cause = `the call threw: ${err && err.message}`;
+  }
+  log(`fix group ${ids.join(', ')} left open: ${oneLine(cause)}`);
+  return false;
+}
+
+// The same rule as widthOf of build.js, which a workflow script cannot import.
+function widthOf(c) {
+  const valid = Number.isInteger(c.maxParallelWorkers) && c.maxParallelWorkers >= 1 && c.maxParallelWorkers <= 8;
+  if (c.parallel === false) return 1;
+  if (c.parallel === true) return valid ? c.maxParallelWorkers : FALLBACK_WIDTH;
+  return isText(c.unitTestCmd) ? 1 : FALLBACK_WIDTH;
+}
+
+// A free slot takes the next group at once, so a width of 1 runs them in order.
+async function pooled(items, width, work) {
+  let next = 0;
+  const slot = async () => {
+    while (next < items.length) await work(items[next++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(width, items.length) }, slot));
+}
+
+async function fixGroups(list) {
+  const merges = list.filter((e) => e.source === 'merge');
+  const others = list.filter((e) => e.source !== 'merge');
+  phase('Group');
+  const reply = others.length > 0 ? await grouping(others) : null;
+  const groups = groupsOf(others, reply);
+  // The runner keys its runs by issue and the gate runs the newest full run alone, so groups that may test one issue on a destination run in order.
+  const width = reply === null && args.destinations.length > 0 ? 1 : widthOf(args.config);
+  phase('Fix');
+  const open = new Set();
+  let landed = 0;
+  const build = async (entries) => {
+    if (await fixGroup(entries)) landed += 1;
+    else for (const e of entries) open.add(e.id);
+  };
+  for (const merge of merges) await build([merge]);
+  await pooled(groups, width, build);
+  if (landed === 0) return { dispatched: true, ran: false, ...unverified(list) };
+  phase('Verify');
+  const checked = await verify(list);
+  return { dispatched: true, ran: true, ...checked, answers: checked.answers.map((a) => (open.has(a.id) ? { id: a.id, state: 'open' } : a)) };
+}
+
 async function fixMode(list) {
+  if (list.length > SPLIT_OVER) return fixGroups(list);
   phase('Fix');
   if (!(await implement(list))) return { dispatched: true, ran: false, ...unverified(list) };
   phase('Verify');

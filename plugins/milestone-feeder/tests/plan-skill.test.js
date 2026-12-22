@@ -1278,3 +1278,50 @@ test("the loop keeps its fifteen steps under their names and SKILL.md stays unde
   assert.deepEqual(skill.loopSteps().map(([, name]) => name), LOOP);
   assert.ok(raw().split("\n").length - 1 < 500);
 });
+
+const START_SPAN = "scripts/cost.js\" --start";
+const RECORD_SPAN = "scripts/cost.js\" --repo \"<root>\" --run \"<run>\"";
+
+test("step 1 stamps the cost record's start time before the config is read, and step 4 writes it to the run folder", () => {
+  const first = skill.stepText("Read the config");
+  ascending(first, [START_SPAN, "git rev-parse --show-toplevel", "scripts/config.js"]);
+  assert.ok(first.includes("keep the `since` that it prints as `<since>`"));
+  ascending(skill.stepText("Check the checkout"), ['`mkdir -p "<outDir>"`', "`<outDir>/since.txt`", "read-tree"]);
+  assert.ok(skill.stepText("Check the checkout").includes("because a value held only in context is lost at compaction"));
+});
+
+test("every end after step 4, a stop included, runs the cost line once and puts its lines at the end of the last message, before create", () => {
+  const stops = sectionOf(raw(), "Stop rules");
+  for (const needle of [
+    "Every end of the run after step 4 has made `<outDir>`, a stop and the end of `roadmap.md` included, runs the line below once",
+    "before the last message and before the skill `milestone-feeder:create`",
+    `as printed, after every other line and with no ${RED}`,
+    "`Cost record skipped: <reason>`",
+    "it changes no plan file, no exit and no handoff, because the record gates nothing.",
+    RECORD_SPAN,
+  ]) {
+    assert.ok(stops.includes(needle), needle);
+  }
+  assert.equal(skill.spansOf(raw()).filter((s) => s.includes("scripts/cost.js")).length, 2, "the start line and the record line");
+  ascending(skill.stepText("End"), [`Each ${RED} line`, "the cost line in the stop rules", "`milestone-feeder:create`"]);
+});
+
+test("the two cost lines run: a stopped run whose folder holds only since.txt prints its Cost line and writes its record", () => {
+  const repo = repoOf();
+  const config = temp("plan-skill-cost-");
+  fs.mkdirSync(path.join(config, "projects", "-sample"), { recursive: true });
+  fs.writeFileSync(path.join(config, "projects", "-sample", "s-1.jsonl"), "");
+  const env = { ...repo.env, CLAUDE_CODE_SESSION_ID: "s-1", CLAUDE_CONFIG_DIR: config };
+  const at = { cwd: repo.root, env, pluginRoot: PLUGIN };
+  const started = skill.runLine(spanOf(START_SPAN), {}, at);
+  assert.equal(started.status, 0, started.stderr);
+  const run = "20261203T100040Z";
+  const folder = path.join(repo.root, ".milestone-config", ".runtime", "feeder", run);
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, "since.txt"), JSON.parse(started.stdout).since);
+  const ended = skill.runLine(spanOf(RECORD_SPAN), { root: fold(repo.root), run }, at);
+  assert.equal(ended.status, 0, ended.stdout);
+  const line = JSON.parse(ended.stdout);
+  assert.match(line.lines[0], /^Cost: \$0\.00 at API token prices of \d{4}-\d{2}-\d{2}, main session \$0\.00\. /);
+  assert.ok(fs.existsSync(line.file));
+});

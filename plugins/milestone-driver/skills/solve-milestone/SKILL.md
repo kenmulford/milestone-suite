@@ -242,7 +242,7 @@ Each launch below takes `<k>`, which is 1 for the first review and the number af
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" fold --fix --run "<run branch>" --repo "<root>"`
 
-   c. Launch `fix` in `fix` mode with the list, the issue files and the `range` `<before>..<run branch>`.
+   c. Launch `fix` in `fix` mode with the list, the issue files and the `range` `<before>..<run branch>`. A list of more than 8 entries is built in groups that land with `fold --group`, which is refused while a checkout holds the run branch, so run `git -C "<root>" switch --detach "<run branch>"` before the launch and the switch line of step 8 after it returns, whatever it returned.
 
    d. Write its `answers` and `introduced` to `<run folder>/answers-<k>.json` and `<run folder>/introduced-<k>.json` with the Write tool, unchanged, because the update line skips the answers of `gate-`, `merge-` and `ci-` ids, which are in no file, and stops on any other id that `finish.json` does not hold.
 
@@ -418,6 +418,8 @@ Call the Workflow tool with the workflow `milestone-driver:<name>` and one `args
 | `runner` | `${CLAUDE_PLUGIN_ROOT}/scripts/destination.js`, as an absolute path |
 | `destinations` | the keys of `testDestinations` or `[]` |
 | `round` | `<k>` |
+| `engine` | `${CLAUDE_PLUGIN_ROOT}/scripts/engine.js`, as an absolute path |
+| `config` | the output of `read-config.js` |
 
 ## Red lines
 

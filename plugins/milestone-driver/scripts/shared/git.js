@@ -1,6 +1,6 @@
 "use strict";
 
-// The git calls of fold.js and ready.js, which take an injected runner `ctx.spawn` in place of spawnSync and nothing else: the same cwd, environment and limits reach it.
+// The git calls of fold.js, ready.js and save.js, which take a runner `ctx.spawn` in place of spawnSync, so a test can inject one: the same cwd, environment and limits reach it.
 
 const { gitEnv } = require("../../hooks/guard/profile.js");
 const { ProbeError } = require("../engine/state.js");
@@ -40,4 +40,10 @@ function verify(ctx, ref) {
   return out;
 }
 
-module.exports = { HEX, text, engineEnv, start, must, verify };
+function isAncestor(ctx, older, newer) {
+  const r = start(ctx, ["merge-base", "--is-ancestor", older, newer]);
+  if (r.status !== 0 && r.status !== 1) throw new ProbeError("git merge-base", firstLine(r.err) || `exit ${r.status}`);
+  return r.status === 0;
+}
+
+module.exports = { HEX, text, engineEnv, start, must, verify, isAncestor };

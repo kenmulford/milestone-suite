@@ -367,3 +367,10 @@ test("a roadmap.js command line of roadmap.md runs: path, the check, the first w
   assert.equal(parsed.status, 0, parsed.stderr);
   assert.deepEqual(JSON.parse(parsed.stdout), data);
 });
+
+test("a roadmap run writes one cost record for the whole run and ends with its lines", () => {
+  const stops = section(roadmapText(), "Stop rules");
+  assert.ok(stops.includes("The run writes one cost record for the whole run, at its end, by the cost rule of `plan` and never one per milestone, because the split and slice calls belong to no single milestone."));
+  assert.ok(stops.includes("`<run>` stays the stamp of the run folder and never an `m<position>` folder"));
+  ascending(step("End"), [`one ${RED} line per departure question left unanswered`, "the lines that the cost line of `plan` prints"]);
+});

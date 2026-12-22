@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "cb07b3b6c54261a4c23e9a6b6376d6d87f11f37a2a9fbffdae05b298b2e005b9";
+const DIGEST = "2dbf0d0bfa108cd9ab93731384d8bd904efc9fbc1e1f2dcdc1ee687a9d9ad2b0";
 
 test("planner.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -66,5 +66,19 @@ test("planner: names what it reads, treats GitHub text, the issue files and the 
     "one entry for each `id` of the list",
   ]) {
     assert.ok(text.includes(clause), clause);
+  }
+});
+
+test("planner: in group mode it puts one file or one likely cause in one group, every entry in one, and a covered gate entry in none", () => {
+  const text = read();
+  assert.ok(parseFrontmatter(text).data.description.includes("group mode"));
+  for (const clause of [
+    "Entries that name one file or share one likely cause go in one group, because two agents on one cause write two fixes that conflict.",
+    "Every entry is in exactly one group, bar a covered `gate` entry, because a dropped finding is a lost finding.",
+    "name its id in `covered` and in no group",
+    "`{groups: [[id]], covered: [id]}`",
+    "With a `Destinations:` line, entries that can touch the destination tests of one issue go in one group",
+  ]) {
+    assert.equal(text.split(clause).length - 1, 1, clause);
   }
 });

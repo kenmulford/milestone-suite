@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.5
+
+- A fix list of more than 8 entries at a milestone end is split into groups by file and likely cause, and the groups run in parallel at the width of `build`, because one implementer works through a long list one entry at a time.
+- Existing users: the progress view shows one line per group of a fix list of more than 8 entries.
+
 ## 3.0.4
 
 - The cost record prices `claude-haiku-5-5` in two tiers, the higher one for a message whose prompt is over 100,000 tokens, because a run on that model left its messages out of `totalUsd`.

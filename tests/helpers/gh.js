@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { after } = require("node:test");
+const { after, beforeEach } = require("node:test");
 const { makeTemp } = require("./temp.js");
 
 const STUB_SOURCE = `#!/usr/bin/env node
@@ -46,6 +46,35 @@ if (badHost) {
 }
 `;
 
+// Under the variable this process reads win32, so a test skipped by its own platform condition skips here as it does on the Windows shards; child processes keep the real platform.
+const simulated = process.env.MILESTONE_SUITE_TEST_PLATFORM === "win32";
+if (simulated) Object.defineProperty(process, "platform", { value: "win32" });
+
+// A caller that captures the stub's stderr shows the check nothing, so each call is also recorded in the file this variable names, with its test file and test.
+const record = simulated ? process.env.MILESTONE_SUITE_TEST_GH_RECORD : undefined;
+// The stub is a child process and cannot know which test runs, so each test leaves its name here.
+let running;
+if (record) {
+  const dir = makeTemp("gh-stub-running-");
+  running = path.join(dir, "name");
+  process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+  beforeEach((t) => fs.writeFileSync(running, t.name));
+}
+
+// The simulated stub answers nothing and calls no real gh, so a check run never reaches GitHub with a developer's token.
+const reachedSource = () => `#!/usr/bin/env node
+const fs = require('node:fs');
+process.stderr.write('gh stub: reached under win32 without skip\\n');
+process.exitCode = 97;
+${
+  record
+    ? `const running = ${JSON.stringify(running)};
+const name = fs.existsSync(running) ? fs.readFileSync(running, 'utf8') : 'outside a test';
+fs.appendFileSync(${JSON.stringify(record)}, JSON.stringify({ file: ${JSON.stringify(process.argv[1])}, name }) + '\\n');`
+    : ""
+}
+`;
+
 const skip =
   process.platform === "win32" ? "the gh stub is a POSIX executable" : false;
 
@@ -64,7 +93,7 @@ function installProgram(target) {
   if (program === undefined) {
     const dir = makeTemp("gh-stub-program-");
     program = path.join(dir, "gh");
-    fs.writeFileSync(program, STUB_SOURCE, { mode: 0o755 });
+    fs.writeFileSync(program, simulated ? reachedSource() : STUB_SOURCE, { mode: 0o755 });
     process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
   }
   try {
