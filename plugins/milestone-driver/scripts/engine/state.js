@@ -337,7 +337,8 @@ const validDestinationRun = (r) =>
   r.tests.every((t) => typeof t === "string" && SELECTOR.test(t)) &&
   typeof r.status === "string" &&
   (r.exitCode === null || Number.isSafeInteger(r.exitCode)) &&
-  typeof r.log === "string";
+  typeof r.log === "string" &&
+  (r.rerun === undefined || r.rerun === true);
 const validDestinationRuns = (v) => isObject(v) && Array.isArray(v.runs) && v.runs.every(validDestinationRun);
 const validFinish = (v) =>
   isObject(v) &&

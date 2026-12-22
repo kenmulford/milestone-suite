@@ -1,7 +1,7 @@
 "use strict";
 
-// node destination.js run --repo <checkout> --run <run branch> --issue <n> --destination <name> --phase <phase> --test <selector> [--test ...]
-// Runs the chosen tests of one testDestinations entry under gate.lock and appends the run to destinations.json of the run folder. `work` is the detached worker that `run` starts.
+// node destination.js run --repo <checkout> --run <run branch> --issue <n> --destination <name> --phase <phase> --test <selector> [--test ...] [--rerun]
+// Runs the chosen tests of one testDestinations entry under gate.lock and appends the run to destinations.json of the run folder. --rerun marks a run of some of the tests of the newest full run. `work` is the detached worker that `run` starts.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -34,9 +34,11 @@ const EXPIRY_GRACE_MS = 60000;
 const PHASE = /^(build-[1-3]|fix-[1-9][0-9]?|diagnose-build-[1-3]|diagnose-fix-[1-9][0-9]?)$/;
 const COUNT = /^[1-9][0-9]*$/;
 const RUN_FLAGS = ["repo", "run", "issue", "destination", "phase", "test"];
+// Flags that take no value, accepted by `run` and `work`.
+const BARE_FLAGS = ["rerun"];
 const WORKER_FLAGS = [...RUN_FLAGS, "until", "poll-ms", "timeout-ms", "shell"];
 const NEEDED = ["repo", "run", "issue", "destination", "phase"];
-const USAGE = "usage: node destination.js run --repo <dir> --run <run branch> --issue <n> --destination <name> --phase <phase> --test <selector> [--test <selector> ...]";
+const USAGE = "usage: node destination.js run --repo <dir> --run <run branch> --issue <n> --destination <name> --phase <phase> --test <selector> [--test <selector> ...] [--rerun]";
 const LIVE = ["waiting", "running"];
 const FINAL = ["done", "busy", "refused"];
 const GONE = Symbol("gone");
@@ -59,9 +61,13 @@ function parseFlags(argv, names) {
     const m = /^--([a-z][a-z-]*)(?:=([\s\S]*))?$/.exec(argv[i]);
     if (m === null) throw new Refusal(`unknown argument ${oneLine(argv[i])}`);
     const name = m[1];
-    if (!names.includes(name)) throw new Refusal(`unknown flag --${name}`);
+    const bare = BARE_FLAGS.includes(name);
+    if (!bare && !names.includes(name)) throw new Refusal(`unknown flag --${name}`);
     let value = m[2];
-    if (value === undefined) {
+    if (bare) {
+      if (value !== undefined) throw new Refusal(`--${name} takes no value`);
+      value = true;
+    } else if (value === undefined) {
       const next = argv[i + 1];
       if (next === undefined || next.startsWith("--")) throw new Refusal(`--${name} needs a value`);
       value = next;
@@ -92,7 +98,7 @@ function judgeFlags(flags, internal) {
   if (!COUNT.test(flags.issue) || !Number.isSafeInteger(Number(flags.issue))) throw new Refusal(`--issue ${oneLine(flags.issue)} is not a positive integer`);
   if (!PHASE.test(flags.phase)) throw new Refusal(`--phase ${oneLine(flags.phase)} is not build-1 to build-3, fix-1 to fix-99, diagnose-build-1 to diagnose-build-3 or diagnose-fix-1 to diagnose-fix-99`);
   for (const selector of tests) if (!SELECTOR.test(selector)) throw new Refusal(`--test ${oneLine(selector)} is not a test selector`);
-  const call = { repo: flags.repo, run: flags.run, issue: Number(flags.issue), destination: flags.destination, phase: flags.phase, tests };
+  const call = { repo: flags.repo, run: flags.run, issue: Number(flags.issue), destination: flags.destination, phase: flags.phase, tests, rerun: flags.rerun === true };
   if (internal) {
     call.until = number(flags, "until");
     call.pollMs = number(flags, "poll-ms");
@@ -146,10 +152,22 @@ function readRuns(folder) {
 
 const sameRun = (call) => (r) => r.issue === call.issue && r.destination === call.destination && r.phase === call.phase;
 const leftOf = (runs, call) => Math.max(0, boundOf(call.phase) - runs.filter(sameRun(call)).length);
+// The mark of a rerun on its entry and its worker file. A full run has no such key, so a record of an earlier driver reads as a full run.
+const markOf = (call) => (call.rerun ? { rerun: true } : {});
+
+// A rerun runs part of the set of the newest full run, in whatever phase and with whatever status that run was, so the set has to be known first. A diagnose phase keeps no run back, because its fix is proved in another phase.
+function judgeRerun(runs, call) {
+  const full = runs.findLast((r) => r.issue === call.issue && r.destination === call.destination && !r.rerun);
+  const where = `issue ${call.issue} on ${oneLine(call.destination)}`;
+  if (full === undefined) throw new Refusal(`--rerun needs a full run of ${where} first: run every test without --rerun`);
+  const outside = call.tests.find((t) => !full.tests.includes(t));
+  if (outside !== undefined) throw new Refusal(`--rerun refused: ${outside} is not in the newest full run of ${where}`);
+  if (!call.phase.startsWith("diagnose-") && leftOf(runs, call) === 1) throw new Refusal(`--rerun refused: the last run of ${call.phase} is kept for the full set: run every test without --rerun`);
+}
 
 // ---- the worker's file
 
-// What a repeated line finds its worker by: {pid, destination, phase, tests, status} and, by status, expires (waiting, running, in ms since the epoch), log and left (running), result (done, busy) or code and message (refused).
+// What a repeated line finds its worker by: {pid, destination, phase, tests, rerun (a rerun only), status} and, by status, expires (waiting, running, in ms since the epoch), log and left (running), result (done, busy) or code and message (refused).
 function readState(file) {
   let value;
   try {
@@ -175,7 +193,7 @@ function readState(file) {
   return fine ? value : null;
 }
 
-const sameKey = (s, call) => s.destination === call.destination && s.phase === call.phase && JSON.stringify(s.tests) === JSON.stringify(call.tests);
+const sameKey = (s, call) => s.destination === call.destination && s.phase === call.phase && (s.rerun === true) === call.rerun && JSON.stringify(s.tests) === JSON.stringify(call.tests);
 
 function reply({ status, exitCode = null, log = null, left }) {
   return { status: EXIT_OF[status] ?? EXIT_FAIL, stdout: `${JSON.stringify({ status, exitCode, log, left })}\n`, stderr: "" };
@@ -186,6 +204,7 @@ function reply({ status, exitCode = null, log = null, left }) {
 function startWorker(call, opts, repo) {
   const args = [__filename, "work", "--repo", repo, "--run", call.run, "--issue", String(call.issue), "--destination", call.destination, "--phase", call.phase];
   for (const test of call.tests) args.push("--test", test);
+  if (call.rerun) args.push("--rerun");
   args.push("--until", String(call.until), "--poll-ms", String(opts.pollMs));
   if (opts.timeoutMs !== undefined) args.push("--timeout-ms", String(opts.timeoutMs));
   if (typeof opts.shell === "string") args.push("--shell", opts.shell);
@@ -251,6 +270,8 @@ async function runCall(argv, opts) {
     let child = null;
     if (seen === null) {
       if (leftOf(runs, call) === 0) return reply({ status: "bound", left: 0 });
+      // Judged only before a new worker, because the repeated line of a rerun at work or just finished must get its result.
+      if (call.rerun) judgeRerun(runs, call);
       child = startWorker(call, opts, repo);
       seen = child.pid;
     }
@@ -358,6 +379,8 @@ async function underLock(ctx, st, say, opts) {
   const runs = readRuns(folder);
   const same = runs.filter(sameRun(call)).length;
   if (same >= boundOf(call.phase)) return { status: "done", result: { status: "bound", exitCode: null, log: null, left: 0 } };
+  // Judged again, because a worker that waited for the lock can find entries its caller did not.
+  if (call.rerun) judgeRerun(runs, call);
   const log = path.join(folder, `destination-${call.issue}-${runs.filter((r) => r.issue === call.issue).length + 1}.log`);
   const left = boundOf(call.phase) - same - 1;
   const timeoutMs = call.timeoutMs ?? entry.timeoutSeconds * 1000;
@@ -369,7 +392,7 @@ async function underLock(ctx, st, say, opts) {
   if (!(await renewLock(st, expires)) || !(await renewLock(claim, expires))) throw new Refusal(`a lock of issue ${call.issue} was replaced before its command started`);
   say({ status: "running", log, left, expires });
   const outcome = await runCommand(entry.cmd, env, repo, log, st, timeoutMs, call.shell ?? true);
-  runs.push({ issue: call.issue, destination: call.destination, phase: call.phase, tests: call.tests, status: outcome.status, exitCode: outcome.exitCode, log });
+  runs.push({ issue: call.issue, destination: call.destination, phase: call.phase, tests: call.tests, status: outcome.status, exitCode: outcome.exitCode, log, ...markOf(call) });
   writeAtomic(path.join(folder, "destinations.json"), `${JSON.stringify({ runs })}\n`, Refusal);
   return { status: "done", result: { status: outcome.status, exitCode: outcome.exitCode, log, left } };
 }
@@ -380,7 +403,7 @@ async function workCall(argv, opts, st, claim) {
   const folder = runFolder(main, call.run);
   const pollMs = call.pollMs ?? POLL_MS;
   const stateFile = path.join(folder, `destination-${call.issue}.worker`);
-  const say = (patch) => writeAtomic(stateFile, `${JSON.stringify({ pid: process.pid, destination: call.destination, phase: call.phase, tests: call.tests, ...patch })}\n`, Refusal);
+  const say = (patch) => writeAtomic(stateFile, `${JSON.stringify({ pid: process.pid, destination: call.destination, phase: call.phase, tests: call.tests, ...markOf(call), ...patch })}\n`, Refusal);
 
   // The claim, gate.lock and the waiting word expire together, because a worker killed in its wait leaves all three.
   const expires = call.until + EXPIRY_GRACE_MS;

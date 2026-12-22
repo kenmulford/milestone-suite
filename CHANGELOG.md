@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Patch: Haiku price, partial cost mark and failing-only device reruns in driver 3.0.4
+
+- Price Haiku 5.5 at two tiers by prompt length in `cost.js` (#381)
+- Add a `--rerun` flag to `destination.js` and keep the gate on full runs (#383)
+- Mark the cost line as partial when a message has no price (#382)
+- Make the implementer rerun only failing device tests and the reviewer require a full pass (#384)
+- Release milestone-driver 3.0.4 (#385)
+
 ## Trello through the official server
 
 - Retire `integrations.trello.customField` from the schema, `read-config.js`, the entries and the config-page rows (#362)

@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "1fd32b0574248aa7b8a765717e09eecc3eb632eae35a9a5cab74f341b04615ca";
+const DIGEST = "a5919f63839fd67720237528fd9c2798b55a096dc24216be3653774926845ba3";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -207,20 +207,24 @@ test("reviewer: the brief names the Destinations line as a JSON array that is []
   assert.ok(section.indexOf("`Destinations:`") < section.indexOf("`Range:`"));
 });
 
-test("reviewer: a criterion that names a destination is judged by the runs of destinations.json, returned as important without a fail then a pass, and as hand-check when the commit quotes it as not automatable", () => {
+test("reviewer: a criterion that names a destination is judged by the runs of destinations.json, returned as important without a fail then a passing full run, and as hand-check when the commit quotes it as not automatable", () => {
   const text = read();
   const section = text.slice(text.indexOf("## The criteria check"), text.indexOf("## Verify mode"));
+  let at = -1;
   for (const clause of [
     "A criterion whose line holds a name of the `Destinations:` line, compared as written, is judged with `destinations.json` in the folder of its issue file",
     "the `runs` entries whose `issue` is the number of `issue-<n>.md` and whose `destination` is that name",
-    "`{issue, destination, phase, tests, status, exitCode, log}`",
-    "When those runs hold a `fail` and end in a `pass`, the criterion is judged as usual on the test and the code of the range.",
-    "When those runs do not, including a missing `destinations.json`, the criterion is returned as `important`, naming the destination and the missing run, because the profile gives the command that runs it.",
+    "`{issue, destination, phase, tests, status, exitCode, log, rerun}`",
+    "The `rerun` key is optional: `\"rerun\": true` marks a rerun and an entry with no such key is a full run, so the entries of an earlier driver read as full runs.",
+    "When those runs hold a `fail` and end in a `pass` of a full run, meaning the last of those entries is a full run whose `status` is `pass`, the criterion is judged as usual on the test and the code of the range, because a passing rerun says nothing of the other tests.",
+    "When those runs do not, as with runs that hold no `fail`, runs that end in a passing rerun or a missing `destinations.json`, the criterion is returned as `important`, naming the destination and the missing run, because the profile gives the command that runs it.",
     "When the commit of that issue, the commit of the range whose body holds `Issue: #<n>`, holds a `Not automatable:` line that quotes the criterion, the criterion is returned as `hand-check`, because no test can drive it.",
     "A device criterion that names no destination keeps the rule above.",
   ]) {
-    assert.ok(section.includes(clause), clause);
     assert.equal(text.split(clause).length - 1, 1, clause);
+    const next = section.indexOf(clause);
+    assert.ok(next > at, `${clause} stands in The criteria check, after the one before it`);
+    at = next;
   }
   assert.ok(section.indexOf("beyond the commands the gates run") < section.indexOf("hold a `fail` and end in a `pass`"));
 });

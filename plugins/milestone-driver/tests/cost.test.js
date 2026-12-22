@@ -97,14 +97,17 @@ const rowOf = (rows, key, name) => rows.find((r) => r[key] === name);
 
 // ---- prices.json
 
-test("prices.json holds the source, the date and the five rates of the three models", () => {
+test("prices.json holds the source, the date and the rates of the six models", () => {
   assert.deepEqual(PRICES, {
     source: "https://platform.claude.com/docs/en/about-claude/pricing",
-    asOf: "2026-12-03",
+    asOf: "2026-12-21",
     models: {
       "claude-fable-5-2": { input: 8, cacheWrite5m: 10, cacheWrite1h: 16, cacheRead: 0.2, output: 40 },
+      "claude-haiku-5-5": { input: 0.1, cacheWrite5m: 0.125, cacheWrite1h: 0.2, cacheRead: 0.01, output: 0.5, longPrompt: { above: 100000, input: 0.5, cacheWrite5m: 0.625, cacheWrite1h: 1, cacheRead: 0.05, output: 2.5 } },
       "claude-opus-5-5": { input: 4, cacheWrite5m: 5, cacheWrite1h: 8, cacheRead: 0.2, output: 20 },
+      "claude-opus-5-6": { input: 4, cacheWrite5m: 5, cacheWrite1h: 8, cacheRead: 0.2, output: 20 },
       "claude-sonnet-5-5": { input: 2, cacheWrite5m: 2.5, cacheWrite1h: 4, cacheRead: 0.1, output: 10 },
+      "claude-sonnet-5-6": { input: 2, cacheWrite5m: 2.5, cacheWrite1h: 4, cacheRead: 0.1, output: 10 },
     },
   });
 });
@@ -219,21 +222,145 @@ test("fast mode, inference_geo us and an unknown model go to unpriced with their
     msg("ok", "claude-sonnet-5-5", "2026-12-03T10:00:01Z", use({ input: 10, output: 5 })),
     msg("fast", "claude-sonnet-5-5", "2026-12-03T10:00:02Z", use({ input: 1, w5: 2, w1: 3, read: 4, output: 5, speed: "fast" })),
     msg("us", "claude-opus-5-5", "2026-12-03T10:00:03Z", use({ input: 6, output: 7, inference_geo: "us" })),
-    msg("haiku", "claude-haiku-5-5", "2026-12-03T10:00:04Z", use({ input: 8, read: 9 })),
-    msg("haiku2", "claude-haiku-5-5", "2026-12-03T10:00:05Z", use({ input: 8, read: 9 })),
+    msg("sample", "claude-sample-1", "2026-12-03T10:00:04Z", use({ input: 8, read: 9 })),
+    msg("sample2", "claude-sample-1", "2026-12-03T10:00:05Z", use({ input: 8, read: 9 })),
     msg("bare", "claude-opus-5-5", "2026-12-03T10:00:06Z", { input_tokens: 4, output_tokens: 1 }),
   ]);
   const r = call(w);
   const rec = record(r);
   assert.deepEqual(rec.unpriced, [
-    { model: "claude-haiku-5-5", messages: 2, input: 16, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 18, output: 0 },
     { model: "claude-opus-5-5", messages: 1, input: 6, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 7 },
+    { model: "claude-sample-1", messages: 2, input: 16, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 18, output: 0 },
     { model: "claude-sonnet-5-5", messages: 1, input: 1, cacheWrite5m: 2, cacheWrite1h: 3, cacheRead: 4, output: 5 },
   ]);
-  assert.deepEqual(r.line.unpriced, ["claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"]);
+  assert.deepEqual(r.line.unpriced, ["claude-opus-5-5", "claude-sample-1", "claude-sonnet-5-5"]);
   // A line with no speed and no inference_geo is priced.
   assert.deepEqual(rec.models.map((m) => [m.model, m.messages]), [["claude-opus-5-5", 1], ["claude-sonnet-5-5", 1]]);
   close(rec.totalUsd, dollars("claude-sonnet-5-5", { input: 10, output: 5 }) + dollars("claude-opus-5-5", { input: 4, output: 1 }));
+});
+
+test("an Opus 5.6 and a Sonnet 5.6 message are priced at their rates and neither is unpriced", () => {
+  const w = world();
+  const counts = { input: 1_000_000, w5: 1_000_000, w1: 1_000_000, read: 1_000_000, output: 1_000_000 };
+  main(w, [
+    msg("o", "claude-opus-5-6", "2026-12-03T10:00:01Z", use(counts)),
+    msg("s", "claude-sonnet-5-6", "2026-12-03T10:00:02Z", use(counts)),
+  ]);
+  const r = call(w);
+  const rec = record(r);
+  close(rowOf(rec.models, "model", "claude-opus-5-6").usd, 4 + 5 + 8 + 0.2 + 20);
+  close(rowOf(rec.models, "model", "claude-sonnet-5-6").usd, 2 + 2.5 + 4 + 0.1 + 10);
+  close(rec.totalUsd, 37.2 + 18.6);
+  assert.deepEqual(rec.unpriced, []);
+  assert.deepEqual(r.line.unpriced, []);
+});
+
+// The Haiku 5.5 rates of each tier, worked out apart from prices.json so a wrong rate there fails.
+const SHORT_HAIKU = { input: 0.1, cacheWrite5m: 0.125, cacheWrite1h: 0.2, cacheRead: 0.01, output: 0.5 };
+const LONG_HAIKU = { input: 0.5, cacheWrite5m: 0.625, cacheWrite1h: 1, cacheRead: 0.05, output: 2.5 };
+const haikuUsd = (rates, c) => ((c.input ?? 0) * rates.input + (c.w5 ?? 0) * rates.cacheWrite5m + (c.w1 ?? 0) * rates.cacheWrite1h + (c.read ?? 0) * rates.cacheRead + (c.output ?? 0) * rates.output) / 1e6;
+
+// One run of Haiku 5.5 messages in an agent file, so the dollars are checked in the model row, the agent and the total.
+function haikuRun(...counts) {
+  const w = world();
+  main(w, []);
+  agent(w, "", "a1", "sample-worker", counts.map((c, i) => msg(`h${i}`, "claude-haiku-5-5", "2026-12-03T10:00:01Z", use(c))));
+  const r = call(w);
+  return { line: r.line, rec: record(r) };
+}
+
+function pricedAt({ line, rec }, usd) {
+  assert.deepEqual(rec.models.map((m) => m.model), ["claude-haiku-5-5"]);
+  close(rec.models[0].usd, usd);
+  assert.deepEqual(rec.agents.map((a) => a.agent), ["sample-worker"]);
+  close(rec.agents[0].usd, usd);
+  close(rec.totalUsd, usd);
+  assert.deepEqual(rec.unpriced, []);
+  assert.deepEqual(line.unpriced, []);
+}
+
+test("a Haiku 5.5 prompt of 100,000 tokens is priced at the lower rates, whatever its output", () => {
+  const counts = { input: 100_000, output: 1_000_000 };
+  pricedAt(haikuRun(counts), haikuUsd(SHORT_HAIKU, counts));
+});
+
+test("a Haiku 5.5 prompt of 100,001 tokens has all of its counts, output included, priced at the longPrompt rates", () => {
+  const counts = { input: 100_001, output: 1_000_000 };
+  pricedAt(haikuRun(counts), haikuUsd(LONG_HAIKU, counts));
+});
+
+test("a Haiku 5.5 prompt that passes 100,000 only through its cache counts is priced at the longPrompt rates", () => {
+  const counts = { input: 1, w5: 40_000, w1: 30_000, read: 30_000, output: 1000 };
+  pricedAt(haikuRun(counts), haikuUsd(LONG_HAIKU, counts));
+});
+
+test("two Haiku 5.5 messages of 100,000 prompt tokens are each priced at the lower rates, because each is judged alone", () => {
+  const counts = { input: 100_000, output: 10 };
+  pricedAt(haikuRun(counts, counts), 2 * haikuUsd(SHORT_HAIKU, counts));
+});
+
+test("Haiku 5.5 messages of both tiers share one row that sums their dollars, with the keys unchanged", () => {
+  const short = { input: 2000, read: 3000, output: 400 };
+  const long = { input: 2000, read: 200_000, output: 400 };
+  const run = haikuRun(short, long);
+  pricedAt(run, haikuUsd(SHORT_HAIKU, short) + haikuUsd(LONG_HAIKU, long));
+  const [haiku] = run.rec.models;
+  assert.deepEqual(Object.keys(haiku), ["model", "messages", "input", "cacheWrite5m", "cacheWrite1h", "cacheRead", "output", "usd"]);
+  assert.deepEqual([haiku.messages, haiku.input, haiku.cacheRead, haiku.output], [2, 4000, 203_000, 800]);
+  assert.deepEqual(Object.keys(run.rec), ["since", "until", "session", "prices", "models", "agents", "totalUsd", "unpriced"]);
+  assert.deepEqual(Object.keys(run.line), ["ok", "file", "totalUsd", "mainUsd", "unpriced"]);
+});
+
+test("a Haiku 5.5 message in fast mode or with inference_geo us stays unpriced at either prompt length", () => {
+  const w = world();
+  main(w, [
+    msg("ok", "claude-haiku-5-5", "2026-12-03T10:00:01Z", use({ input: 10 })),
+    msg("fast-short", "claude-haiku-5-5", "2026-12-03T10:00:02Z", use({ input: 1, speed: "fast" })),
+    msg("fast-long", "claude-haiku-5-5", "2026-12-03T10:00:03Z", use({ input: 100_001, speed: "fast" })),
+    msg("us-short", "claude-haiku-5-5", "2026-12-03T10:00:04Z", use({ input: 2, inference_geo: "us" })),
+    msg("us-long", "claude-haiku-5-5", "2026-12-03T10:00:05Z", use({ input: 100_002, inference_geo: "us" })),
+  ]);
+  const rec = record(call(w));
+  assert.deepEqual(rec.unpriced, [{ model: "claude-haiku-5-5", messages: 4, input: 200_006, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 0 }]);
+  close(rec.totalUsd, haikuUsd(SHORT_HAIKU, { input: 10 }));
+});
+
+// loadPrices reads the file beside the script, so an edited prices.json needs a copy of the plugin.
+test("a longPrompt that is no object, has no positive whole above or lacks a rate of 0 or more stops with no record", () => {
+  const copy = newTemp("cost-plugin-");
+  for (const part of ["scripts", "hooks", "contracts"]) fs.cpSync(path.resolve(__dirname, "..", part), path.join(copy, part), { recursive: true });
+  const copied = require(path.join(copy, "scripts", "cost.js"));
+  const w = world();
+  main(w, [msg("a", "claude-haiku-5-5", "2026-12-03T10:00:01Z", use({ input: 100_001 }))]);
+  // `text` is the JSON of longPrompt as written, because JSON.stringify cannot write a number that reads back as Infinity.
+  const runWith = (text) => {
+    const models = { ...PRICES.models, "claude-haiku-5-5": { ...SHORT_HAIKU, longPrompt: "LONG" } };
+    fs.writeFileSync(path.join(copy, "scripts", "prices.json"), JSON.stringify({ ...PRICES, models }).replace('"LONG"', () => text));
+    const r = copied.execute(["--repo", w.root, "--run", RUN, "--since", SINCE], { env: w.env });
+    return { status: r.status, line: JSON.parse(r.stdout) };
+  };
+
+  const good = { above: 100_000, ...LONG_HAIKU };
+  const rates = Object.keys(LONG_HAIKU);
+  const without = (key) => Object.fromEntries(Object.entries(good).filter(([k]) => k !== key));
+  const bad = [
+    ...[null, true, 100_000, "long", []].map((v) => JSON.stringify(v)),
+    ...["above", ...rates].map((key) => JSON.stringify(without(key))),
+    ...[0, -1, 1.5, "100000", null].map((above) => JSON.stringify({ ...good, above })),
+    ...rates.flatMap((key) => [-1, "1", null].map((v) => JSON.stringify({ ...good, [key]: v }))),
+    JSON.stringify(good).replace('"above":100000', '"above":1e400'),
+    JSON.stringify(good).replace('"output":2.5', '"output":1e400'),
+  ];
+  for (const text of bad) {
+    const r = runWith(text);
+    assert.equal(r.status, 1, text);
+    assert.deepEqual(r.line, { stop: "prices.json holds no source, asOf and models of five rates" }, text);
+    assert.equal(fs.existsSync(w.folder), false, text);
+  }
+
+  const free = runWith(JSON.stringify({ above: 1, input: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 0 }));
+  assert.equal(record(free).totalUsd, 0);
+  close(record(runWith(JSON.stringify(good))).totalUsd, haikuUsd(LONG_HAIKU, { input: 100_001 }));
 });
 
 test("the model is matched exactly against the keys of prices.json", () => {
@@ -326,7 +453,7 @@ test("on the fixture of session s-1 the total is the hand count and the record h
   ]);
   agent(w, "", "a2", "sample-worker", [
     msg("ma2", "claude-sonnet-5-5", "2026-12-03T10:00:07Z", use({ input: 200, output: 75 })),
-    msg("mh", "claude-haiku-5-5", "2026-12-03T10:00:08Z", use({ input: 11, output: 12 })),
+    msg("mu", "claude-sample-1", "2026-12-03T10:00:08Z", use({ input: 11, output: 12 })),
   ]);
   agent(w, "workflows/wf_1/", "w1", "sample-reviewer", [msg("mw", "claude-fable-5-2", "2026-12-03T10:00:09Z", use({ input: 300, w5: 400, w1: 500, read: 600, output: 700 }))]);
 
@@ -346,9 +473,9 @@ test("on the fixture of session s-1 the total is the hand count and the record h
   assert.equal(r.line.file, path.join(w.folder, STAMP_FILE));
   close(r.line.totalUsd, total);
   close(r.line.mainUsd, mainUsd);
-  assert.deepEqual(r.line.unpriced, ["claude-haiku-5-5", "claude-sonnet-5-5"]);
+  assert.deepEqual(r.line.unpriced, ["claude-sample-1", "claude-sonnet-5-5"]);
 
-  const rec = JSON.parse(fs.readFileSync(r.line.file, "utf8"));
+  const rec =JSON.parse(fs.readFileSync(r.line.file, "utf8"));
   assert.deepEqual(Object.keys(rec), ["since", "until", "session", "prices", "models", "agents", "totalUsd", "unpriced"]);
   assert.equal(rec.since, SINCE);
   assert.match(rec.until, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
@@ -369,7 +496,7 @@ test("on the fixture of session s-1 the total is the hand count and the record h
   );
   assert.deepEqual(rec.agents.map((a) => a.agent), ["main", "sample-reviewer", "sample-worker"]);
   assert.deepEqual(rec.unpriced, [
-    { model: "claude-haiku-5-5", messages: 1, input: 11, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 12 },
+    { model: "claude-sample-1", messages: 1, input: 11, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 12 },
     { model: "claude-sonnet-5-5", messages: 1, input: 10, cacheWrite5m: 20, cacheWrite1h: 30, cacheRead: 40, output: 50 },
   ]);
 });

@@ -17,7 +17,8 @@ const { UsageError, StopError, statusOf, resolveRepo, parseFlags } = require("./
 
 const FLAGS = ["repo", "run", "since", "shipped"];
 const PRICES_FILE = path.join(__dirname, "prices.json");
-const RATES = ["input", "cacheWrite5m", "cacheWrite1h", "cacheRead", "output"];
+const PROMPT = ["input", "cacheWrite5m", "cacheWrite1h", "cacheRead"];
+const RATES = [...PROMPT, "output"];
 const SINCE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const SHIPPED = /^(0|[1-9]\d*)$/;
 // The id enters a path, so nothing that names a folder or leaves one may pass.
@@ -43,6 +44,9 @@ function parseShipped(value) {
   return n;
 }
 
+const hasRates = (v) => isObject(v) && RATES.every((r) => Number.isFinite(v[r]) && v[r] >= 0);
+const soundModel = (m) => hasRates(m) && (!Object.hasOwn(m, "longPrompt") || (hasRates(m.longPrompt) && Number.isInteger(m.longPrompt.above) && m.longPrompt.above > 0));
+
 function loadPrices() {
   let prices;
   try {
@@ -55,7 +59,7 @@ function loadPrices() {
     typeof prices.source === "string" &&
     typeof prices.asOf === "string" &&
     isObject(prices.models) &&
-    Object.values(prices.models).every((m) => isObject(m) && RATES.every((r) => Number.isFinite(m[r]) && m[r] >= 0));
+    Object.values(prices.models).every(soundModel);
   if (!sound) throw new StopError("prices.json holds no source, asOf and models of five rates");
   return prices;
 }
@@ -172,6 +176,12 @@ function row(map, m, extra) {
 
 const dollarsOf = (m, rates) => RATES.reduce((sum, k) => sum + (m[k] * rates[k]) / 1_000_000, 0);
 
+// The tier is chosen per message and never from the summed counts of a row, because the price depends on the length of one prompt.
+function ratesOf(m, model) {
+  const long = model.longPrompt;
+  return long !== undefined && PROMPT.reduce((sum, k) => sum + m[k], 0) > long.above ? long : model;
+}
+
 function price(messages, prices) {
   const models = new Map();
   const unpriced = new Map();
@@ -186,7 +196,7 @@ function price(messages, prices) {
       continue;
     }
     const r = row(models, m, { usd: 0 });
-    const usd = dollarsOf(m, prices.models[m.model]);
+    const usd = dollarsOf(m, ratesOf(m, prices.models[m.model]));
     r.usd += usd;
     agents.set(m.agent, (agents.get(m.agent) ?? 0) + usd);
   }

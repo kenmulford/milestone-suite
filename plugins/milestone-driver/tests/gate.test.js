@@ -959,6 +959,24 @@ test("the selectors are those of the newest entry of each folded issue, and an u
   );
 });
 
+test("a newest entry that is a rerun leaves the gate on the selectors of the newest full run of the issue", () => {
+  const w = destWorld({
+    runs: [
+      attempt(7, "Tablet", [KEEPS]),
+      attempt(7, "Tablet", [STAYS, KEEPS], { status: "fail", exitCode: 1 }),
+      attempt(7, "Tablet", [KEEPS], { rerun: true }),
+    ],
+  });
+  const out = ok(gate(w, [], withNode));
+  assert.equal(out.gates[3].command, JSON.stringify([["Tablet", TABLET, [KEEPS, STAYS]]]));
+  assert.deepEqual(
+    ran(w).map((x) => x.tests),
+    [`${KEEPS} ${STAYS}`],
+  );
+  recordRuns(w, [attempt(7, "Tablet", [KEEPS], { rerun: false })]);
+  assert.deepEqual(ok(gate(w, [], withNode)).gates[3], NA_DESTINATION);
+});
+
 test("the selectors of several issues are joined sorted and without repeats", () => {
   const w = destWorld({ issues: [7, 9], runs: [attempt(9, "Tablet", [KEEPS]), attempt(7, "Tablet", [STAYS, KEEPS, STAYS])] });
   const out = ok(gate(w, [], withNode));

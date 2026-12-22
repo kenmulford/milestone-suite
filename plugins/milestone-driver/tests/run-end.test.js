@@ -111,14 +111,20 @@ test("with no run branch or no start time the cost record runs no cost.js line a
   assert.ok(COST_SECTION.indexOf(since) < COST_SECTION.indexOf(`\`${COST}\``));
 });
 
-test("a record prints the Cost line with two decimals and the price date of prices.json, Unpriced only for a non-empty list, and any other exit prints the skip line and goes on", () => {
-  const cost = "`Cost: $<totalUsd> at the prices of <asOf>, main session $<mainUsd>. Record: <file>`";
-  const unpriced = "`Unpriced: <models>`";
-  assert.deepEqual(spansOf(COST_SECTION).filter((s) => /^(Cost|Unpriced)/.test(s)), [cost.slice(1, -1), unpriced.slice(1, -1)]);
+test("a record prints one of the two Cost lines by unpriced, with two decimals and the price date of prices.json, then Unpriced only for a non-empty list, and any other exit prints the skip line and goes on", () => {
+  const full = "Cost: $<totalUsd> at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>";
+  const partial = "Cost: $<totalUsd> (partial) at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>";
+  const unpriced = "Unpriced: <models>";
+  assert.deepEqual(spansOf(COST_SECTION).filter((s) => /^(Cost|Unpriced)/.test(s)), [full, partial, unpriced]);
+  for (const [condition, line] of [
+    ["Print the line below only when `unpriced` is empty:", full],
+    ["Print the line below only when `unpriced` is not empty, because its total leaves a message out and would otherwise read as complete:", partial],
+    ["Print the line below only when `unpriced` is not empty, with `<models>` the names joined by `, `, after the partial cost line, because it names what is missing:", unpriced],
+  ]) assert.ok(COST_SECTION.includes(`${condition}\n\n\`${line}\``), condition);
   for (const s of [
-    "with `<totalUsd>` and `<mainUsd>` at two decimals",
+    "Print exactly one of the two `Cost:` lines below, with `<totalUsd>` and `<mainUsd>` at two decimals",
     "`<asOf>` is `asOf` of `${CLAUDE_PLUGIN_ROOT}/scripts/prices.json`",
-    "Print the line below only when `unpriced` is not empty, with `<models>` the names joined by `, `",
+    "`unpriced` alone chooses the line and `totalUsd` never does",
     "An exit other than 0 prints `Cost record skipped: <line>`, where `<line>` is its `stop`, `error` or stderr text folded to one line, and the run goes on to step 17, because the record gates nothing.",
   ]) assert.ok(COST_SECTION.includes(s), s);
   const prices = JSON.parse(fs.readFileSync(path.join(PLUGIN, "scripts", "prices.json"), "utf8"));

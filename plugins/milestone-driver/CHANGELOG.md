@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.0.4
+
+- The cost record prices `claude-haiku-5-5` in two tiers, the higher one for a message whose prompt is over 100,000 tokens, because a run on that model left its messages out of `totalUsd`.
+- The cost line holds `(partial)` when a message has no price, because a run on a new model otherwise reads as a complete total, or as $0.
+- A try of a fix reruns only the failing device tests with `--rerun`, one full run then proves the fix and the gate reads full runs only, because each try reran device tests that already passed, at minutes a run.
+- Existing users: the cost line can hold `(partial)`, which means that its total leaves out a message.
+- Existing users: an entry of `<run folder>/destinations.json` can hold `"rerun": true`, which marks a run of only some of the tests.
+
+## 3.0.3
+
+- The cost record prices `claude-opus-5-6` and `claude-sonnet-5-6`, because a run on those models recorded a cost of $0.
+- The cost line says that its figure is at API token prices and that a Pro, Max or Ultra subscriber pays far less, because the record is not a bill.
+- Existing users: a run on `claude-opus-5-6` or `claude-sonnet-5-6` now records its dollars, and the cost line reads `Cost: $<totalUsd> at API token prices of <asOf>, main session $<mainUsd>. Far less on a Pro, Max or Ultra subscription. Record: <file>`.
+
 ## 3.0.2
 
 - A `Depends on #<n>` that names an issue outside the milestone being driven now holds the issue until that issue is closed, `engine.js brief` lists it in `waits` with the state it reads, and the log line of an edge to an issue that is not open in the run reads `#<b> is not open in this run`, because a consumer models a human gate as an issue outside the milestone and its dependents built as if the gate were closed.
