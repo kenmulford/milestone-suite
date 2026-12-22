@@ -633,6 +633,8 @@ test("step 9 item 6 reads <before> from a rev-parse line run right before the fo
   ascending(six, ["Read `<before>`", `\`${REVPARSE}\``, "Run the fold line", `\`${FOLDFIX}\``, "Launch `fix`", "`<run folder>/answers-<k>.json`", "Run the update line", `\`${UPDATE}\``, "Run the save line of step 8", "start the gate line again"]);
   assert.ok(six.includes("it is the output of the rev-parse line below, run right before the fold, so the range covers the empty fold commit and what follows"));
   assert.ok(six.includes("`<before>..<run branch>`"));
+  const launch = six.split("\n").find((l) => l.trimStart().startsWith("c. Launch `fix`"));
+  ascending(launch, ["A list of more than 8 entries", '`git -C "<root>" switch --detach "<run branch>"` before the launch', "the switch line of step 8 after it returns, whatever it returned"]);
 });
 
 test("each line named by its place is the right one: the rev-parse and log lines of item 3, the save and status lines of step 8", () => {
@@ -1162,7 +1164,7 @@ test("steps 14, 15, 16 and 17 read progress.md and run their progress line in se
   assert.ok(!spansOf(M.body).some((s) => s.includes("--final")), "SKILL.md holds no --final line");
   assert.ok(!fourteen.includes("--final") && !fifteen.includes("--final") && !sixteen.includes("--final") && !seventeen.includes("--final"));
   for (const text of [fourteen, fifteen, sixteen, seventeen]) for (const l of text.split("\n")) assert.ok(!l.trimStart().startsWith(RED), `a line starts with the marker: ${l}`);
-  assert.ok(M.text.replace(/\n$/, "").split("\n").length <= 496, "SKILL.md adds no line");
+  assert.ok(M.text.replace(/\n$/, "").split("\n").length <= 498, "SKILL.md adds no line");
   const first = M.body.slice(0, M.body.indexOf("\n## Values\n"));
   assert.ok(first.length <= 15000, `${first.length} characters before ## Values`);
   assert.equal(TABLE.rows.length, 17);

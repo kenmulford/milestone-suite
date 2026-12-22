@@ -905,7 +905,7 @@ test("each contract row states what the built scripts, workflows and agents do",
   const read = (...p) => fs.readFileSync(path.join(PLUGIN, ...p), "utf8");
   const checks = [
     ["Planning", read("workflows", "fix.js"), "milestone-driver:planner"],
-    ["Planning", read("agents", "planner.md"), "only in redesign mode"],
+    ["Planning", read("agents", "planner.md"), "only at a milestone end"],
     ["Packet content", read("agents", "implementer.md"), "Never read an issue or a comment from GitHub"],
     ["Packet content", read("workflows", "build.js"), "issue-${n}.md"],
     ["Implementer verify", read("agents", "implementer.md"), "run only the unit test files the issue touches"],

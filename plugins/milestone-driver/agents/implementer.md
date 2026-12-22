@@ -96,6 +96,17 @@ Your own checkout is the directory you start in. Run this first and write its ou
 
 A prompt that says `Mode: fix` replaces the fold steps: commit on the checked-out branch with `git commit`, do not run `git switch --detach` or `engine.js fold`, add no `Issue:` line, and end with the commit sha.
 
+A `Mode: fix` prompt that also has an `Engine:` line is one group of a longer fix list, in a worktree of your own, and it takes the numbered steps below as this list says instead of the sentence above:
+
+- Run steps 2 and 3 before you read or change a file, because other groups land on the run branch while you work. A group is never width 1, so step 1 is not run, and it has no earlier commit, so step 4 is not run.
+- Work only on the entries of its `List:` line, because another call has each of the others.
+- Steps 5 and 6 stand, with the commit subject and message file that the prompt names and no `Issue:` line. Step 7 is this line:
+
+  `node "<engine>" fold --repo "<own checkout>" --run "<run branch>" --group`
+
+- Step 8 and the conflict rules after it stand as at a higher width, with the line above each time they fold. In the unfinished-work sentence of step 6 it is the last command, and the sentence about width 1 is left out.
+- Return through the schema the caller passes: `commit` the sha of the folded commit, or of your commit when the fold failed, `folded` true only when the line above printed `folded`, and `failure` the reason the group did not land.
+
 The brief's width decides the sequence. At width 1 you work in the main checkout, and at a higher width in a worktree of your own, so steps 1 and 8 differ. Each step is one command line, and every value in angle brackets is filled from the brief or from the output of an earlier step. Each line is run as one plain command in the form that step 5 gives, with every value filled in as a literal. A double quote does not stop a shell reading `$`, a backtick or a backslash, so `<earlier commit>` is used only when it is hex, a `<path>` or `<start branch>` that holds a double quote, a dollar sign, a backtick or a backslash goes in single quotes, and one that also holds a single quote is not typed into a command: the try returns it as `failure`.
 
 1. At width 1 only, set aside what a killed try left. `save` keeps a detached commit that no ref holds and stashes tracked changes and the untracked files the run did not start with, so this try starts clean. An exit code of 1 is a stop: return its `stop` text as `failure` and build nothing.

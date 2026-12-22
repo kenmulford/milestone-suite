@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "b548687b6abe5da54b382e7e06b50dc9bbac7624856447bd8ef151d5dc23c7c8";
+const DIGEST = "dbab1c14aa6ba5d6d9df95d5b1fc004d5bf8996c9eaf104bfc695afb9c0c8d17";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -405,6 +405,23 @@ test("the Mode: fix sentence stands before step 1 of the git sequence", () => {
   assert.equal(text.split(sentence).length - 1, 1);
   assert.ok(text.indexOf("## The git sequence") < text.indexOf(sentence));
   assert.ok(text.indexOf(sentence) < text.indexOf("\n1. At width 1 only"));
+});
+
+test("a Mode: fix prompt with an Engine: line is one group, which builds on the run tip in its own worktree and lands with fold --group", () => {
+  const text = read();
+  const at = text.indexOf("A `Mode: fix` prompt that also has an `Engine:` line is one group of a longer fix list");
+  assert.ok(at > text.indexOf("A prompt that says `Mode: fix` replaces the fold steps"));
+  const group = text.slice(at, text.indexOf("\nThe brief's width decides the sequence."));
+  for (const clause of [
+    "Run steps 2 and 3 before you read or change a file, because other groups land on the run branch while you work. A group is never width 1, so step 1 is not run",
+    "Work only on the entries of its `List:` line, because another call has each of the others.",
+    "Step 8 and the conflict rules after it stand as at a higher width",
+    "`folded` true only when the line above printed `folded`",
+  ]) {
+    assert.equal(text.split(clause).length - 1, 1, clause);
+    assert.ok(group.includes(clause), clause);
+  }
+  assert.deepEqual(spansOf(group), ['node "<engine>" fold --repo "<own checkout>" --run "<run branch>" --group']);
 });
 
 const SPANS = spansOf(read());

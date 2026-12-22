@@ -293,5 +293,5 @@ test("usage: a call without a mode keeps its messages, and every mode of the mod
   const w = scene();
   S.usage(S.exec(w, ["fold", "--repo", w.root, "--run", RUN]), /--issue <n> is required/);
   S.usage(S.exec(w, ["fold", "--repo", w.root, "--run", RUN, "--issue", "01"]), /leading zero/);
-  assert.deepEqual(mod().BOOLEAN, ["fix", "redesign", "halt"]);
+  assert.deepEqual(mod().BOOLEAN, ["fix", "redesign", "halt", "group"]);
 });
