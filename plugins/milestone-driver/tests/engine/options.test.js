@@ -76,6 +76,41 @@ test("a call with no option writes the default object over an earlier options.js
   }
 });
 
+const LIGHT = { light: true, until: "pr", keepOpen: false, reason: "a small change" };
+const artifact = (w, name) => path.join(S.runFolder(w), name);
+
+test("a start without --light after a light one removes finish.json and gates.json, and no other start does", T, () => {
+  const w = S.world();
+  const reason = ["--reason-file", reasonFile(w)];
+  const names = ["finish.json", "gates.json"];
+  const put = () => names.forEach((name) => S.writeFile(artifact(w, name), "{}\n"));
+  const held = () => names.map((name) => fs.existsSync(artifact(w, name)));
+  const after = (rest, want, label) => {
+    put();
+    record(w, rest);
+    assert.deepEqual(held(), [want, want], label);
+  };
+
+  after([], true, "no earlier options.json");
+  after(["--until", "pr", ...reason], true, "not light over not light");
+  after(["--light", ...reason], true, "light over not light");
+  after(["--light", ...reason], true, "light over light");
+  put();
+  S.usage(call(w, ["--run", BASE, "--bogus"]), /unknown flag/);
+  assert.deepEqual(held(), [true, true], "a refused call");
+  after(["--until", "pr", ...reason], false, "--until pr over light");
+  after(["--light", ...reason], true, "light again");
+  after([], false, "no option over light");
+});
+
+test("a light run's file that cannot be removed is a stop that keeps the light options.json", T, () => {
+  const text = JSON.stringify(LIGHT);
+  const w = earlier(text);
+  fs.mkdirSync(artifact(w, "finish.json"));
+  S.stopped(call(w, ["--run", BASE]), /finish\.json cannot be removed/);
+  kept(w, text);
+});
+
 test("an option with no reason file, a missing one or one empty after folding is an error that writes nothing", T, () => {
   const w = earlier();
   const cases = [

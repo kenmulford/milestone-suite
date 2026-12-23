@@ -1423,7 +1423,7 @@ test("light: finish.json holds exactly the expected bytes and the line printed n
 test("light: it replaces an earlier finish.json and leaves an earlier write-up as it was", () => {
   const s = scenario();
   putOptions(s);
-  putFinish(s, FILE([FIND("review-1")], { round: 3, coherence: { findings: [], proposals: [] } }));
+  putFinish(s, FILE([FIND("review-1", { state: "fixed" })], { round: 3, coherence: { findings: [], proposals: [] } }));
   const text = STAMPED(s.unit, "a".repeat(40), "b".repeat(40), "\n");
   put(s, text);
   const r = light(s);
@@ -1431,6 +1431,23 @@ test("light: it replaces an earlier finish.json and leaves an earlier write-up a
   assert.equal(r.json.writeUp, null);
   assert.equal(finishText(s), `${JSON.stringify(LIGHT_FILE(), null, 2)}\n`);
   assert.equal(bytes(s), text);
+});
+
+test("light: an earlier finish.json with an open must-fix or a decision finding stops and writes nothing, and any other finding is replaced", () => {
+  const s = scenario();
+  putOptions(s);
+  assert.equal(light(s).status, 0);
+  const u = update(s, [{ id: "gate-unit", state: "fixed" }], [{ where: "src/a.js:1", text: "a new bug" }]);
+  assert.equal(u.status, 0, u.stdout + u.stderr);
+  lightStops(s, /verify-2-1.*without --light/, "a must-fix finding of the verify review");
+
+  putFinish(s, FILE([FIND("review-1", { state: "fixed" }), FIND("verify-2-1", { state: "decision" })], { round: 2 }));
+  lightStops(s, /verify-2-1.*without --light/, "a decision finding");
+
+  putFinish(s, FILE([FIND("review-1", { state: "fixed" }), FIND("helpers-1", { severity: "minor", mustFix: false })], { round: 2 }));
+  const r = light(s);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(finishText(s), `${JSON.stringify(LIGHT_FILE(), null, 2)}\n`);
 });
 
 test("light: update then records a fix round in that finish.json, and stamp stamps nothing", () => {

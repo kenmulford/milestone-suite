@@ -16,7 +16,7 @@ const { runGit } = require("../hooks/guard/profile.js");
 const { matchesGlob } = require("../hooks/guard/glob.js");
 const { readConfig } = require("./read-config.js");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
-const { RUN_BRANCH, RESTATED, FINDING_STATE, runFolderOf, readRunFile, readRunLog, conflictsOf } = require("./engine/state.js");
+const { RUN_BRANCH, RESTATED, FINDING_STATE, runFolderOf, readRunFile, readRunLog, conflictsOf, validFinish, openMustFix } = require("./engine/state.js");
 const { oneLine, isObject, stripBom } = require("./shared/text.js");
 const { readPlain: readFile, plainFolder } = require("./shared/files.js");
 const { EXIT_PROFILE, UsageError, StopError, statusOf, resolveRepo, parseFlags } = require("./shared/cli.js");
@@ -338,6 +338,10 @@ function lightCommand(repo, flags) {
   if (!plainFolder(repo, folder)) throw new StopError("the run folder is missing or holds a link");
   const options = readRunFile(repo, folder, "options.json", (v) => isObject(v) && v.light === true && isText(v.reason));
   if (options === null) throw new StopError("options.json is missing, cannot be read or does not record a light run with a reason");
+  // A light run has no review to find such a finding again, so replacing it would merge the bug or drop its conflict line from the pull request body.
+  const findings = readRunFile(repo, folder, "finish.json", validFinish)?.findings ?? [];
+  const held = [...openMustFix(findings), ...findings.filter((f) => f.state === "decision")];
+  if (held.length > 0) throw new StopError(`finish.json holds ${oneLine(held.map((f) => f.id).join(", "))}, which a light run has no review to settle: run without --light`);
   const finishFile = path.join(folder, "finish.json");
   const notices = [`Light run: ${options.reason}. No triage, code review or full test suite ran.`];
   replaceFiles([[finishFile, `${JSON.stringify({ commit, tree, round: 1, findings: [], coherence: null, notices }, null, 2)}\n`]]);

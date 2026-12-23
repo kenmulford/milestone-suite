@@ -53,5 +53,7 @@ An empty range and a `ci` result that is not green never reach the merge line, s
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/finish.js" light --run "<run branch>" --repo "<root>"`
 
 - A `finish.js light` call that exits non-zero prints one red line holding its text, and the run ends with nothing pushed.
+- `finish.js light` stops while the earlier `finish.json` holds an open must-fix finding or a `decision` finding, because a light run has no review to find it again. Such an issue is run again without `--light`.
+- A later start of this run without `--light` removes `finish.json` and `gates.json` in its options line, because neither holds a review or an end-to-end run. So an entry at 10 reads no `<round>`, `ship` returns `step9`, and step 9 reviews and gates the change in full before it merges.
 - Items 5 to 9 of step 9 stand, so a failed gate, a merge conflict and a red `ci` go through the fix loop of a full run, with the verify review of `fix` and the same bound and halt line.
 - Steps 8 and 10 to 17 stand, so push, pull request, CI wait, merge and close-out are those of a full run. The pull request body and the final board show the notice `Light run: <reason>. No triage, code review or full test suite ran.`, because `finish.js light` writes it into the notices of `finish.json`.
