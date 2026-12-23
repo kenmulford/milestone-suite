@@ -225,7 +225,19 @@ test("a second null is not retried a third time", async () => {
 });
 
 test("a reply that is not a result is a null reply", async () => {
-  const replies = ["text", [], {}, { blockers: [] }, { dependsOn: [] }, { blockers: "x", dependsOn: [] }, { blockers: [], dependsOn: 1 }];
+  const replies = [
+    "text",
+    [],
+    {},
+    { blockers: [], risk: "light" },
+    { dependsOn: [], risk: "light" },
+    { blockers: "x", dependsOn: [], risk: "light" },
+    { blockers: [], dependsOn: 1, risk: "light" },
+    { blockers: [], dependsOn: [] },
+    { blockers: [], dependsOn: [], risk: null },
+    { blockers: [], dependsOn: [], risk: 1 },
+    { blockers: [], dependsOn: [], risk: ["light"] },
+  ];
   for (const reply of replies) {
     const { result, calls } = await runWorkflow(SCRIPT, {
       args: baseArgs({ issues: [{ number: 1, labels: [] }] }),
@@ -387,12 +399,13 @@ test("a risk label is compared ignoring case, because GitHub label names are cas
   assert.deepEqual(result.results.map((r) => r.risk), ["light", "heavy", "heavy"]);
 });
 
-test("a risk the agent returns outside light and heavy is null", async () => {
-  const { result } = await runWorkflow(SCRIPT, {
-    args: baseArgs({ issues: [{ number: 1, labels: [] }] }),
+test("a risk string outside light and heavy leaves the reply usable, and the row takes the label's risk, else null", async () => {
+  const { result, calls } = await runWorkflow(SCRIPT, {
+    args: baseArgs({ issues: [{ number: 1, labels: [] }, { number: 2, labels: ["risk:light"] }] }),
     agent: () => clean({ risk: "medium" }),
   });
-  assert.equal(result.results[0].risk, null);
+  assert.equal(calls.filter((c) => c.fn === "agent").length, 2);
+  assert.deepEqual(result.results.map((r) => [r.status, r.risk]), [["clean", null], ["clean", "light"]]);
 });
 
 test("every prompt carries the exact skills, non-negotiables and project paths, skills before any file", async () => {

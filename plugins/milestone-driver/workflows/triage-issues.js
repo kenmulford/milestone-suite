@@ -136,7 +136,7 @@ function labelRisk(issue) {
 }
 
 // A dependsOn number below 1 would make build refuse all its args, so such a reply is no reply.
-const usable = (r) => isObject(r) && Array.isArray(r.blockers) && Array.isArray(r.dependsOn) && r.dependsOn.every(isNumber);
+const usable = (r) => isObject(r) && Array.isArray(r.blockers) && Array.isArray(r.dependsOn) && r.dependsOn.every(isNumber) && typeof r.risk === 'string';
 
 async function ask(prompt, opts) {
   try {

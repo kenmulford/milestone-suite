@@ -928,6 +928,27 @@ test("groups: a group that returns nothing, did not land or throws leaves its en
   }
 });
 
+test("groups: a group reply without a string commit, a boolean folded and a string failure leaves its entries open and logs the cause of a null reply", async () => {
+  const causeOf = async (reply) => {
+    const impl = (prompt) => (dataOf(prompt, "List")[0].id === "review-2" ? reply : LANDED);
+    const { result, calls } = await goLong(LONG, { impl });
+    assert.equal(groupCalls(calls).length, 9, JSON.stringify(reply));
+    assert.deepEqual(result.answers, LONG.map((e) => ({ id: e.id, state: e.id === "review-2" ? "open" : "fixed" })), JSON.stringify(reply));
+    assert.equal(logs(calls).length, 1, JSON.stringify(reply));
+    return logs(calls)[0].args[0];
+  };
+  const nullCause = await causeOf(null);
+  const wrong = [
+    { folded: true },
+    { commit: "abc1234", folded: true },
+    { folded: true, failure: "" },
+    { commit: 1, folded: true, failure: "" },
+    { commit: "abc1234", folded: true, failure: null },
+    { folded: false, failure: "conflict in src/f2.js" },
+  ];
+  for (const reply of wrong) assert.equal(await causeOf(reply), nullCause, JSON.stringify(reply));
+});
+
 test("groups: with no group landed there is no verify call and every entry is open", async () => {
   const { result, calls } = await goLong(LONG, { impl: null });
   assert.equal(groupCalls(calls).length, 9);
@@ -1078,6 +1099,11 @@ test("check: a reply that did not fold returns ran false after one call, with no
     [shape, {}],
     [shape, { commit: "abc1234", folded: "true", failure: "" }],
     [shape, { commit: "abc1234", folded: false, failure: "" }],
+    [shape, { folded: true }],
+    [shape, { commit: "abc1234", folded: true }],
+    [shape, { folded: true, failure: "" }],
+    [shape, { commit: 5, folded: true, failure: "" }],
+    [shape, { folded: false, failure: "conflict in src/a.js" }],
     ["conflict in src/a.js", { commit: "abc1234", folded: false, failure: "conflict in\nsrc/a.js" }],
     [
       "the call threw: the agent died second line",

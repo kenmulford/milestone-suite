@@ -343,6 +343,8 @@ async function grouping(entries) {
   return null;
 }
 
+const groupShape = (r) => isObject(r) && typeof r.commit === 'string' && typeof r.folded === 'boolean' && typeof r.failure === 'string';
+
 // True when the group landed on the run branch. A group that did not is left open and stops no other group.
 async function fixGroup(entries) {
   const ids = entries.map((e) => e.id);
@@ -353,8 +355,8 @@ async function fixGroup(entries) {
   let cause = 'the reply was null or not the commit, folded and failure shape';
   try {
     const reply = await agent(prompt, { agentType: 'milestone-driver:implementer', schema: GROUP_FIX_SCHEMA, label: `fix ${ids.join(', ')}`, phase: 'Fix', isolation: 'worktree' });
-    if (isObject(reply)) {
-      if (reply.folded === true) return true;
+    if (groupShape(reply)) {
+      if (reply.folded) return true;
       if (isText(reply.failure)) cause = reply.failure;
     }
   } catch (err) {
