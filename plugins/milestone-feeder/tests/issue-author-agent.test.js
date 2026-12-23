@@ -378,3 +378,16 @@ test("issue-author: a When to invoke section sits between the opening paragraph 
   assert.ok(sentences.length >= 3);
   for (const sentence of sentences) assert.equal(countOf(rest, sentence), 0, `restated: ${sentence}`);
 });
+
+test("issue-author: the text holds no Edits label and the template keeps its Edit points line", () => {
+  const text = agentText();
+  assert.ok(!text.includes("Edits:"));
+  const template = text.slice(text.indexOf("```markdown\n"), text.indexOf("\n```\n", text.indexOf("```markdown\n")));
+  assert.equal(
+    countOf(
+      template,
+      "\n- Edit points: <each existing symbol the change modifies, as path (anchor) with its declaration text as the anchor; a file the issue creates as path (new)>\n",
+    ),
+    1,
+  );
+});

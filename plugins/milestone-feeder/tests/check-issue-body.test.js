@@ -188,6 +188,11 @@ test("a * bullet in front of Cause in bug mode is a finding with its line, and t
   assert.deepEqual(run.lines, [NO_CAUSE, 'cause: expected a "- " bullet, found "* " on line 2']);
 });
 
+test("a design section with an Edit points line and no Edits line exits 0 with no output", () => {
+  const run = runBody("## Design (recorded, consistent)\n\n- Edit points: `src/list.js (new)`\n", []);
+  assert.deepEqual(run, { status: 0, lines: [], err: "" });
+});
+
 test("plan mode reads no Cause line, so a body with none or with a * bullet gets no cause finding", () => {
   for (const body of ["text\n", "text\n* Cause: the sort reads the name key\n"]) {
     const run = runBody(body, []);
