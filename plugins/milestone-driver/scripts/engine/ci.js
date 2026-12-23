@@ -4,6 +4,7 @@ const path = require("node:path");
 
 const { readConfig } = require("../read-config.js");
 const { oneLine, isObject } = require("../shared/text.js");
+const { HEX } = require("../shared/git.js");
 const { ProbeError, API, DEFER_TO_CI, ghJson, git, readRunFile, runFolderOf, verifyRef, RUN_BRANCH } = require("./state.js");
 
 const INTERVAL_MS = 30000;
@@ -12,7 +13,6 @@ const TIMEOUT_MS = 3600000;
 // The polls at 0, 30, ... 3,600 s. A clock that stands still never reaches TIMEOUT_MS, so the count ends the poll as well.
 const MAX_POLLS = TIMEOUT_MS / INTERVAL_MS + 1;
 const PASSING = new Set(["success", "neutral", "skipped"]);
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const RED = "\u{1F534}";
 
 // Check names and the head are text from GitHub: a line break would end the JSON line's field, and a leading red circle would make a name look like a line that needs a human.
@@ -80,7 +80,7 @@ function verdict(o) {
   return out;
 }
 
-// The one loop. `gh` is (args, check, probe) and throws a ProbeError for a failed call; `gate` says whether gates.json passed on the tree of `sha`.
+// The one loop. `gh` is (args, check, probe) and throws a ProbeError for a failed call; `gate` is true when gates.json passed on the tree of `sha`, and "rerun" when its unit gate ran the failed tests alone, which proves nothing of the other tests.
 //
 // A poll reads the head first, so a list of check runs is only ever read after the head was seen to equal `sha`. The list is of `sha` itself, whatever the head is by then: a push between the two reads moves the head after the read, never the list, and the verdict names `sha`.
 function watch({ pr, sha, gh, sleep: wait, now, gate, first = null, defer = false }) {
@@ -130,9 +130,10 @@ function watch({ pr, sha, gh, sleep: wait, now, gate, first = null, defer = fals
       if (elapsed < NO_CHECK_MS) return null;
       // The profile named the pull request's own CI as the decider, so a passing local gate is not read.
       if (defer) return done("none", { line: `${RED} Pull request #${pr} has no checks, and preflightCmd ${DEFER_TO_CI} leaves the decision to them. Left open.` });
-      if (gate()) return done("green", { basis: "gate" });
-      const line = `${RED} Pull request #${pr} has no checks and no passing local gate. Left open. Set unitTestCmd so a local gate can run.`;
-      return done("none", { line });
+      const local = gate();
+      if (local === true) return done("green", { basis: "gate" });
+      const why = local === "rerun" ? "has no checks, and its unit gate was a rerun of the failed tests alone. Left open." : "has no checks and no passing local gate. Left open. Set unitTestCmd so a local gate can run.";
+      return done("none", { line: `${RED} Pull request #${pr} ${why}` });
     }
     if (waiting.length > 0 || checks.some((c) => c.state === "pending")) return null;
     if (failing.length > 0 || checks.some((c) => c.state === "fail")) return done("red");
@@ -175,17 +176,15 @@ function run(args, deps = {}) {
     const finish = readRunFile(repo, folder, "finish.json", isObject);
     if (finish === null) return { stop: `${where}/finish.json is missing, a link or not a JSON object` };
     const sha = finish.commit;
-    if (typeof sha !== "string" || !SHA.test(sha)) return { stop: `${where}/finish.json has no commit that is 40 or 64 lowercase hex` };
+    if (typeof sha !== "string" || !HEX.test(sha)) return { stop: `${where}/finish.json has no commit that is 40 or 64 lowercase hex` };
     if (verifyRef(repo, sha) !== sha) return { stop: `commit ${sha} of finish.json is not a commit in the repo` };
 
     const gate = () => {
       const gates = readRunFile(repo, folder, "gates.json", (v) => isObject(v) && typeof v.tree === "string" && Array.isArray(v.gates) && v.gates.every((g) => isObject(g) && typeof g.status === "string"));
       if (gates === null) return false;
-      return (
-        gates.tree === git(repo, ["rev-parse", "--verify", `${sha}^{tree}`]).trim() &&
-        gates.gates.some((g) => g.status === "pass") &&
-        !gates.gates.some((g) => g.status === "fail")
-      );
+      if (gates.tree !== git(repo, ["rev-parse", "--verify", `${sha}^{tree}`]).trim()) return false;
+      if (gates.gates.some((g) => g.name === "unit" && g.rerunOf !== undefined)) return "rerun";
+      return gates.gates.some((g) => g.status === "pass") && !gates.gates.some((g) => g.status === "fail");
     };
     return watch({ pr, sha, gh, sleep: deps.sleep ?? sleep, now: deps.now ?? (() => performance.now()), gate, first, defer });
   } catch (err) {

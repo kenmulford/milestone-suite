@@ -390,6 +390,21 @@ test("a four-gate gates.json is green on a passing destination gate and not on a
   assert.equal(go(scene({ gates: only }), { api: [api()] }).out.result, "green");
 });
 
+test("a rerun mark on a pull request with no checks, with a passing preflight gate, answers none with the rerun line", T, () => {
+  const marked = (tree) => ({
+    tree,
+    gates: [
+      { name: "unit", command: "x", status: "pass", exitCode: 0, log: null, rerunOf: "0".repeat(40) },
+      { name: "preflight", command: "x", status: "pass", exitCode: 0, log: null },
+    ],
+  });
+  const s = scene({ gates: marked });
+  const r = go(s, { api: [api()] });
+  const line = `${RED} Pull request #5 has no checks, and its unit gate was a rerun of the failed tests alone. Left open.`;
+  assert.deepEqual(r.out, { result: "none", pr: 5, sha: s.sha, head: s.sha, checks: [], line });
+  assert.equal(go(s, { api: [api(runOf("unit-tests"))] }).out.result, "green");
+});
+
 test("a gates.json that is a link does not count", POSIX, () => {
   const linked = scene();
   const real = path.join(S.temp("ci-gates-"), "gates.json");

@@ -441,7 +441,7 @@ test("README states the 17 steps, the entries, the labels and the differences of
 test("README states what makes the process check due, its marker, its board line and its two limits", () => {
   const text = readme();
   for (const statement of [
-    "The check is `due` when the process contract, a `.project/*.md` file, `CLAUDE.md`, `AGENTS.md`, `.claude/CLAUDE.md` or the value of `unitTestCmd`, `e2eTestCmd` or `preflightCmd` changed since the last `--verify`.",
+    "The check is `due` when the process contract, a `.project/*.md` file, `CLAUDE.md`, `AGENTS.md`, `.claude/CLAUDE.md` or the value of `unitTestCmd`, `unitTestRerunCmd`, `e2eTestCmd` or `preflightCmd` changed since the last `--verify`.",
     "The marker is `.milestone-config/.runtime/process-check.json`, shared by every worktree.",
     "`Process: <file>, <row>, <change>`",
     '`gh issue create --title "Update the project\'s process docs to match milestone-driver" --body-file "<run folder>/process-issue.md"`',
@@ -509,6 +509,10 @@ test("README and CHANGELOG say when a pull request with no checks merges, and th
   has(log, "With no checks on the pull request after 90 seconds, `ci.js` merges nothing and prints its own red line.");
   has(log, "With any other `preflightCmd`, no checks merge only when a local gate passed on the same tree.");
   assert.ok(!log.includes("With no checks on the pull request, `ci.js`"), "wrong: CHANGELOG line is too broad");
+});
+
+test("the CHANGELOG claims the Windows retry for a lock file and no other file", () => {
+  has(changelog(), "A Windows refusal of a lock file that is being deleted is tried again,");
 });
 
 test("the config page says what github-ci does", () => {
