@@ -252,6 +252,7 @@ test("the author step names the workflow, its bug args and the checks after ever
     "`nonNegotiables` and `domainSkills` as read in step 1",
     "`destinations` is the keys of `testDestinations` in the line of step 1, in the order it printed them, when that value holds at least one entry, on every run",
     "no `destinations` for `null` or `{}`",
+    "the author writes a name into the regression criterion only when the behavior depends on that destination",
     "`{ result }` holds `status`, `labels`, `gap`, `departures` and `title`",
     "the body is in `<outDir>/body-bug.md`",
     "After this run and after every later `author` run",
@@ -389,6 +390,15 @@ test("the README lists testDestinations in its Configuration table and states bo
   assert.ok(config.split("\n").some((l) => l.startsWith("| `testDestinations` | `driver.json` |")), "a testDestinations row");
   const section = sectionOf(readme, "file");
   assert.ok(section.includes("the author gets the names of `testDestinations`"), "the author gets the names");
+  assert.ok(
+    section.includes(
+      "a regression-test criterion names a destination only when the behavior itself depends on that destination: its size class, a fold or rotation, its hardware, its browser engine or its OS version",
+    ),
+    "a name only when the behavior depends on the destination",
+  );
+  assert.ok(section.includes("A bug that was only seen on a destination, and a criterion that a unit test meets, get no name."), "a sighting or a unit test gets no name");
+  assert.ok(section.includes("A profile without `testDestinations` files as before."), "no testDestinations files as before");
+  assert.ok(!section.includes("a report that ties the bug to a platform"), "the replaced rule is gone");
   assert.ok(section.includes("A created issue ends with the line `Next: /milestone-driver:solve-issue <number> builds it alone.`"), "a created issue ends with the Next line");
   assert.ok(section.includes("A matched or closed issue prints no `Next:` line."), "matched and closed print none");
 });

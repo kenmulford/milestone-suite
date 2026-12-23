@@ -57,7 +57,7 @@ argument-hint: "<bug report> [--milestone <title>]"
 5. **Author.** Call the Workflow tool with the workflow `milestone-feeder:author` and one `args` object, with no `resumeFromRunId`, because a resumed workflow replays results of a tree that moved:
    - `mode` `bug`, and `report` is the report word for word, never trimmed or reworded, because the author reads the reporter's own text.
    - `outDir` absolute, `readRoot` absolute, and `nonNegotiables` and `domainSkills` as read in step 1.
-   - `destinations` is the keys of `testDestinations` in the line of step 1, in the order it printed them, when that value holds at least one entry, on every run, because the driver ties an issue to a destination by name and the author writes that name into the regression criterion. Pass no `destinations` for `null` or `{}`, so a profile without destinations files as before.
+   - `destinations` is the keys of `testDestinations` in the line of step 1, in the order it printed them, when that value holds at least one entry, on every run, because the driver ties an issue to a destination by name and the author writes a name into the regression criterion only when the behavior depends on that destination. Pass no `destinations` for `null` or `{}`, so a profile without destinations files as before.
    - `findings` and `answers` on a rerun only, as steps 6 and 8 say.
 
    The result is `{ error }` or `{ result }`. An `{error}` is the stop rule for a workflow error. `{ result }` holds `status`, `labels`, `gap`, `departures` and `title`, with `status` `AUTHORED` or `PRODUCT_GAP`, and the body is in `<outDir>/body-bug.md`.
