@@ -10,11 +10,11 @@ const { spawn } = require("node:child_process");
 
 const { readConfig } = require("./read-config.js");
 const { runGit } = require("../hooks/guard/profile.js");
-const { RUN_BRANCH, SELECTOR, validDestinationRuns, runFolderOf } = require("./engine/state.js");
+const { RUN_BRANCH, SELECTOR, validDestinationRuns, isDiagnose, runFolderOf } = require("./engine/state.js");
 const { oneLine, isObject } = require("./shared/text.js");
 const { NOFOLLOW, lstatOrNull, readPlain, writeAtomic, plainFolder } = require("./shared/files.js");
 const { resolveRepo: topFolder } = require("./shared/cli.js");
-const { sleep, takeLock, renewLock, releaseLock, holderDead, commandEnv, killTree, spawnCommand, KILL_GRACE_MS } = require("./shared/locked-run.js");
+const { sleep, takeLock, renewLock, releaseLock, holderDead, commandEnv, killTree, runChild, KILL_GRACE_MS } = require("./shared/locked-run.js");
 
 const EXIT_FAIL = 1;
 const EXIT_REFUSED = 2;
@@ -23,7 +23,6 @@ const EXIT_OF = { pass: 0, running: 0, busy: 0, deferred: 0, fail: EXIT_FAIL, ti
 // Each cycle of a device test costs minutes, so six runs of one issue, destination and phase end a loop that does not converge. A diagnose phase gets 7, one breadcrumb run and six narrowing runs, and is counted apart from the fix's runs because a phase keys the count.
 const BOUND = 6;
 const DIAGNOSE_BOUND = 7;
-const isDiagnose = (phase) => phase.startsWith("diagnose-");
 const boundOf = (phase) => (isDiagnose(phase) ? DIAGNOSE_BOUND : BOUND);
 const MAX_TESTS = 20;
 // A foreground Bash call ends at 600000 ms, so the wait stays under it.
@@ -303,59 +302,19 @@ async function runCall(argv, opts) {
 // ---- the worker
 
 // The log is opened without following a link. A start that cannot happen, a signal and a spawn error are `fail` with no exit code. A command that outlasts `timeoutMs` is killed with its children and is `timeout`, with exit 1 as its code.
-function runCommand(command, env, repo, log, st, timeoutMs, shell) {
+async function runCommand(command, env, repo, log, st, timeoutMs, shell) {
   let fd;
   try {
     const seen = lstatOrNull(log);
     if (seen !== null && !seen.isFile()) throw new Error("not a regular file");
     fd = fs.openSync(log, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NOFOLLOW, 0o666);
   } catch {
-    return Promise.resolve({ status: "fail", exitCode: null });
+    return { status: "fail", exitCode: null };
   }
-  return new Promise((resolve) => {
-    let settled = false;
-    let closed = false;
-    let swept = false;
-    let timedOut = false;
-    let code = null;
-    let timer = null;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      fs.closeSync(fd);
-      st.child = null;
-      if (st.stopping) return;
-      if (timedOut) resolve({ status: "timeout", exitCode: 1 });
-      else resolve({ status: code === 0 ? "pass" : "fail", exitCode: code });
-    };
-    const closing = (value) => {
-      if (closed) return;
-      closed = true;
-      code = value;
-      // A command that outlasts its timeout ends after the kill of its group, so a child that ignored SIGTERM does not outlive the lock.
-      if (!timedOut || swept) finish();
-    };
-    let child;
-    try {
-      child = spawnCommand(command, { shell, cwd: repo, env, fd });
-    } catch {
-      closing(null);
-      return;
-    }
-    st.child = child;
-    child.on("error", () => closing(null));
-    child.on("close", (value) => closing(typeof value === "number" ? value : null));
-    timer = setTimeout(() => {
-      timedOut = true;
-      killTree(child, "SIGTERM");
-      timer = setTimeout(() => {
-        killTree(child, "SIGKILL");
-        swept = true;
-        if (closed) finish();
-      }, KILL_GRACE_MS);
-    }, timeoutMs);
-  });
+  const { code, timedOut } = await runChild(command, { shell, cwd: repo, env, fd }, st, timeoutMs);
+  fs.closeSync(fd);
+  if (timedOut) return { status: "timeout", exitCode: 1 };
+  return { status: code === 0 ? "pass" : "fail", exitCode: code };
 }
 
 // SIGINT and SIGTERM handlers do not run during spawnSync, which is why the command is asynchronous. A lock another call replaced is that call's, as releaseLock keeps.

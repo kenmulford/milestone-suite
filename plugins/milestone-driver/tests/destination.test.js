@@ -1302,10 +1302,11 @@ test("the sleep, the atomic write, the selector and the run record are defined o
   const state = require(path.resolve(__dirname, "..", "scripts", "engine", "state.js"));
   assert.ok(state.SELECTOR instanceof RegExp);
   assert.equal(typeof state.validDestinationRuns, "function");
+  assert.equal(typeof state.isDiagnose, "function");
   const defined = (name) => new RegExp(`(?:function|const|let|var|class)\\s+${name}\\b`);
   for (const [file, names] of [
-    [GATE, ["sleep", "writeAtomic", "writeGates", "SELECTOR", "validRun", "validRuns", "readText"]],
-    [DEST, ["sleep", "writeAtomic", "SELECTOR", "validRun"]],
+    [GATE, ["sleep", "writeAtomic", "writeGates", "SELECTOR", "validRun", "validRuns", "readText", "isDiagnose", "runOn"]],
+    [DEST, ["sleep", "writeAtomic", "SELECTOR", "validRun", "isDiagnose"]],
     [LOCKED, ["Refusal", "readText"]],
   ]) {
     const text = fs.readFileSync(file, "utf8");

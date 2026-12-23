@@ -162,4 +162,50 @@ function spawnCommand(command, { shell, cwd, env, fd }) {
   return spawn(command, { shell, cwd, env, stdio: ["ignore", fd, fd], windowsHide: true, detached: process.platform !== "win32" });
 }
 
-module.exports = { sleep, takeLock, renewLock, releaseLock, readLock, holderDead, commandEnv, killTree, spawnCommand, isLive, KILL_GRACE_MS };
+// Resolves {code, timedOut} when the command ends. A start that cannot happen, a signal and a spawn error give no code. A command that outlasts `timeoutMs`, when one is given, is killed with its children. `st.child` holds the child for the signal handler, and once `st.stopping` is set nothing resolves, because the handler ends the process.
+function runChild(command, options, st, timeoutMs) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let closed = false;
+    let swept = false;
+    let timedOut = false;
+    let code = null;
+    let timer = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      st.child = null;
+      if (!st.stopping) resolve({ code, timedOut });
+    };
+    const closing = (value) => {
+      if (closed) return;
+      closed = true;
+      code = value;
+      // A command that outlasts its timeout ends after the kill of its group, so a child that ignored SIGTERM does not outlive the lock.
+      if (!timedOut || swept) finish();
+    };
+    let child;
+    try {
+      child = spawnCommand(command, options);
+    } catch {
+      closing(null);
+      return;
+    }
+    st.child = child;
+    child.on("error", () => closing(null));
+    child.on("close", (value) => closing(typeof value === "number" ? value : null));
+    if (timeoutMs === undefined) return;
+    timer = setTimeout(() => {
+      timedOut = true;
+      killTree(child, "SIGTERM");
+      timer = setTimeout(() => {
+        killTree(child, "SIGKILL");
+        swept = true;
+        if (closed) finish();
+      }, KILL_GRACE_MS);
+    }, timeoutMs);
+  });
+}
+
+module.exports = { sleep, takeLock, renewLock, releaseLock, readLock, holderDead, commandEnv, killTree, spawnCommand, runChild, isLive, KILL_GRACE_MS };

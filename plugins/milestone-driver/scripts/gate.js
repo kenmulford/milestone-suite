@@ -6,20 +6,22 @@ const path = require("node:path");
 
 const { readConfig } = require("./read-config.js");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
-const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, DEFER_TO_CI, validDestinationRuns, validFinish, openMustFix, readRunFile, readRunLog, issuesOf, verifyRef } = require("./engine/state.js");
+const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, DEFER_TO_CI, validDestinationRuns, isDiagnose, validFinish, openMustFix, readRunFile, readRunLog, issuesOf, verifyRef } = require("./engine/state.js");
 const { runGit } = require("../hooks/guard/profile.js");
 const { oneLine, isObject } = require("./shared/text.js");
 const { NOFOLLOW, lstatOrNull, readPlain, writeAtomic } = require("./shared/files.js");
 const { folderName } = require("./shared/run-folder.js");
 const { resolveRepo: topFolder } = require("./shared/cli.js");
 const { trackedChanges } = require("./engine/save.js");
-const { takeLock, releaseLock, commandEnv, killTree, spawnCommand, KILL_GRACE_MS } = require("./shared/locked-run.js");
+const { takeLock, releaseLock, commandEnv, killTree, runChild, KILL_GRACE_MS } = require("./shared/locked-run.js");
 
 const EXIT_FAIL = 1;
 const EXIT_REFUSED = 2;
 const EXIT_PROFILE = 3;
 // The main session's call has a timeout of 7200000 ms, so the wait for a live holder has none of its own.
 const POLL_MS = 1000;
+// The destination commands end this long after the start of the call at the latest, so gates.json is written inside the 7200000 ms of the call. The 300000 ms left over also cover the work of engine.js ready, which starts this script inside a call of that length.
+const DEADLINE_MS = 7200000 - 300000;
 const NAMES = GATE_NAMES;
 const COMMAND_KEY = { unit: "unitTestCmd", preflight: "preflightCmd", e2e: "e2eTestCmd" };
 const STATUS = GATE_STATUS;
@@ -120,29 +122,6 @@ function openLog(log) {
   return fs.openSync(log, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NOFOLLOW, 0o666);
 }
 
-// The child's stdout and stderr are `fd` and its stdin is closed. A start that cannot happen, a signal and a spawn error give no exit code.
-function runOn(fd, command, env, repo, st, opts) {
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (code) => {
-      if (settled) return;
-      settled = true;
-      st.child = null;
-      if (!st.stopping) resolve(code);
-    };
-    let child;
-    try {
-      child = spawnCommand(command, { shell: opts.shell, cwd: repo, env, fd });
-    } catch {
-      finish(null);
-      return;
-    }
-    st.child = child;
-    child.on("error", () => finish(null));
-    child.on("close", (code) => finish(typeof code === "number" ? code : null));
-  });
-}
-
 // A start that cannot happen, a signal and a spawn error are `fail` with no exit code.
 async function runGate(name, command, env, repo, folder, st, opts) {
   const log = path.join(folder, `${name}.log`);
@@ -154,7 +133,7 @@ async function runGate(name, command, env, repo, folder, st, opts) {
     return entry("fail", null);
   }
   try {
-    const code = await runOn(fd, command, env, repo, st, opts);
+    const { code } = await runChild(command, { shell: opts.shell, cwd: repo, env, fd }, st);
     return entry(code === 0 ? "pass" : "fail", code);
   } finally {
     fs.closeSync(fd);
@@ -163,19 +142,41 @@ async function runGate(name, command, env, repo, folder, st, opts) {
 
 // ---- the destination gate
 
-// The newest full run of each folded issue for the destination, whatever its status, because a full run lists every test of the issue and a rerun only some, so an entry with `rerun` is skipped. An entry of a `diagnose-` phase is skipped too, because a diagnosis can list a temporary test that it deletes, and one that finds no cause leaves that run the newest. Sorted by code unit so the text is the same on every machine.
-function selectorsOf(runs, folded, name) {
-  const newest = new Map();
-  for (const r of runs) if (r.destination === name && folded.has(r.issue) && !r.rerun && !r.phase.startsWith("diagnose-")) newest.set(r.issue, r);
-  return [...new Set([...newest.values()].flatMap((r) => r.tests))].sort();
+// No file means that no run was recorded. A file that cannot be trusted may hold a deferred test, which only this gate runs, so it is never read as no record.
+function recordedRuns(repo, folder) {
+  const file = path.join(folder, "destinations.json");
+  if (lstatOrNull(file) === null) return [];
+  const read = readRunFile(repo, folder, "destinations.json", validDestinationRuns);
+  if (read === null) throw new Refusal(`${file} is not a readable record of runs, so a deferred test in it would not run`);
+  return read.runs;
 }
 
-// The destinations of the profile, in its order, that have a selector.
+// The newest full run of each folded issue for the destination, whatever its status, because a full run lists every test of the issue and a rerun only some, so an entry with `rerun` is skipped. An entry of a `diagnose-` phase is skipped too, because a diagnosis can list a temporary test that it deletes, and one that finds no cause leaves that run the newest.
+function fullRuns(runs, folded, name) {
+  const newest = new Map();
+  for (const r of runs) if (r.destination === name && folded.has(r.issue) && !r.rerun && !isDiagnose(r.phase)) newest.set(r.issue, r);
+  return [...newest.values()];
+}
+
+// The destinations of the profile, in its order, that have a selector, each with the count of the issues whose tests it runs. Sorted by code unit so the text is the same on every machine.
 function destinationPlan(config, folded, runs) {
-  if (!isObject(config.testDestinations) || runs === null) return [];
+  if (!isObject(config.testDestinations)) return [];
   return Object.entries(config.testDestinations)
-    .map(([name, dest]) => ({ name, dest, tests: selectorsOf(runs.runs, folded, name) }))
+    .map(([name, dest]) => {
+      const full = fullRuns(runs, folded, name);
+      return { name, dest, tests: [...new Set(full.flatMap((r) => r.tests))].sort(), issues: full.length };
+    })
     .filter((p) => p.tests.length > 0);
+}
+
+// A deferred test has run nowhere, so a destination that the profile dropped would leave it unproved under a green gate.
+function refuseDropped(config, folded, runs) {
+  const held = isObject(config.testDestinations) ? config.testDestinations : {};
+  for (const name of new Set(runs.map((r) => r.destination))) {
+    if (Object.hasOwn(held, name)) continue;
+    const lost = fullRuns(runs, folded, name).find((r) => r.status === "deferred");
+    if (lost !== undefined) throw new Refusal(`the deferred tests of issue ${lost.issue} name ${oneLine(name)}, which is not an entry of testDestinations`);
+  }
 }
 
 // The name stands on a line of its own, also after output that has no final newline.
@@ -195,7 +196,7 @@ function needsBreak(log) {
   }
 }
 
-// Every destination runs to its end with no timeout, as the other gates have none, and one that fails does not stop the next, because one fix round takes one `gate-destination` entry. The tree is judged after each, so a destination never runs on a tree another one changed.
+// A destination that fails does not stop the next, because one fix round takes one `gate-destination` entry. The tree is judged after each, so a destination never runs on a tree another one changed. One command runs the tests of several issues, so its limit is `timeoutSeconds` once for each of them, and no more than its share of the time left before `opts.deadline`, so a test that hangs is a fail in gates.json and not a call that is killed before the file is written.
 async function runDestinations(plan, command, baseEnv, repo, folder, st, opts, verify) {
   const log = path.join(folder, "destination.log");
   const entry = (status, exitCode) => ({ name: "destination", command, status, exitCode, log });
@@ -207,11 +208,17 @@ async function runDestinations(plan, command, baseEnv, repo, folder, st, opts, v
   }
   const codes = [];
   try {
-    for (const { name, dest, tests } of plan) {
+    for (const [i, { name, dest, tests, issues }] of plan.entries()) {
       fs.writeSync(fd, `${codes.length > 0 && needsBreak(log) ? "\n" : ""}${name}\n`);
       // The two variables come last, so a key of either name in `env` never wins.
       const env = commandEnv(baseEnv, { ...dest.env, MILESTONE_TESTS: tests.join(" "), MILESTONE_DESTINATION: name });
-      codes.push(await runOn(fd, dest.cmd, env, repo, st, opts));
+      const share = Math.max(0, opts.deadline - Date.now()) / (plan.length - i);
+      const timeoutMs = Math.floor(Math.min(dest.timeoutSeconds * 1000 * issues, share));
+      if (opts.onStart) opts.onStart({ name, timeoutMs });
+      const { code, timedOut } = await runChild(dest.cmd, { shell: opts.shell, cwd: repo, env, fd }, st, timeoutMs);
+      if (timedOut) fs.writeSync(fd, `${needsBreak(log) ? "\n" : ""}${name} timed out after ${Math.round(timeoutMs / 1000)} seconds\n`);
+      // A command that exits 0 on the kill is still a fail.
+      codes.push(timedOut ? 1 : code);
       verify("the destination gate changed the repo");
     }
   } finally {
@@ -326,10 +333,11 @@ async function gateCall(argv, opts, st) {
     const foldedOnce = () => (folded ??= foldedIssues(repo, config, run));
     // Read under the lock, because destination.js takes it to add a record. `command` holds each destination with its selectors, so a pass is reused only for the same ones.
     let plan = [];
-    let destinationRuns = null;
-    if (isObject(config.testDestinations)) {
+    const destinationRuns = recordedRuns(repo, folder);
+    // The range is read only when it can matter, so a repo with no testDestinations needs no origin branch.
+    if (isObject(config.testDestinations) || destinationRuns.some((r) => r.status === "deferred")) {
       const issues = new Set(foldedOnce());
-      destinationRuns = readRunFile(repo, folder, "destinations.json", validDestinationRuns);
+      refuseDropped(config, issues, destinationRuns);
       plan = destinationPlan(config, issues, destinationRuns);
       if (plan.length > 0) commands[3] = JSON.stringify(plan.map(({ name, dest, tests }) => [name, dest.cmd, tests]));
     }
@@ -382,10 +390,13 @@ async function gateCall(argv, opts, st) {
   }
 }
 
-// `options` is for tests: pollMs shortens the wait, shell names a shell, onWait, afterGuard and beforeWrite are called at the points a race is made in.
+// `options` is for tests: pollMs shortens the wait, shell names a shell, deadlineMs shortens the time the destination commands have, onStart is called with {name, timeoutMs} before each of them, and onWait, afterGuard and beforeWrite are called at the points a race is made in.
 async function execute(argv, options = {}) {
   const st = { child: null, lockFile: null, stopping: false };
   const opts = {
+    // Fixed here, so the wait for the lock counts against it.
+    deadline: Date.now() + (Number.isSafeInteger(options.deadlineMs) && options.deadlineMs > 0 ? options.deadlineMs : DEADLINE_MS),
+    onStart: options.onStart,
     pollMs: Number.isSafeInteger(options.pollMs) && options.pollMs > 0 ? options.pollMs : POLL_MS,
     shell: options.shell ?? true,
     onWait: options.onWait,

@@ -329,7 +329,7 @@ function progress(repo, config, args, now) {
 }
 
 // One poll of the watcher: null when nothing is to be reported yet. The run branch ref and the checkout are read before the files, so a run that has ended is never a stop on a file.
-function pollWave(repo, config, runBranch, polls, now) {
+function pollBoard(repo, config, runBranch, polls, now) {
   const ref = locate(repo, runBranch);
   if (runBranchCheckedOut(repo, runBranch)) return { result: "ended" };
   const run = readRun(repo, config, runBranch, ref);
@@ -363,7 +363,7 @@ function wait(repo, config, args, deps) {
     previous = t;
     start ??= t;
 
-    const found = pollWave(repo, config, args.run, polls, t);
+    const found = pollBoard(repo, config, args.run, polls, t);
     if (found !== null) return found;
     if (t - start >= IDLE_MS || polls >= MAX_POLLS) return { result: "idle" };
     pause(INTERVAL_MS);

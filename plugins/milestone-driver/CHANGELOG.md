@@ -4,6 +4,9 @@
 
 - With `testsAtEnd` `true`, a build with a proven cause or no bug records its device tests with `destination.js run --defer` and runs none, and the gate runs them once, because the gate already runs every recorded selector in one command per destination.
 - The review judges a deferred device test on its test and code, because the gate runs the test before the merge.
+- The gate stops when `<run folder>/destinations.json` cannot be read, or when a deferred test names a destination that `testDestinations` no longer holds, because the test would not run and the run would still merge.
+- The gate kills a destination command that runs longer than its `timeoutSeconds` for each issue it tests, and records a fail, because a test that hangs stopped the run with no result.
+- In a fix round, a deferred test that is itself broken is repaired with no source change, because the gate is its first run.
 - An unproven bug gets one build for its red run, its breadcrumbs and a suspected fix behind a runtime switch, because the red run, the breadcrumbs and the candidate fixes each took a build of their own.
 - The gate, and a rerun outside a `diagnose-` phase, take no test list from a `diagnose-` run, because a diagnosis that ends in `Not diagnosed:` leaves a run that lists a deleted temporary test.
 - The progress watcher ends with a `board` result when an issue has finished and 10 minutes have passed since the last board, with or without waves, because a long build of a milestone with no waves printed nothing.

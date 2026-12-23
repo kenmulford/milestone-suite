@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "9ebd99f47ec5965bfbe3ed0a22fd47d94369a24db3fe6a50ad5ed3514f0c6fbd";
+const DIGEST = "8e85938075be0f602c2b7e8bcc28c3a0ee5d3188317e3eb46addde138ac5c4cb";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -223,6 +223,8 @@ test("Mode: fix shows each must-fix review entry by a test before the source cha
     "An entry whose log shows the faulty step takes the failing gate run as its red run: the first runner call of the `fix-<round>` phase comes after the source change and runs the failing selectors with `--rerun`, then one full run with `status` `pass` proves the fix.",
     "When every selector of the issue failed, which includes an issue with one test, that first call is the full run.",
     "A full run lists the tests that the newest entry with no `rerun` key and a `phase` that does not start with `diagnose-` lists for that issue and destination.",
+    "An entry whose log shows the test failing at a step the criterion does not describe, such as the way to a screen that exists, holds a broken test, whose faulty step is in the test and not in the source: repair the test, change no source and make one full run in the `fix-<round>` phase, because a deferred test runs for the first time at the gate.",
+    "A `fail` of that run is judged by these log rules again.",
     "An entry whose log shows no faulty step is diagnosed by `## Diagnose` and makes the runs of that section.",
     "These rules hold in every fix round whatever `testsAtEnd` is, because a fix brief carries no `Tests at end:` line.",
     "`destinations.json` stands in the folder of the files of the `Issue files:` line, and a runner call in this mode reads `running`, `busy` and `bound` as the destination rules below read them.",
