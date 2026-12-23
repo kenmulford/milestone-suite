@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "a5919f63839fd67720237528fd9c2798b55a096dc24216be3653774926845ba3";
+const DIGEST = "dd63351737ab024217b2e0f9bb3fe8cebeff896cda6e1e1def2800da71549940";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -207,7 +207,7 @@ test("reviewer: the brief names the Destinations line as a JSON array that is []
   assert.ok(section.indexOf("`Destinations:`") < section.indexOf("`Range:`"));
 });
 
-test("reviewer: a criterion that names a destination is judged by the runs of destinations.json, returned as important without a fail then a passing full run, and as hand-check when the commit quotes it as not automatable", () => {
+test("reviewer: a criterion that names a destination is judged by the runs of destinations.json, on its test and code when they end in a deferred entry, else returned as important without a fail then a passing full run, and as hand-check when the commit quotes it as not automatable", () => {
   const text = read();
   const section = text.slice(text.indexOf("## The criteria check"), text.indexOf("## Verify mode"));
   let at = -1;
@@ -216,9 +216,16 @@ test("reviewer: a criterion that names a destination is judged by the runs of de
     "the `runs` entries whose `issue` is the number of `issue-<n>.md` and whose `destination` is that name",
     "`{issue, destination, phase, tests, status, exitCode, log, rerun}`",
     "The `rerun` key is optional: `\"rerun\": true` marks a rerun and an entry with no such key is a full run, so the entries of an earlier driver read as full runs.",
+    "A deferred entry records tests the runner has not run, with `status` `deferred`, `exitCode` null, `log` an empty string and no `rerun` key, so its empty `log` is no result to read.",
     "When those runs hold a `fail` and end in a `pass` of a full run, meaning the last of those entries is a full run whose `status` is `pass`, the criterion is judged as usual on the test and the code of the range, because a passing rerun says nothing of the other tests.",
-    "When those runs do not, as with runs that hold no `fail`, runs that end in a passing rerun or a missing `destinations.json`, the criterion is returned as `important`, naming the destination and the missing run, because the profile gives the command that runs it.",
-    "When the commit of that issue, the commit of the range whose body holds `Issue: #<n>`, holds a `Not automatable:` line that quotes the criterion, the criterion is returned as `hand-check`, because no test can drive it.",
+    "Runs that hold a `deferred` entry and end in a `pass` of a full run count as runs with a `fail`, because a deferred issue had no red run in the build.",
+    "When those runs end in a `deferred` entry, meaning the last of those entries has the `status` `deferred`, the criterion is judged on the test and the code of the range and needs no `fail` and no `pass`, because the gate runs the test before the merge.",
+    "For runs that end in a `deferred` entry, check that the test asserts the behavior of the criterion, because no red run showed it.",
+    "A criterion whose runs end in a `deferred` entry and that no test asserts is returned as `important`, naming what the branch lacks.",
+    "When those runs neither end in a `deferred` entry nor hold a `fail` and end in a `pass` of a full run, the criterion is returned as `important`, naming the destination and the missing run, because the profile gives the command that runs it.",
+    "That covers runs with no `deferred` entry that hold no `fail` or do not end in a `pass` of a full run, runs that hold a `deferred` entry and end in a full run whose `status` is `fail`, runs that end in a passing rerun, also when they hold a `deferred` entry, and a `destinations.json` that is missing or holds no run for that issue and destination.",
+    "An issue whose `Labels:` line holds `bug`, compared case-insensitively, and whose issue file has no `Cause:` line or a line that reads `Cause: unproven:` still needs runs that hold a `fail` and end in a `pass` of a full run, with no `deferred` entry counting as the `fail`, and its criterion is otherwise returned as `important`, also when its runs end in a `deferred` entry, because only a red run shows a bug whose cause was unproven.",
+    "When the commit of that issue, the commit of the range whose body holds `Issue: #<n>`, holds a `Not automatable:` line that quotes the criterion, the criterion is returned as `hand-check` whatever its runs hold, because no test can drive it.",
     "A device criterion that names no destination keeps the rule above.",
   ]) {
     assert.equal(text.split(clause).length - 1, 1, clause);
