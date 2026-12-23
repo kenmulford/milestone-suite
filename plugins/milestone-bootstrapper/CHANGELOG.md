@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.4
+
+- The `driver.schema.json` copy follows the contract, because `testsAtEnd` now also means that the driver runs the unit and preflight commands after every 10 folded issues.
+
 ## 1.4.3
 
 - The `driver.schema.json` copy follows the contract, because the contract's `testsAtEnd` meaning changed.

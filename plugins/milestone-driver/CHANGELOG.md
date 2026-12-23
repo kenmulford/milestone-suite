@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.7
+
+- The implementer's rules for a destination test, a diagnosis and a fix are in `references/implementer/destination.md`, `references/implementer/diagnose.md` and `references/implementer/fix.md`, and a prompt names the ones its call needs, because a feature build with no destinations read 6,749 words of which about 3,300 applied to it.
+- The implementer prepares and lands its work with `engine.js prepare` and `engine.js land` and still runs `git add` and `git commit` itself, because the two commands replace the git steps it ran one by one.
+- Triage returns blockers, dependencies and risk only, with no advisories and no `advisory only` state, and the implementer may change a file that `Edit points:` does not name only when a criterion cannot be met without it, because a driver run reads no advisory.
+- Steps 10 to 14 of `solve-milestone` run `engine.js ship`, and the push, the pull request create or edit and the merge stay commands of the main session, because those steps took about 11 turns of that session.
+- `solve-milestone` takes `--until pr` and `--keep-open`, and `solve-issue` takes `--until pr` and `--light`, which builds one issue with no triage, no code review and no full test suite, because some runs must stop before the merge or the milestone close and a small issue needs no full checks.
+- An issue gets at most 13 device runs per destination over the build phases and 13 more over the fix phases, an issue ends as `failed` at its third call with no result, a retry starts when no first-pass issue is ready and fewer than 2 calls are live (fewer than 1 at width 1), and `maxTurns` is 250 for the implementer, 80 for the reviewer, 60 for the triage reviewer, 50 for the blocker resolver, 40 for the planner and 40 for the process auditor, because an issue could take 39 device runs, an issue whose calls always died was dispatched without end and a call that never ends holds its slot.
+- The `driver.schema.json` copy follows the contract, because `testsAtEnd` now also means that the driver runs the unit and preflight commands after every 10 folded issues.
+- Existing users: with `testsAtEnd: true` a run of more than 10 issues runs the unit and preflight commands during the build, in a worktree of its own.
+
 ## 3.0.6
 
 - With `testsAtEnd` `true`, a build with a proven cause or no bug records its device tests with `destination.js run --defer` and runs none, and the gate runs them once, because the gate already runs every recorded selector in one command per destination.

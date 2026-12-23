@@ -1,6 +1,6 @@
 {
   "name": "milestone-bootstrapper",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "description": "writes standing docs, config, labels, branches, CI and protection",
   "author": { "name": "Ken Mulford" },
   "license": "MIT",
