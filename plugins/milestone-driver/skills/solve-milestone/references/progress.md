@@ -14,19 +14,19 @@ The line below runs once, in the turn that launches `build`, after the brief lin
 
 A launch that holds no issue runs no `progress` line and starts no watcher, because step 5 launches no `build` for it. A failed line prints the skipped line in place of the lines and starts no watcher, and the `build` launch follows as it would have.
 
-When `watch` of the result is true, the same turn starts the line of `## Watcher` after the `build` launch. With `watch` false or absent no watcher starts, because a milestone with one wave has none, and a `solve-issue` run has no `lines` and a false `watch`, because `progress` returns neither for an `issue/` run branch.
+When `watch` of the result is true, the same turn starts the line of `## Watcher` after the `build` launch. `watch` is true when at least 2 launched issues are left and the run branch is not an `issue/` branch, with or without waves, because the end of `build` reports the last one. With `watch` false or absent no watcher starts, and a `solve-issue` run has no `lines` and a false `watch`, because `progress` returns neither for an `issue/` run branch.
 
 The last message of that turn holds, after the last tool call of the turn, the 🔴 lines the turn printed, each as step 5 printed it, then each entry of `lines` of the result as it is, one to a line, and no other text, because text before a tool call is not the last message.
 
 ## Watcher
 
-The watcher reports each finished wave while `build` runs. It is a separate background command, so the `build` launch keeps its fields and values and the build starts, orders and finishes issues as it does without it:
+The watcher reports finished issues while `build` runs. It is a separate background command, so the `build` launch keeps its fields and values and the build starts, orders and finishes issues as it does without it:
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" progress --run "<run branch>" --wait --repo "<root>"`
 
 The turn that starts it does so as a background Bash command with `run_in_background: true` and `timeout: 7200000`, as step 9 starts `gate.js`, and keeps the task id it is given for TaskStop. At its end notice the run reads its one JSON line, as for a gate, and never starts a second watcher while one runs. After compaction the run waits for the end notice of the watcher it started.
 
-- A `wave` result starts the next watcher with the line above when its `watch` is true and then prints its `lines` as the last message of that turn, and prints them with no new watcher when `watch` is false.
+- A `board` result starts the next watcher with the line above when its `watch` is true and then prints its `lines` as the last message of that turn, and prints them with no new watcher when `watch` is false.
 - A watcher that ends with `idle` is started again with the same line and prints nothing, because an unattended session stops a background command at 2 hours, and one that ends with `ended` starts none and prints nothing, because the run branch is checked out from step 8.
 - A `progress` line that exits other than 0, a `--wait` `stop` included, prints `Summary skipped: <reason>` with `<reason>` the `stop`, `error` or stderr text folded to one line, and starts no further watcher.
 - When `build` returns, an `error` and a `build` that does not run included, the run stops the watcher with TaskStop, and a watcher the run can no longer name ends by the `ended` rule, and an end notice that arrives after `build` returned starts no watcher and prints nothing, because step 9 prints the board.

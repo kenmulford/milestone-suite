@@ -156,7 +156,7 @@ const seed = (n, extra = {}) =>
 function argv(w, o = {}) {
   const f = { repo: w.root, run: w.run, issue: "7", destination: "Tablet", phase: "build-1", ...o };
   const tests = o.tests ?? TESTS;
-  return ["run", "--repo", f.repo, "--run", f.run, "--issue", f.issue, "--destination", f.destination, "--phase", f.phase, ...tests.flatMap((t) => ["--test", t]), ...(o.rerun ? ["--rerun"] : [])];
+  return ["run", "--repo", f.repo, "--run", f.run, "--issue", f.issue, "--destination", f.destination, "--phase", f.phase, ...tests.flatMap((t) => ["--test", t]), ...(o.rerun ? ["--rerun"] : []), ...(o.defer ? ["--defer"] : [])];
 }
 const cli = (w, o = {}, env = {}, cwd = w.root) => spawnSync(NODE, [DEST, ...argv(w, o)], { cwd, env: { ...w.repo.env, ...env }, encoding: "utf8", timeout: 60000 });
 // The in-process call shortens the wait and the polling, and the worker it starts reads them from its argument line.
@@ -583,9 +583,11 @@ test("--rerun stands anywhere among the flags, and a value or a second --rerun e
   );
 });
 
-test("the usage line and the header comment of destination.js name --rerun", async () => {
-  refused(await execute(["start"]), 2, /^usage: .* \[--rerun\]$/);
-  assert.match(fs.readFileSync(DEST, "utf8").split("\nconst fs")[0], /\[--rerun\]/);
+test("the usage line and the header comment of destination.js name --rerun and --defer", async () => {
+  refused(await execute(["start"]), 2, /^usage: .* \[--rerun\] \[--defer\]$/);
+  const header = fs.readFileSync(DEST, "utf8").split("\nconst fs")[0];
+  assert.match(header, /\[--rerun\] \[--defer\]/);
+  assert.match(header, /--defer records .*starts no command/);
 });
 
 test("a rerun with no full run of the issue and destination is refused at once, starts nothing and writes nothing", async () => {
@@ -619,6 +621,38 @@ test("a rerun with a selector outside the newest full run of the issue and desti
   assert.equal(count(w, "t"), 0);
   // The newest full run of one phase serves the reruns of another.
   assert.equal(ok(await inproc(w, { phase: "build-2", tests: [TESTS[0]], rerun: true })).status, "pass");
+});
+
+const TEMPORARY = "UiTests/SheetTests/testTemporaryProbe";
+
+test("a rerun outside a diagnose phase is refused as one with no full run when the issue and destination have diagnose runs alone", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  seedRuns(w, [...seed(1, { phase: "diagnose-build-1" }), ...seed(1, { phase: "diagnose-fix-1", status: "pass", exitCode: 0 })]);
+  const line = /^--rerun needs a full run of issue 7 on Tablet first: run every test without --rerun$/;
+  for (const phase of ["build-1", "fix-1"]) await refusedRerun(w, { phase, tests: ONE }, line);
+  assert.equal(count(w, "t"), 0);
+});
+
+test("a rerun outside a diagnose phase takes the build or fix full run, though a diagnose run is newer", async () => {
+  for (const phase of ["build-1", "fix-1"]) {
+    const w = world();
+    profile(w, { Tablet: { cmd: counted(w, "t") } });
+    seedRuns(w, [...seed(1, { phase }), ...seed(1, { phase: `diagnose-${phase}`, tests: [TESTS[0], TEMPORARY] })]);
+    await refusedRerun(w, { phase, tests: [TEMPORARY] }, new RegExp(`^--rerun refused: ${TEMPORARY} is not in the newest full run of issue 7 on Tablet$`));
+    assert.equal(ok(await inproc(w, { phase, tests: ONE, rerun: true })).status, "pass");
+    assert.equal(count(w, "t"), 1);
+  }
+});
+
+test("a rerun inside a diagnose phase takes the newest full run of any phase, a diagnose one included", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  seedRuns(w, [...seed(1), ...seed(1, { phase: "diagnose-build-1", tests: [TEMPORARY] })]);
+  const line = new RegExp(`^--rerun refused: ${TESTS[1]} is not in the newest full run of issue 7 on Tablet$`);
+  for (const phase of ["diagnose-build-1", "diagnose-fix-1"]) await refusedRerun(w, { phase, tests: ONE }, line);
+  assert.equal(ok(await inproc(w, { phase: "diagnose-fix-1", tests: [TEMPORARY], rerun: true })).status, "pass");
+  assert.equal(count(w, "t"), 1);
 });
 
 test("a rerun counts toward the bound, and a build or fix phase with one run left refuses it while the line without --rerun runs", async () => {
@@ -742,6 +776,188 @@ test("a run record whose rerun is not true is no record", async () => {
     refused(await inproc(w), 2, /destinations\.json/);
   }
   assert.equal(count(w, "t"), 0);
+});
+
+// ---- deferrals
+
+// The command counts itself, so a deferral that starts it is seen.
+function deferWorld() {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } }, { testsAtEnd: true });
+  return w;
+}
+const NOT_AT_END = /^--defer refused: testsAtEnd is not true in driver\.json of the main working folder$/;
+const DEFERRED_ENTRY = { issue: 7, destination: "Tablet", phase: "build-1", tests: TESTS, status: "deferred", exitCode: null, log: "" };
+const deferredRuns = (n) => seed(n, { status: "deferred", exitCode: null, log: "" });
+const deferredReply = (left) => ({ status: "deferred", exitCode: null, log: null, left });
+
+test("--defer starts no command, writes no log and appends one deferred entry to a destinations.json it creates", async () => {
+  const w = deferWorld();
+  assert.ok(!fs.existsSync(runsPath(w)));
+  const r = cli(w, { defer: true });
+  assert.equal(r.stdout, '{"status":"deferred","exitCode":null,"log":null,"left":6}\n');
+  assert.equal(r.status, 0);
+  assert.equal(r.stderr, "");
+  assert.deepEqual(readRuns(w), { runs: [DEFERRED_ENTRY] });
+  assert.deepEqual(Object.keys(readRuns(w).runs[0]), ENTRY_KEYS);
+  assert.ok(require(path.resolve(__dirname, "..", "scripts", "engine", "state.js")).validDestinationRuns(readRuns(w)));
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+  assert.deepEqual(listing(w), ["destinations.json"]);
+  assert.equal(count(w, "t"), 0);
+});
+
+test("--defer is refused with testsAtEnd false or absent, on a phase that is not build- and with --rerun, and changes nothing", async () => {
+  const w = deferWorld();
+  seedRuns(w, seed(1));
+  const before = fs.readFileSync(runsPath(w), "utf8");
+  const files = listing(w);
+  const refusedDefer = async (o, pattern) => {
+    refused(await inproc(w, { defer: true, ...o }), 2, pattern);
+    assert.equal(fs.readFileSync(runsPath(w), "utf8"), before);
+    assert.deepEqual(listing(w), files);
+  };
+  await refusedDefer({ rerun: true }, /^--defer cannot be given with --rerun$/);
+  for (const phase of ["fix-1", "fix-99", "diagnose-build-1", "diagnose-fix-1"]) {
+    await refusedDefer({ phase }, new RegExp(`^--defer refused: --phase ${phase} is not a build phase$`));
+  }
+  for (const extra of [{}, { testsAtEnd: false }]) {
+    profile(w, { Tablet: { cmd: counted(w, "t") } }, extra);
+    await refusedDefer({}, NOT_AT_END);
+  }
+  // The two flag judgments come before the profile is read.
+  fs.rmSync(path.join(w.root, ".milestone-config", "driver.json"));
+  await refusedDefer({ phase: "fix-1" }, /is not a build phase$/);
+  await refusedDefer({ rerun: true }, /^--defer cannot be given with --rerun$/);
+  assert.equal(count(w, "t"), 0);
+});
+
+test("a testsAtEnd true written only in the driver.json of a linked worktree allows no deferral", () => {
+  const w = world();
+  const linked = w.repo.worktree;
+  profile(w, { Tablet: { cmd: counted(w, "t") } }, { testsAtEnd: true }, linked);
+  refused(cli(w, { repo: linked, defer: true }, {}, linked), 2, NOT_AT_END);
+  assert.deepEqual(listing(w), []);
+  assert.equal(count(w, "t"), 0);
+});
+
+test("a --defer call that waited for gate.lock is judged again under it, and writes no entry once testsAtEnd is not true", { timeout: 60000 }, async () => {
+  const w = deferWorld();
+  fs.writeFileSync(lockPath(w), `${process.pid}\n`);
+  const call = inproc(w, { defer: true }, { waitMs: 20000 });
+  await waitFor(() => fs.existsSync(workerPath(w)));
+  assert.equal(JSON.parse(fs.readFileSync(workerPath(w), "utf8")).defer, true);
+  profile(w, { Tablet: { cmd: counted(w, "t") } }, { testsAtEnd: false });
+  fs.rmSync(lockPath(w));
+  refused(await call, 2, NOT_AT_END);
+  assert.ok(!fs.existsSync(runsPath(w)));
+  assert.equal(count(w, "t"), 0);
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+  lockGone(w);
+});
+
+test("--defer stands anywhere among the flags, and a value or a second --defer exits 2 with one line and writes nothing", async () => {
+  const w = deferWorld();
+  const good = argv(w);
+  for (const [extra, pattern] of [
+    [["--defer=1"], /^--defer takes no value$/],
+    [["--defer="], /^--defer takes no value$/],
+    [["--defer", "--defer"], /^--defer given twice$/],
+  ]) {
+    refused(await execute([...good, ...extra]), 2, pattern);
+  }
+  assert.deepEqual(listing(w), []);
+  for (const at of [1, 3, good.length]) assert.deepEqual(ok(await execute(good.toSpliced(at, 0, "--defer"), { pollMs: 20, waitMs: 8000 })), deferredReply(6));
+  assert.deepEqual(readRuns(w).runs, [DEFERRED_ENTRY, DEFERRED_ENTRY, DEFERRED_ENTRY]);
+  assert.equal(count(w, "t"), 0);
+});
+
+test("a --defer call with no --test, an unknown destination, no run folder or a destinations.json that does not parse is refused as a run is", async () => {
+  const w = deferWorld();
+  fs.writeFileSync(runsPath(w), "{ nope");
+  refused(await inproc(w, { defer: true }), 2, /^destinations\.json does not parse$/);
+  assert.equal(fs.readFileSync(runsPath(w), "utf8"), "{ nope");
+  seedRuns(w, seed(1));
+  const before = fs.readFileSync(runsPath(w), "utf8");
+  refused(await inproc(w, { defer: true, tests: [] }), 2, /^--test is required$/);
+  refused(await inproc(w, { defer: true, destination: "Phone" }), 2, /^--destination Phone is not an entry of testDestinations$/);
+  assert.equal(fs.readFileSync(runsPath(w), "utf8"), before);
+  assert.deepEqual(listing(w), ["destinations.json"]);
+  fs.rmSync(w.folder, { recursive: true });
+  refused(await inproc(w, { defer: true }), 2, /run folder/);
+  assert.ok(!fs.existsSync(w.folder));
+});
+
+test("a gate.lock held for the whole wait gives a --defer call busy, exit 0 and no entry", async () => {
+  const w = deferWorld();
+  fs.writeFileSync(lockPath(w), `${process.pid}\n`);
+  assert.deepEqual(ok(await inproc(w, { defer: true }, { waitMs: 300 })), { status: "busy", exitCode: null, log: null, left: 6 });
+  fs.rmSync(lockPath(w));
+  await sleep(300);
+  assert.ok(!fs.existsSync(runsPath(w)));
+});
+
+test("a --defer line is busy while a worker of the issue is at work on a full run, and neither line gets the other's finished result", { timeout: 60000 }, async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: waiting(w, "t") } }, { testsAtEnd: true });
+  assert.equal(ok(await inproc(w, {}, { waitMs: 300 })).status, "running");
+  await waitFor(() => count(w, "t") === 1);
+  assert.equal(JSON.parse(fs.readFileSync(workerPath(w), "utf8")).defer, undefined);
+  assert.deepEqual(ok(await inproc(w, { defer: true }, { waitMs: 20000 })), { status: "busy", exitCode: null, log: null, left: 6 });
+  release(w, "t", 0);
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+  assert.equal(JSON.parse(fs.readFileSync(workerPath(w), "utf8")).status, "done");
+  assert.deepEqual(ok(await inproc(w, { defer: true })), deferredReply(5));
+  assert.deepEqual(
+    readRuns(w).runs.map((r) => r.status),
+    ["pass", "deferred"],
+  );
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+  const word = { pid: deadPid(), destination: "Tablet", phase: "build-1", tests: TESTS, defer: true, status: "done", result: deferredReply(1) };
+  fs.writeFileSync(workerPath(w), `${JSON.stringify(word)}\n`);
+  assert.deepEqual(ok(await inproc(w, {}, { waitMs: 20000 })), { status: "pass", exitCode: 0, log: logPath(w, 7, 3), left: 4 });
+  assert.equal(count(w, "t"), 2);
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+  // The same word is delivered once to the line it belongs to.
+  fs.writeFileSync(workerPath(w), `${JSON.stringify(word)}\n`);
+  assert.deepEqual(ok(await inproc(w, { defer: true })), deferredReply(1));
+  assert.ok(!fs.existsSync(workerPath(w)));
+  assert.equal(readRuns(w).runs.length, 3);
+});
+
+test("a deferred entry counts toward no bound: left, busy included, and the count under gate.lock skip it", async () => {
+  const w = deferWorld();
+  seedRuns(w, deferredRuns(6));
+  fs.writeFileSync(lockPath(w), `${process.pid}\n`);
+  assert.equal(ok(await inproc(w, {}, { waitMs: 300 })).left, 6);
+  fs.rmSync(lockPath(w));
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+  // The log number still counts every entry of the issue.
+  assert.deepEqual(ok(await inproc(w)), { status: "pass", exitCode: 0, log: logPath(w, 7, 7), left: 5 });
+  seedRuns(w, [...seed(5), ...deferredRuns(3)]);
+  assert.deepEqual(ok(await inproc(w)), { status: "pass", exitCode: 0, log: logPath(w, 7, 9), left: 0 });
+  assert.equal((await inproc(w)).stdout, BOUND_LINE);
+  assert.equal(count(w, "t"), 2);
+});
+
+test("a --defer call is never bound, and on a phase that holds 6 run entries it records the deferral with left 0", async () => {
+  const w = deferWorld();
+  seedRuns(w, seed(2));
+  assert.deepEqual(ok(await inproc(w, { defer: true })), deferredReply(4));
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+  seedRuns(w, seed(6));
+  assert.deepEqual(ok(await inproc(w, { defer: true })), deferredReply(0));
+  assert.equal(readRuns(w).runs.length, 7);
+  assert.deepEqual(readRuns(w).runs[6], DEFERRED_ENTRY);
+  assert.equal(count(w, "t"), 0);
+});
+
+test("a rerun after a deferred entry takes its selectors as the full set", async () => {
+  const w = deferWorld();
+  ok(await inproc(w, { defer: true }));
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+  await refusedRerun(w, { tests: ["Other/testNotRecorded"] }, /^--rerun refused: Other\/testNotRecorded is not in the newest full run of issue 7 on Tablet$/);
+  assert.deepEqual(ok(await inproc(w, { tests: ONE, rerun: true })), { status: "pass", exitCode: 0, log: logPath(w, 7, 2), left: 5 });
+  assert.equal(count(w, "t"), 1);
 });
 
 // ---- the lock and the worker
@@ -1086,10 +1302,11 @@ test("the sleep, the atomic write, the selector and the run record are defined o
   const state = require(path.resolve(__dirname, "..", "scripts", "engine", "state.js"));
   assert.ok(state.SELECTOR instanceof RegExp);
   assert.equal(typeof state.validDestinationRuns, "function");
+  assert.equal(typeof state.isDiagnose, "function");
   const defined = (name) => new RegExp(`(?:function|const|let|var|class)\\s+${name}\\b`);
   for (const [file, names] of [
-    [GATE, ["sleep", "writeAtomic", "writeGates", "SELECTOR", "validRun", "validRuns", "readText"]],
-    [DEST, ["sleep", "writeAtomic", "SELECTOR", "validRun"]],
+    [GATE, ["sleep", "writeAtomic", "writeGates", "SELECTOR", "validRun", "validRuns", "readText", "isDiagnose", "runOn"]],
+    [DEST, ["sleep", "writeAtomic", "SELECTOR", "validRun", "isDiagnose"]],
     [LOCKED, ["Refusal", "readText"]],
   ]) {
     const text = fs.readFileSync(file, "utf8");

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.8
+
+- The `driver.schema.json` copy follows the contract, because the contract's `testsAtEnd` meaning changed.
+
 ## 1.0.7
 
 - The `driver.schema.json` copy follows the contract, because the contract retired `integrations.trello.customField.name` and `integrations.trello.customField.value`.

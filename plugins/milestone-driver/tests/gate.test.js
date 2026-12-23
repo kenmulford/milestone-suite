@@ -46,6 +46,10 @@ else if (mode === "link") fs.symlinkSync(a, b);
 else if (mode === "hold") {
   fs.writeFileSync(a, String(process.pid));
   setInterval(() => {}, 1000);
+} else if (mode === "trap") {
+  fs.writeFileSync(a, String(process.pid));
+  process.on("SIGTERM", () => process.exit(0));
+  setInterval(() => {}, 1000);
 } else if (mode === "slow") {
   bump(a);
   setTimeout(() => {}, Number(b));
@@ -883,6 +887,7 @@ const DESKTOP = "node tools/run-tests.js desktop";
 const KEEPS = "UiTests/SheetTests/testKeepsFocus";
 const STAYS = "UiTests/SheetTests/testStaysOpen";
 const NA_DESTINATION = { name: "destination", command: null, status: "n/a", exitCode: null, log: null };
+const UNUSABLE = /destinations\.json is not a readable record of runs/;
 // The destination command of every test here: it records what it sees in record.log of its working folder, prints one line and exits with the number in code-<name>, or kills itself when that file says signal.
 const DEST_RUNNER = `"use strict";
 const fs = require("node:fs");
@@ -974,7 +979,69 @@ test("a newest entry that is a rerun leaves the gate on the selectors of the new
     [`${KEEPS} ${STAYS}`],
   );
   recordRuns(w, [attempt(7, "Tablet", [KEEPS], { rerun: false })]);
+  refused(gate(w, [], withNode), 2, UNUSABLE);
+});
+
+test("a folded issue whose newest entry with no rerun key is deferred has its selectors in MILESTONE_TESTS", () => {
+  const w = destWorld({
+    runs: [
+      attempt(7, "Tablet", [KEEPS]),
+      attempt(7, "Tablet", [STAYS, KEEPS], { status: "deferred", exitCode: null, log: "" }),
+      attempt(7, "Tablet", [KEEPS], { rerun: true }),
+    ],
+  });
+  assert.equal(ok(gate(w, [], withNode)).gates[3].status, "pass");
+  assert.deepEqual(
+    ran(w).map((x) => x.tests),
+    [`${KEEPS} ${STAYS}`],
+  );
+});
+
+const TEMPORARY = "UiTests/SheetTests/testTemporaryProbe";
+const diagnosis = (issue, destination, tests, extra = {}) => attempt(issue, destination, tests, { phase: "diagnose-build-1", ...extra });
+
+test("a newer diagnose run leaves the gate on the tests of the build or fix full run, whatever the status of either", () => {
+  const failed = { status: "fail", exitCode: 1 };
+  const cases = [
+    [{ phase: "build-1" }, {}],
+    [{ phase: "build-1", ...failed }, {}],
+    [{ phase: "fix-1" }, failed],
+    [{ phase: "fix-1", ...failed }, { phase: "diagnose-fix-1", ...failed }],
+  ];
+  for (const [full, later] of cases) {
+    const w = destWorld({ runs: [attempt(7, "Tablet", [STAYS], full), diagnosis(7, "Tablet", [STAYS, TEMPORARY], later)] });
+    ok(gate(w, [], withNode));
+    assert.deepEqual(
+      ran(w).map((x) => x.tests),
+      [STAYS],
+      JSON.stringify([full, later]),
+    );
+  }
+});
+
+test("a deferred entry followed by a newer diagnose run keeps its tests in MILESTONE_TESTS", () => {
+  const w = destWorld({
+    runs: [attempt(7, "Tablet", [STAYS, KEEPS], { status: "deferred", exitCode: null, log: "" }), diagnosis(7, "Tablet", [TEMPORARY])],
+  });
+  ok(gate(w, [], withNode));
+  assert.deepEqual(
+    ran(w).map((x) => x.tests),
+    [`${KEEPS} ${STAYS}`],
+  );
+});
+
+test("an issue with diagnose runs alone gives the gate no selector, so its destination starts no command and the gate is n/a when no destination has one", () => {
+  const destinations = { Tablet: { cmd: TABLET }, Desktop: { cmd: DESKTOP } };
+  const only = [diagnosis(7, "Tablet", [TEMPORARY]), diagnosis(7, "Desktop", [TEMPORARY], { phase: "diagnose-fix-1" })];
+  const w = destWorld({ destinations, issues: [7, 9], runs: only });
   assert.deepEqual(ok(gate(w, [], withNode)).gates[3], NA_DESTINATION);
+  assert.deepEqual(ran(w), []);
+  recordRuns(w, [...only, attempt(9, "Desktop", [STAYS])]);
+  assert.equal(ok(gate(w, [], withNode)).gates[3].command, JSON.stringify([["Desktop", DESKTOP, [STAYS]]]));
+  assert.deepEqual(
+    ran(w).map((x) => x.destination),
+    ["Desktop"],
+  );
 });
 
 test("the selectors of several issues are joined sorted and without repeats", () => {
@@ -1045,16 +1112,6 @@ test("with no testDestinations the fourth gate is n/a, no command starts, no log
 test("with testDestinations and no selector for any destination the fourth gate is n/a and no command starts", () => {
   const shapes = {
     "no destinations.json": null,
-    "not JSON": "{nope",
-    "no runs": "{}",
-    "runs not a list": JSON.stringify({ runs: {} }),
-    "an entry that is no object": JSON.stringify({ runs: [1] }),
-    "tests a string": JSON.stringify({ runs: [attempt(7, "Tablet", STAYS)] }),
-    "a selector with a space": JSON.stringify({ runs: [attempt(7, "Tablet", ["a b"])] }),
-    "issue a string": JSON.stringify({ runs: [attempt("7", "Tablet", [STAYS])] }),
-    "exit code a string": JSON.stringify({ runs: [attempt(7, "Tablet", [STAYS], { exitCode: "x" })] }),
-    "log a number": JSON.stringify({ runs: [attempt(7, "Tablet", [STAYS], { log: 5 })] }),
-    "one entry good and one bad": JSON.stringify({ runs: [attempt(7, "Tablet", [STAYS]), { issue: 7 }] }),
     "no entry of a folded issue": JSON.stringify({ runs: [attempt(8, "Tablet", [STAYS]), attempt(7, "Phone", [STAYS])] }),
     "an empty list": JSON.stringify({ runs: [] }),
   };
@@ -1068,8 +1125,34 @@ test("with testDestinations and no selector for any destination the fourth gate 
   }
 });
 
+test("a destinations.json that exists and is no list of runs is a refusal, with or without testDestinations, because it may hold a deferred test", () => {
+  const shapes = {
+    "not JSON": "{nope",
+    "no runs": "{}",
+    "runs not a list": JSON.stringify({ runs: {} }),
+    "an entry that is no object": JSON.stringify({ runs: [1] }),
+    "tests a string": JSON.stringify({ runs: [attempt(7, "Tablet", STAYS)] }),
+    "a selector with a space": JSON.stringify({ runs: [attempt(7, "Tablet", ["a b"])] }),
+    "issue a string": JSON.stringify({ runs: [attempt("7", "Tablet", [STAYS])] }),
+    "exit code a string": JSON.stringify({ runs: [attempt(7, "Tablet", [STAYS], { exitCode: "x" })] }),
+    "log a number": JSON.stringify({ runs: [attempt(7, "Tablet", [STAYS], { log: 5 })] }),
+    "one entry good and one bad": JSON.stringify({ runs: [attempt(7, "Tablet", [STAYS]), { issue: 7 }] }),
+  };
+  const w = destWorld({ runs: null });
+  for (const destinations of [{ Tablet: { cmd: TABLET } }, null]) {
+    profile(w, destinations === null ? {} : { testDestinations: destinations });
+    for (const [name, text] of Object.entries(shapes)) {
+      recordRuns(w, text);
+      refused(gate(w, [], withNode), 2, UNUSABLE);
+      untouched(w);
+      lockGone(w);
+      assert.deepEqual(ran(w), [], name);
+    }
+  }
+});
+
 // runtimeDir refuses a link that is there when the call starts, so the link appears during the wait for the lock.
-test("a destinations.json that became a link is no record, so the fourth gate is n/a", POSIX, async () => {
+test("a destinations.json that became a link is no record to read, so the gate refuses", POSIX, async () => {
   const w = destWorld({ runs: null });
   fs.mkdirSync(w.folder, { recursive: true });
   fs.writeFileSync(w.file("elsewhere.json"), JSON.stringify({ runs: [attempt(7, "Tablet", [STAYS])] }));
@@ -1080,9 +1163,92 @@ test("a destinations.json that became a link is no record, so the fourth gate is
       fs.rmSync(lockPath(w));
     },
   });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(JSON.parse(r.stdout).gates[3], NA_DESTINATION);
+  refused(r, 2, UNUSABLE);
+  untouched(w);
   assert.deepEqual(ran(w), []);
+});
+
+const deferred = (issue, destination, tests) => attempt(issue, destination, tests, { status: "deferred", exitCode: null, log: "" });
+
+test("a deferred test of a folded issue on a destination the profile no longer holds is a refusal that names both", () => {
+  const dropped = /issue 7 .*Tablet, which is not an entry of testDestinations/;
+  const w = destWorld({ runs: null });
+  const later = {
+    "nothing": [],
+    "a rerun": [attempt(7, "Tablet", [STAYS], { rerun: true })],
+    "a diagnose run": [attempt(7, "Tablet", [STAYS], { phase: "diagnose-fix-1" })],
+  };
+  for (const destinations of [{ Desktop: { cmd: DESKTOP } }, null]) {
+    profile(w, destinations === null ? {} : { testDestinations: destinations });
+    for (const [name, more] of Object.entries(later)) {
+      recordRuns(w, [deferred(7, "Tablet", [STAYS]), ...more, attempt(7, "Desktop", [KEEPS])]);
+      refused(gate(w, [], withNode), 2, dropped);
+      untouched(w);
+      lockGone(w);
+      assert.deepEqual(ran(w), [], name);
+    }
+  }
+});
+
+test("a dropped destination refuses nothing for an unfolded issue or for a deferred test that a later full run ran", () => {
+  const w = destWorld({ destinations: { Desktop: { cmd: DESKTOP } }, runs: [deferred(8, "Tablet", [STAYS]), deferred(7, "Tablet", [STAYS]), attempt(7, "Tablet", [STAYS], { phase: "fix-1" })] });
+  assert.deepEqual(ok(gate(w, [], withNode)).gates[3], NA_DESTINATION);
+  profile(w, {});
+  assert.deepEqual(ok(gate(w, [], withNode)).gates[3], NA_DESTINATION);
+  assert.deepEqual(ran(w), []);
+});
+
+const EXIT_ZERO = `"${NODE}" -e 0`;
+
+test("each destination command gets timeoutSeconds once for each issue whose tests it runs", async () => {
+  const w = destWorld({
+    destinations: { Tablet: { cmd: EXIT_ZERO, timeoutSeconds: 90 }, Desktop: { cmd: EXIT_ZERO } },
+    issues: [7, 9],
+    runs: [attempt(7, "Tablet", [STAYS]), attempt(9, "Tablet", [KEEPS]), attempt(9, "Desktop", [KEEPS])],
+  });
+  const seen = [];
+  ok(await inproc(w, { onStart: (s) => seen.push(s) }));
+  assert.deepEqual(seen, [
+    { name: "Tablet", timeoutMs: 180000 },
+    { name: "Desktop", timeoutMs: 1200000 },
+  ]);
+});
+
+test("a destination command may take more than an equal share of the time left before the call that runs the gate ends", async () => {
+  const w = destWorld({ destinations: { Tablet: { cmd: EXIT_ZERO }, Desktop: { cmd: EXIT_ZERO } }, runs: [attempt(7, "Tablet", [STAYS]), attempt(7, "Desktop", [KEEPS])] });
+  const seen = [];
+  ok(await inproc(w, { deadlineMs: 60000, onStart: (s) => seen.push(s.timeoutMs) }));
+  assert.equal(seen.length, 2);
+  assert.ok(seen[0] > 30000 && seen[0] <= 60000, String(seen[0]));
+});
+
+// It ends with code 0 on the SIGTERM of the timeout, which must not read as a pass.
+const hangingTablet = (w) => {
+  profile(w, { testDestinations: { Tablet: { cmd: `exec ${cmd(w, "trap", w.file("pid-tablet"))}` }, Desktop: { cmd: counted(w, "desktop") } } });
+};
+
+test("a destination command that outlasts its limit is killed and is a fail that destination.log names, and the next one runs", POSIX, async () => {
+  const w = destWorld({ runs: [attempt(7, "Tablet", [STAYS]), attempt(7, "Desktop", [KEEPS])] });
+  hangingTablet(w);
+  const out = ok(await inproc(w, { deadlineMs: 60000, timeoutMs: 3000 }), 1);
+  assert.deepEqual(summary(out)[3], row("destination", "fail", 1));
+  assert.match(logText(destLog(w)), /^Tablet\nTablet timed out after 3 seconds\nDesktop\nrun 1\n$/);
+  assert.equal(count(w, "desktop"), 1);
+  assert.throws(() => process.kill(Number(fs.readFileSync(w.file("pid-tablet"), "utf8")), 0));
+  lockGone(w);
+});
+
+test("a destination with no time left is not started and is a fail that destination.log names, and gates.json is written", POSIX, async () => {
+  const w = destWorld({ runs: [attempt(7, "Tablet", [STAYS]), attempt(7, "Desktop", [KEEPS])] });
+  hangingTablet(w);
+  const seen = [];
+  const out = ok(await inproc(w, { deadlineMs: 5000, onStart: (s) => seen.push(s.name) }), 1);
+  assert.deepEqual(summary(out)[3], row("destination", "fail", 1));
+  assert.deepEqual(readGates(w), out);
+  assert.match(logText(destLog(w)), /^Tablet\nTablet timed out after \d+ seconds\nDesktop\nDesktop was not started: the gate had no time left\n$/);
+  assert.deepEqual(seen, ["Tablet"]);
+  assert.equal(count(w, "desktop"), 0);
+  lockGone(w);
 });
 
 test("a destination command that changes the tracked tree is a refusal that leaves gates.json as it was", () => {
@@ -1204,7 +1370,7 @@ test("an issue run with quickIssueGate absent or false runs e2e", () => {
 });
 
 test("an issue run with quickIssueGate true and no selector runs e2e, because a ui issue with no destination test would merge with no ui check", () => {
-  const records = { "no destinations.json": null, "only an unfolded issue": [attempt(8, "Tablet", [STAYS])], "only an unknown name": [attempt(7, "Phone", [STAYS])] };
+  const records = { "no destinations.json": null, "only an unfolded issue": [attempt(8, "Tablet", [STAYS])], "only an unknown name": [attempt(7, "Phone", [STAYS])], "only diagnose runs": [diagnosis(7, "Tablet", [TEMPORARY])] };
   for (const [name, runs] of Object.entries(records)) {
     const w = quickWorld(ISSUE_RUN, true, { runs });
     const out = ok(gate(w, [], withNode));
