@@ -932,8 +932,9 @@ test("each contract row states what the built scripts, workflows and agents do",
     assert.ok(text.includes(needle), `${name}: ${needle}`);
     assert.ok(contract.includes(`| ${name === "Integration" ? "Integration and build cadence" : name} |`), name);
   }
-  assert.ok(contract.includes("A test of a criterion that names a `testDestinations` key runs through `destination.js` before and after the fix, whatever `testsAtEnd` holds."));
   const verifyRow = contract.split("\n").find((l) => l.startsWith("| Implementer verify |"));
+  assert.ok(verifyRow.includes("A test of a criterion that names a `testDestinations` key runs through `destination.js` before and after the fix when `testsAtEnd` is `false`."));
+  assert.ok(verifyRow.includes("When it is `true` the build writes the test and records it with `--defer` and `gate.js` runs it once, but a bug with an unproven cause still runs its device tests in the build, because only a run settles a cause."));
   assert.equal(verifyRow.slice(1, -1).split("|")[2].trim(), "`testsAtEnd`, `testDestinations`");
   assert.ok(contract.includes("and the recorded tests of each `testDestinations` entry"));
   const gatesRow = contract.split("\n").find((l) => l.startsWith("| Test gates |"));
