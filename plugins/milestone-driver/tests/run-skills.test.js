@@ -7,6 +7,9 @@ const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 
 const { spansOf, runLine, readText: read, sectionOf, ascending, ruleMatches } = require("../../../tests/helpers/skill-lines.js");
+const { repoPool } = require("../../../tests/helpers/repo.js");
+
+const newRepo = repoPool();
 
 const PLUGIN = path.resolve(__dirname, "..");
 const ROOT = path.resolve(PLUGIN, "..", "..");
@@ -49,7 +52,7 @@ const AUTO = "An unattended run needs auto mode, because in any other mode the f
 
 const FIXED_RED = [
   "\u{1F534} <line>",
-  "\u{1F534} Usage: /milestone-driver:solve-milestone <number or exact title>",
+  "\u{1F534} Usage: /milestone-driver:solve-milestone <number or exact title> [--until pr] [--keep-open]. Any agent or person may set an option.",
   "\u{1F534} The milestone title holds a double quote, a backtick, a dollar sign, a backslash or a line break, so it cannot stand in a command line.",
   "\u{1F534} The title of milestone <number> holds a line break or a control character, so it cannot stand in a command line, a heading or a pull request title.",
   "\u{1F534} Tracked changes remain after save: <files>. They are a person's, so the run stops before the switch.",
@@ -113,7 +116,7 @@ test("solve-milestone states its description in the third person and keeps its t
   const description = M.front.split("\n").find((l) => l.startsWith("description: "));
   assert.equal(
     description,
-    "description: This skill should be used when the user types \"/milestone-driver:solve-milestone <number or exact title>\" or asks to \"solve, drive or work a milestone autonomously\". It drives one GitHub milestone from triage to a merged pull request with nobody present, by the 17-step table in this skill. Needs auto mode.",
+    "description: This skill should be used when the user types \"/milestone-driver:solve-milestone <number or exact title>\" or asks to \"solve, drive or work a milestone autonomously\". It drives one GitHub milestone from triage to a merged pull request with nobody present, by the 17-step table in this skill. Any agent or person may set its options, --until pr to stop at the open pull request and --keep-open to leave the milestone open. Needs auto mode.",
   );
   const dir = path.join(PLUGIN, "skills", "solve-milestone");
   for (const name of ["close-out.md", "trello.md", "process-contract.md"]) {
@@ -220,7 +223,7 @@ test("the fixed red lines are exactly the listed ones, byte for byte, and no oth
     const spans = new Set(spansOf(body));
     for (const line of body.split("\n")) if (line.trimStart().startsWith(RED)) assert.ok(spans.has(line.trim().slice(1, -1)) && line.trim().startsWith("`"), `a line starts with the marker: ${line}`);
   }
-  assert.deepEqual(redLines(I.body), ["\u{1F534} Usage: /milestone-driver:solve-issue <n>"]);
+  assert.deepEqual(redLines(I.body), ["\u{1F534} Usage: /milestone-driver:solve-issue <n> [--until pr]. Any agent or person may set an option."]);
   assert.ok(read(path.join(PLUGIN, "scripts", "engine", "fold.js")).includes("halted before the PR (cap spent): ${items}"));
   assert.ok(read(path.join(PLUGIN, "workflows", "build.js")).includes("Build halted: three null returns in a row, last issue #${s.number}"));
 });
@@ -1269,7 +1272,7 @@ test("the final board prints the lines after the Run line and drops the shipped 
   const bullets = board.split("\n").filter((l) => l.startsWith("- "));
   assert.equal(bullets.length, 10, "the final board holds the same ten bullets");
   const run = bullets[0];
-  assert.ok(run.startsWith("- `Run: <run branch>, <outcome>.` with the outcome one of `merged as pull request #<pr>`, `no pull request, empty range`, `halted before the PR` or `stopped at step <n>`."), run);
+  assert.ok(run.startsWith("- `Run: <run branch>, <outcome>.` with the outcome one of `merged as pull request #<pr>`, `no pull request, empty range`, `halted before the PR`, `stopped at step <n>` or `stopped at pull request #<pr>, as asked`, the last as the task item of step 14 holds it."), run);
   assert.ok(run.endsWith(` ${RUN_BULLET}`), "the Run bullet ends with the sentences");
   const per = bullets[1];
   assert.ok(per.startsWith("- One line for every issue with its state, from the line below and the facts of the run: `#<n> shipped.`, `#<n> built, not merged.`, `#<n> parked.`, `#<n> blocked.`, `#<n> held, depends on #<m>.`, `#<n> outside.`, `#<n> not triaged.` or `#<n> not built.`"), per);
@@ -1291,4 +1294,146 @@ test("solve-issue prints the two sections of the summary through one new bullet 
   assert.ok(!I.text.includes("progress.md"), "solve-issue names no file, because it reads the table of solve-milestone");
   assert.ok(!ISSUE_BULLET.includes(RED));
   assert.ok(I.text.replace(/\n$/, "").split("\n").length < 500, "SKILL.md stays under 500 lines");
+});
+
+const OPTIONS_FILE = path.join(PLUGIN, "skills", "solve-milestone", "references", "run-options.md");
+const OPTIONS_REF = "${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-options.md";
+const STATE_LINE = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" state --start --lock --milestone "<milestone>" --repo "<root>"';
+const OPTIONS_PLAIN = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" options --run "<run branch>" --repo "<root>"';
+const OPTIONS_FLAGGED = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" options --run "<run branch>" --until pr --keep-open --reason-file "<run folder>/options-reason.txt" --repo "<root>"';
+const NO_REASON = "Typed on the command, with no reason given.";
+const EPIC_REFUSAL = "\u{1F534} #<n> is labeled md-epic, so it takes no option.";
+const O = fs.existsSync(OPTIONS_FILE) ? read(OPTIONS_FILE) : "";
+const optionsSection = (name) => {
+  assert.ok(O !== "", "references/run-options.md exists");
+  return sectionOf(O, name);
+};
+
+test("run-options.md is a new reference file with the sections Arguments, Epic parents, The options line and Stop at the pull request, in plain UTF-8 with LF ends and no em dash, and SKILL.md holds no copy of its flagged line", () => {
+  assert.ok(fs.existsSync(OPTIONS_FILE), "references/run-options.md exists");
+  const raw = fs.readFileSync(OPTIONS_FILE);
+  assert.notEqual(raw[0], 0xef, "a BOM");
+  assert.ok(!raw.includes(0x0d), "a CR");
+  assert.ok(raw.toString("utf8").endsWith("\n"), "a final line feed");
+  assert.ok(!raw.toString("utf8").includes("\u2014"), "an em dash");
+  assert.ok(!fs.existsSync(path.join(PLUGIN, "skills", "solve-milestone", "run-options.md")), "run-options.md is not beside SKILL.md");
+  assert.deepEqual(O.split("\n").filter((l) => l.startsWith("## ")), ["## Arguments", "## Epic parents", "## The options line", "## Stop at the pull request"]);
+  assert.deepEqual(spansOf(O), [EPIC_REFUSAL, OPTIONS_FLAGGED]);
+  assert.ok(!spansOf(M.body).includes(OPTIONS_FLAGGED), "SKILL.md holds the flagged line");
+});
+
+test("the options line with no flag records a default run, and the flagged line records until pr, keepOpen and the reason of the file", () => {
+  const repo = newRepo();
+  const folder = path.join(repo.root, ".milestone-config", ".runtime", "driver", "milestone-6-x");
+  const values = { "run branch": "milestone-6-x", "run folder": folder, root: repo.root };
+  const go = (line) => runLine(line, values, { cwd: repo.root, env: repo.env, pluginRoot: PLUGIN });
+  const saved = () => JSON.parse(fs.readFileSync(path.join(folder, "options.json"), "utf8"));
+  const written = (text) => spansOf(text).find((l) => l.includes(" options --run "));
+  const plainLine = written(stepOf(M.body, 1));
+  const flaggedLine = written(O);
+  assert.ok(plainLine && flaggedLine, "both lines are written in the skill files");
+  const plain = go(plainLine);
+  assert.equal(plain.status, 0, plain.stdout + plain.stderr);
+  assert.deepEqual(saved(), { light: false, until: "merge", keepOpen: false, reason: null });
+  fs.writeFileSync(path.join(folder, "options-reason.txt"), `${NO_REASON}\n`);
+  const flagged = go(flaggedLine);
+  assert.equal(flagged.status, 0, flagged.stdout + flagged.stderr);
+  assert.deepEqual(saved(), { light: false, until: "pr", keepOpen: true, reason: NO_REASON });
+  const unknown = go(`${flaggedLine} --zzz`);
+  assert.notEqual(unknown.status, 0);
+  assert.match(unknown.stdout, /unknown flag --zzz/);
+});
+
+test("run-options.md splits the argument at the first word that starts with two hyphens, lists the two options and ends every other form at the usage line with no run lock", () => {
+  contains(optionsSection("Arguments"), [
+    "is the text before the first word that starts with `--`, so a title that holds such a word is run by its number",
+    "in any order: `--until` followed by `pr`, and, on `solve-milestone` only, `--keep-open`",
+    "any other word there, `--until=pr` included, an option given twice, `--until` with no value or a value other than `pr`, `--keep-open` on `solve-issue`, and options with no argument before them",
+    "The usage line of the skill's `## Red lines`",
+    "It ends the run before step 1, with no run lock.",
+    "the epic lookup and the title reads take it without its options",
+  ]);
+  const pointer = sectionOf(M.body, "Values").split("\n").filter((l) => l.includes(OPTIONS_REF));
+  assert.equal(pointer.length, 1, "one pointer in Values");
+  contains(pointer[0], ["When a word of the typed text starts with `--`", "with the Read tool"]);
+  assert.ok(!I.body.includes("$ARGUMENTS"));
+});
+
+test("an epic parent takes no option: run-options.md holds the red line, item 1 of Epic parents applies it after the label read, and solve-issue keeps one red line of its own", () => {
+  contains(optionsSection("Epic parents"), ["as the generic red line of `solve-milestone`", "ends with no lock, drive, label or comment, because an epic builds each milestone on the merge of the one before"]);
+  const one = itemOf(sectionOf(I.body, "Epic parents"), 1);
+  ascending(one, ["A name equal to `md-epic`", "An epic with an option typed", OPTIONS_REF, "the path ends here"]);
+  assert.equal(redLines(I.body).length, 1);
+});
+
+test("each description says that any agent or person may set the options and names them, and only solve-milestone names --keep-open", () => {
+  const of = (file) => file.front.split("\n").find((l) => l.startsWith("description: "));
+  contains(of(M), ["Any agent or person may set its options", "--until pr", "--keep-open"]);
+  contains(of(I), ["Any agent or person may set its option", "--until pr"]);
+  assert.ok(!of(I).includes("--keep-open"));
+  // A colon and a space would end a plain YAML scalar.
+  for (const file of [M, I]) assert.ok(!of(file).slice("description: ".length).includes(": "), of(file));
+  contains(sectionOf(I.body, "Differences"), ["`--until pr` is its one option"]);
+});
+
+test("step 1 holds the options line once, after the state line, step 2 runs it after begin, a second entry at 15 runs it again and a non-zero exit ends the run", () => {
+  const one = stepOf(M.body, 1);
+  assert.deepEqual(spansOf(one).filter((l) => l.startsWith("node ")), [STATE_LINE, OPTIONS_PLAIN]);
+  assert.equal(spansOf(M.body).filter((l) => l.includes(" options --run ")).length, 1);
+  assert.ok(!spansOf(I.body).some((l) => l.includes(" options --run ")), "solve-issue runs the line of solve-milestone");
+  contains(one, [
+    "Every start records its options once, before it goes where `step` says",
+    "For `step` 8, 10 or 15 the line runs here, and for `step` 2 it runs in step 2 after `begin`",
+    "`{light, until, keepOpen, reason}`",
+    "`<run folder>/options.json`",
+    "each option is read from that file where it acts, so a compacted run honors it",
+    "A non-zero exit is one red line, and the run ends by the end rule, because a run with no recorded options could merge against the request.",
+  ]);
+  contains(stepOf(M.body, 2), ["run the options line of step 1"]);
+  contains(sectionOf(M.body, "Entries"), [
+    "The options line of step 1 then runs again for the new run folder",
+    "with the options and reason that `options.json` of the entry's run folder holds, read with the Read tool",
+    OPTIONS_REF,
+  ]);
+  contains(optionsSection("The options line"), [
+    "`<run folder>/options-reason.txt` with the Write tool",
+    `\`${NO_REASON}\``,
+    "with only the flags that were typed",
+    "A non-zero exit is one red line, and the run ends by the end rule",
+  ]);
+  ascending(optionsSection("The options line"), ["options-reason.txt` with the Write tool", `\`${OPTIONS_FLAGGED}\``]);
+});
+
+test("step 14 reads options.json before the merge line, until pr follows run-options.md in its place, and the final board has that outcome", () => {
+  const fourteen = stepOf(M.body, 14);
+  ascending(fourteen, [
+    "Write `departures.md` by the end rule first.",
+    "Before the merge line, read `<run folder>/options.json` with the Read tool",
+    "`until` is `pr`, run no merge line",
+    OPTIONS_REF,
+    "a missing file merges as without the option",
+    `\`${MERGE}\``,
+  ]);
+  assert.ok(TABLE.rows[13][1].includes("unless `options.json` holds `until` `pr`"), "the table, which compaction keeps, names the stop");
+  contains(optionsSection("Stop at the pull request"), [
+    "The pull request stays open, and the run merges nothing, closes nothing and runs no close-out.",
+    "Mark every task item from the merge to step 16 as skipped",
+    "`stopped at pull request #<pr>, as asked` into the task item of step 14",
+    "Go on at step 16, and step 17 follows it.",
+    "An empty range and a `ci` result that is not green never reach the merge line, so they are handled as without the option.",
+    "A later run without `--until pr` records `until` `merge`, enters at step 10 and merges, because each start records its own options.",
+  ]);
+  contains(sectionOf(M.body, "Final board"), ["`stopped at pull request #<pr>, as asked`"]);
+});
+
+test("the README describes both options, and its step 15 item says that --keep-open leaves the milestone open and the card in its list", () => {
+  const does = sectionOf(read(path.join(PLUGIN, "README.md")), "What a run does");
+  contains(does, [
+    "`solve-milestone` takes `--until pr` and `--keep-open`",
+    "`solve-issue` takes `--until pr`",
+    "Any agent or person may set an option.",
+    "in the run folder",
+  ]);
+  const fifteen = does.split("\n").find((l) => l.startsWith("15. "));
+  assert.ok(fifteen.includes("`--keep-open` leaves the milestone open and the card in its list"), fifteen);
 });

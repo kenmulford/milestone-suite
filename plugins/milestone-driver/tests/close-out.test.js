@@ -23,8 +23,8 @@ const MILESTONE_LIST = 'gh api "repos/{owner}/{repo}/issues?milestone=<number>&s
 // A sentence-by-sentence test leaves most single-sentence edits green, so each file is pinned whole.
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = {
-  "close-out.md": "b4a0df61be3b6a0917932339c88232200d98e074b18b33dec430f73d18ab9278",
-  "trello.md": "df2a4ee8bda9ebf0eb514ee3fc5d22c4fdb90aacb54eedbd0f6c506b0c692193",
+  "close-out.md": "3650d7d149dcb7090154649d8e69e5cdee6f446e66fbd961b46af5e48c17fbc0",
+  "trello.md": "32b79467458d80b426135d2c60b6413005a6e4247c96df0bf217c8e450d1a6db",
 };
 
 for (const [rel, want] of Object.entries(DIGESTS)) {
@@ -260,6 +260,7 @@ test("the Trello reference calls only tools of trello-tools.md, each written as 
     "trelloReadBoard list",
     "trelloReadBoard list_labels",
     "trelloReadCard get",
+    "trelloReadCard list_comments",
     "trelloReadChecklist list_by_card",
     "trelloReadList list_by_board",
     "trelloWriteCard add_comment",
@@ -362,9 +363,42 @@ test("step 4 moves and comments only for a finished list, skips a card already i
   assert.ok(spansOf(STEP_4).includes('gh pr view "<pr>" --json url --jq .url'));
 });
 
+test("step 8 reads keepOpen from options.json before its close call, makes none when it is true and closes as before when the file is missing or unreadable", () => {
+  const step = stepText("Milestone");
+  const at = [
+    "Read `<run folder>/options.json` with the Read tool.",
+    "When it holds `keepOpen` `true`, make no close call",
+    "A missing or unreadable file closes as without the option.",
+    "Close the milestone only when the list holds at least one issue and none has state `OPEN`:",
+    "-f state=closed",
+    "Then rename it to the version the run set, also when the milestone stays open",
+  ].map((s) => step.indexOf(s));
+  assert.ok(at.every((i) => i >= 0), String(at));
+  assert.deepEqual([...at].sort((a, b) => a - b), at);
+  assert.ok(!stepText("Close").includes("keepOpen"), "the issues close as without the option");
+});
+
+test("step 4 with keepOpen reads no list and moves no card, and posts the shipped comment only when no comment holds its text", () => {
+  assert.match(STEP_4, /^4\. \*\*Move\.\*\* Only when the list of step 8 holds at least one issue and none is `OPEN`\. Read `<run folder>\/options\.json` with the Read tool/);
+  assert.ok(STEP_4.includes("A missing or unreadable file runs this step as without the option."));
+  const keep = STEP_4.split("\n\n").find((p) => p.trimStart().startsWith("With `keepOpen` `true`"));
+  assert.ok(keep, "a keep-open paragraph");
+  for (const s of [
+    "read no list and move no card, whatever list the card is in",
+    "`<p>trelloReadCard` `list_comments`",
+    "through every page",
+    "`<p>trelloWriteCard` `add_comment`",
+    "only when no `comments[].text` equals it",
+    "A failed comment read prints `Trello: comment skipped - <error>` and posts none.",
+  ]) assert.ok(keep.includes(s), s);
+  assert.deepEqual(callsOf(keep), ["trelloReadCard list_comments", "trelloWriteCard add_comment"]);
+  const row = TOOLS.split("\n").find((l) => l.includes("`<p>trelloReadCard` `list_comments` |"));
+  assert.ok(row.includes("`cardIdOrUrl`") && row.includes("`comments[].text`"), row);
+});
+
 test("trello.md pages every list action to the end and stays optional, with every failure one line", () => {
   assert.ok(TRELLO.includes("Every list action pages until `pageInfo.hasNextPage` or `hasMore` is false, because pages hold 25 items by default."));
-  assert.match(TRELLO, /`list` of boards, `list_by_board`, `list_labels` and `list_by_card`/);
+  assert.match(TRELLO, /`list` of boards, `list_by_board`, `list_labels`, `list_by_card` and `list_comments`/);
   assert.match(TRELLO, /passes `pageInfo\.endCursor` or `nextCursor` as `cursor`/);
   assert.ok(TRELLO.includes("Trello stays optional and never a gate: every failure prints one line and the run goes on, as today."));
 });

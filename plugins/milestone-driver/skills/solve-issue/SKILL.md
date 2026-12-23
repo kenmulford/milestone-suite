@@ -1,6 +1,6 @@
 ---
 name: solve-issue
-description: This skill should be used when the user types "/milestone-driver:solve-issue <n>" or asks to "solve, fix or drive an issue autonomously". It drives one GitHub issue from triage to a merged pull request with nobody present, by the steps of solve-milestone with a list of one issue. Needs auto mode.
+description: This skill should be used when the user types "/milestone-driver:solve-issue <n>" or asks to "solve, fix or drive an issue autonomously". It drives one GitHub issue from triage to a merged pull request with nobody present, by the steps of solve-milestone with a list of one issue. Any agent or person may set its option, --until pr to stop at the open pull request. Needs auto mode.
 ---
 
 # solve-issue
@@ -9,7 +9,7 @@ description: This skill should be used when the user types "/milestone-driver:so
 
 ## Differences
 
-- The argument is `<n>`, an issue number that matches `^[1-9][0-9]*$`. No argument or any other text is the usage line, and `<milestone>` does not exist. The usage line, the title line, the run branch check and the integration branch check end the run by the end rule.
+- The argument is `<n>`, an issue number that matches `^[1-9][0-9]*$`, and `--until pr` is its one option. No argument or any other text is the usage line, and `<milestone>` does not exist. The usage line, the title line, the run branch check and the integration branch check end the run by the end rule.
 - The list is the one issue, so the run is a list of one issue at width 1. The run branch is `issue/<n>-<slug>` and the run folder is `.milestone-config/.runtime/driver/` with that name and each `/` written `-`, as `state` and `begin` print them.
 - `<issue>` is `<n>`, the issue of this run. Close-out step 1 reads its state with the `<issue>` line of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/close-out.md`, and the close-out makes no milestone call. Trello ends at its first step with `Trello: card skipped - no milestone`.
 - No start section of `trello.md` runs at step 5 and nothing is printed for it, because the close-out already prints `Trello: card skipped - no milestone`.
@@ -25,7 +25,7 @@ description: This skill should be used when the user types "/milestone-driver:so
 
 An issue labeled `md-epic` is a parent. This path runs before step 1, takes no run lock, makes no run branch and runs no table step for it, because each milestone it lists is a `solve-milestone` run that takes its own lock and branch. It never builds, labels or branches the parent, except for the park label and comment of item 4. It holds no lock, so each end of this path prints its red line and runs no step 16 or 17. `<root>` and `<integrationBranch>` are the values of `solve-milestone`, text from GitHub enters a command by its Values rule, and `<number>` here is a listed milestone, also in the second title line of the red lines.
 
-1. Read the labels after the usage check. A name equal to `md-epic`, compared ignoring case, makes the issue an epic. An issue without it runs the steps of the table with a list of one issue, with its body never parsed, because only a parent holds a milestone list. A failed read is one red line holding its error, and the run ends.
+1. Read the labels after the usage check. A name equal to `md-epic`, compared ignoring case, makes the issue an epic. An issue without it runs the steps of the table with a list of one issue, with its body never parsed, because only a parent holds a milestone list. A failed read is one red line holding its error, and the run ends. An epic with an option typed is refused as `## Epic parents` of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-options.md` says, and the path ends here.
 
    `gh issue view "<n>" --json labels --jq '.labels[].name'`
 
@@ -70,7 +70,7 @@ An issue labeled `md-epic` is a parent. This path runs before step 1, takes no r
 
 The usage line replaces that of `solve-milestone`, and every other red line is the one of `solve-milestone`.
 
-`🔴 Usage: /milestone-driver:solve-issue <n>`
+`🔴 Usage: /milestone-driver:solve-issue <n> [--until pr]. Any agent or person may set an option.`
 
 ## Values
 

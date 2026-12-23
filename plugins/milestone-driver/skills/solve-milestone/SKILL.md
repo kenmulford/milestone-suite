@@ -1,6 +1,6 @@
 ---
 name: solve-milestone
-description: This skill should be used when the user types "/milestone-driver:solve-milestone <number or exact title>" or asks to "solve, drive or work a milestone autonomously". It drives one GitHub milestone from triage to a merged pull request with nobody present, by the 17-step table in this skill. Needs auto mode.
+description: This skill should be used when the user types "/milestone-driver:solve-milestone <number or exact title>" or asks to "solve, drive or work a milestone autonomously". It drives one GitHub milestone from triage to a merged pull request with nobody present, by the 17-step table in this skill. Any agent or person may set its options, --until pr to stop at the open pull request and --keep-open to leave the milestone open. Needs auto mode.
 ---
 
 # solve-milestone
@@ -20,7 +20,7 @@ description: This skill should be used when the user types "/milestone-driver:so
 | 11 | On `next` `push`: `git push -u origin <run branch>` | Denied: one red line, stop. |
 | 12 | `gh pr create --base <integrationBranch> --title '<title>' --body-file <run folder>/pr-body.md` when the result names no `pr`, else `gh pr edit` when it names a `title` | One red line, stop. |
 | 13 | `engine.js ship` again as a background command | `ship` reads only the checks of the commit `ready` passed. Every result: the Result table of step 10, and red checks by the text of step 13. |
-| 14 | On `next` `merge`: `gh pr merge <pr> --squash --delete-branch --match-head-commit <sha>`, with the `pr` and `sha` of the result | A non-zero exit: the view line of step 14. |
+| 14 | On `next` `merge`: `gh pr merge <pr> --squash --delete-branch --match-head-commit <sha>`, with the `pr` and `sha` of the result, unless `options.json` holds `until` `pr`, as step 14 says | A non-zero exit: the view line of step 14. |
 | 15 | `engine.js save`, `git switch <integrationBranch>`, `git pull --ff-only`, then the close-out, then Trello | Tracked changes left: no switch and no pull. One line each. |
 | 16 | `engine.js clean`, which lists what is left, puts a checkout detached at the run branch tip back on the integration branch, because the next `begin` would stash a person's edits made there, and removes only this session's run lock, then the labels of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-end.md` | A failure is one line, and step 17 runs. |
 | 17 | One PushNotification, then the final board as the last message | A failed PushNotification is one line before the board, and the run ends. |
@@ -67,6 +67,7 @@ A 404 answer is no parent. Any other failure of a line prints `Epic parent looku
 
 ## Values
 
+- When a word of the typed text starts with `--`, read `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-options.md` with the Read tool first and follow it: the argument is the text before that word, and the words from it on are the options.
 - The argument is `<number or exact title>`. A text that matches `^[1-9][0-9]*$` is a milestone number and any other text is an exact title, called `<milestone>`. A title that holds a double quote, a backtick, `$`, a backslash or a line break is the first title line of the red lines, because it stands inside the double quotes of a command line. No argument is the usage line. Both end the run by the end rule.
 - `<root>` is the output of `git rev-parse --show-toplevel`, run first, and every command passes `--repo "<root>"`.
 
@@ -95,9 +96,13 @@ Run the root line, then the line below. It takes the run lock last. Read `step`,
 | 10 | the entry at 10 of `## Entries`, then step 10 |
 | 15 | step 15 with the `runBranch` and `runFolder` printed, which are those of the merged pull request, then the line above once more |
 
+Every start records its options once, before it goes where `step` says, with the line below, which writes `{light, until, keepOpen, reason}` to `<run folder>/options.json`, and each option is read from that file where it acts, so a compacted run honors it. For `step` 8, 10 or 15 the line runs here, and for `step` 2 it runs in step 2 after `begin`. With an option set, `## The options line` of `run-options.md` takes its place. A non-zero exit is one red line, and the run ends by the end rule, because a run with no recorded options could merge against the request.
+
+`node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" options --run "<run branch>" --repo "<root>"`
+
 ### Step 2
 
-`begin` prints `runBranch`, `runFolder` and `action`, and leaves the main checkout detached at the run branch tip, because triage in steps 3 and 4 reads the tree that build builds on. Keep both names, then go to step 3.
+`begin` prints `runBranch`, `runFolder` and `action`, and leaves the main checkout detached at the run branch tip, because triage in steps 3 and 4 reads the tree that build builds on. Keep both names, run the options line of step 1 with them, then go to step 3.
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" begin --milestone "<milestone>" --repo "<root>"`
 
@@ -313,7 +318,7 @@ A spent bound at the fold of a red result runs the halt line of step 9 with the 
 
 ### Step 14
 
-Write `departures.md` by the end rule first. On `next` `merge`, `<pr>` and `<sha>` are the `pr` and `sha` of the result. The main session runs it, as the end rules say. It runs no `progress` line of its own, because `ship` has saved the final board. A `summary` in the result is a failed save, printed as `Summary skipped: <summary>` with no red marker. Exit 0 goes on to step 15. A non-zero exit reads the pull request once with the view line: `MERGED` goes on to step 15, and anything else is the not-merged line of the red lines, with the pull request left open, no retry and no other form of the merge command.
+Write `departures.md` by the end rule first. Before the merge line, read `<run folder>/options.json` with the Read tool: when its `until` is `pr`, run no merge line and follow `## Stop at the pull request` of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-options.md` in its place, and a missing file merges as without the option. On `next` `merge`, `<pr>` and `<sha>` are the `pr` and `sha` of the result. The main session runs it, as the end rules say. It runs no `progress` line of its own, because `ship` has saved the final board. A `summary` in the result is a failed save, printed as `Summary skipped: <summary>` with no red marker. Exit 0 goes on to step 15. A non-zero exit reads the pull request once with the view line: `MERGED` goes on to step 15, and anything else is the not-merged line of the red lines, with the pull request left open, no retry and no other form of the merge command.
 
 `gh pr merge "<pr>" --squash --delete-branch --match-head-commit "<sha>"`
 
@@ -355,7 +360,7 @@ A run continued at step 8 or at a step from 10 to 15 lacks the values below, eac
 
   `gh pr list --state merged --head "<run branch>" --base "<integrationBranch>" --limit 100 --json number,isCrossRepository`
 
-  An entry at 15 runs the line of step 1 once more after it, which takes the lock for the branch that is built next, and goes on where that says, and a second 15 ends the run.
+  An entry at 15 runs the line of step 1 once more after it, which takes the lock for the branch that is built next, and goes on where that says, and a second 15 ends the run. The options line of step 1 then runs again for the new run folder, for `step` 2 after `begin`, with the options and reason that `options.json` of the entry's run folder holds, read with the Read tool, because a value held only in context is lost at compaction. An option it holds is written and passed as `## The options line` of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-options.md` says.
 
 ## Launch tables
 
@@ -418,7 +423,7 @@ Each line below is printed alone on its line. `<line>` is the `stop`, `error` or
 
 `🔴 <line>`
 
-`🔴 Usage: /milestone-driver:solve-milestone <number or exact title>`
+`🔴 Usage: /milestone-driver:solve-milestone <number or exact title> [--until pr] [--keep-open]. Any agent or person may set an option.`
 
 `🔴 The milestone title holds a double quote, a backtick, a dollar sign, a backslash or a line break, so it cannot stand in a command line.`
 
@@ -474,7 +479,7 @@ Each line below is printed alone on its line. `<line>` is the `stop`, `error` or
 
 Call the PushNotification tool first, then print these lines in this order, each starting with its words and holding agent text folded to one line. The board is the last message, and the last message asks each question after a red marker.
 
-- `Run: <run branch>, <outcome>.` with the outcome one of `merged as pull request #<pr>`, `no pull request, empty range`, `halted before the PR` or `stopped at step <n>`. Right after it, print each entry of `lines` of the step 17 board line, one to a line and as returned, and add no text of the session's own, because `progress` folds and caps each line before it returns them. A `lines` that is empty prints nothing between this line and the next.
+- `Run: <run branch>, <outcome>.` with the outcome one of `merged as pull request #<pr>`, `no pull request, empty range`, `halted before the PR`, `stopped at step <n>` or `stopped at pull request #<pr>, as asked`, the last as the task item of step 14 holds it. Right after it, print each entry of `lines` of the step 17 board line, one to a line and as returned, and add no text of the session's own, because `progress` folds and caps each line before it returns them. A `lines` that is empty prints nothing between this line and the next.
 - One line for every issue with its state, from the line below and the facts of the run: `#<n> shipped.`, `#<n> built, not merged.`, `#<n> parked.`, `#<n> blocked.`, `#<n> held, depends on #<m>.`, `#<n> outside.`, `#<n> not triaged.` or `#<n> not built.` Read `<run folder>/milestone.md` with the Read tool: when it holds a `- Wave` line and the summary printed, `#<n> shipped.` is printed for no issue, because the waves already show the shipped issues, and every other line is as before. A `solve-issue` run, a milestone with no `- Wave` line, a missing `milestone.md` and a skipped summary keep `#<n> shipped.` for every shipped issue, because no wave line shows it.
 
   `gh api "repos/{owner}/{repo}/issues?milestone=<number>&state=all&per_page=100" --paginate --jq '.[] | select(has("pull_request") | not) | {number, state: (.state | ascii_upcase), labels: [.labels[].name]}'`
