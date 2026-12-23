@@ -977,6 +977,21 @@ test("a newest entry that is a rerun leaves the gate on the selectors of the new
   assert.deepEqual(ok(gate(w, [], withNode)).gates[3], NA_DESTINATION);
 });
 
+test("a folded issue whose newest entry with no rerun key is deferred has its selectors in MILESTONE_TESTS", () => {
+  const w = destWorld({
+    runs: [
+      attempt(7, "Tablet", [KEEPS]),
+      attempt(7, "Tablet", [STAYS, KEEPS], { status: "deferred", exitCode: null, log: "" }),
+      attempt(7, "Tablet", [KEEPS], { rerun: true }),
+    ],
+  });
+  assert.equal(ok(gate(w, [], withNode)).gates[3].status, "pass");
+  assert.deepEqual(
+    ran(w).map((x) => x.tests),
+    [`${KEEPS} ${STAYS}`],
+  );
+});
+
 test("the selectors of several issues are joined sorted and without repeats", () => {
   const w = destWorld({ issues: [7, 9], runs: [attempt(9, "Tablet", [KEEPS]), attempt(7, "Tablet", [STAYS, KEEPS, STAYS])] });
   const out = ok(gate(w, [], withNode));
