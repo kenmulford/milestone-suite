@@ -162,7 +162,7 @@ The record is `cost-<stamp>.json` in the run folder, where `<stamp>` is the star
 
 The cost is never in the pull request body, because the pull request opens before the run ends. `solve-issue` writes the record the same way, because it makes the same task items and runs the same step 16.
 
-`cost.js --shipped <n>` writes `shipped`, the count of issues the close-out shipped, into `cost-<stamp>.json`. The run passes it only when no issue was folded at its first `brief` of step 3, because a run that finishes the work of an earlier run holds only part of the time of its issues. The estimate of the board and of the `create` outline reads the newest 10 records with `shipped` of 1 or more from the last 30 days and divides the time from `since` to `until` by `shipped` for each. Its range is the first to third quartile of those times per issue, times the issues left, and it needs 3 such records, so a record of an older driver, which has no `shipped`, is never read.
+`cost.js --shipped <n>` writes `shipped`, the count of issues the close-out shipped, into `cost-<stamp>.json`, because the record then shows the cost per issue. The run passes it only when no issue was folded at its first `brief` of step 3, because a run that finishes the work of an earlier run holds only part of the cost of its issues.
 
 ## Progress board
 
@@ -174,7 +174,7 @@ The last message of the `build` launch turn prints the board, below the red line
     ▶ Wave 2 (1 of 3 issues): statement view models
        Wave 3 (1 issue): connect views to view models
     Note: #12 reuses DateParser instead of a new helper
-    3 of 6 issues left, about 0.5 to 1.5 hours
+    3 of 6 issues left
 
 While `build` runs, a background watcher, `engine.js progress --run <run branch> --wait`, reads local git every 30 seconds and never calls GitHub. It ends with a board when at least one launched issue has finished since the last board, 10 minutes (`QUIET_MS`) have passed since that board, and another launched issue is left. The issues of the last board are the `done` list of `progress.json`, which every call that prints a board saves. Issues that finish close together share one update, and the session prints the board and starts the next watcher. It ends with `idle` after 110 minutes, and the session starts it again and prints nothing, because an unattended session stops a background command at 2 hours. It ends with `ended` when the run branch is checked out, which first happens at step 8, and the session starts none. `watch` is true when at least 2 launched issues are left and the run branch is not an `issue/` branch, with or without waves, because the end of `build` reports the last one. When `build` returns, the session stops the watcher, and the turn of step 9 ends with the board and the line `Next: review and checks`.
 

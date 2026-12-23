@@ -9,6 +9,7 @@
 - `solve-milestone` takes `--until pr` and `--keep-open`, and `solve-issue` takes `--until pr` and `--light`, which builds one issue with no triage, no code review and no full test suite, because some runs must stop before the merge or the milestone close and a small issue needs no full checks.
 - An issue gets at most 13 device runs per destination over the build phases and 13 more over the fix phases, an issue ends as `failed` at its third call with no result, a retry starts when no first-pass issue is ready and fewer than 2 calls are live (fewer than 1 at width 1), and `maxTurns` is 250 for the implementer, 80 for the reviewer, 60 for the triage reviewer, 50 for the blocker resolver, 40 for the planner and 40 for the process auditor, because an issue could take 39 device runs, an issue whose calls always died was dispatched without end and a call that never ends holds its slot.
 - The `driver.schema.json` copy follows the contract, because `testsAtEnd` now also means that the driver runs the unit and preflight commands after every 10 folded issues.
+- The progress board prints no time estimate and the estimate code is removed, because the estimate was far from the real run time.
 - Existing users: with `testsAtEnd: true` a run of more than 10 issues runs the unit and preflight commands during the build, in a worktree of its own.
 
 ## 3.0.6

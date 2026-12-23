@@ -67,7 +67,7 @@ function snapshot(folder) {
 
 const objects = (w) => w.git("count-objects", "-v");
 
-// Three records of 20 minutes per issue, which make the estimate of 3 issues "about 1 hour".
+// Three cost records of 20 minutes per shipped issue, so a time on the board would have the records it needs.
 function plantCosts(w, until = "2026-12-20T09:00:00Z") {
   const since = stamp(Date.parse(until) - 40 * 60 * 1000);
   for (const name of ["milestone-1-a", "milestone-2-b", "milestone-3-c"]) {
@@ -296,18 +296,23 @@ test("a milestone with no Wave line prints one line of done issues over the open
   assert.deepEqual(linesOf(w, ["--run", BASE]), ["Issues (1 of 3 done)"]);
 });
 
-test("the issues left line counts launched issues that are not done, with the time of the estimate contract", T, () => {
-  const { w } = setup({ messages: [trailer(1), trailer(2), trailer(3)] });
+test("the issues left line counts launched issues that are not done and holds no time, in a repo with 3 cost records", T, () => {
+  const messages = [trailer(1), trailer(2), trailer(3)];
+  const { w } = setup({ messages });
   plantCosts(w);
   const out = direct(w, BASE, "1,2,3,4,5,6");
   assert.equal(out.lines.at(-2), "   Added after the plan (1 issue)");
-  assert.equal(out.lines.at(-1), "3 of 6 issues left, about 1 hour");
-  const one = setup({ desc: DESC, rows: open(1, 2, 3, 4, 5, 6) });
-  plantCosts(one.w);
-  assert.equal(direct(one.w, BASE, "5").lines.at(-1), "1 of 1 issues left, about 20 minutes");
+  assert.equal(out.lines.at(-1), "3 of 6 issues left");
+
+  const saved = JSON.stringify({ launched: [1, 2, 3, 4, 5, 6], at: "2026-12-20T09:00:00Z", done: [], notes: [] });
+  const watched = setup({ messages, progressFile: saved });
+  plantCosts(watched.w);
+  const update = progress.run({ _: [], repo: fs.realpathSync.native(watched.w.root), run: BASE, wait: true }, { now: () => Date.parse(NOW), sleep: () => {} });
+  assert.equal(update.result, "board");
+  assert.equal(update.lines.at(-1), "3 of 6 issues left");
 });
 
-test("the issues left line leaves the time out with no estimate, and leaves out a launched issue that is not counted", T, () => {
+test("the issues left line leaves out a launched issue that is not counted", T, () => {
   const rows = [row(1), row(2, "closed", "not_planned"), row(3, "closed", "completed"), row(4)];
   const { w } = setup({ desc: "", rows });
   assert.deepEqual(linesOf(w, ["--run", BASE, "--launched", "1,2,3,4"]), ["Issues (1 of 3 done)", "2 of 3 issues left"]);

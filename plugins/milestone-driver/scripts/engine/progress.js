@@ -13,7 +13,6 @@
 const path = require("node:path");
 
 const { readConfig } = require("../read-config.js");
-const { estimate } = require("../../contracts/estimate.js");
 const { parseWaves, capWaves, issueCount } = require("../../contracts/wave-summary.js");
 const { flat, oneLine, isObject, stripBom } = require("../shared/text.js");
 const { StopError } = require("../shared/cli.js");
@@ -224,7 +223,7 @@ function launchedIssues(run, launched) {
 }
 
 // The lines of the board. The board result of the watcher and the call without --wait print the same lines because both come from here. `noteLines` sit before the issues left line, and `checkedOut` is asked only when that line is due, so a call with nothing left starts no git.
-function boardLines(run, launched, { repo, now, checkedOut, noteLines = [] }) {
+function boardLines(run, launched, { checkedOut, noteLines = [] }) {
   const { counted, done, waves } = run;
   const lines = [];
   if (waves.length === 0) {
@@ -237,10 +236,7 @@ function boardLines(run, launched, { repo, now, checkedOut, noteLines = [] }) {
   }
   lines.push(...noteLines);
   const { mine, left } = launchedIssues(run, launched);
-  if (left.length > 0 && !checkedOut()) {
-    const time = estimate(repo, left.length, now);
-    lines.push(`${ofCount(left.length, mine.length)} left${time === null ? "" : `, ${time}`}`);
-  }
+  if (left.length > 0 && !checkedOut()) lines.push(`${ofCount(left.length, mine.length)} left`);
   return lines;
 }
 
@@ -334,7 +330,7 @@ function progress(repo, config, args, now) {
   if (final) {
     result = { lines: finalLines(repo, run, runBranch, filed) };
   } else {
-    const lines = boardLines(run, launched, { repo, now, checkedOut: () => runBranchCheckedOut(repo, runBranch) });
+    const lines = boardLines(run, launched, { checkedOut: () => runBranchCheckedOut(repo, runBranch) });
     // Only the first board of a run shows its options, so a later board does not repeat them.
     const head = given === null ? [] : optionsLines(repo, run.folder);
     // A solve-issue run has no waves to print, though its progress.json holds the done issues the final board reads.
@@ -376,7 +372,7 @@ function pollBoard(repo, config, runBranch, polls, now) {
   const finished = new Set(run.done.filter((n) => !saved.has(n)));
   if (!launched.some((n) => finished.has(n)) || left.length === 0 || now - Date.parse(prior.at) < QUIET_MS) return null;
 
-  const lines = boardLines(run, launched, { repo, now, checkedOut: () => false, noteLines: updateNotes(run.notes, finished) });
+  const lines = boardLines(run, launched, { checkedOut: () => false, noteLines: updateNotes(run.notes, finished) });
   // The write comes before the result is returned, so a failed write prints no lines and the next watcher does not report the same issues again. `reported`, which an earlier version wrote, is dropped, and every other key is kept as read.
   const { reported, ...kept } = prior;
   writeAtomic(path.join(run.folder, PROGRESS), `${JSON.stringify({ ...kept, at: stampOf(now), done: run.saveDone, notes: run.notes }, null, 2)}\n`, StopError);
