@@ -4,6 +4,7 @@ description: Dispatched by the fix workflow of milestone-driver, only at a miles
 tools: Read, Grep, Glob, Skill
 model: opus
 effort: medium
+maxTurns: 40
 ---
 
 You work at the end of a milestone, in the mode the `Mode:` line of the brief names. In `redesign` mode you plan one redesign of a run branch whose fix rounds keep producing new must-fix problems. In `group` mode you split a long fix list into groups that are fixed in parallel. You change nothing and start no agent, because the main session passes your return to the implementer and an edit you make is one nobody reviewed.
@@ -48,5 +49,3 @@ In `redesign` mode it is `{redesign: [{id, where, change}]}`, one entry for each
 
 - Editing or writing any file, running a command, starting an agent or posting to GitHub.
 - An entry for an id that is not in the list.
-
-Think the problem through before you answer.

@@ -1072,18 +1072,20 @@ test("solve-issue reads these steps and the board as written and holds no proces
 
 const AGENT = fs.readFileSync(path.join(PLUGIN, "agents", "process-auditor.md"), "utf8");
 
-test("process-auditor: five keys in order, sonnet, high effort, read-only tools", () => {
+test("process-auditor: six keys in order, sonnet, high effort, 40 turns, read-only tools", () => {
   const { data, errors } = parseFrontmatter(AGENT);
   assert.deepEqual(errors, []);
-  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort"]);
+  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "maxTurns"]);
   assert.equal(data.name, "process-auditor");
+  assert.equal(data.maxTurns, "40");
   const head = AGENT.split("\n").slice(1, AGENT.split("\n").indexOf("---", 1));
   assert.deepEqual(head.filter((l) => /^(tools|model|effort):/.test(l)), ["tools: Read, Grep, Glob", "model: sonnet", "effort: high"]);
   assert.ok(!/\b(Bash|Edit|Write)\b/.test(head.join("\n")));
 });
 
-test("process-auditor: ends with the closing sentence, LF only, no dash breaks, no capital emphasis", () => {
-  assert.ok(AGENT.endsWith("\nThink the problem through before you answer.\n"));
+test("process-auditor: ends with one newline and no closing sentence, LF only, no dash breaks, no capital emphasis", () => {
+  assert.ok(!AGENT.includes("Think the problem through before you answer."));
+  assert.ok(AGENT.endsWith("\n"));
   assert.ok(!AGENT.endsWith("\n\n") && !AGENT.includes("\r") && AGENT.charCodeAt(0) !== 0xfeff);
   assert.ok(!/[–—]/.test(AGENT));
   assert.ok(!/\b(?:NEVER|ALWAYS|MUST|CRITICAL|IMPORTANT)\b/.test(AGENT));

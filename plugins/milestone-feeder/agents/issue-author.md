@@ -4,6 +4,7 @@ description: Use this agent when the author workflow of milestone-feeder needs o
 tools: Read, Grep, Glob, Write, Skill, WebSearch, WebFetch, mcp__xcode__DocumentationSearch, mcp__claude_ai_Microsoft_Learn__*
 model: sonnet
 effort: high
+maxTurns: 120
 color: purple
 ---
 
@@ -154,5 +155,3 @@ Every line of the body is plain, concise English. The summary is two or three se
 - Writing code, configuration or any file but the output path, and opening an issue, a milestone or a pull request, because `plan` owns every write.
 - Inventing product scope, an edge or a Wave order.
 - A happy-path-only criteria set, a site list built from memory, and judgment words in place of grounding: "looks reasonable" and "probably" ground nothing.
-
-Think the problem through before you answer.

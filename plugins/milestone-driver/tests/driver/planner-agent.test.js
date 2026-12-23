@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "2dbf0d0bfa108cd9ab93731384d8bd904efc9fbc1e1f2dcdc1ee687a9d9ad2b0";
+const DIGEST = "eeb64539446a4424baba5b12190e76c28a8f703c605ae0b6d4017a4747c71de0";
 
 test("planner.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -25,14 +25,15 @@ test("planner.md is the text whose digest is recorded", () => {
   );
 });
 
-test("planner: five frontmatter keys in order, opus, medium effort, and the four read-only tools", () => {
+test("planner: six frontmatter keys in order, opus, medium effort, 40 turns, and the four read-only tools", () => {
   const text = read();
   const { data, errors } = parseFrontmatter(text);
   assert.deepEqual(errors, []);
-  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort"]);
+  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "maxTurns"]);
   assert.equal(data.name, "planner");
   assert.equal(data.model, "opus");
   assert.equal(data.effort, "medium");
+  assert.equal(data.maxTurns, "40");
   assert.ok(data.description.includes("fix workflow"));
   const lines = text.split("\n");
   const head = lines.slice(1, lines.indexOf("---", 1));
@@ -42,9 +43,10 @@ test("planner: five frontmatter keys in order, opus, medium effort, and the four
   assert.ok(!/\b(?:Bash|Edit|Write)\b/.test(head.join("\n")));
 });
 
-test("planner: ends with the closing sentence alone, LF only, no BOM, no dash sentence breaks, no capital emphasis", () => {
+test("planner: ends with one newline and holds no closing sentence, LF only, no BOM, no dash sentence breaks, no capital emphasis", () => {
   const text = read();
-  assert.ok(text.endsWith("\nThink the problem through before you answer.\n"));
+  assert.ok(!text.includes("Think the problem through before you answer."));
+  assert.ok(text.endsWith("\n"));
   assert.ok(!text.endsWith("\n\n"));
   assert.ok(!text.includes("\r"));
   assert.notEqual(text.charCodeAt(0), 0xfeff);

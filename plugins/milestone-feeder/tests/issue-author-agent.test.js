@@ -11,13 +11,14 @@ const AGENT = path.resolve(__dirname, "..", "agents", "issue-author.md");
 const agentText = () => fs.readFileSync(AGENT, "utf8");
 const TOOLS = "Read, Grep, Glob, Write, Skill, WebSearch, WebFetch, mcp__xcode__DocumentationSearch, mcp__claude_ai_Microsoft_Learn__*";
 
-test("issue-author: frontmatter keys in order, sonnet, high effort, purple and the exact tool list", () => {
+test("issue-author: frontmatter keys in order, sonnet, high effort, 120 turns, purple and the exact tool list", () => {
   const { data, errors } = parseFrontmatter(agentText());
   assert.deepEqual(errors, []);
-  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "color"]);
+  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "maxTurns", "color"]);
   assert.equal(data.name, "issue-author");
   assert.equal(data.model, "sonnet");
   assert.equal(data.effort, "high");
+  assert.equal(data.maxTurns, "120");
   assert.equal(data.color, "purple");
   assert.equal(data.tools, TOOLS);
   assert.ok(data.description.includes("author workflow"));
@@ -25,9 +26,10 @@ test("issue-author: frontmatter keys in order, sonnet, high effort, purple and t
   for (const banned of ["Bash", "Edit", "Agent"]) assert.ok(!tools.includes(banned), `${banned} is listed`);
 });
 
-test("issue-author: ends with the closing sentence alone, LF only, no BOM, no dash sentence breaks, no capital emphasis", () => {
+test("issue-author: ends with one newline and holds no closing sentence, LF only, no BOM, no dash sentence breaks, no capital emphasis", () => {
   const text = agentText();
-  assert.ok(text.endsWith("\nThink the problem through before you answer.\n"));
+  assert.ok(!text.includes("Think the problem through before you answer."));
+  assert.ok(text.endsWith("\n"));
   assert.ok(!text.endsWith("\n\n"));
   assert.ok(!text.includes("\r"));
   assert.notEqual(text.charCodeAt(0), 0xfeff);
@@ -342,7 +344,7 @@ test("issue-author: the template line, the None rule, contract rule 4 and the bu
 test("issue-author: the description opens with Use this agent when, names its three triggers and ends with the pointer sentence", () => {
   const { data, errors } = parseFrontmatter(agentText());
   assert.deepEqual(errors, []);
-  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "color"]);
+  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "maxTurns", "color"]);
   assert.equal(data.tools, TOOLS);
   const { description } = data;
   assert.ok(description.startsWith("Use this agent when"));

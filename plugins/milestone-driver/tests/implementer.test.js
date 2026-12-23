@@ -19,21 +19,22 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "8e85938075be0f602c2b7e8bcc28c3a0ee5d3188317e3eb46addde138ac5c4cb";
+const DIGEST = "1d56af66f1cbef149712b99df2547c39e2655704ce62a93e8be76cfa6db31035";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
   assert.equal(got, DIGEST, `implementer.md changed. Read the diff, decide that each changed sentence is meant, then record the new digest: ${got}`);
 });
 
-test("frontmatter: six keys in order, the full tool list, sonnet, high effort and the color green", () => {
+test("frontmatter: seven keys in order, the full tool list, sonnet, high effort, 250 turns and the color green", () => {
   const text = read();
   const { data, errors } = parseFrontmatter(text);
   assert.deepEqual(errors, []);
-  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "color"]);
+  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "maxTurns", "color"]);
   assert.equal(data.name, "implementer");
   assert.equal(data.model, "sonnet");
   assert.equal(data.effort, "high");
+  assert.equal(data.maxTurns, "250");
   assert.equal(data.color, "green");
   assert.ok(data.description.includes("build workflow of milestone-driver"));
   const lines = text.split("\n");
@@ -41,9 +42,10 @@ test("frontmatter: six keys in order, the full tool list, sonnet, high effort an
   assert.deepEqual(front.filter((l) => l.startsWith("tools")), ["tools: Read, Grep, Glob, Edit, Write, Bash, Skill, WebFetch, WebSearch"]);
 });
 
-test("the file ends with the closing sentence alone, LF only, no BOM and no dash sentence break", () => {
+test("the file ends with one newline and holds no closing sentence, LF only, no BOM and no dash sentence break", () => {
   const text = read();
-  assert.ok(text.endsWith("\n\nThink the problem through before you answer.\n"));
+  assert.ok(!text.includes("Think the problem through before you answer."));
+  assert.ok(text.endsWith("\n"));
   assert.ok(!text.endsWith("\n\n"));
   assert.ok(!text.includes("\r"));
   assert.notEqual(text.charCodeAt(0), 0xfeff);

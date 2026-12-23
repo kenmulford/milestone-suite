@@ -17,8 +17,8 @@ const read = (file) => fs.readFileSync(file, "utf8");
 // A sentence-by-sentence test leaves most single-sentence edits green, so each file is pinned whole.
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = new Map([
-  [TRIAGE, "ee613cb9f886a04a67d31cd13c721d440c8f48fcc3f8f8c4476f05cf88b31025"],
-  [RESOLVER, "b02da046abfae546514736aad5bcb42e61d04d8e38d9aba81d3f2aaf166a1c73"],
+  [TRIAGE, "3d44040d9b8fc0a892072a5b398af483fdd7234601451db8c1060b95fc9a98ee"],
+  [RESOLVER, "d1cb40729a566725316a671f8ec54d7509f0221735cf978264aa96f666b9326b"],
 ]);
 
 for (const [file, want] of DIGESTS) {
@@ -35,18 +35,19 @@ for (const [file, want] of DIGESTS) {
   });
 }
 
-for (const [file, name] of [
-  [TRIAGE, "triage-reviewer"],
-  [RESOLVER, "blocker-resolver"],
+for (const [file, name, maxTurns] of [
+  [TRIAGE, "triage-reviewer", "60"],
+  [RESOLVER, "blocker-resolver", "50"],
 ]) {
-  test(`${name}: five frontmatter keys in order, read-only tools, sonnet, high effort`, () => {
+  test(`${name}: six frontmatter keys in order, read-only tools, sonnet, high effort, ${maxTurns} turns`, () => {
     const text = read(file);
     const { data, errors } = parseFrontmatter(text);
     assert.deepEqual(errors, []);
-    assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort"]);
+    assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "maxTurns"]);
     assert.equal(data.name, name);
     assert.equal(data.model, "sonnet");
     assert.equal(data.effort, "high");
+    assert.equal(data.maxTurns, maxTurns);
     assert.ok(data.description.includes("triage-issues workflow"));
     assert.ok(data.description.includes("Read-only"));
     const lines = text.split("\n");
@@ -55,9 +56,10 @@ for (const [file, name] of [
     assert.ok(!/\b(Bash|Edit|Write)\b/.test(tools[0]));
   });
 
-  test(`${name}: ends with the closing sentence alone, LF only, no BOM, no dash sentence breaks`, () => {
+  test(`${name}: ends with one newline and holds no closing sentence, LF only, no BOM, no dash sentence breaks`, () => {
     const text = read(file);
-    assert.ok(text.endsWith("\nThink the problem through before you answer.\n"));
+    assert.ok(!text.includes("Think the problem through before you answer."));
+    assert.ok(text.endsWith("\n"));
     assert.ok(!text.endsWith("\n\n"));
     assert.ok(!text.includes("\r"));
     assert.notEqual(text.charCodeAt(0), 0xfeff);

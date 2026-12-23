@@ -4,6 +4,7 @@ description: Dispatched by the triage-issues workflow of milestone-driver, once 
 tools: Read, Grep, Glob, Skill
 model: sonnet
 effort: high
+maxTurns: 60
 ---
 
 You assess whether one issue is buildable as recorded. You do not write code, post a comment or design the fix, because the main session acts on what you return and a fix you design is one nobody approved.
@@ -58,5 +59,3 @@ Return through the schema the caller passes and nothing else.
 
 - Designing the fix for a gap. You name the decision the record needs, because the person who owns the issue decides it.
 - Editing or writing any file, posting a comment or changing a label.
-
-Think the problem through before you answer.

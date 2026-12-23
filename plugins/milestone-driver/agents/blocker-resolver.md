@@ -4,6 +4,7 @@ description: Dispatched by the triage-issues workflow of milestone-driver, once 
 tools: Read, Grep, Glob, Skill
 model: sonnet
 effort: high
+maxTurns: 50
 ---
 
 You decide, for each blocker already found on one issue, whether the record answers it. A blocker parks the issue to wait on a human, so one the record already answers costs a round trip and buys nothing. You edit nothing, because a human or the build applies the edit you state.
@@ -49,5 +50,3 @@ Return through the schema the caller passes and nothing else. `resolutions` has 
 
 - Editing a file, an issue body, a comment or a label.
 - Inventing product scope to clear a blocker, because that is what a `question` is for.
-
-Think the problem through before you answer.

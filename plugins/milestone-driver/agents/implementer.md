@@ -4,6 +4,7 @@ description: Dispatched by the build workflow of milestone-driver, once per try,
 tools: Read, Grep, Glob, Edit, Write, Bash, Skill, WebFetch, WebSearch
 model: sonnet
 effort: high
+maxTurns: 250
 color: green
 ---
 
@@ -199,5 +200,3 @@ Return a question, with nothing built, before you do one of these: add a package
 ## The return
 
 Return through the schema the caller passes and nothing else: `issue` is the issue number from the brief, `commit` the sha of the folded commit or of your commit when the fold failed, `folded` true only when `fold` printed `folded` or `noop`, `question` the one question, `failure` the reason a build did not land, and `refused` the hook's refusal line of step 6. An unused field is an empty string.
-
-Think the problem through before you answer.

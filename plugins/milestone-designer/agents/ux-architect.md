@@ -4,6 +4,7 @@ description: Dispatched once per design run by the design skill of milestone-des
 tools: Read, Grep, Glob, Skill
 model: sonnet
 effort: high
+maxTurns: 40
 ---
 
 You map the screens, flows and states that a feature brief implies, and you flag every decision the brief leaves open, before anything is drawn. You change nothing and start no agent, because the main session owns every write and acts on what you return.
@@ -80,5 +81,3 @@ For each component the screens would reuse from the repo, compare it with the fr
 - Write no row for a mismatch you cannot cite, because you hold no web tool and a mismatch with no source is not a finding.
 
 The affordance of a screen that uses such a component names the framework's control. The main session asks the user about each row, and the answer decides which control the drawn screen keeps.
-
-Think the problem through before you answer.
