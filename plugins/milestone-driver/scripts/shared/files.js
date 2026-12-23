@@ -17,20 +17,22 @@ function lstatOrNull(p) {
   }
 }
 
-const RENAME_TRIES = 40;
-const RENAME_WAIT_MS = 25;
+const REFUSAL_TRIES = 40;
+const REFUSAL_WAIT_MS = 25;
 
-// Windows refuses a rename onto a file that another process has open at that moment, such as a caller that polls the worker's word, and the refusal passes in milliseconds. POSIX has no such refusal, so there a refusal is final.
-function renameOver(from, to) {
+// Windows refuses a rename onto a file that another process has open at that moment, such as a caller that polls the worker's word, and a create or a read of a file that is being deleted. Both refusals pass in milliseconds. POSIX has neither, so there a refusal is final.
+function pastRefusal(fn, codeOf = (err) => err.code) {
   for (let tried = 1; ; tried++) {
     try {
-      return fs.renameSync(from, to);
+      return fn();
     } catch (err) {
-      if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(err.code) || tried >= RENAME_TRIES) throw err;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_WAIT_MS);
+      if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(codeOf(err)) || tried >= REFUSAL_TRIES) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, REFUSAL_WAIT_MS);
     }
   }
 }
+
+const renameOver = (from, to) => pastRefusal(() => fs.renameSync(from, to));
 
 // Written beside and renamed, so a reader never sees half a file and a link at the name is replaced, never written through.
 function writeAtomic(file, text, Fail) {
@@ -56,4 +58,4 @@ function plainFolder(repo, folder) {
   return true;
 }
 
-module.exports = { NOFOLLOW, lstatOrNull, readPlain, writeAtomic, plainFolder };
+module.exports = { NOFOLLOW, lstatOrNull, pastRefusal, readPlain, writeAtomic, plainFolder };
