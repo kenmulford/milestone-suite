@@ -3,7 +3,8 @@
 // engine.js progress --run <branch> [--launched <n>,<n>]: the board of how far a run is, built from the run folder and the Issue trailers of the run branch with no GitHub call.
 // A result prints {lines, watch} (exit 0), the lines ready to print and whether a watcher is needed. Anything else prints {stop} (exit 1) or {error} (exit 2). The only file written is progress.json of the run folder.
 //
-// engine.js progress --run <branch> --wait: the watcher. It reads local git every 30 seconds and ends with {result: "board", lines, watch} when a launched issue has finished since the last board, 10 minutes have passed since that board and another launched issue is left, with {result: "idle"} after 110 minutes of nothing, or with {result: "ended"} once the run branch is checked out. The issues of the last board are the done issues saved in progress.json.
+// engine.js progress --run <branch> --wait: the watcher. It reads local git every 30 seconds and ends with {result: "board", lines, watch, check} when a launched issue has finished since the last board, 10 minutes have passed since that board and another launched issue is left, with {result: "idle"} after 110 minutes of nothing, or with {result: "ended"} once the run branch is checked out. The issues of the last board are the done issues saved in progress.json.
+// `check` is true when a mid-build check is due: testsAtEnd is on, a unit or preflight command is set, and at least 10 issues with a trailer on the run branch are not in the issues list of the check.json that `gate.js --check` wrote.
 //
 // engine.js progress --run <branch> --final [--shipped <n>,<n>] [--filed <k>:<n>,<k>:<n>]: the completed summary that opens the final board, printed as {lines}. The run branch may be deleted by then, so the notes and the done issues saved in progress.json stand in for it, and the file is written only when the branch was read.
 // Every call but --launched reads the `Note:` lines of the run branch commits and saves them to progress.json beside the done issues, and --launched saves an empty list of notes.
@@ -17,7 +18,7 @@ const { parseWaves, capWaves, issueCount } = require("../../contracts/wave-summa
 const { flat, oneLine, isObject, stripBom } = require("../shared/text.js");
 const { StopError } = require("../shared/cli.js");
 const { plainFolder, readPlain, writeAtomic } = require("../shared/files.js");
-const { ProbeError, RUN_BRANCH, branchRef, readRunLog, issuesOf, trailerIssues, readRunFile, runFolderOf } = require("./state.js");
+const { DEFER_TO_CI, ProbeError, RUN_BRANCH, branchRef, readRunLog, issuesOf, trailerIssues, readRunFile, runFolderOf } = require("./state.js");
 const { currentBranch } = require("./save.js");
 const { sleep } = require("./ci.js");
 const { FILE: OPTIONS, MAX_REASON } = require("./options.js");
@@ -32,6 +33,9 @@ const IDLE_MS = 110 * 60 * 1000;
 const MAX_POLLS = IDLE_MS / INTERVAL_MS + 1;
 const PROGRESS = "progress.json";
 const LISTED = "milestone-issues.json";
+const CHECK = "check.json";
+// A check costs a run of both commands, so it waits until this many folded issues have had none.
+const CHECK_AT = 10;
 const LAUNCHED = /^[1-9]\d*(?:,[1-9]\d*)*$/;
 const FILED = /^[1-9]\d*:[1-9]\d*(?:,[1-9]\d*:[1-9]\d*)*$/;
 const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
@@ -78,6 +82,7 @@ const validListed = (v) =>
 const validProgress = (v) => isObject(v) && (v.launched === null || isNumbers(v.launched)) && validStamp(v.at) && isNumbers(v.done) && Array.isArray(v.notes) && v.notes.every(validNote);
 
 const validCoherence = (v) => isObject(v) && typeof v.title === "string";
+const validCheck = (v) => isObject(v) && isNumbers(v.issues);
 
 // The options of an options.json that differ from a default run, as they are typed and in one order.
 const setOptions = (v) => [...(v.until === "pr" ? ["--until pr"] : []), ...(v.keepOpen ? ["--keep-open"] : []), ...(v.light ? ["--light"] : [])];
@@ -177,8 +182,9 @@ function readRun(repo, config, runBranch, ref, { given = null, final = false, sh
   const counted = new Set(listed.filter((i) => i.state === "open" || i.state_reason === "completed").map((i) => i.number));
   const closed = new Set(listed.filter((i) => i.state === "closed").map((i) => i.number));
   const messages = readRunLog(repo, config, ref);
+  const trailers = issuesOf(messages);
   // What an earlier call saved counts as folded, because the merge deletes the run branch and a call that reads fewer commits drops nothing. A saved progress.json wins over --shipped.
-  const folded = new Set([...issuesOf(messages), ...(prior === null ? shipped ?? [] : prior.done)]);
+  const folded = new Set([...trailers, ...(prior === null ? shipped ?? [] : prior.done)]);
   const isDone = (n) => counted.has(n) && (folded.has(n) || closed.has(n));
   const done = [...counted].filter(isDone).sort(byNumber);
   const saveDone = [...new Set([...done, ...(prior?.done ?? [])])].sort(byNumber);
@@ -187,7 +193,7 @@ function readRun(repo, config, runBranch, ref, { given = null, final = false, sh
   const text = stripBom(milestone.bytes.toString("utf8"));
   const waves = parseWaves(text);
   const members = waves.map((w) => ({ number: w.number, label: w.label, issues: numbersOf(w.tags).filter((n) => counted.has(n)) })).filter((w) => w.issues.length > 0);
-  return { folder, prior, listed, text, counted, isDone, done, saveDone, notes, waves, members };
+  return { folder, prior, listed, text, counted, trailers, isDone, done, saveDone, notes, waves, members };
 }
 
 // A `<d> of <n>` count always says "issues", because the noun belongs to the whole and `issueCount` agrees it with `n` alone, which would print "0 of 1 issue".
@@ -344,6 +350,17 @@ function progress(repo, config, args, now) {
   return result;
 }
 
+const isCommand = (v) => typeof v === "string" && v.trim() !== "";
+
+// A command is set as gate.js commandOf reads it. A check.json that cannot be trusted covers no issue, because the worst result is one extra check.
+function checkDue(repo, config, run) {
+  const { testsAtEnd, unitTestCmd, preflightCmd } = config;
+  const preflight = isCommand(preflightCmd) && preflightCmd.trim() !== DEFER_TO_CI;
+  if (testsAtEnd !== true || !(isCommand(unitTestCmd) || preflight)) return false;
+  const checked = new Set(readRunFile(repo, run.folder, CHECK, validCheck)?.issues);
+  return [...run.trailers].filter((n) => !checked.has(n)).length >= CHECK_AT;
+}
+
 // One poll of the watcher: null when nothing is to be reported yet. The run branch ref and the checkout are read before the files, so a run that has ended is never a stop on a file.
 function pollBoard(repo, config, runBranch, polls, now) {
   const ref = locate(repo, runBranch);
@@ -363,7 +380,7 @@ function pollBoard(repo, config, runBranch, polls, now) {
   // The write comes before the result is returned, so a failed write prints no lines and the next watcher does not report the same issues again. `reported`, which an earlier version wrote, is dropped, and every other key is kept as read.
   const { reported, ...kept } = prior;
   writeAtomic(path.join(run.folder, PROGRESS), `${JSON.stringify({ ...kept, at: stampOf(now), done: run.saveDone, notes: run.notes }, null, 2)}\n`, StopError);
-  return { result: "board", lines, watch };
+  return { result: "board", lines, watch, check: checkDue(repo, config, run) };
 }
 
 function wait(repo, config, args, deps) {
