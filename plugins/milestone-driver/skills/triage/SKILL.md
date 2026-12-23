@@ -85,7 +85,7 @@ Call the Workflow tool with the workflow `milestone-driver:triage-issues` and on
 | Repeat | the issues whose row has status `null`, with the labels of the latest brief | the value of the launch it repeats | the value of the launch it repeats |
 | Second | each remediated issue the second brief lists, with its labels | `{"<n>": 1}` for each | each of them whose first row holds a non-empty `resolutions` list |
 
-The workflow returns `{results}` in the order of `issues`, or `{error}`. Each row holds `issue`, `status`, `blockers`, `advisories`, `dependsOn`, `risk` and `resolutions`. `status` is `clean` for no blocker, `blocked` for at least one, `null` after two null replies of the reviewer and `skipped` for an issue that already held two results. A `skipped` row cannot happen because no count above 1 is passed, and it is read as `null`. A `null` row and a `skipped` row carry empty lists. The row's `risk` is the `risk:heavy` or `risk:light` label when the issue has one and the agent's rating otherwise, so the skill never recomputes it.
+The workflow returns `{results}` in the order of `issues`, or `{error}`. Each row holds `issue`, `status`, `blockers`, `dependsOn`, `risk` and `resolutions`. `status` is `clean` for no blocker, `blocked` for at least one, `null` after two null replies of the reviewer and `skipped` for an issue that already held two results. A `skipped` row cannot happen because no count above 1 is passed, and it is read as `null`. A `null` row and a `skipped` row carry empty lists. The row's `risk` is the `risk:heavy` or `risk:light` label when the issue has one and the agent's rating otherwise, so the skill never recomputes it.
 
 ## Results
 

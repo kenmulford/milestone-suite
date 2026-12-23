@@ -18,7 +18,7 @@ const COMMENTS = path.join(PLUGIN, "contracts", "comments.json");
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to the skill fails this test until the new digest is recorded here.
 const SKILL_DIGEST =
-  "50c79f0202b3ae47c9c6349abb05d1a208e75bfae63de436117c7778da09ac2f";
+  "0db9b5987924d86c24c6efe19ebd2697815f5cb6f34650ff37c2230371d26ced";
 
 const skill = skillLines(SKILL_FILE);
 const { only, spansOf, argvOf } = skill;
@@ -218,7 +218,7 @@ const SAMPLE = {
   projectPaths: [".project/conventions.md"],
 };
 const finding = { type: "not-buildable", description: "a gap", toClear: "decide" };
-const reply = (blockers) => ({ blockers, advisories: [], dependsOn: [], risk: "light" });
+const reply = (blockers) => ({ blockers, dependsOn: [], risk: "light" });
 const responder = (blockers, resolutions) => async (prompt, opts) =>
   opts.agentType === "milestone-driver:blocker-resolver"
     ? { resolutions }
