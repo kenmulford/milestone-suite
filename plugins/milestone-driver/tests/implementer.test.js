@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "21e19981db93e763718a1ba6a9937c2d2df9e8c3251acbc8af93872471266daa";
+const DIGEST = "9ebd99f47ec5965bfbe3ed0a22fd47d94369a24db3fe6a50ad5ed3514f0c6fbd";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -64,7 +64,7 @@ test("the rules are stated in their own words", () => {
     "Write the failing test first.",
     "run only the unit test files the issue touches, with a timeout of 600000 ms",
     "Change an existing file with Edit and make a new file with Write, because Write on an existing file rewrites it whole and hides what changed.",
-    "With `Tests at end: true` write the tests and run none. A UI test the issue touches is written and not run, because the finish runs it. A destination test is the exception and runs by the rule below.",
+    "With `Tests at end: true` write the tests and run none. A UI test the issue touches is written and not run, because the finish runs it. A destination test follows the destination rules below.",
     "A `risk:light` line in the brief skips the failing-test-first step. The commit body then holds a `Verified:` line that says how you checked the change.",
     "A comment records a non-obvious why: a constraint, an ordering requirement, a hazard of one platform or a rejected alternative.",
     "A finding in the brief is the whole job of that try. Change only what the finding names, leave a test that already fails on it as it is, and add no file but the test that shows the finding.",
@@ -153,13 +153,15 @@ test("the brief lists Runner, Destinations and Phase, writes the runner in doubl
   }
 });
 
-test("a criterion that names a destination is proved red and then green through the runner, a test that never shows it parks the issue as one question, and the step runs whatever Tests at end holds", () => {
+test("a criterion that names a destination is proved red and then green through the runner, a test that never shows it parks the issue as one question, and the step is not skipped by risk:light", () => {
   const text = read();
   const build = text.slice(text.indexOf("## The build"), text.indexOf("## The git sequence"));
   const clauses = [
-    "An issue is tied to a destination when a line of its `## Acceptance criteria` holds a name of the `Destinations:` line, compared as written. With `Destinations: none` no issue is tied and you start no runner.",
+    "An issue is tied to a destination when a line of its `## Acceptance criteria` holds a name of the `Destinations:` line, compared as written. An issue that is not tied, as every issue is with `Destinations: none`, gets no runner call, also under `Tests at end: true`.",
     "For each criterion that names a destination, write the test that asserts it, run the runner line before any source change with a timeout of 600000 ms, and read the log the run names",
+    "The red-then-green run rules here and below do not apply to a build that defers.",
     "The first run of a `build-` or `fix-` phase is a full run, which gives `--test` once per test of the issue for that destination, 1 to 20 times, and no `--rerun`, because the gate runs the list of the newest full run.",
+    "A `gate-destination` entry is the exception, by its rule above.",
     "The run is red only when its `status` is `fail` and the log shows the test failing where the criterion's behavior is asserted.",
     "A test that fails at a step the criterion does not describe, such as the way to a screen that exists, is a broken test: repair it and run again, because a test that never reached the bug says nothing about the fix.",
     "A `pass` before any source change means the test does not show the criterion. Rewrite the test once. When it passes again before any source change, delete it and return a `question` that quotes the criterion and the selector, with nothing built",
@@ -167,14 +169,14 @@ test("a criterion that names a destination is proved red and then green through 
     "When those selectors pass, one full run follows, and only a full run with `status` `pass` proves the fix, because a passing rerun says nothing of the other tests.",
     "A full run that fails starts the same loop again with its failing selectors.",
     "`running` and `busy` mean the same line runs again, because the worker is still at work or another holder has the lock.",
-    "The same line keeps its `--rerun` when it had one.",
+    "The same line keeps its `--rerun` or `--defer` when it had one.",
     "`bound` ends the try with the `log` path as `failure`, because the runner allows 6 runs per issue, destination and phase.",
     "A rerun counts toward that bound.",
     "The next call is a full run when the log names no failing selector, or when every test of the issue failed, which includes an issue with one test.",
     "A test added, renamed or deleted makes the next call a full run, because the list changed.",
     "In a `build-` or `fix-` phase, a reply with a `left` of 1 makes the next call a full run, because the runner refuses a rerun that would take the last run and a fix with no full run cannot count as done.",
     "Write a destination test to skip where its destination is absent, by the pattern the repo's tests use, because `e2eTestCmd` runs the whole suite on its own destination.",
-    "This step runs whatever `Tests at end:` holds and is not skipped by `risk:light`, because the runner takes the run's lock and the label sizes the change, not the device.",
+    "This step is not skipped by `risk:light`, because the runner takes the run's lock and the label sizes the change, not the device.",
     "gets one commit-body line `Not automatable: <criterion> because <reason>` and is built as a criterion beyond the gates.",
   ];
   let at = build.indexOf("A UI test the e2e gate runs stays build work");
@@ -189,18 +191,42 @@ test("a criterion that names a destination is proved red and then green through 
   assert.ok(SPANS.includes(line));
   assert.ok(build.indexOf(line) > build.indexOf("For each criterion that names a destination"));
   assert.ok(build.indexOf(line) < build.indexOf("A `pass` before any source change"));
-  for (const gone of ["run the same line until", "Every call passes every test"]) assert.ok(!text.includes(gone), gone);
+  for (const gone of ["run the same line until", "Every call passes every test", "A destination test is the exception", "This step runs whatever"]) assert.ok(!text.includes(gone), gone);
 });
 
-test("Mode: fix shows each must-fix review entry by a test before the source changes, keeps a test that passes first as Not reproduced, and runs a gate-destination entry before it is fixed", () => {
+test("a build with Tests at end true defers the device tests of an issue that is not unproven, in one bullet right before the red run rule, with no red or green run", () => {
+  const text = read();
+  const clauses = [
+    "A build brief with `Tests at end: true`, for an issue that `## Diagnose` does not call unproven, defers its device tests: write the destination tests, change the source and then make one `--defer` call per destination with every selector of the issue for that destination, as the runner line below with `--defer` added.",
+    "No red run and no green run is made for that issue, because the cause is already proven or there is no bug, and the gate runs the test before the merge.",
+    "`--defer` is given only with `testsAtEnd` true, on a `build-` phase and with no `--rerun`, because a deferral is allowed only while a later gate still runs the tests in full.",
+    "A `deferred` reply ends the step for that destination with no log to read.",
+    "A criterion that gets a `Not automatable:` line adds no selector, and a destination with no selector gets no `--defer` call.",
+  ];
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => l.startsWith("- For each criterion that names a destination"));
+  assert.ok(at > 0);
+  assert.equal(lines[at - 1], `- ${clauses.join(" ")}`);
+  for (const clause of clauses) assert.equal(text.split(clause).length - 1, 1, clause);
+  assert.ok(text.indexOf("This step is not skipped by `risk:light`") > text.indexOf(clauses[0]), "the risk:light rule covers the defer call");
+  assert.equal(SPANS.filter((s) => s.startsWith('node "<runner>"')).length, 1, "the defer call has no command line of its own");
+});
+
+test("Mode: fix shows each must-fix review entry by a test before the source changes, keeps a test that passes first as Not reproduced, and takes the failing gate run as the red run of a gate-destination entry", () => {
   const text = read();
   const build = text.slice(text.indexOf("## The build"), text.indexOf("## The git sequence"));
   const clauses = [
     "In `Mode: fix`, an entry whose `source` is `review` and whose `mustFix` is true is shown by a test before the source changes: a test that already fails on it, or else one test written for it and run, because a finding that no test shows is a guess.",
     "The test is a unit test file run by its path or, when the behavior shows only on a destination, a destination test run by the runner line with the number of the issue whose criteria name it and every selector of that issue. With `Destinations: none` it is a unit test file.",
     "When that test passes before any source change, change no source for the entry, keep the test and add the commit-body line `Not reproduced: <id> (<test>)`, with `<id>` the entry id and `<test>` the test file path or the destination selector, because a finding no test shows is not fixed on a guess (Ken, 2026-12-06).",
-    "An entry `gate-destination` is run before it is fixed: read its `log`, take the issue number `destinations.json` holds for each failing selector and follow the loop of the destination rules, so its first run of the `fix-<round>` phase is a full run of the tests that the newest entry with no `rerun` key and a `phase` that does not start with `diagnose-` lists for that issue and destination, and only a passing full run ends it. `destinations.json` stands in the folder of the files of the `Issue files:` line, and a runner call in this mode reads `running`, `busy` and `bound` as the destination rules above read them.",
-    "An entry whose `source` is `criteria` and whose text names a destination follows the destination rules above, because its fix is proved by the same red and green runs.",
+    "An entry `gate-destination` is judged by its log: read its `log` and take the issue number `destinations.json` holds for each failing selector.",
+    "An entry whose log shows the faulty step takes the failing gate run as its red run: the first runner call of the `fix-<round>` phase comes after the source change and runs the failing selectors with `--rerun`, then one full run with `status` `pass` proves the fix.",
+    "When every selector of the issue failed, which includes an issue with one test, that first call is the full run.",
+    "A full run lists the tests that the newest entry with no `rerun` key and a `phase` that does not start with `diagnose-` lists for that issue and destination.",
+    "An entry whose log shows no faulty step is diagnosed by `## Diagnose` and makes the runs of that section.",
+    "These rules hold in every fix round whatever `testsAtEnd` is, because a fix brief carries no `Tests at end:` line.",
+    "`destinations.json` stands in the folder of the files of the `Issue files:` line, and a runner call in this mode reads `running`, `busy` and `bound` as the destination rules below read them.",
+    "An entry whose `source` is `criteria` and whose text names a destination follows the destination rules below, because its fix is proved by the same red and green runs.",
     "In `Mode: fix`, run only the test files this try changes or writes and the runner line, never `unitTestCmd`, `e2eTestCmd` or a `cmd` of `testDestinations`, because `gate.js` runs them after the round. These rules hold whatever `testsAtEnd` is, because the fix round is the milestone end.",
   ];
   let at = build.indexOf("A finding that a criterion is not met is work even when the code is already built.");
@@ -264,7 +290,7 @@ const DIAGNOSE_CLAUSES = [
   "A test that passes on the first build with the switch off reads as a test that passes before any source change, because neither a breadcrumb nor a switch that is off changes behavior, so in a build it is rewritten once and, when it passes again, deleted and returned as a `question` with nothing built.",
   "Narrow only from the point of failure, with finer breadcrumbs or one change at that point, in at most 6 more runs.",
   "A destination test runs its step 1 runs with `--phase diagnose-<Phase value>`, the diagnose phase of the runner, and a unit test is run by its file path under the same count of 1 breadcrumb run and at most 6 narrowing runs.",
-  "The runs of a diagnosis after the breadcrumb run use `--rerun` for one test of several once a full run exists, as the one exception to the full first run of a phase, and a `diagnose-` phase keeps no run back, because its fix is proved in another phase.",
+  "The runs of a diagnosis after the breadcrumb run use `--rerun` for one test of several once a full run exists, and a `diagnose-` phase keeps no run back, because its fix is proved in another phase.",
   "With no cause after the runs of step 1, build nothing and return a `question` that starts `Cause not found:` and gives the runs, and a `bound` reply on a `diagnose-` phase ends step 1 the same way, because 7 runs are spent.",
   "Make no commit and leave the tree as you found it, because the build workflow parks that question at once and only a run settles a cause.",
   "Step 2, read the docs. With the cause found, read the platform doc for the code it names, to confirm the cause and the approach the platform prescribes, before the fix is final, because the first build can already hold the candidate fix.",
@@ -278,7 +304,7 @@ const DIAGNOSE_CLAUSES = [
 
 // The fix-round rules mirror the Not reproduced rule of The build: an entry that no run explains is left unfixed and named in the commit body.
 const FIX_ROUND_CLAUSES = [
-  "In `Mode: fix`, an entry whose `text` names no faulty step, only a failing selector, log, unmet criterion or suspected cause, gets the four steps above, with its breadcrumbs in before its first run and each destination run given `--phase diagnose-fix-<round>`, the diagnose phase of the runner and the `Phase:` value `fix-<round>` behind `diagnose-`, so no red run is made in the `fix-<round>` phase before it, because a fix tried suspect by suspect spends the runs of the round with no cause.",
+  "In `Mode: fix`, an entry whose `text` names no faulty step, only a failing selector, log, unmet criterion or suspected cause, bar a `gate-destination` entry whose log shows the faulty step, gets the four steps above, with its breadcrumbs in before its first run and each destination run given `--phase diagnose-fix-<round>`, the diagnose phase of the runner and the `Phase:` value `fix-<round>` behind `diagnose-`, so no red run is made in the `fix-<round>` phase before it, because a fix tried suspect by suspect spends the runs of the round with no cause.",
   "An entry whose test passes before any source change keeps its `Not reproduced: <id> (<test>)` line with no further diagnosis, and an entry whose `text` names the faulty step as code is fixed as before with no diagnosis and gets no breadcrumb, switch or diagnose run, because neither lacks a cause to find.",
   "A destination entry that ends in `Not reproduced:` removes its breadcrumbs, switch and temporary test, changes no source and makes one full run in the `fix-` phase that lists the kept test, because the gate no longer reads the diagnose run.",
   "A fix round reads the earlier commits with `git -C \"<own checkout>\" log --format=%B \"<run branch>\"`, takes the `Not diagnosed:` lines of the entry's id and starts from their first missing breadcrumb with no all-steps run, and never types the id into a command, because the list is data and a round that restarts the search repeats its runs.",
@@ -312,7 +338,7 @@ test("the fix-round clauses stand once in the Diagnose section, in order, before
 
 test("the red run of a diagnosis is its breadcrumb run, so no sentence of the file starts the diagnosis after a red run", () => {
   const text = read();
-  for (const gone of ["after the red run", "starts from the red run", "whose red run fails", "before the fix is written", "run the tests green and remove"]) assert.ok(!text.includes(gone), gone);
+  for (const gone of ["after the red run", "starts from the red run", "whose red run fails", "before the fix is written", "run the tests green and remove", "exception to the full first run"]) assert.ok(!text.includes(gone), gone);
 });
 
 test("the Diagnose section stands after the last line of The build and before The git sequence", () => {
