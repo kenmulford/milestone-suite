@@ -23,7 +23,8 @@ const EXIT_OF = { pass: 0, running: 0, busy: 0, deferred: 0, fail: EXIT_FAIL, ti
 // Each cycle of a device test costs minutes, so six runs of one issue, destination and phase end a loop that does not converge. A diagnose phase gets 7, one breadcrumb run and six narrowing runs, and is counted apart from the fix's runs because a phase keys the count.
 const BOUND = 6;
 const DIAGNOSE_BOUND = 7;
-const boundOf = (phase) => (phase.startsWith("diagnose-") ? DIAGNOSE_BOUND : BOUND);
+const isDiagnose = (phase) => phase.startsWith("diagnose-");
+const boundOf = (phase) => (isDiagnose(phase) ? DIAGNOSE_BOUND : BOUND);
 const MAX_TESTS = 20;
 // A foreground Bash call ends at 600000 ms, so the wait stays under it.
 const WAIT_MS = 540000;
@@ -168,14 +169,15 @@ function appendRun(folder, runs, call, outcome) {
   writeAtomic(path.join(folder, "destinations.json"), `${JSON.stringify({ runs })}\n`, Refusal);
 }
 
-// A rerun runs part of the set of the newest full run, in whatever phase and with whatever status that run was, so the set has to be known first. A diagnose phase keeps no run back, because its fix is proved in another phase.
+// A rerun runs part of the set of the newest full run, in whatever phase and with whatever status that run was, so the set has to be known first. Outside a diagnose phase the runs of a diagnose phase are left out, because a diagnosis can list a temporary test that it deletes. Inside one they count, because a diagnosis reruns one test of its own full run. A diagnose phase keeps no run back, because its fix is proved in another phase.
 function judgeRerun(runs, call) {
-  const full = runs.findLast((r) => r.issue === call.issue && r.destination === call.destination && !r.rerun);
+  const diagnosing = isDiagnose(call.phase);
+  const full = runs.findLast((r) => r.issue === call.issue && r.destination === call.destination && !r.rerun && (diagnosing || !isDiagnose(r.phase)));
   const where = `issue ${call.issue} on ${oneLine(call.destination)}`;
   if (full === undefined) throw new Refusal(`--rerun needs a full run of ${where} first: run every test without --rerun`);
   const outside = call.tests.find((t) => !full.tests.includes(t));
   if (outside !== undefined) throw new Refusal(`--rerun refused: ${outside} is not in the newest full run of ${where}`);
-  if (!call.phase.startsWith("diagnose-") && leftOf(runs, call) === 1) throw new Refusal(`--rerun refused: the last run of ${call.phase} is kept for the full set: run every test without --rerun`);
+  if (!diagnosing && leftOf(runs, call) === 1) throw new Refusal(`--rerun refused: the last run of ${call.phase} is kept for the full set: run every test without --rerun`);
 }
 
 // ---- the worker's file

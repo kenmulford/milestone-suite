@@ -19,7 +19,7 @@ const S = support();
 
 // The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "f0a8055c8015787776d84831ed002de54aea5c6f5ac4635fa2f1d21591570999";
+const DIGEST = "6177fc2695f387658aed05e2829cc244db563f4bbbd3d20433d6fb86352941ab";
 
 test("implementer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -199,7 +199,7 @@ test("Mode: fix shows each must-fix review entry by a test before the source cha
     "In `Mode: fix`, an entry whose `source` is `review` and whose `mustFix` is true is shown by a test before the source changes: a test that already fails on it, or else one test written for it and run, because a finding that no test shows is a guess.",
     "The test is a unit test file run by its path or, when the behavior shows only on a destination, a destination test run by the runner line with the number of the issue whose criteria name it and every selector of that issue. With `Destinations: none` it is a unit test file.",
     "When that test passes before any source change, change no source for the entry, keep the test and add the commit-body line `Not reproduced: <id> (<test>)`, with `<id>` the entry id and `<test>` the test file path or the destination selector, because a finding no test shows is not fixed on a guess (Ken, 2026-12-06).",
-    "An entry `gate-destination` is run before it is fixed: read its `log`, take the issue number `destinations.json` holds for each failing selector and follow the loop of the destination rules, so its first run of the `fix-<round>` phase is a full run of the tests that the newest entry with no `rerun` key lists for that issue and destination, and only a passing full run ends it. `destinations.json` stands in the folder of the files of the `Issue files:` line, and a runner call in this mode reads `running`, `busy` and `bound` as the destination rules above read them.",
+    "An entry `gate-destination` is run before it is fixed: read its `log`, take the issue number `destinations.json` holds for each failing selector and follow the loop of the destination rules, so its first run of the `fix-<round>` phase is a full run of the tests that the newest entry with no `rerun` key and a `phase` that does not start with `diagnose-` lists for that issue and destination, and only a passing full run ends it. `destinations.json` stands in the folder of the files of the `Issue files:` line, and a runner call in this mode reads `running`, `busy` and `bound` as the destination rules above read them.",
     "An entry whose `source` is `criteria` and whose text names a destination follows the destination rules above, because its fix is proved by the same red and green runs.",
     "In `Mode: fix`, run only the test files this try changes or writes and the runner line, never `unitTestCmd`, `e2eTestCmd` or a `cmd` of `testDestinations`, because `gate.js` runs them after the round. These rules hold whatever `testsAtEnd` is, because the fix round is the milestone end.",
   ];
@@ -220,7 +220,7 @@ test("Mode: fix shows each must-fix review entry by a test before the source cha
 
 test("Mode: fix runs a destination test of an issue with the list of its newest full run, so no earlier test drops out of the gate", () => {
   const clause =
-    "The selectors of that issue are those the newest entry of `destinations.json` with no `rerun` key lists for that issue and destination, and each test this call adds, bar one it renames or deletes, because the gate runs only the list of the newest full run and a full run without an earlier test drops that test from it.";
+    "The selectors of that issue are those the newest entry of `destinations.json` with no `rerun` key and a `phase` that does not start with `diagnose-` lists for that issue and destination, and each test this call adds, bar one it renames or deletes, because the gate runs only the list of the newest such entry and a full run without an earlier test drops that test from it.";
   assert.equal(read().split(clause).length - 1, 1);
 });
 

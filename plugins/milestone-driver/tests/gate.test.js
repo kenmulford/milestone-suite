@@ -992,6 +992,53 @@ test("a folded issue whose newest entry with no rerun key is deferred has its se
   );
 });
 
+const TEMPORARY = "UiTests/SheetTests/testTemporaryProbe";
+const diagnosis = (issue, destination, tests, extra = {}) => attempt(issue, destination, tests, { phase: "diagnose-build-1", ...extra });
+
+test("a newer diagnose run leaves the gate on the tests of the build or fix full run, whatever the status of either", () => {
+  const failed = { status: "fail", exitCode: 1 };
+  const cases = [
+    [{ phase: "build-1" }, {}],
+    [{ phase: "build-1", ...failed }, {}],
+    [{ phase: "fix-1" }, failed],
+    [{ phase: "fix-1", ...failed }, { phase: "diagnose-fix-1", ...failed }],
+  ];
+  for (const [full, later] of cases) {
+    const w = destWorld({ runs: [attempt(7, "Tablet", [STAYS], full), diagnosis(7, "Tablet", [STAYS, TEMPORARY], later)] });
+    ok(gate(w, [], withNode));
+    assert.deepEqual(
+      ran(w).map((x) => x.tests),
+      [STAYS],
+      JSON.stringify([full, later]),
+    );
+  }
+});
+
+test("a deferred entry followed by a newer diagnose run keeps its tests in MILESTONE_TESTS", () => {
+  const w = destWorld({
+    runs: [attempt(7, "Tablet", [STAYS, KEEPS], { status: "deferred", exitCode: null, log: "" }), diagnosis(7, "Tablet", [TEMPORARY])],
+  });
+  ok(gate(w, [], withNode));
+  assert.deepEqual(
+    ran(w).map((x) => x.tests),
+    [`${KEEPS} ${STAYS}`],
+  );
+});
+
+test("an issue with diagnose runs alone gives the gate no selector, so its destination starts no command and the gate is n/a when no destination has one", () => {
+  const destinations = { Tablet: { cmd: TABLET }, Desktop: { cmd: DESKTOP } };
+  const only = [diagnosis(7, "Tablet", [TEMPORARY]), diagnosis(7, "Desktop", [TEMPORARY], { phase: "diagnose-fix-1" })];
+  const w = destWorld({ destinations, issues: [7, 9], runs: only });
+  assert.deepEqual(ok(gate(w, [], withNode)).gates[3], NA_DESTINATION);
+  assert.deepEqual(ran(w), []);
+  recordRuns(w, [...only, attempt(9, "Desktop", [STAYS])]);
+  assert.equal(ok(gate(w, [], withNode)).gates[3].command, JSON.stringify([["Desktop", DESKTOP, [STAYS]]]));
+  assert.deepEqual(
+    ran(w).map((x) => x.destination),
+    ["Desktop"],
+  );
+});
+
 test("the selectors of several issues are joined sorted and without repeats", () => {
   const w = destWorld({ issues: [7, 9], runs: [attempt(9, "Tablet", [KEEPS]), attempt(7, "Tablet", [STAYS, KEEPS, STAYS])] });
   const out = ok(gate(w, [], withNode));
@@ -1219,7 +1266,7 @@ test("an issue run with quickIssueGate absent or false runs e2e", () => {
 });
 
 test("an issue run with quickIssueGate true and no selector runs e2e, because a ui issue with no destination test would merge with no ui check", () => {
-  const records = { "no destinations.json": null, "only an unfolded issue": [attempt(8, "Tablet", [STAYS])], "only an unknown name": [attempt(7, "Phone", [STAYS])] };
+  const records = { "no destinations.json": null, "only an unfolded issue": [attempt(8, "Tablet", [STAYS])], "only an unknown name": [attempt(7, "Phone", [STAYS])], "only diagnose runs": [diagnosis(7, "Tablet", [TEMPORARY])] };
   for (const [name, runs] of Object.entries(records)) {
     const w = quickWorld(ISSUE_RUN, true, { runs });
     const out = ok(gate(w, [], withNode));

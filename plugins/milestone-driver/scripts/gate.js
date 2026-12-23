@@ -163,10 +163,10 @@ async function runGate(name, command, env, repo, folder, st, opts) {
 
 // ---- the destination gate
 
-// The newest full run of each folded issue for the destination, whatever its status, because a full run lists every test of the issue and a rerun only some, so an entry with `rerun` is skipped. Sorted by code unit so the text is the same on every machine.
+// The newest full run of each folded issue for the destination, whatever its status, because a full run lists every test of the issue and a rerun only some, so an entry with `rerun` is skipped. An entry of a `diagnose-` phase is skipped too, because a diagnosis can list a temporary test that it deletes, and one that finds no cause leaves that run the newest. Sorted by code unit so the text is the same on every machine.
 function selectorsOf(runs, folded, name) {
   const newest = new Map();
-  for (const r of runs) if (r.destination === name && folded.has(r.issue) && !r.rerun) newest.set(r.issue, r);
+  for (const r of runs) if (r.destination === name && folded.has(r.issue) && !r.rerun && !r.phase.startsWith("diagnose-")) newest.set(r.issue, r);
   return [...new Set([...newest.values()].flatMap((r) => r.tests))].sort();
 }
 

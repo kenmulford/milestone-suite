@@ -623,6 +623,38 @@ test("a rerun with a selector outside the newest full run of the issue and desti
   assert.equal(ok(await inproc(w, { phase: "build-2", tests: [TESTS[0]], rerun: true })).status, "pass");
 });
 
+const TEMPORARY = "UiTests/SheetTests/testTemporaryProbe";
+
+test("a rerun outside a diagnose phase is refused as one with no full run when the issue and destination have diagnose runs alone", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  seedRuns(w, [...seed(1, { phase: "diagnose-build-1" }), ...seed(1, { phase: "diagnose-fix-1", status: "pass", exitCode: 0 })]);
+  const line = /^--rerun needs a full run of issue 7 on Tablet first: run every test without --rerun$/;
+  for (const phase of ["build-1", "fix-1"]) await refusedRerun(w, { phase, tests: ONE }, line);
+  assert.equal(count(w, "t"), 0);
+});
+
+test("a rerun outside a diagnose phase takes the build or fix full run, though a diagnose run is newer", async () => {
+  for (const phase of ["build-1", "fix-1"]) {
+    const w = world();
+    profile(w, { Tablet: { cmd: counted(w, "t") } });
+    seedRuns(w, [...seed(1, { phase }), ...seed(1, { phase: `diagnose-${phase}`, tests: [TESTS[0], TEMPORARY] })]);
+    await refusedRerun(w, { phase, tests: [TEMPORARY] }, new RegExp(`^--rerun refused: ${TEMPORARY} is not in the newest full run of issue 7 on Tablet$`));
+    assert.equal(ok(await inproc(w, { phase, tests: ONE, rerun: true })).status, "pass");
+    assert.equal(count(w, "t"), 1);
+  }
+});
+
+test("a rerun inside a diagnose phase takes the newest full run of any phase, a diagnose one included", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  seedRuns(w, [...seed(1), ...seed(1, { phase: "diagnose-build-1", tests: [TEMPORARY] })]);
+  const line = new RegExp(`^--rerun refused: ${TESTS[1]} is not in the newest full run of issue 7 on Tablet$`);
+  for (const phase of ["diagnose-build-1", "diagnose-fix-1"]) await refusedRerun(w, { phase, tests: ONE }, line);
+  assert.equal(ok(await inproc(w, { phase: "diagnose-fix-1", tests: [TEMPORARY], rerun: true })).status, "pass");
+  assert.equal(count(w, "t"), 1);
+});
+
 test("a rerun counts toward the bound, and a build or fix phase with one run left refuses it while the line without --rerun runs", async () => {
   for (const phase of ["build-1", "fix-1"]) {
     const w = world();
