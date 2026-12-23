@@ -36,7 +36,7 @@ const DIGESTS = {
   "implementer.md": "ac5f9269240644ceec0595c8132e44c0ffc263719d378155021c5dd824c84e4a",
   "destination.md": "936f0a69b42a246f5ab8c175da306c47dd625fb2784de86c2ad84590a3a4eaf2",
   "diagnose.md": "17db8ab33a1faac5e6d738545c84e51b36f54139bd0b8598284e6416537df713",
-  "fix.md": "5f3f400b6c47d1f57e4ef70587f6d93d1763e2faef4eadb5bbba48675657e96e",
+  "fix.md": "dd3138300e13b31c7b1695ccdc93dfe97c62d02e835e39d04ed899e618f434cb",
 };
 
 for (const [name, digest] of Object.entries(DIGESTS)) {
@@ -334,6 +334,7 @@ test("fix.md opens with its heading and the sentence that reads diagnose.md for 
     "- When that test passes before any source change",
     "- In `Mode: fix`, an entry whose only fix breaks",
     "- An entry `gate-destination`",
+    "- An entry whose id is `check-unit`",
     "- An entry whose `source` is `criteria`",
     "- In `Mode: fix`, run only the test files",
     "A `Mode: fix` prompt with no `Engine:` line",
@@ -379,6 +380,16 @@ test("Mode: fix shows each must-fix review entry by a test before the source cha
   }
   assert.ok(read().includes("run only the unit test files the issue touches, with a timeout of 600000 ms"));
   assert.ok(read().includes("With `Tests at end: true` write the tests and run none."));
+});
+
+test("Mode: fix changes no source for a mid-build check that failed only for want of an untracked file, which its worktree never holds", () => {
+  const clauses = [
+    "An entry whose id is `check-unit` or `check-preflight` is a command that failed in a mid-build check, which runs in a worktree of tracked files only, so read its log before you change a file.",
+    "When the log shows that the command failed only because a file, tool or setting that git does not track is missing there, such as an ignored config file, a virtual environment or a generated file, change no source for the entry and add the commit-body line `Note: The mid-build <name> check lacks <what>, so no source changed.`, because the final gate runs the command where that file is, and a change made for the worktree alone would reach the run branch with no verify review.",
+    "With nothing to stage, commit with the empty-commit line of step 3.",
+  ];
+  for (const clause of clauses) moved(clause, "fix.md");
+  once(readCase("fix.md"), `\n- ${clauses.join(" ")}\n`);
 });
 
 test("Mode: fix runs a destination test of an issue with the list of its newest full run, so no earlier test drops out of the gate", () => {

@@ -6,7 +6,7 @@ const path = require("node:path");
 
 const { readConfig } = require("./read-config.js");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
-const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, DEFER_TO_CI, validDestinationRuns, isDiagnose, validFinish, openMustFix, readRunFile, readRunLog, issuesOf, verifyRef, runFolderOf } = require("./engine/state.js");
+const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, commandOf, validDestinationRuns, isDiagnose, validFinish, openMustFix, readRunFile, readRunLog, issuesOf, verifyRef, runFolderOf } = require("./engine/state.js");
 const { runGit } = require("../hooks/guard/profile.js");
 const { oneLine, isObject } = require("./shared/text.js");
 const { NOFOLLOW, lstatOrNull, readPlain, writeAtomic, plainFolder } = require("./shared/files.js");
@@ -167,13 +167,6 @@ async function runGate(name, command, env, cwd, log, st, opts, end) {
   } finally {
     fs.closeSync(fd);
   }
-}
-
-// contracts/driver.schema.json defines the github-ci value of preflightCmd as deferring to the pull request's own CI, so it is an unset key here and no other key has such a value.
-function commandOf(config, name) {
-  const set = config[COMMAND_KEY[name]];
-  if (typeof set !== "string" || set.trim() === "") return null;
-  return name === "preflight" && set.trim() === DEFER_TO_CI ? null : set;
 }
 
 // ---- the destination gate
@@ -353,7 +346,7 @@ function dropWorktree(repo, dir) {
   return lstatOrNull(dir) === null;
 }
 
-// runtimeDir refuses a link anywhere below the driver folder, and the worktree a killed check left can hold one, so that worktree goes first.
+// A killed check leaves its worktree and git's record of it, so every call removes them here.
 function openRunFolder(repo, run) {
   const left = path.join(runFolderOf(repo, run), CHECK_TREE);
   if (plainFolder(repo, left)) removeWorktree(repo, left);
@@ -406,7 +399,7 @@ async function checkCall(repo, run, config, env, opts, st) {
   if (commit === null) throw new Refusal(`${run} has no local branch`);
   const tree = treeOf(repo, commit);
   const issues = foldedIssues(repo, config, commit);
-  const commands = CHECKED.map((name) => [name, commandOf(config, name)]).filter(([, command]) => command !== null);
+  const commands = CHECKED.map((name) => [name, commandOf(config, COMMAND_KEY[name])]).filter(([, command]) => command !== null);
   const folder = openRunFolder(repo, run);
   const gates = commands.length === 0 ? [] : await runInWorktree(repo, run, folder, commands, commit, tree, env, opts, st);
   await readSignals();
@@ -437,7 +430,7 @@ async function gateCall(argv, opts, st) {
     // The first reading only made exit 3 come before any file; a waiting call may have been handed a new profile, so this reading decides.
     const config = readConfig(repo);
     const previous = readRunFile(repo, folder, "gates.json", validPrevious);
-    const commands = NAMES.map((name) => (name === "destination" ? null : commandOf(config, name)));
+    const commands = NAMES.map((name) => (name === "destination" ? null : commandOf(config, COMMAND_KEY[name])));
     let folded = null;
     const foldedOnce = () => (folded ??= foldedIssues(repo, config, `refs/heads/${run}`));
     // Read under the lock, because destination.js takes it to add a record. `command` holds each destination with its selectors, so a pass is reused only for the same ones.

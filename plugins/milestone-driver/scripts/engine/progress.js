@@ -17,7 +17,7 @@ const { parseWaves, capWaves, issueCount } = require("../../contracts/wave-summa
 const { flat, oneLine, isObject, stripBom } = require("../shared/text.js");
 const { StopError } = require("../shared/cli.js");
 const { plainFolder, readPlain, writeAtomic } = require("../shared/files.js");
-const { DEFER_TO_CI, ProbeError, RUN_BRANCH, branchRef, readRunLog, issuesOf, trailerIssues, readRunFile, runFolderOf } = require("./state.js");
+const { commandOf, ProbeError, RUN_BRANCH, branchRef, readRunLog, issuesOf, trailerIssues, readRunFile, runFolderOf } = require("./state.js");
 const { currentBranch } = require("./save.js");
 const { sleep } = require("./ci.js");
 const { FILE: OPTIONS, MAX_REASON } = require("./options.js");
@@ -346,13 +346,9 @@ function progress(repo, config, args, now) {
   return result;
 }
 
-const isCommand = (v) => typeof v === "string" && v.trim() !== "";
-
-// A command is set as gate.js commandOf reads it. A check.json that cannot be trusted covers no issue, because the worst result is one extra check.
+// A check.json that cannot be trusted covers no issue, because the worst result is one extra check.
 function checkDue(repo, config, run) {
-  const { testsAtEnd, unitTestCmd, preflightCmd } = config;
-  const preflight = isCommand(preflightCmd) && preflightCmd.trim() !== DEFER_TO_CI;
-  if (testsAtEnd !== true || !(isCommand(unitTestCmd) || preflight)) return false;
+  if (config.testsAtEnd !== true || ["unitTestCmd", "preflightCmd"].every((key) => commandOf(config, key) === null)) return false;
   const checked = new Set(readRunFile(repo, run.folder, CHECK, validCheck)?.issues);
   return [...run.trailers].filter((n) => !checked.has(n)).length >= CHECK_AT;
 }

@@ -15,6 +15,12 @@ const { folderName } = require("../shared/run-folder.js");
 const API = "repos/{owner}/{repo}/";
 // The preflightCmd value that leaves the decision to the pull request's own CI: gate.js skips the command, and ci.js leaves a pull request with no checks open.
 const DEFER_TO_CI = "github-ci";
+// The command a profile key holds, or null when it is unset: no string, a blank one or, for preflightCmd alone, DEFER_TO_CI.
+function commandOf(config, key) {
+  const set = config[key];
+  if (typeof set !== "string" || set.trim() === "") return null;
+  return key === "preflightCmd" && set.trim() === DEFER_TO_CI ? null : set;
+}
 const LOCK = "milestone-driver.lock";
 // The restated issue numbers of the run folder that no `finish.js update --record` has answered yet.
 const RESTATED = "restated.json";
@@ -884,6 +890,7 @@ module.exports = {
   API,
   LOGIN,
   DEFER_TO_CI,
+  commandOf,
   GATE_NAMES,
   GATE_STATUS,
   SELECTOR,
