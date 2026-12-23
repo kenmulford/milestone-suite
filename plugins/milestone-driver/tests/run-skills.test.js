@@ -735,8 +735,9 @@ test("triage, remediation, parking, label removal and build leave out the folded
   contains(itemOf(stepOf(M.body, 5), 5), ["that its `folded` does not list"]);
   contains(stepOf(M.body, 5), ["less each number its `folded` lists"]);
   const build = sectionOf(M.body, "Launch tables").split(/^(?=### )/m).find((p) => p.startsWith("### build\n"));
-  contains(build, ["each clean and advisory-only issue that `folded` does not list, as `{number, dependsOn, labels}`"]);
-  contains(TRIAGE, ["each issue of the first brief that its `folded` does not list, as `{number, labels}` as printed", "Keep `runFolder`, `files`, `issues`, `folded`, `edges` and `outside` from its output"]);
+  contains(build, ["each clean issue that `folded` does not list, as `{number, dependsOn, labels}`"]);
+  assert.ok(!/advisory/i.test(M.text), "triage returns no advisories, so the run names none");
+  contains(TRIAGE,["each issue of the first brief that its `folded` does not list, as `{number, labels}` as printed", "Keep `runFolder`, `files`, `issues`, `folded`, `edges` and `outside` from its output"]);
 });
 
 test("the criteria fix reads a fresh range, a range that is no longer empty gets a full review, and the redesign reads a fresh range.diff", () => {

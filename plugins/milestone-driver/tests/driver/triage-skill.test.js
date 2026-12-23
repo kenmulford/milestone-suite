@@ -18,7 +18,7 @@ const COMMENTS = path.join(PLUGIN, "contracts", "comments.json");
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to the skill fails this test until the new digest is recorded here.
 const SKILL_DIGEST =
-  "0db9b5987924d86c24c6efe19ebd2697815f5cb6f34650ff37c2230371d26ced";
+  "c764eee85af42e678b2e39a218e394ae3d77ea8b9d52ad0a9aadc51cc32b5d07";
 
 const skill = skillLines(SKILL_FILE);
 const { only, spansOf, argvOf } = skill;
@@ -302,6 +302,13 @@ test("the results rules define a surviving blocker from the row", () => {
   has("A row with status `blocked` and no surviving blocker is not blocked any more");
   has("With no `question` entry, each surviving blocker of the row the issue parks on is one line with its `toClear` as the question");
   has("A mixed result gets the Triage comment only. One comment is posted per result.");
+});
+
+test("the board states end at clean, and the skill names no advisory", () => {
+  has(
+    "The state of an issue on the board is the first that applies: held, outside, not triaged, parked, clean. `clean` is no surviving blocker.",
+  );
+  assert.equal(/advisor/i.test(text), false);
 });
 
 test("remediation, the feeder and the second triage follow the order of the run table", () => {

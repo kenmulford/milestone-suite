@@ -34,7 +34,7 @@ The run is the 17 steps of `solve-milestone`. Each step names what happens when 
 
 1. `engine.js state --start --lock` names the step the run enters at and takes the run lock. It stops with one line when another session holds the lock or a permission rule is missing.
 2. `engine.js begin` cuts the run branch at `origin/<integrationBranch>`, so a commit nobody pushed is not shipped. Tracked changes in the checkout stop the run, with the files named.
-3. `engine.js brief` writes the issues to the run folder and the `triage-issues` workflow triages them. The `triage-reviewer` agent finds blockers and advisories. When the process check is due, the audit runs beside it.
+3. `engine.js brief` writes the issues to the run folder and the `triage-issues` workflow triages them. The `triage-reviewer` agent finds blockers. When the process check is due, the audit runs beside it.
 4. The main session posts one Triage or Resolved comment per issue. A `blocker-resolver` agent answers a blocker from the record or returns the question with one default, and each blocked issue is remediated once by the feeder. Without the feeder the issue parks.
 5. A parked issue gets `needs decision`, one `🔴 Parked - ` comment and one red line with its question and default. Then `build` starts.
 6. `build` runs one implementer agent per clean issue, at the width the profile gives, an issue gets three tries, and a hook refusal of a git command ends the issue after that try. Each commit folds onto the run branch with one `Issue: #<n>` line.
