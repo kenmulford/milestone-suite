@@ -22,6 +22,7 @@
 //   round       fix and check mode only: the fix round, an integer from 1 to 99, because the implementer's phase is fix-<round> and the runner accepts fix-1 to fix-99
 //   engine      fix and check mode only: absolute path of scripts/engine.js, under the same rule as runner, because a group or check implementer types it to land its commit
 //   config      fix and check mode only: { parallel?, maxParallelWorkers?, unitTestCmd? } of the profile, which sets the width of the groups as it does for build
+//   rules       fix and check mode only: absolute path of the folder references/implementer/, under the same rule as runner, because each implementer prompt names the case files in it that apply
 // The list, the redesign and the paths are data: each enters a prompt only as one JSON line, with U+0085, U+2028 and U+2029 escaped, so no value can start a prompt line of its own.
 //
 // Returns {dispatched: false} when the list holds no entry or only nit entries, and then calls no agent.
@@ -175,6 +176,7 @@ function check(a) {
     if (!Array.isArray(a.destinations) || !a.destinations.every(isLine)) return 'args.destinations must be an array of non-empty single-line strings';
     if (!isRound(a.round)) return 'args.round must be an integer from 1 to 99';
     if (!isPath(a.engine)) return 'args.engine must be an absolute path on one line without a double quote, dollar sign or backtick';
+    if (!isPath(a.rules)) return 'args.rules must be an absolute path on one line without a double quote, dollar sign or backtick';
     const c = a.config;
     if (!isObject(c)) return 'args.config must be an object';
     if (c.parallel !== undefined && typeof c.parallel !== 'boolean') return 'args.config.parallel must be a boolean';
@@ -190,6 +192,8 @@ const allOpen = (list) => list.map((e) => ({ id: e.id, state: 'open' }));
 
 function fixPrompt(entries, redesign, extra) {
   const named = redesign.length > 0;
+  const folder = args.rules.replace(/[\\/]+$/, '');
+  const caseFiles = ['fix.md', ...(args.destinations.length > 0 ? ['destination.md'] : [])];
   return [
     `Fix the findings on the run branch ${args.run}.`,
     'Mode: fix',
@@ -198,6 +202,7 @@ function fixPrompt(entries, redesign, extra) {
     `Runner: ${args.runner}`,
     `Destinations: ${args.destinations.length > 0 ? data(args.destinations) : 'none'}`,
     `Phase: fix-${args.round}`,
+    `Case rules, read each with the Read tool before you change a file: ${data(caseFiles.map((name) => `${folder}/${name}`))}`,
     `Issue files: ${data(args.issues)}`,
     `List: ${data(entries)}`,
     ...(named ? [`Redesign: ${data(redesign)}`] : []),

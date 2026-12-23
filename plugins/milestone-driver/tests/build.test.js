@@ -11,6 +11,8 @@ const IMPLEMENTER = "milestone-driver:implementer";
 const RESOLVER = "milestone-driver:blocker-resolver";
 const KEYS = ["built", "parked", "failed", "held", "cuts", "halted", "error"];
 const CLOSING = "Think the problem through before you answer.";
+const RULES = "/plugin/references/implementer";
+const CASES = "Case rules, read each with the Read tool before you change a file: ";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -32,6 +34,7 @@ function base(over = {}) {
     runFolder: "/main/repo/.milestone-config/.runtime/driver/milestone-6-rewrite",
     engine: "/plugin/scripts/engine.js",
     runner: "/plugin/scripts/destination.js",
+    rules: RULES,
     config: { parallel: true, maxParallelWorkers: 4, domainSkills: [], nonNegotiables: [], projectPaths: [] },
     issues: [],
     open: [],
@@ -685,6 +688,14 @@ const BAD_ARGS = [
   ["args.runner", (a) => (a.runner = '/run/"x/destination.js')],
   ["args.runner", (a) => (a.runner = "/run/$HOME/destination.js")],
   ["args.runner", (a) => (a.runner = "/run/`id`/destination.js")],
+  ["args.rules", (a) => delete a.rules],
+  ["args.rules", (a) => (a.rules = 4)],
+  ["args.rules", (a) => (a.rules = "references/implementer")],
+  ["args.rules", (a) => (a.rules = "/plugin/references\n/implementer")],
+  ["args.rules", (a) => (a.rules = "/plugin/references\u2028implementer")],
+  ["args.rules", (a) => (a.rules = '/run/"x/implementer')],
+  ["args.rules", (a) => (a.rules = "/run/$HOME/implementer")],
+  ["args.rules", (a) => (a.rules = "/run/`id`/implementer")],
   ["args.config.testDestinations", (a) => (a.config.testDestinations = "Tablet")],
   ["args.config.testDestinations", (a) => (a.config.testDestinations = ["Tablet"])],
   ["args.config.testDestinations", (a) => (a.config.testDestinations = null)],
@@ -789,6 +800,62 @@ test("a profile without testDestinations, or with none in it, gives Destinations
     assert.ok(p.includes("Runner: /plugin/scripts/destination.js"));
     assert.ok(p.includes("Phase: build-1"));
   }
+});
+
+const casesOf = (...names) => `${CASES}${names.length > 0 ? JSON.stringify(names.map((n) => `${RULES}/${n}`)) : "none"}`;
+
+test("the Case rules line names destination.md for a destination and diagnose.md for a bug label, destination.md first, else none", async () => {
+  const cases = [
+    [TABLET, ["bug"], ["destination.md", "diagnose.md"]],
+    [TABLET, ["Bug"], ["destination.md", "diagnose.md"]],
+    [TABLET, [], ["destination.md"]],
+    [TABLET, ["bugfix"], ["destination.md"]],
+    [undefined, ["bug"], ["diagnose.md"]],
+    [{}, ["logic", "BUG"], ["diagnose.md"]],
+    [undefined, [], []],
+    [{}, ["logic", "debug"], []],
+  ];
+  for (const [testDestinations, labels, names] of cases) {
+    const config = testDestinations === undefined ? width(1) : { ...width(1), testDestinations };
+    const r = await go(base({ issues: [iss(1, [], labels)], config }), (e) => ok(e.issue));
+    assert.deepEqual(lineOf(r.seen[0].prompt, "Case rules"), [casesOf(...names)], JSON.stringify({ testDestinations, labels }));
+  }
+});
+
+test("every implementer prompt holds one Case rules line after the Issue file line, retries included, and the resolver prompt holds none", async () => {
+  const config = { ...width(1), testDestinations: TABLET };
+  const r = await go(base({ issues: [iss(1, [], ["bug", "risk:light"])], config }), (e) => {
+    if (e.kind === "resolve") return answer("a");
+    if (e.nth === 1) return ask(1, "q");
+    return e.nth === 2 ? bad(1, "red", sha(1)) : ok(1);
+  });
+  assert.deepEqual(r.seen.map((s) => `${s.kind}${s.nth}`), ["impl1", "resolve1", "impl2", "impl3"]);
+  for (const s of r.seen) {
+    const l = lines(s.prompt);
+    if (s.kind === "resolve") {
+      assert.deepEqual(lineOf(s.prompt, "Case rules"), []);
+      continue;
+    }
+    assert.deepEqual(lineOf(s.prompt, "Case rules"), [casesOf("destination.md", "diagnose.md")]);
+    assert.match(l[l.indexOf(casesOf("destination.md", "diagnose.md")) - 1], /^Issue file: /);
+  }
+});
+
+test("a rules path that ends in a separator gives paths with one separator before the file name", async () => {
+  const cases = [
+    [`${RULES}/`, RULES],
+    [`${RULES}//`, RULES],
+    ["C:\\plugin\\references\\implementer\\", "C:\\plugin\\references\\implementer"],
+  ];
+  for (const [rules, folder] of cases) {
+    const r = await go(base({ issues: [iss(1, [], ["bug"])], config: width(1), rules }), (e) => ok(e.issue));
+    assert.deepEqual(lineOf(r.seen[0].prompt, "Case rules"), [`${CASES}${JSON.stringify([`${folder}/diagnose.md`])}`], rules);
+  }
+});
+
+test("the header comment names rules among the args", () => {
+  const header = require("node:fs").readFileSync(SCRIPT, "utf8").split("\n").filter((l) => l.startsWith("//"));
+  assert.equal(header.filter((l) => l.startsWith("//   rules ")).length, 1);
 });
 
 test("a value from an agent or a label stays on one JSON line and no line of it starts a line of the prompt", async () => {

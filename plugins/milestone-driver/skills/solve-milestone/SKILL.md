@@ -354,14 +354,12 @@ A run continued at step 8, 10, 13 or 15 lacks the values below, each with the on
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" state --milestone "<milestone>" --repo "<root>"`
 
-- An entry at 8, 10, 13 or 15 first runs the read-config line, the `domainSkills` expansion and the `.project/` Glob of step 3, because the launch tables read their results and an entry skips steps 3 to 7.
-- An entry at 8, 10 or 15 moves no card at the start, because those entries skip steps 3 to 7.
+- An entry at 8, 10, 13 or 15 first runs the read-config line, the `domainSkills` expansion and the `.project/` Glob of step 3, because the launch tables read their results and an entry skips steps 3 to 7. An entry at 8, 10 or 15 moves no card at the start, because those entries skip steps 3 to 7.
 - An entry at 10 first runs the save line, the status line and the switch line of step 8, with the tracked-changes stop of that step, because the three lines are what puts the run branch under the working tree without carrying a person's changes, then the brief line of step 9 item 1, because the folded titles and the `issue-<n>.md` files come from it, then step 10. `<sha>` is the `commit` of `ready`, which the line below prints again, because it is safe to run twice.
 
   `node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" ready --run "<run branch>" --repo "<root>"`
 
-- An entry at 13 lacks `<pr>`, which the list line of step 12 prints, and `<sha>`, which is the `commit` of `<run folder>/finish.json`, read with the Read tool. An entry at 13 or 14 does not run `ready`, because it merges a moved integration branch and prints a commit that was never pushed.
-- `<round>` is the `round` of `<run folder>/finish.json`, read with the Read tool, and the next round is that number plus 1.
+- An entry at 13 lacks `<pr>`, which the list line of step 12 prints, and `<sha>`, which is the `commit` of `<run folder>/finish.json`, read with the Read tool. An entry at 13 or 14 does not run `ready`, because it merges a moved integration branch and prints a commit that was never pushed. `<round>` is the `round` of `<run folder>/finish.json`, read with the Read tool, and the next round is that number plus 1.
 - An entry at 15 uses the run branch and run folder of the merged pull request that `state` prints. `<pr>` is the merged one, which `close-out.md` names: ignore each with `isCrossRepository` true, as step 12 does, and the first left is `<pr>`.
 
   `gh pr list --state merged --head "<run branch>" --base "<integrationBranch>" --limit 100 --json number,isCrossRepository`
@@ -381,6 +379,7 @@ Call the Workflow tool with the workflow `milestone-driver:<name>` and one `args
 | `runFolder` | `<run folder>` |
 | `engine` | `${CLAUDE_PLUGIN_ROOT}/scripts/engine.js`, as an absolute path |
 | `runner` | `${CLAUDE_PLUGIN_ROOT}/scripts/destination.js`, as an absolute path |
+| `rules` | `${CLAUDE_PLUGIN_ROOT}/references/implementer`, as an absolute path |
 | `config` | the output of `read-config.js` with `projectPaths` set, `domainSkills` expanded to exact names, and `nonNegotiables` `[]` when absent |
 | `issues` | each clean and advisory-only issue that `folded` does not list, as `{number, dependsOn, labels}`, with the `dependsOn` of its triage row and `risk:<risk>` of that row added to `labels` when it holds no risk label and the risk is `heavy` or `light` |
 | `open` | the numbers of `issues` of the latest brief |
@@ -419,6 +418,7 @@ Call the Workflow tool with the workflow `milestone-driver:<name>` and one `args
 | `destinations` | the keys of `testDestinations` or `[]` |
 | `round` | `<k>` |
 | `engine` | `${CLAUDE_PLUGIN_ROOT}/scripts/engine.js`, as an absolute path |
+| `rules` | `${CLAUDE_PLUGIN_ROOT}/references/implementer`, as an absolute path |
 | `config` | the output of `read-config.js` |
 
 ## Red lines

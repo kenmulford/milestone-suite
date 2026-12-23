@@ -18,6 +18,8 @@ const SHA = "a".repeat(40);
 const RANGE = `origin/develop...${RUN}`;
 const RUNNER = "/plugin/scripts/destination.js";
 const ENGINE = "/plugin/scripts/engine.js";
+const RULES = "/plugin/references/implementer";
+const CASES = "Case rules, read each with the Read tool before you change a file: ";
 
 const entry = (id, over = {}) => ({
   id,
@@ -45,6 +47,7 @@ const baseArgs = (over = {}) => ({
   destinations: ["Tablet"],
   round: 2,
   engine: ENGINE,
+  rules: RULES,
   config: { parallel: true, maxParallelWorkers: 4 },
   ...over,
 });
@@ -121,6 +124,66 @@ test("fix: with no destination the prompt holds Destinations: none and still hol
   assert.ok(!lines.some((l) => l.startsWith("Destinations: [")));
 });
 
+const caseLines = (prompt) => promptLines(prompt).filter((l) => l.startsWith("Case rules"));
+const casesOf = (...names) => `${CASES}${JSON.stringify(names.map((n) => `${RULES}/${n}`))}`;
+
+test("fix: the single implementer prompt names fix.md and then destination.md on one line after the Phase line, and fix.md alone with no destination", async () => {
+  for (const [over, names] of [[{}, ["fix.md", "destination.md"]], [{ destinations: [] }, ["fix.md"]]]) {
+    const { calls } = await go(over);
+    const [call] = byType(calls, IMPLEMENTER);
+    assert.deepEqual(caseLines(call.args[0]), [casesOf(...names)]);
+    const lines = promptLines(call.args[0]);
+    assert.equal(lines[lines.indexOf("Phase: fix-2") + 1], casesOf(...names));
+  }
+});
+
+test("fix: each group prompt and the check prompt hold one Case rules line, and destination.md is named only with a destination", async () => {
+  for (const [destinations, names] of [[["Tablet"], ["fix.md", "destination.md"]], [[], ["fix.md"]]]) {
+    const long = await goLong(LONG, { over: { destinations } });
+    const groups = groupCalls(long.calls);
+    assert.equal(groups.length, 9);
+    for (const call of groups) assert.deepEqual(caseLines(call.args[0]), [casesOf(...names)]);
+    const check = await goCheck({ destinations });
+    assert.deepEqual(caseLines(byType(check.calls, IMPLEMENTER)[0].args[0]), [casesOf(...names)]);
+  }
+});
+
+test("fix: the planner and reviewer prompts hold no Case rules line", async () => {
+  const fixRun = await go();
+  const redesignRun = await go({ mode: "redesign" });
+  const long = await goLong(LONG);
+  const calls = [...byType(fixRun.calls, REVIEWER), ...byType(redesignRun.calls, PLANNER), ...byType(long.calls, PLANNER), ...byType(long.calls, REVIEWER)];
+  assert.equal(calls.length, 4);
+  for (const call of calls) assert.deepEqual(caseLines(call.args[0]), []);
+});
+
+test("fix: a rules path that ends in a separator gives paths with one separator before the file name", async () => {
+  const cases = [
+    [`${RULES}/`, RULES],
+    [`${RULES}//`, RULES],
+    ["C:\\plugin\\references\\implementer\\", "C:\\plugin\\references\\implementer"],
+  ];
+  for (const [rules, folder] of cases) {
+    const { calls } = await go({ rules, destinations: [] });
+    assert.deepEqual(caseLines(byType(calls, IMPLEMENTER)[0].args[0]), [`${CASES}${JSON.stringify([`${folder}/fix.md`])}`], rules);
+  }
+});
+
+test("fix: a missing, relative or unsafe rules returns {error} naming it in fix and check mode, also for a nit-only list, and no agent is called", async () => {
+  const nit = [entry("a", { severity: "nit", mustFix: false })];
+  const values = [undefined, null, 3, "", " ", "references/implementer", "./implementer", "C:", '/plugin/"x"', "/plugin/$HOME", "/plugin/`x`", ...control.map((c) => `/plugin/${c}`)];
+  for (const rules of values) {
+    for (const list of [LIST, nit]) {
+      for (const run of [go, goCheck]) {
+        const { result, calls } = await run({ rules, list });
+        assert.deepEqual(Object.keys(result), ["error"], String(rules));
+        assert.match(result.error, /\bargs\.rules\b/);
+        assert.equal(agents(calls).length, 0);
+      }
+    }
+  }
+});
+
 test("fix: the runner, the destinations and the phase are in the implementer prompt only", async () => {
   const { calls } = await go();
   for (const prompt of [byType(calls, REVIEWER)[0].args[0], byType((await go({ mode: "redesign" })).calls, PLANNER)[0].args[0]]) {
@@ -157,8 +220,8 @@ test("fix: a runner path of a drive letter or a UNC share, the empty destination
   }
 });
 
-test("redesign: none of runner, destinations and round is needed, and the planner prompt is the same with or without them", async () => {
-  const without = await go({ mode: "redesign", runner: undefined, destinations: undefined, round: undefined });
+test("redesign: none of runner, destinations, round and rules is needed, and the planner prompt is the same with or without them", async () => {
+  const without = await go({ mode: "redesign", runner: undefined, destinations: undefined, round: undefined, rules: undefined });
   assert.ok(!("error" in without.result), without.result.error);
   const withThem = await go({ mode: "redesign" });
   const [a] = byType(without.calls, PLANNER);
@@ -167,7 +230,7 @@ test("redesign: none of runner, destinations and round is needed, and the planne
   assert.ok(!promptLines(a.args[0]).some((l) => /^(?:Runner|Destinations|Phase):/.test(l)));
   assert.deepEqual(without.result, { dispatched: true, ran: true, redesign: REDESIGN });
   const absent = baseArgs({ mode: "redesign" });
-  for (const key of ["runner", "destinations", "round"]) delete absent[key];
+  for (const key of ["runner", "destinations", "round", "rules"]) delete absent[key];
   const { result } = await runWorkflow(SCRIPT, { args: absent, agent: respond() });
   assert.ok(!("error" in result), result.error);
 });
@@ -617,6 +680,7 @@ const BAD_ARGS = [
   ...field("round", [undefined, 0, -1, 100, 1.5, "2", null, true]),
   ...field("engine", [undefined, 3, "", "engine.js", '/a"b', "/a$b", "/a`b", ...control.map((c) => `/plugin/${c}`)]),
   ...field("config", [undefined, null, "x", [], 1, { parallel: "true" }, { maxParallelWorkers: "4" }, { unitTestCmd: 1 }]),
+  ...field("rules", [undefined, 3, "", "implementer", '/a"b', "/a$b", "/a`b", ...control.map((c) => `/plugin/${c}`)]),
 ];
 
 test("a missing or wrong-typed arg returns {error} naming it, and no agent is called", async () => {
@@ -704,7 +768,7 @@ test("a list, redesign or text value never starts a prompt line of its own and n
   const fixRun = await go({ list, ...ranges }, { verify });
   const redesignRun = await go({ mode: "redesign", list, ...ranges }, { planner: { redesign } });
   const prompts = [
-    [byType(fixRun.calls, IMPLEMENTER)[0].args[0], 15],
+    [byType(fixRun.calls, IMPLEMENTER)[0].args[0], 16],
     [byType(fixRun.calls, REVIEWER)[0].args[0], 9],
     [byType(redesignRun.calls, PLANNER)[0].args[0], 6],
   ];
@@ -808,10 +872,10 @@ test("the file opens with its meta literal, is LF only, calls neither Date.now n
   assert.ok(!/[–—]/.test(text));
   const top = text.slice(0, text.indexOf("export const meta"));
   assert.ok(top.split("\n").some((l) => l.startsWith("// answers holds") && l.includes('"decision"')));
-  for (const word of ["run", "runFolder", "mode", "list", "issues", "range", "redesign", "runner", "destinations", "round", "engine", "config", "{dispatched, ran, verified, answers, introduced}", "{dispatched, ran, redesign}", "{dispatched, ran}", "{dispatched: false}", "{error}"]) {
+  for (const word of ["run", "runFolder", "mode", "list", "issues", "range", "redesign", "runner", "destinations", "round", "engine", "config", "rules", "{dispatched, ran, verified, answers, introduced}", "{dispatched, ran, redesign}", "{dispatched, ran}", "{dispatched: false}", "{error}"]) {
     assert.ok(top.includes(word), word);
   }
-  for (const name of ["mode", "runner", "destinations", "round", "engine", "config"]) {
+  for (const name of ["mode", "runner", "destinations", "round", "engine", "config", "rules"]) {
     assert.match(top.split("\n").find((l) => l.startsWith(`//   ${name} `)), /check/, name);
   }
   assert.match(text.match(/description: '([^']*)'/)[1], /check mode/);
@@ -1133,7 +1197,7 @@ test("check: a list with no entry or only nit entries calls no agent and returns
 });
 
 test("check: a missing or mistyped arg returns {error} naming it, as in fix mode, and no agent is called", async () => {
-  const names = ["run", "runFolder", "list", "issues", "runner", "destinations", "round", "engine", "config"];
+  const names = ["run", "runFolder", "list", "issues", "runner", "destinations", "round", "engine", "config", "rules"];
   const cases = BAD_ARGS.filter(([, name]) => names.includes(name)).map(([over, name]) => [checkArgs(over), name]);
   for (const name of names) {
     const absent = checkArgs();

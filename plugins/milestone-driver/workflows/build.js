@@ -6,6 +6,7 @@
 //   runFolder       absolute path of the folder that holds issue-<n>.md
 //   engine          absolute path of scripts/engine.js
 //   runner          absolute path of scripts/destination.js; it enters as an argument because a workflow script has no filesystem
+//   rules           absolute path of the folder references/implementer/; each implementer prompt names the case files in it that apply
 //   config          { parallel?, maxParallelWorkers?, unitTestCmd?, testsAtEnd?, testDestinations?, domainSkills, nonNegotiables, projectPaths }
 //   issues          [{ number, dependsOn: [n], labels: [string] }], the issues to build; numbers unique, none of them in folded
 //   open            positive integers, the issues that are open
@@ -109,6 +110,7 @@ function check(a) {
   if (!isPath(a.runFolder)) return 'args.runFolder must be an absolute path on one line without a double quote, dollar sign or backtick';
   if (!isPath(a.engine)) return 'args.engine must be an absolute path on one line without a double quote, dollar sign or backtick';
   if (!isPath(a.runner)) return 'args.runner must be an absolute path on one line without a double quote, dollar sign or backtick';
+  if (!isPath(a.rules)) return 'args.rules must be an absolute path on one line without a double quote, dollar sign or backtick';
   const c = a.config;
   if (!isObject(c)) return 'args.config must be an object';
   if (c.parallel !== undefined && typeof c.parallel !== 'boolean') return 'args.config.parallel must be a boolean';
@@ -320,6 +322,8 @@ async function run() {
   const byNumber = new Map(states.map((s) => [s.number, s]));
   const runFolder = args.runFolder.replace(/[\\/]+$/, '');
   const issueFile = (n) => `${runFolder}/issue-${n}.md`;
+  const rulesFolder = args.rules.replace(/[\\/]+$/, '');
+  const destinations = Object.keys(config.testDestinations ?? {});
 
   const header = (n) => [
     `Domain skills, invoke each with the Skill tool before you read any file: ${list(config.domainSkills)}`,
@@ -329,6 +333,11 @@ async function run() {
   ];
 
   function implementerPrompt(s) {
+    // GitHub label names are case-insensitive, so Bug and Risk:Light are the same labels as bug and risk:light.
+    const has = (name) => s.labels.some((l) => l.toLowerCase() === name);
+    const caseFiles = [];
+    if (destinations.length > 0) caseFiles.push('destination.md');
+    if (has('bug')) caseFiles.push('diagnose.md');
     const lines = [
       `Build issue #${s.number}.`,
       `Run branch: ${args.runBranch}`,
@@ -337,15 +346,15 @@ async function run() {
       `Tests at end: ${config.testsAtEnd === true}`,
       `Try: ${s.tries + 1} of ${TRIES}`,
       `Runner: ${args.runner}`,
-      `Destinations: ${list(Object.keys(config.testDestinations ?? {}))}`,
+      `Destinations: ${list(destinations)}`,
       `Phase: build-${s.tries + 1}`,
       ...header(s.number),
+      `Case rules, read each with the Read tool before you change a file: ${list(caseFiles.map((name) => `${rulesFolder}/${name}`))}`,
     ];
-    // GitHub label names are case-insensitive, so Risk:Light is the same label.
-    if (s.labels.some((l) => l.toLowerCase() === 'risk:light')) {
+    if (has('risk:light')) {
       // The build holds no issue body, so a bug keeps the red run unless its file proves the cause: step 1 of the Diagnose section starts from that run.
       lines.push(
-        s.labels.some((l) => l.toLowerCase() === 'bug')
+        has('bug')
           ? 'This issue is risk:light and a bug: skip the failing-test-first step only when its issue file holds a proven Cause: line, because an unproven bug is diagnosed from its red run, and record in the commit body how you verified the change.'
           : 'This issue is risk:light: skip the failing-test-first step and record in the commit body how you verified the change.',
       );
