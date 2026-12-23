@@ -33,3 +33,9 @@ Commit subjects are one imperative sentence ("Guards read the profile of the sta
 ## Versioning
 Decide whether the project uses semantic versioning, where the version lives, and when it is bumped.
 Each plugin is semver, with `version` in its `plugin.json` and an entry in its own `CHANGELOG.md`, tagged `<plugin>--vX.Y.Z`. The last issue of a milestone that changes a plugin bumps that plugin's version, because an installed plugin only updates when its version changes. The marketplace repo itself carries no version.
+
+## Agent frontmatter
+
+> Every agent sets maxTurns in its frontmatter, so each agent run has a turn limit.
+
+plugins/milestone-feeder/agents/remediator.md (maxTurns: 40)
