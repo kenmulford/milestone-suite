@@ -223,7 +223,7 @@ test("the fixed red lines are exactly the listed ones, byte for byte, and no oth
     const spans = new Set(spansOf(body));
     for (const line of body.split("\n")) if (line.trimStart().startsWith(RED)) assert.ok(spans.has(line.trim().slice(1, -1)) && line.trim().startsWith("`"), `a line starts with the marker: ${line}`);
   }
-  assert.deepEqual(redLines(I.body), ["\u{1F534} Usage: /milestone-driver:solve-issue <n> [--until pr]. Any agent or person may set an option."]);
+  assert.deepEqual(redLines(I.body), ["\u{1F534} Usage: /milestone-driver:solve-issue <n> [--until pr] [--light]. Any agent or person may set an option."]);
   assert.ok(read(path.join(PLUGIN, "scripts", "engine", "fold.js")).includes("halted before the PR (cap spent): ${items}"));
   assert.ok(read(path.join(PLUGIN, "workflows", "build.js")).includes("Build halted: three null returns in a row, last issue #${s.number}"));
 });
@@ -1300,7 +1300,8 @@ const OPTIONS_FILE = path.join(PLUGIN, "skills", "solve-milestone", "references"
 const OPTIONS_REF = "${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-options.md";
 const STATE_LINE = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" state --start --lock --milestone "<milestone>" --repo "<root>"';
 const OPTIONS_PLAIN = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" options --run "<run branch>" --repo "<root>"';
-const OPTIONS_FLAGGED = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" options --run "<run branch>" --until pr --keep-open --reason-file "<run folder>/options-reason.txt" --repo "<root>"';
+const OPTIONS_FLAGGED = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" options --run "<run branch>" --until pr --keep-open --light --reason-file "<run folder>/options-reason.txt" --repo "<root>"';
+const LIGHT_FINISH = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/finish.js" light --run "<run branch>" --repo "<root>"';
 const NO_REASON = "Typed on the command, with no reason given.";
 const EPIC_REFUSAL = "\u{1F534} #<n> is labeled md-epic, so it takes no option.";
 const O = fs.existsSync(OPTIONS_FILE) ? read(OPTIONS_FILE) : "";
@@ -1309,7 +1310,7 @@ const optionsSection = (name) => {
   return sectionOf(O, name);
 };
 
-test("run-options.md is a new reference file with the sections Arguments, Epic parents, The options line and Stop at the pull request, in plain UTF-8 with LF ends and no em dash, and SKILL.md holds no copy of its flagged line", () => {
+test("run-options.md is a new reference file with the sections Arguments, Epic parents, The options line, Stop at the pull request and Light path, in plain UTF-8 with LF ends and no em dash, and SKILL.md holds no copy of its flagged line or its light line", () => {
   assert.ok(fs.existsSync(OPTIONS_FILE), "references/run-options.md exists");
   const raw = fs.readFileSync(OPTIONS_FILE);
   assert.notEqual(raw[0], 0xef, "a BOM");
@@ -1317,12 +1318,13 @@ test("run-options.md is a new reference file with the sections Arguments, Epic p
   assert.ok(raw.toString("utf8").endsWith("\n"), "a final line feed");
   assert.ok(!raw.toString("utf8").includes("\u2014"), "an em dash");
   assert.ok(!fs.existsSync(path.join(PLUGIN, "skills", "solve-milestone", "run-options.md")), "run-options.md is not beside SKILL.md");
-  assert.deepEqual(O.split("\n").filter((l) => l.startsWith("## ")), ["## Arguments", "## Epic parents", "## The options line", "## Stop at the pull request"]);
-  assert.deepEqual(spansOf(O), [EPIC_REFUSAL, OPTIONS_FLAGGED]);
+  assert.deepEqual(O.split("\n").filter((l) => l.startsWith("## ")), ["## Arguments", "## Epic parents", "## The options line", "## Stop at the pull request", "## Light path"]);
+  assert.deepEqual(spansOf(O), [EPIC_REFUSAL, OPTIONS_FLAGGED, LIGHT_FINISH]);
   assert.ok(!spansOf(M.body).includes(OPTIONS_FLAGGED), "SKILL.md holds the flagged line");
+  assert.ok(!spansOf(M.body).includes(LIGHT_FINISH), "SKILL.md holds the light line");
 });
 
-test("the options line with no flag records a default run, and the flagged line records until pr, keepOpen and the reason of the file", () => {
+test("the options line with no flag records a default run, and the flagged line records until pr, keepOpen, light and the reason of the file", () => {
   const repo = newRepo();
   const folder = path.join(repo.root, ".milestone-config", ".runtime", "driver", "milestone-6-x");
   const values = { "run branch": "milestone-6-x", "run folder": folder, root: repo.root };
@@ -1338,17 +1340,17 @@ test("the options line with no flag records a default run, and the flagged line 
   fs.writeFileSync(path.join(folder, "options-reason.txt"), `${NO_REASON}\n`);
   const flagged = go(flaggedLine);
   assert.equal(flagged.status, 0, flagged.stdout + flagged.stderr);
-  assert.deepEqual(saved(), { light: false, until: "pr", keepOpen: true, reason: NO_REASON });
+  assert.deepEqual(saved(), { light: true, until: "pr", keepOpen: true, reason: NO_REASON });
   const unknown = go(`${flaggedLine} --zzz`);
   assert.notEqual(unknown.status, 0);
   assert.match(unknown.stdout, /unknown flag --zzz/);
 });
 
-test("run-options.md splits the argument at the first word that starts with two hyphens, lists the two options and ends every other form at the usage line with no run lock", () => {
+test("run-options.md splits the argument at the first word that starts with two hyphens, lists the three options and ends every other form at the usage line with no run lock", () => {
   contains(optionsSection("Arguments"), [
     "is the text before the first word that starts with `--`, so a title that holds such a word is run by its number",
-    "in any order: `--until` followed by `pr`, and, on `solve-milestone` only, `--keep-open`",
-    "any other word there, `--until=pr` included, an option given twice, `--until` with no value or a value other than `pr`, `--keep-open` on `solve-issue`, and options with no argument before them",
+    "in any order: `--until` followed by `pr`, `--keep-open`, which only `solve-milestone` takes, and `--light`, which only `solve-issue` takes and which has no value",
+    "any other word there, `--until=pr` included, an option given twice, `--until` with no value or a value other than `pr`, `--keep-open` on `solve-issue`, `--light` on `solve-milestone`, and options with no argument before them",
     "The usage line of the skill's `## Red lines`",
     "It ends the run before step 1, with no run lock.",
     "the epic lookup and the title reads take it without its options",
@@ -1366,14 +1368,15 @@ test("an epic parent takes no option: run-options.md holds the red line, item 1 
   assert.equal(redLines(I.body).length, 1);
 });
 
-test("each description says that any agent or person may set the options and names them, and only solve-milestone names --keep-open", () => {
+test("each description says that any agent or person may set the options and names them, and only solve-milestone names --keep-open and only solve-issue names --light", () => {
   const of = (file) => file.front.split("\n").find((l) => l.startsWith("description: "));
   contains(of(M), ["Any agent or person may set its options", "--until pr", "--keep-open"]);
-  contains(of(I), ["Any agent or person may set its option", "--until pr"]);
+  contains(of(I), ["Any agent or person may set its options", "--until pr", "--light for work judged small"]);
   assert.ok(!of(I).includes("--keep-open"));
+  assert.ok(!of(M).includes("--light"));
   // A colon and a space would end a plain YAML scalar.
   for (const file of [M, I]) assert.ok(!of(file).slice("description: ".length).includes(": "), of(file));
-  contains(sectionOf(I.body, "Differences"), ["`--until pr` is its one option"]);
+  contains(sectionOf(I.body, "Differences"), ["its options are `--until pr` and `--light`, which stand after it in either order"]);
 });
 
 test("step 1 holds the options line once, after the state line, step 2 runs it after begin, a second entry at 15 runs it again and a non-zero exit ends the run", () => {
@@ -1436,4 +1439,91 @@ test("the README describes both options, and its step 15 item says that --keep-o
   ]);
   const fifteen = does.split("\n").find((l) => l.startsWith("15. "));
   assert.ok(fifteen.includes("`--keep-open` leaves the milestone open and the card in its list"), fifteen);
+});
+
+const TRIAGE_REF = "${CLAUDE_PLUGIN_ROOT}/skills/triage/SKILL.md";
+
+test("run-options.md Light path says who takes it, when light is read and that the run never sizes the diff or moves itself", () => {
+  contains(optionsSection("Light path"), [
+    "`solve-issue` takes this path when `light` of `<run folder>/options.json` is `true`.",
+    "The run reads that value with the Read tool before step 3 and before each pass of step 9, and again after compaction",
+    "With `light` false, or with no `options.json`, it follows the 17 steps as they are.",
+    "the run checks neither the size of the diff nor what it touches and never moves itself to the full path",
+  ]);
+});
+
+test("Light path steps 3 and 4 run the profile reads and one brief with no triage, audit, comment or remediation, and keep the folded and empty-list rules", () => {
+  contains(optionsSection("Light path"), [
+    "Steps 3 and 4 run only the read-config line of step 3 of `solve-milestone`, the `domainSkills` expansion and the `.project/**/*.md` Glob of the Profile step",
+    TRIAGE_REF,
+    "and the brief line of step 3, once",
+    "The run launches no `triage-issues`, runs no process audit, posts no Triage or Resolved comment and calls no `milestone-feeder:remediate`",
+    "`build` refuses a `config` with no `projectPaths`",
+    "keep `issues`, `folded`, `edges` and `outside` and ignore `changed`",
+    "A `folded` of `[]` still writes `folded: none` into the step 1 task item",
+    "`Nothing to triage: <target> has no open issue.`",
+  ]);
+});
+
+test("Light path step 5 parks an outside issue, holds a waiting or changed one, builds a labeled one and adds no risk label", () => {
+  contains(optionsSection("Light path"), [
+    "At step 5 an issue that neither `folded` nor `outside` lists counts as clean, for the label removal and for the launch",
+    "an issue whose labels hold `needs decision`, `needs design` or `blocked`, and that no rule here parks or holds, is built, and each of those labels comes off as on a full run",
+    "An issue that `outside` lists parks with the question `Opened by <login>, who has no write access. Build it as written?`, the default `it stays parked until an account with write access edits it or comments` and the source `triage`",
+    "An issue that waits on a dependency that is not closed, or that step 5 finds in `changed`, is held with the notice of a full run",
+    "An issue that `folded` lists is built already, so no build starts, steps 6 and 7 are marked skipped and the run goes on at step 8",
+    "`build` gets the issue with `dependsOn` `[]` and its own labels, with no `risk:` label added",
+    "A question from the implementer that `build` returns in `parked` parks the issue, and step 7 raises it with its question and default",
+    "No triage or remediation follows, because no triage answered it before",
+  ]);
+  // The question and default are those of the triage file, so a parked comment reads the same on both paths.
+  contains(TRIAGE, ["`Opened by <login>, who has no write access. Build it as written?`", "`it stays parked until an account with write access edits it or comments`"]);
+});
+
+test("Light path step 9 runs gate.js and finish.js light in place of review on every pass, and keeps the fix loop and the ship steps", () => {
+  const light = optionsSection("Light path");
+  contains(light, [
+    "Each pass through step 9 runs `gate.js` and launches no `review`",
+    "an entry at step 8 or 10, a `ship` result with `next` `step9` and the return of item 9 to item 1",
+    "so `unitTestCmd`, `preflightCmd` and the destination tests run as on a full run",
+    "After the gate ends, or right after the range line on an empty range, the line below takes the place of item 4, the `finish.js write` line of round 1",
+    "A `finish.js light` call that exits non-zero prints one red line holding its text, and the run ends with nothing pushed",
+    "Items 5 to 9 of step 9 stand, so a failed gate, a merge conflict and a red `ci` go through the fix loop of a full run, with the verify review of `fix` and the same bound and halt line",
+    "push, pull request, CI wait, merge and close-out are those of a full run",
+    "The pull request body and the final board show the notice `Light run: <reason>. No triage, code review or full test suite ran.`",
+  ]);
+  ascending(light, ["Each pass through step 9", `\`${LIGHT_FINISH}\``, "Items 5 to 9 of step 9 stand"]);
+  assert.ok(read(path.join(PLUGIN, "scripts", "finish.js")).includes("`Light run: ${options.reason}. No triage, code review or full test suite ran.`"));
+});
+
+test("the finish.js light line passes only flags its script knows and --repo \"<root>\"", () => {
+  const line = spansOf(O).find((l) => l.includes(" light --run "));
+  assert.ok(line, "the light line is written in run-options.md");
+  assert.ok(line.includes('--repo "<root>"'), line);
+  const out = runLine(`${line} --zzz`, { "run branch": "issue/1-x", root: ROOT }, { cwd: ROOT, env: process.env, pluginRoot: PLUGIN });
+  assert.notEqual(out.status, 0, line);
+  assert.match(out.stdout + out.stderr, /unknown (flag|argument) --zzz/, `${line} -> ${out.stdout}${out.stderr}`);
+});
+
+test("solve-issue sends a light run to Light path in one bullet before the board bullet, and triages only with light false", () => {
+  const bullets = sectionOf(I.body, "Differences").split("\n").filter((l) => l.startsWith("- "));
+  const light = bullets.filter((l) => l.includes("## Light path"));
+  assert.equal(light.length, 1);
+  contains(light[0], [
+    "Before step 3, before each pass of step 9 and after compaction, read `light` of `<run folder>/options.json` with the Read tool.",
+    "With `light` true, steps 3, 4, 5 and 9 follow `## Light path` of",
+    OPTIONS_REF,
+  ]);
+  assert.ok(bullets.indexOf(light[0]) < bullets.findIndex((b) => b.startsWith("- The board lists the one issue")), "before the board bullet");
+  assert.ok(bullets.some((b) => b.startsWith("- With `light` false, steps 3 and 4 triage the one issue.")), "the triage bullet applies only with light false");
+});
+
+test("the README describes the light path in What a run does", () => {
+  contains(sectionOf(read(path.join(PLUGIN, "README.md")), "What a run does"), [
+    "`solve-issue` takes `--until pr` and `--light`",
+    "`/milestone-driver:solve-issue <n> --light` is for work that an agent or person judges small.",
+    "with no triage, no code review and no `e2eTestCmd` run",
+    "while `unitTestCmd`, `preflightCmd` and the destination tests run as on a full run",
+    "`Light run: <reason>. No triage, code review or full test suite ran.`",
+  ]);
 });

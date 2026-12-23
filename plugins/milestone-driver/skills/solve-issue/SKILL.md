@@ -1,6 +1,6 @@
 ---
 name: solve-issue
-description: This skill should be used when the user types "/milestone-driver:solve-issue <n>" or asks to "solve, fix or drive an issue autonomously". It drives one GitHub issue from triage to a merged pull request with nobody present, by the steps of solve-milestone with a list of one issue. Any agent or person may set its option, --until pr to stop at the open pull request. Needs auto mode.
+description: This skill should be used when the user types "/milestone-driver:solve-issue <n>" or asks to "solve, fix or drive an issue autonomously". It drives one GitHub issue from triage to a merged pull request with nobody present, by the steps of solve-milestone with a list of one issue. Any agent or person may set its options, --until pr to stop at the open pull request and --light for work judged small, with no triage, code review or end-to-end test suite. Needs auto mode.
 ---
 
 # solve-issue
@@ -9,7 +9,7 @@ description: This skill should be used when the user types "/milestone-driver:so
 
 ## Differences
 
-- The argument is `<n>`, an issue number that matches `^[1-9][0-9]*$`, and `--until pr` is its one option. No argument or any other text is the usage line, and `<milestone>` does not exist. The usage line, the title line, the run branch check and the integration branch check end the run by the end rule.
+- The argument is `<n>`, an issue number that matches `^[1-9][0-9]*$`, and its options are `--until pr` and `--light`, which stand after it in either order. No argument or any other text is the usage line, and `<milestone>` does not exist. The usage line, the title line, the run branch check and the integration branch check end the run by the end rule.
 - The list is the one issue, so the run is a list of one issue at width 1. The run branch is `issue/<n>-<slug>` and the run folder is `.milestone-config/.runtime/driver/` with that name and each `/` written `-`, as `state` and `begin` print them.
 - `<issue>` is `<n>`, the issue of this run. Close-out step 1 reads its state with the `<issue>` line of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/close-out.md`, and the close-out makes no milestone call. Trello ends at its first step with `Trello: card skipped - no milestone`.
 - No start section of `trello.md` runs at step 5 and nothing is printed for it, because the close-out already prints `Trello: card skipped - no milestone`.
@@ -17,7 +17,8 @@ description: This skill should be used when the user types "/milestone-driver:so
 - `<title>` is the title of the issue, read with the line of the Values section below and used as in step 12 of the table. The Values rule for a title that holds a line break or a control character holds here, as the second title line of the red lines.
 - Step 8 writes no CHANGELOG entry and sets no version, and runs no `changelog.js` or `version.js`: it runs the `save` line, the status line with its tracked-changes red line, then the switch line, and nothing after them.
 - Where a red line holds `<number>`, the halt line and the second title line, the line is printed as it is and `<number>` is the issue number, because the brief fixes that text.
-- Steps 3 and 4 triage the one issue, and the `brief` and `build` lines are those of `solve-milestone`, which pass `--run "<run branch>"`.
+- With `light` false, steps 3 and 4 triage the one issue. The `brief` and `build` lines are those of `solve-milestone`, which pass `--run "<run branch>"`.
+- Before step 3, before each pass of step 9 and after compaction, read `light` of `<run folder>/options.json` with the Read tool. With `light` true, steps 3, 4, 5 and 9 follow `## Light path` of `${CLAUDE_PLUGIN_ROOT}/skills/solve-milestone/references/run-options.md`, which is read with the Read tool.
 - The board lists the one issue, from `gh issue view "<issue>" --json state,labels`, and no milestone line.
 - The final board prints the two sections `Changed from the plan:` and `Added during the build:` of the summary and no goal or waves, because an `issue/` run branch has no waves, and keeps `#<n> shipped.` for its one issue.
 
@@ -70,7 +71,7 @@ An issue labeled `md-epic` is a parent. This path runs before step 1, takes no r
 
 The usage line replaces that of `solve-milestone`, and every other red line is the one of `solve-milestone`.
 
-`🔴 Usage: /milestone-driver:solve-issue <n> [--until pr]. Any agent or person may set an option.`
+`🔴 Usage: /milestone-driver:solve-issue <n> [--until pr] [--light]. Any agent or person may set an option.`
 
 ## Values
 

@@ -606,7 +606,7 @@ test("the epic stop line says only that the milestone is not shipped, is listed 
   const reds = spansOf(sectionOf(M, "Red lines")).filter((s) => s.startsWith(RED));
   assert.ok(reds.includes(STOP_LINE));
   assert.ok(!M.includes("ended with no merge and not every open issue is parked"));
-  assert.deepEqual(spansOf(I).filter((s) => s.startsWith(RED)), [`${RED} Usage: /milestone-driver:solve-issue <n> [--until pr]. Any agent or person may set an option.`]);
+  assert.deepEqual(spansOf(I).filter((s) => s.startsWith(RED)), [`${RED} Usage: /milestone-driver:solve-issue <n> [--until pr] [--light]. Any agent or person may set an option.`]);
 });
 
 test("both skills keep their text plain: no em dash, no first or second line of a command, and every epic command line in a code span of its own", () => {
