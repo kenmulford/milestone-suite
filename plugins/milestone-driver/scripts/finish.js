@@ -20,8 +20,8 @@ const { RUN_BRANCH, RESTATED, FINDING_STATE, runFolderOf, readRunFile, readRunLo
 const { oneLine, isObject, stripBom } = require("./shared/text.js");
 const { readPlain: readFile, plainFolder } = require("./shared/files.js");
 const { EXIT_PROFILE, UsageError, StopError, statusOf, resolveRepo, parseFlags } = require("./shared/cli.js");
+const { HEX } = require("./shared/git.js");
 
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const REVIEW_SEVERITIES = ["important", "pre_existing", "nit"];
 const CRITERIA_SEVERITIES = ["important", "hand-check"];
 const SIZES = ["drift-large", "drift-medium", "drift-small", "drift-trivial"];
@@ -107,7 +107,7 @@ function headOf(repo, run) {
   const sha = (ref) => {
     const r = runGit(repo, ["-C", repo, "rev-parse", "--verify", ref]);
     const out = r.error || r.status !== 0 ? "" : r.stdout.trim();
-    if (!SHA.test(out)) throw new StopError(`git cannot name ${ref}`);
+    if (!HEX.test(out)) throw new StopError(`git cannot name ${ref}`);
     return out;
   };
   return { commit: sha("HEAD^{commit}"), tree: sha("HEAD^{tree}") };
@@ -306,7 +306,7 @@ function writeCommand(repo, flags) {
     throw new UsageError("--result is not JSON");
   }
   const result = checkResult(value);
-  if (typeof value.head !== "string" || !SHA.test(value.head)) {
+  if (typeof value.head !== "string" || !HEX.test(value.head)) {
     throw new UsageError("--result head must be the 40 or 64 character lowercase hex sha of the reviewed commit");
   }
 
@@ -438,7 +438,7 @@ function checkFinish(value) {
     throw new StopError(`finish.json is not the known shape: ${why}`);
   };
   if (!shape(value, FINISH_KEYS)) bad("its keys are not commit, tree, round, findings, coherence and notices");
-  if (!SHA.test(String(value.commit)) || !SHA.test(String(value.tree))) bad("commit or tree is not a sha");
+  if (!HEX.test(String(value.commit)) || !HEX.test(String(value.tree))) bad("commit or tree is not a sha");
   if (!Number.isSafeInteger(value.round) || value.round < 1) bad("round is not a positive integer");
   if (!Array.isArray(value.findings)) bad("findings is not an array");
   if (value.coherence !== null && !isObject(value.coherence)) bad("coherence is neither null nor an object");

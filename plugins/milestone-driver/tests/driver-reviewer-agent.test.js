@@ -14,7 +14,7 @@ const read = () => fs.readFileSync(FILE, "utf8");
 
 // A sentence-by-sentence test leaves most single-sentence edits green, so the file is pinned whole.
 // A change to it fails this test until the new digest is recorded here.
-const DIGEST = "263d6955a11aaae713946ee83a719abaa91d521674986939c9d4a43dbd587dba";
+const DIGEST = "9c11c0ba9c4cbf6fe4b3c58deee41a58dea443d7f55b8f8c98819954414833a8";
 
 test("reviewer.md is the text whose digest is recorded", () => {
   const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
@@ -91,7 +91,7 @@ test("reviewer: verify mode names in the gate-unit answer the failed test files 
   const text = read();
   const section = text.slice(text.indexOf("## Verify mode"), text.indexOf("## What you refuse"));
   const clause =
-    "The answer for the entry `gate-unit` also holds `failedTests`: each test file the log its `text` names shows as failed, as a path from the repo root, and `[]` when the log ties no failure to a file, because after a fix of documents alone the next gate runs these files alone.";
+    "The answer for the entry `gate-unit` also holds `failedTests`: each test file the log its `text` names shows as failed, as a path from the repo root, and `[]` when any failure in the log cannot be tied to a file or the log is cut off, because after a fix of documents alone the next gate runs these files alone.";
   assert.equal(section.split(clause).length - 1, 1);
 });
 

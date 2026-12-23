@@ -170,7 +170,7 @@ test("a failed rerun is a red gate, and the next one rests on the same full run 
   const third = await gate(w, named(FAILED));
   assert.equal(third.status, 0);
   assert.equal(third.unit.rerunOf, first.tree);
-  assert.deepEqual(calls(w), [["rerun", ...FAILED]]);
+  assert.deepEqual(calls(w), [["rerun", ...TESTS]]);
 
   const both = setup();
   fs.writeFileSync(both.file("probe.js"), PROBE);
@@ -194,6 +194,55 @@ test("a second call on the tree of a passed rerun runs nothing", async () => {
   const again = await gate(w);
   assert.equal(read(w.file("calls.jsonl")), "");
   assert.deepEqual(again.unit, rerun.unit);
+});
+
+test("a later rerun also runs every file that failed since the full run", async () => {
+  const { w } = await redRun();
+  put(w, ["README.md"]);
+  red(w, "rerun");
+  await gate(w, named([TESTS[0]]));
+  put(w, ["docs/guide.md"]);
+  await gate(w, named([TESTS[1]]));
+  assert.deepEqual(calls(w), [["rerun", TESTS[0]], ["rerun", ...TESTS]]);
+  put(w, ["docs/more.md"]);
+  red(w, "rerun", false);
+  const third = await gate(w, named([TESTS[1]]));
+  assert.equal(third.status, 0);
+  assert.deepEqual(calls(w), [["rerun", ...TESTS]]);
+});
+
+test("a changed test command reuses no rerun pass and plans no rerun", async () => {
+  const unitTestCmd = `${run("unit")} again`;
+  const changes = [
+    [{ unitTestCmd }, ["unit", "again"]],
+    [{ unitTestRerunCmd: `${run("rerun")} other {files}` }, ["unit"]],
+  ];
+  for (const [change, ran] of changes) {
+    const { w } = await redRun();
+    put(w, ["README.md"]);
+    await gate(w, named(FAILED));
+    calls(w);
+    profile(w, change);
+    const next = await gate(w);
+    assert.deepEqual(calls(w), [ran]);
+    assert.equal(Object.hasOwn(next.unit, "rerunOf"), false);
+  }
+
+  const afterFull = await redRun();
+  profile(afterFull.w, { unitTestCmd });
+  put(afterFull.w, ["README.md"]);
+  await gate(afterFull.w, named(FAILED));
+  assert.deepEqual(calls(afterFull.w), [["unit", "again"], ["preflight"]]);
+
+  const afterRerun = await redRun();
+  put(afterRerun.w, ["README.md"]);
+  red(afterRerun.w, "rerun");
+  await gate(afterRerun.w, named(FAILED));
+  calls(afterRerun.w);
+  profile(afterRerun.w, { unitTestCmd });
+  put(afterRerun.w, ["docs/guide.md"]);
+  await gate(afterRerun.w, named(FAILED));
+  assert.deepEqual(calls(afterRerun.w), [["unit", "again"], ["preflight"]]);
 });
 
 // Writes a gates.json that passes on HEAD and marks its unit gate as a rerun of `rerunOf`.

@@ -114,7 +114,7 @@ A `Depends on #<n>` that names an issue outside the milestone is read and held t
 
 The process check is `due` or `current` and never gates a run. It asks nothing and waits for nothing.
 
-The check is `due` when the process contract, a `.project/*.md` file, `CLAUDE.md`, `AGENTS.md`, `.claude/CLAUDE.md` or the value of `unitTestCmd`, `e2eTestCmd` or `preflightCmd` changed since the last `--verify`. The marker is `.milestone-config/.runtime/process-check.json`, shared by every worktree.
+The check is `due` when the process contract, a `.project/*.md` file, `CLAUDE.md`, `AGENTS.md`, `.claude/CLAUDE.md` or the value of `unitTestCmd`, `unitTestRerunCmd`, `e2eTestCmd` or `preflightCmd` changed since the last `--verify`. The marker is `.milestone-config/.runtime/process-check.json`, shared by every worktree.
 
 When it is `due`, the read-only `process-auditor` agent runs beside triage and finds lines of your instruction files that restate or replace a driver step. For each kept row the final board prints one line:
 

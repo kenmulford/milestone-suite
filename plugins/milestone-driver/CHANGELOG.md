@@ -4,7 +4,7 @@
 
 - With the new `driver.json` key `unitTestRerunCmd`, a fix of a red unit gate that changed documents alone reruns only the failed test files, because a one-line README fix reran the whole suite.
 - A rerun tree merges only on green pull request checks, because the failed files alone cannot show that the other tests still pass.
-- A Windows refusal of a lock file or a cost file that is being deleted is tried again, because it ended the wait for a lock that was about to be free.
+- A Windows refusal of a lock file that is being deleted is tried again, because it ended the wait for a lock that was about to be free.
 
 ## 3.1.0
 

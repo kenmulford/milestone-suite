@@ -4,6 +4,7 @@ const path = require("node:path");
 
 const { readConfig } = require("../read-config.js");
 const { oneLine, isObject } = require("../shared/text.js");
+const { HEX } = require("../shared/git.js");
 const { ProbeError, API, DEFER_TO_CI, ghJson, git, readRunFile, runFolderOf, verifyRef, RUN_BRANCH } = require("./state.js");
 
 const INTERVAL_MS = 30000;
@@ -12,7 +13,6 @@ const TIMEOUT_MS = 3600000;
 // The polls at 0, 30, ... 3,600 s. A clock that stands still never reaches TIMEOUT_MS, so the count ends the poll as well.
 const MAX_POLLS = TIMEOUT_MS / INTERVAL_MS + 1;
 const PASSING = new Set(["success", "neutral", "skipped"]);
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const RED = "\u{1F534}";
 
 // Check names and the head are text from GitHub: a line break would end the JSON line's field, and a leading red circle would make a name look like a line that needs a human.
@@ -176,7 +176,7 @@ function run(args, deps = {}) {
     const finish = readRunFile(repo, folder, "finish.json", isObject);
     if (finish === null) return { stop: `${where}/finish.json is missing, a link or not a JSON object` };
     const sha = finish.commit;
-    if (typeof sha !== "string" || !SHA.test(sha)) return { stop: `${where}/finish.json has no commit that is 40 or 64 lowercase hex` };
+    if (typeof sha !== "string" || !HEX.test(sha)) return { stop: `${where}/finish.json has no commit that is 40 or 64 lowercase hex` };
     if (verifyRef(repo, sha) !== sha) return { stop: `commit ${sha} of finish.json is not a commit in the repo` };
 
     const gate = () => {

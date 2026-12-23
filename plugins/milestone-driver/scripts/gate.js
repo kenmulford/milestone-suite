@@ -318,10 +318,14 @@ const validPrevious = (v) =>
       (g.command === null || typeof g.command === "string") &&
       (g.exitCode === null || Number.isSafeInteger(g.exitCode)) &&
       (g.log === null || typeof g.log === "string") &&
-      (g.rerunOf === undefined || typeof g.rerunOf === "string"),
+      [g.rerunOf, g.fullCommand, g.rerunTemplate].every((v) => v === undefined || typeof v === "string") &&
+      (g.failed === undefined || (Array.isArray(g.failed) && g.failed.every((f) => typeof f === "string"))),
   );
 
 const reusable = (prior, command) => prior.status === "pass" && prior.exitCode === 0 && prior.command === command;
+
+// A rerun entry records the two commands it rests on, because its `command` has the files filled in and a later call cannot rebuild it.
+const sameCommands = (config, entry) => entry.fullCommand === commandOf(config, "unitTestCmd") && entry.rerunTemplate === commandOf(config, "unitTestRerunCmd");
 
 function ensureFolder(folder) {
   if (lstatOrNull(folder) === null) {
@@ -355,17 +359,24 @@ function trackedIn(repo, tree) {
   return new Set(out.stdout.split("\0"));
 }
 
-// {command, base} of a rerun, or null for the full suite. `base` is the tree of the last full run. A fix round that committed nothing leaves the previous tree, so it runs the full suite.
+// {command, mark} of a rerun, or null for the full suite. `mark` is what the gate entry records, and its `rerunOf` is the tree of the last full run. A fix round that committed nothing leaves the previous tree, so it runs the full suite.
 function planRerun(repo, config, previous, tree, answers) {
   const template = commandOf(config, "unitTestRerunCmd");
   if (answers === undefined || template === null || !template.includes(PLACEHOLDER) || previous === null || previous.gates[0].status !== "fail") return null;
-  const base = previous.gates[0].rerunOf ?? previous.tree;
+  const [unit] = previous.gates;
+  const full = commandOf(config, "unitTestCmd");
+  // A red run of another command says nothing of which tests the current one fails.
+  if (!(unit.rerunOf === undefined ? unit.command === full : sameCommands(config, unit))) return null;
+  const base = unit.rerunOf ?? previous.tree;
   if (previous.tree === tree || !documentsOnly(repo, base, tree)) return null;
-  const files = [...new Set(namedTests(answers))];
-  if (files.length === 0) return null;
+  const named = namedTests(answers);
+  if (named.length === 0) return null;
+  // The log of a failed rerun holds only that run, so a file that passed it and that a later fix breaks again is named nowhere.
+  const files = [...new Set([...(unit.failed ?? []), ...named])];
   const tracked = trackedIn(repo, tree);
   if (!files.every((f) => PLAIN_PATH.test(f) && tracked.has(f))) return null;
-  return { command: template.replaceAll(PLACEHOLDER, () => files.join(" ")), base };
+  const mark = { rerunOf: base, fullCommand: full, rerunTemplate: template, failed: files };
+  return { command: template.replaceAll(PLACEHOLDER, () => files.join(" ")), mark };
 }
 
 // ---- the worktree of a check
@@ -506,8 +517,8 @@ async function gateCall(argv, opts, st) {
       const name = NAMES[i];
       const command = commands[i];
       const prior = previous?.gates[i];
-      // A pass of a rerun holds a command with its files filled in, which this call cannot rebuild, so it is compared with itself.
-      const rerunPass = name === "unit" && prior?.rerunOf !== undefined && commandOf(config, "unitTestRerunCmd") !== null;
+      // A pass of a rerun is compared with its own command, so the two recorded commands are what a changed profile breaks.
+      const rerunPass = name === "unit" && prior?.rerunOf !== undefined && sameCommands(config, prior);
       if (command === null) {
         gates.push({ name, command: null, status: "n/a", exitCode: null, log: null });
       } else if (previous !== null && (previous.tree === tree || rerun !== null) && reusable(prior, rerunPass ? prior.command : command)) {
@@ -519,7 +530,7 @@ async function gateCall(argv, opts, st) {
         const env = commandEnv(baseEnv, name === "e2e" && isObject(config.e2eEnv) ? config.e2eEnv : {});
         const log = path.join(folder, `${name}.log`);
         if (name === "destination") gates.push(await runDestinations(plan, command, baseEnv, repo, folder, st, opts, verify));
-        else if (name === "unit" && rerun !== null) gates.push({ ...(await runGate(name, rerun.command, env, repo, log, st, opts)), rerunOf: rerun.base });
+        else if (name === "unit" && rerun !== null) gates.push({ ...(await runGate(name, rerun.command, env, repo, log, st, opts)), ...rerun.mark });
         else gates.push(await runGate(name, command, env, repo, log, st, opts));
         // A pass recorded for a tree the command changed would name a tree that was not tested, and the next gate would run on it.
         verify(`the ${name} gate changed the repo`);
