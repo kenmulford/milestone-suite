@@ -951,6 +951,8 @@ const PROGRESS_SAVE = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" progress -
 const PROGRESS_BOARD = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/engine.js" progress --run "<run branch>" --final --filed "<k>:<n>,<k>:<n>" --shipped "<n>,<n>" --repo "<root>"';
 const SKIPPED = "Summary skipped: <reason>";
 const NEXT = "Next: review and checks";
+const CHECK_LINE = 'node "${CLAUDE_PLUGIN_ROOT}/scripts/gate.js" --run "<run branch>" --check --repo "<root>"';
+const CHECK_SKIPPED = "Mid-build check skipped: <reason>";
 const P = fs.existsSync(PROGRESS_FILE) ? read(PROGRESS_FILE) : "";
 const progressSection = (name) => {
   assert.ok(P !== "", "references/progress.md exists");
@@ -973,10 +975,10 @@ test("progress.md is a new reference file with the sections Launch, Watcher, Rev
   assert.ok(!spansOf(M.body).some((s) => s.includes(" progress --run ")), "SKILL.md holds a progress line");
 });
 
-test("the five progress lines stand in their sections byte for byte, and each passes only flags progress.js knows and --repo \"<root>\"", () => {
-  assert.deepEqual(shellLines(P), [PROGRESS_LAUNCH, PROGRESS_WAIT, PROGRESS_REVIEW, PROGRESS_SAVE, PROGRESS_BOARD]);
+test("the five progress lines and the check line stand in their sections byte for byte, and each passes only flags its script knows and --repo \"<root>\"", () => {
+  assert.deepEqual(shellLines(P), [PROGRESS_LAUNCH, PROGRESS_WAIT, CHECK_LINE, PROGRESS_REVIEW, PROGRESS_SAVE, PROGRESS_BOARD]);
   assert.deepEqual(shellLines(progressSection("Launch")), [PROGRESS_LAUNCH]);
-  assert.deepEqual(shellLines(progressSection("Watcher")), [PROGRESS_WAIT]);
+  assert.deepEqual(shellLines(progressSection("Watcher")), [PROGRESS_WAIT, CHECK_LINE]);
   assert.deepEqual(shellLines(progressSection("Review turn")), [PROGRESS_REVIEW]);
   assert.deepEqual(shellLines(progressSection("Final board")), [PROGRESS_SAVE, PROGRESS_BOARD]);
   for (const line of shellLines(P)) {
@@ -990,12 +992,12 @@ test("the five progress lines stand in their sections byte for byte, and each pa
   for (const flag of ["run", "launched", "wait", "final", "filed", "shipped", "repo"]) assert.ok(progressFlags.includes(`"${flag}"`), flag);
 });
 
-test("no line of progress.md starts with the red marker, and the only lines the session writes are the skipped line and the next line", () => {
+test("no line of progress.md starts with the red marker, and the only lines the session writes are the two skipped lines and the next line", () => {
   for (const line of P.split("\n")) assert.ok(!line.trimStart().startsWith(RED), `a line starts with the marker: ${line}`);
-  assert.deepEqual([...new Set(spansOf(P).filter((s) => !/^node /.test(s)))].sort(), [NEXT, SKIPPED].sort());
+  assert.deepEqual([...new Set(spansOf(P).filter((s) => !/^node /.test(s)))].sort(), [CHECK_SKIPPED, NEXT, SKIPPED].sort());
   contains(P, [
     "A summary gates nothing, so a failed `progress` line prints the skipped line below and the run goes on, with no red marker",
-    "The session writes no text of its own",
+    "The session writes no text of its own: the only lines it prints are the red lines of the turn, the `lines` of a `progress` result as they are, the skipped line, the mid-build skipped line of `## Watcher` and the next line of `## Review turn`.",
     "text before a tool call is not the last message",
   ]);
 });
@@ -1035,6 +1037,38 @@ test("progress.md Watcher starts the line in the background, reads its end notic
     "a watcher the run can no longer name ends by the `ended` rule",
     "an end notice that arrives after `build` returned starts no watcher and prints nothing, because step 9 prints the board",
   ]);
+});
+
+test("progress.md Watcher states the mid-build check after the watcher rules: its line, when it starts, its one fix in check mode, its skipped line and the end of build", () => {
+  const watcher = progressSection("Watcher");
+  assert.deepEqual(spansOf(watcher), [PROGRESS_WAIT, CHECK_LINE, CHECK_SKIPPED]);
+  ascending(watcher, [
+    "because step 9 prints the board.",
+    `\`${CHECK_LINE}\``,
+    "- A `board` result whose `check` is true starts it as a background Bash command with `run_in_background: true` and `timeout: 7200000`, whether its `watch` is true or false, and keeps the task id it is given for TaskStop",
+    "- The check starts in the turn of that `board` result, after the next watcher when one starts and before the `lines`, so the `lines` stay the last message of the turn and the `build` launch is never held.",
+    "- A `board` result whose `check` is false, an `idle` result and an `ended` result start no check, and a `solve-issue` run, which starts no watcher, starts none.",
+    "- One check or check fix runs at a time, and a `check` that is true while either runs starts nothing.",
+    "- At the end notice of a check the run reads its one JSON line, as for a gate. Exit 0 with no gate of `status` `timeout` prints nothing.",
+    "- Exit 1 launches `fix` once with `mode` `check`, printing nothing, with one list entry for each gate of the printed JSON with `status` `fail`: `{id: \"check-<name>\", source: \"gate\", severity: \"important\", where: <command>, text: \"The <name> command failed during the build, log <log>\", mustFix: true}`",
+    "- That launch passes `run`, `runFolder`, `runner`, `engine`, `rules` and `config` as the `fix` launch table of `SKILL.md` says, `list` as above, `issues` as the `<run folder>/issue-<n>.md` paths of the `issues` of the printed JSON, `destinations` `[]` because a check runs no device test, `round` 1, and no `range` or `redesign` because no review verifies a check fix.",
+    "- The run calls no `fold --fix`, `finish.js update` or `git switch` for a check fix, does not rerun the check after it and launches no second fix for the same check, so a check fix spends none of the 3 fix rounds of the milestone end.",
+    "prints one line with no red marker and the run goes on, because the final gate runs the same commands",
+    `\`${CHECK_SKIPPED}\``,
+    "- A check that exits other than 0 or 1, a check that does not start, and a check `fix` that returns `{error}` or does not run print that line in place of any red line, with `<reason>` the `stop`, `error` or stderr text folded to one line.",
+    "- A check `fix` whose `ran` is false prints that line with `<reason>` `the fix did not land`.",
+    "- A check whose printed JSON holds a gate with `status` `timeout` prints that line once with `<reason>` `timed out: <names>`, the names of those gates joined by `, `, and on exit 1 the fix still launches for the gates with `status` `fail` alone.",
+    "- When `build` returns, an `error` and a `build` that does not run included, a running check is stopped with TaskStop, a watcher end notice that arrives afterwards starts no check, and an end notice of a check that arrives after `build` returned launches no fix and prints nothing.",
+    "- A running check fix is waited for before step 8, and before step 16 on a run that ends before step 8, because its fold is refused once the run branch is checked out and step 16 releases the run lock.",
+    "- After compaction the run waits for the end notice of the check or check fix it started and starts no second one.",
+  ]);
+});
+
+test("the fix launch table of SKILL.md names the check mode and leaves range out in it", () => {
+  const fix = sectionOf(M.body, "Launch tables").split(/^(?=### )/m).find((p) => p.startsWith("### fix\n"));
+  const rows = fix.split("\n");
+  assert.ok(rows.includes("| `mode` | `fix`, `redesign` or `check` |"), "the mode row");
+  assert.ok(rows.includes("| `range` | `<before>..<run branch>`, or `origin/<integrationBranch>...<run branch>` when `redesign` holds an entry, required in `fix` mode and left out in `check` mode |"), "the range row");
 });
 
 test("progress.md Review turn runs the plain progress line before the gate and the review, and ends the turn with the red lines, the lines and the next line", () => {
@@ -1128,8 +1162,8 @@ test("progress.md Final board states the rules of the save line, the board line,
   ]);
   for (const line of P.split("\n")) assert.ok(!line.trimStart().startsWith(RED), `a line starts with the marker: ${line}`);
   assert.ok(!board.includes("\u2014"), "an em dash");
-  // The session still writes only the skipped line and the next line of its own, so the new section adds no text line.
-  assert.deepEqual([...new Set(spansOf(P).filter((s) => !/^node /.test(s)))].sort(), [NEXT, SKIPPED].sort());
+  // The session writes only the two skipped lines and the next line of its own, so this section adds no text line.
+  assert.deepEqual([...new Set(spansOf(P).filter((s) => !/^node /.test(s)))].sort(), [CHECK_SKIPPED, NEXT, SKIPPED].sort());
 });
 
 test("steps 14, 15, 16 and 17 read progress.md and run their progress line in sentences that extend existing lines, in the order the brief fixes", () => {
