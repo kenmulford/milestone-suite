@@ -1,29 +1,33 @@
-// fix: one fix dispatch of the milestone end, checked by one verify review, or one planner dispatch for a redesign.
+// fix: one fix dispatch of the milestone end, checked by one verify review, one planner dispatch for a redesign, or the fix of a mid-build check.
 //
-// The main session runs fold --fix (or fold --redesign) first and launches this once, because a workflow has no shell.
+// For fix and redesign, the main session runs fold --fix (or fold --redesign) first and launches this once, because a workflow has no shell.
 //
-// A fix list of more than 8 entries is split. One planner call groups it, each merge entry is built alone and first, then one implementer per group, at the width of build, each in its own worktree.
+// Check mode fixes the failures of a check made while the build goes on: one implementer in its own worktree takes the whole list, whatever its length, and lands it with fold --group.
+// It has no planner and no verify review, because other builds still fold onto the run branch and the milestone-end review reads every commit of it.
+//
+// In fix mode a list of more than 8 entries is split. One planner call groups it, each merge entry is built alone and first, then one implementer per group, at the width of build, each in its own worktree.
 // Each of those lands with fold --group, which is refused while the run branch is checked out, so the caller detaches first.
 // With destinations, the planner puts the entries that can test one issue on a destination in one group. With no usable grouping the groups run in order instead, because the script cannot tell which of them those are.
 //
 // args (a field that is missing or mistyped returns {error} naming it, and no agent is called):
 //   run         the run branch name, in the form milestone-<number>[-slug] or issue/<n>[-slug]
 //   runFolder   absolute path of the run folder, which holds finish.json, range.diff and the issue files
-//   mode        "fix" or "redesign"
+//   mode        "fix", "redesign" or "check"
 //   list        the fix list: entries {id, source, severity, where, text, mustFix}, ids unique and on one line
 //   issues      absolute paths of the issue-<n>.md files of the folded issues
 //   range       the verify range, required in fix mode: two refs joined by .. or ..., no leading -, ending with the run branch or a lowercase hex sha
 //   redesign    optional, the planner's entries {id, where, change}; when it holds an entry, range must be origin/<ref>...<run>, because the verify review then covers the whole run branch
-//   runner      fix mode only: absolute path of scripts/destination.js, on one line without a double quote, dollar sign or backtick, because the implementer types it in double quotes; it enters as an argument because a workflow script has no filesystem
-//   destinations  fix mode only: the names of the profile's testDestinations, [] when it has none, each a non-empty single-line string
-//   round       fix mode only: the fix round, an integer from 1 to 99, because the implementer's phase is fix-<round> and the runner accepts fix-1 to fix-99
-//   engine      fix mode only: absolute path of scripts/engine.js, under the same rule as runner, because a group implementer types it to land its commit
-//   config      fix mode only: { parallel?, maxParallelWorkers?, unitTestCmd? } of the profile, which sets the width of the groups as it does for build
+//   runner      fix and check mode only: absolute path of scripts/destination.js, on one line without a double quote, dollar sign or backtick, because the implementer types it in double quotes; it enters as an argument because a workflow script has no filesystem
+//   destinations  fix and check mode only: the names of the profile's testDestinations, [] when it has none, each a non-empty single-line string
+//   round       fix and check mode only: the fix round, an integer from 1 to 99, because the implementer's phase is fix-<round> and the runner accepts fix-1 to fix-99
+//   engine      fix and check mode only: absolute path of scripts/engine.js, under the same rule as runner, because a group or check implementer types it to land its commit
+//   config      fix and check mode only: { parallel?, maxParallelWorkers?, unitTestCmd? } of the profile, which sets the width of the groups as it does for build
 // The list, the redesign and the paths are data: each enters a prompt only as one JSON line, with U+0085, U+2028 and U+2029 escaped, so no value can start a prompt line of its own.
 //
 // Returns {dispatched: false} when the list holds no entry or only nit entries, and then calls no agent.
-// Otherwise fix mode returns {dispatched, ran, verified, answers, introduced} and redesign mode returns {dispatched, ran, redesign}, or {error}.
+// Otherwise fix mode returns {dispatched, ran, verified, answers, introduced}, redesign mode returns {dispatched, ran, redesign} and check mode returns {dispatched, ran}, or {error}.
 // ran is false when the implementer reply was null, empty, "Skill execution completed" or a throw, or no group of a split list landed (no verify call is made then), and when the planner reply was unusable.
+// In check mode ran is true only when the implementer reply says the commit folded.
 // The entries of a group that did not land stay "open" whatever the verify reply holds.
 // verified is true only when the verify call gave a usable reply, and a reply that gives no list id an answer is not usable. The implementer may have committed even when ran is false, so no review saw those commits then.
 // answers holds one {id, state} per list id in list order; state is "fixed" or "decision" only on an unambiguous answer of the verify reply, else "open", and an unverified result is never "decision".
@@ -33,10 +37,10 @@
 // A throw out of the script drops every result, so none leaves it.
 export const meta = {
   name: 'fix',
-  description: 'Fix the milestone-end list and verify it with one review, a long list in parallel groups, or plan one redesign',
+  description: 'Fix the milestone-end list and verify it with one review, a long list in parallel groups, or plan one redesign; check mode fixes a mid-build check with one implementer and no review',
   phases: [
     { title: 'Group', detail: 'one planner call, for a list of more than 8 entries' },
-    { title: 'Fix', detail: 'one implementer call on the run branch, or one per group of a long list' },
+    { title: 'Fix', detail: 'one implementer call on the run branch, one per group of a long list, or one in a worktree for a check' },
     { title: 'Verify', detail: 'one reviewer call in verify mode' },
     { title: 'Redesign', detail: 'one planner call' },
   ],
@@ -45,7 +49,7 @@ export const meta = {
 const RUN_BRANCH = /^(?:milestone-[1-9]\d*|issue\/[1-9]\d*)(?:-[a-z0-9-]+)?$/;
 const SIDE = /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const MODES = ['fix', 'redesign'];
+const MODES = ['fix', 'redesign', 'check'];
 const STATES = ['fixed', 'open', 'decision'];
 const LIST_TEXT = ['source', 'severity', 'where', 'text'];
 const SKILL_DONE = /^Skill execution completed\.?$/;
@@ -144,7 +148,7 @@ function check(a) {
   if (!isObject(a)) return 'args must be an object';
   if (!isLine(a.run) || !RUN_BRANCH.test(a.run)) return 'args.run must be a run branch name on one line';
   if (!isAbsolute(a.runFolder)) return 'args.runFolder must be an absolute path on one line';
-  if (!MODES.includes(a.mode)) return 'args.mode must be fix or redesign';
+  if (!MODES.includes(a.mode)) return 'args.mode must be fix, redesign or check';
   if (!Array.isArray(a.list)) return 'args.list must be an array of fix list entries';
   const ids = new Set();
   for (let i = 0; i < a.list.length; i++) {
@@ -166,7 +170,7 @@ function check(a) {
     const ok = Array.isArray(a.redesign) && a.redesign.every((e) => isObject(e) && isText(e.id) && isText(e.where) && isText(e.change));
     if (!ok) return 'args.redesign must be an array of {id, where, change} text entries';
   }
-  if (a.mode === 'fix') {
+  if (a.mode !== 'redesign') {
     if (!isPath(a.runner)) return 'args.runner must be an absolute path on one line without a double quote, dollar sign or backtick';
     if (!Array.isArray(a.destinations) || !a.destinations.every(isLine)) return 'args.destinations must be an array of non-empty single-line strings';
     if (!isRound(a.round)) return 'args.round must be an integer from 1 to 99';
@@ -444,6 +448,10 @@ async function run() {
   if (problem) return { error: problem };
   const list = args.list.map((e) => ({ id: e.id, source: e.source, severity: e.severity, where: e.where, text: e.text, mustFix: e.mustFix }));
   if (list.every((e) => e.severity === 'nit')) return { dispatched: false };
+  if (args.mode === 'check') {
+    phase('Fix');
+    return { dispatched: true, ran: await fixGroup(list) };
+  }
   return args.mode === 'fix' ? fixMode(list) : redesignMode(list);
 }
 

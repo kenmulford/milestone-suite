@@ -808,9 +808,13 @@ test("the file opens with its meta literal, is LF only, calls neither Date.now n
   assert.ok(!/[–—]/.test(text));
   const top = text.slice(0, text.indexOf("export const meta"));
   assert.ok(top.split("\n").some((l) => l.startsWith("// answers holds") && l.includes('"decision"')));
-  for (const word of ["run", "runFolder", "mode", "list", "issues", "range", "redesign", "runner", "destinations", "round", "engine", "config", "{dispatched, ran, verified, answers, introduced}", "{dispatched, ran, redesign}", "{dispatched: false}", "{error}"]) {
+  for (const word of ["run", "runFolder", "mode", "list", "issues", "range", "redesign", "runner", "destinations", "round", "engine", "config", "{dispatched, ran, verified, answers, introduced}", "{dispatched, ran, redesign}", "{dispatched, ran}", "{dispatched: false}", "{error}"]) {
     assert.ok(top.includes(word), word);
   }
+  for (const name of ["mode", "runner", "destinations", "round", "engine", "config"]) {
+    assert.match(top.split("\n").find((l) => l.startsWith(`//   ${name} `)), /check/, name);
+  }
+  assert.match(text.match(/description: '([^']*)'/)[1], /check mode/);
 });
 
 // ---- a long list, built in groups
@@ -1012,5 +1016,133 @@ test("groups: each group holds the redesign entries of its own ids, and the plan
     const has = promptLines(call.args[0]).some((l) => l.startsWith("Redesign:"));
     assert.equal(has, idsOf(call)[0] === "review-2");
     if (has) assert.deepEqual(dataOf(call.args[0], "Redesign"), redesign);
+  }
+});
+
+// ---- check mode, one implementer while the build goes on
+
+const checkArgs = (over = {}) => baseArgs({ mode: "check", range: undefined, destinations: [], round: 1, ...over });
+const goCheck = (over = {}, responders = { impl: LANDED }) => runWorkflow(SCRIPT, { args: checkArgs(over), agent: respond(responders) });
+
+test("check: a list that holds an entry other than a nit makes one implementer call in its own worktree with the group schema, and no planner or reviewer", async () => {
+  for (const severity of ["minor", "pre_existing", "important"]) {
+    const list = [entry("gate-unit", { severity: "nit", mustFix: false }), entry("review-2", { severity, mustFix: false })];
+    const { result, calls } = await goCheck({ list });
+    assert.deepEqual(agents(calls).map((c) => c.args[1].agentType), [IMPLEMENTER], severity);
+    const opts = agents(calls)[0].args[1];
+    assert.deepEqual(Object.keys(opts).sort(), ["agentType", "isolation", "label", "phase", "schema"]);
+    assert.equal(opts.isolation, "worktree");
+    assert.equal(opts.label, "fix gate-unit, review-2");
+    assert.equal(opts.phase, "Fix");
+    assert.deepEqual(opts.schema.required, ["commit", "folded", "failure"]);
+    assert.deepEqual(calls.filter((c) => c.fn === "phase").map((c) => c.args[0]), ["Fix"]);
+    assert.deepEqual(result, { dispatched: true, ran: true });
+    assert.deepEqual(logs(calls), []);
+  }
+});
+
+test("check: the prompt holds Mode: fix, the run lines of a group, the whole list and the fixed commit lines", async () => {
+  const cases = [
+    [{}, ["Destinations: none", "Phase: fix-1"]],
+    [{ destinations: ["Tablet"], round: 3 }, ['Destinations: ["Tablet"]', "Phase: fix-3"]],
+  ];
+  for (const [over, own] of cases) {
+    const { calls } = await goCheck(over);
+    const [call] = byType(calls, IMPLEMENTER);
+    const lines = promptLines(call.args[0]);
+    for (const line of ["Mode: fix", `Run branch: ${RUN}`, `Engine: ${ENGINE}`, `Runner: ${RUNNER}`, ...own, ...FIX_LINES]) {
+      assert.equal(lines.filter((l) => l === line).length, 1, line);
+    }
+    assert.deepEqual(dataOf(call.args[0], "Issue files"), baseArgs().issues);
+    assert.deepEqual(dataOf(call.args[0], "List"), LIST);
+  }
+});
+
+test("check: a list of more than 8 entries with a merge entry goes whole into the one call, with no planner call", async () => {
+  const list = [...many(9), entry("merge-1", { source: "merge", text: "Merge origin/develop into the run branch" })];
+  const { result, calls } = await goCheck({ list, destinations: ["Tablet"] });
+  assert.deepEqual(agents(calls).map((c) => c.args[1].agentType), [IMPLEMENTER]);
+  assert.deepEqual(idsOf(agents(calls)[0]), list.map((e) => e.id));
+  assert.deepEqual(result, { dispatched: true, ran: true });
+});
+
+test("check: a reply that did not fold returns ran false after one call, with no retry, no review and one log line naming the ids and the cause", async () => {
+  const shape = "the reply was null or not the commit, folded and failure shape";
+  const cases = [
+    [shape, null],
+    [shape, undefined],
+    [shape, "Done. abc1234"],
+    [shape, 42],
+    [shape, true],
+    [shape, [LANDED]],
+    [shape, {}],
+    [shape, { commit: "abc1234", folded: "true", failure: "" }],
+    [shape, { commit: "abc1234", folded: false, failure: "" }],
+    ["conflict in src/a.js", { commit: "abc1234", folded: false, failure: "conflict in\nsrc/a.js" }],
+    [
+      "the call threw: the agent died second line",
+      () => {
+        throw new Error("the agent died\nsecond line");
+      },
+    ],
+  ];
+  for (const [cause, impl] of cases) {
+    const { result, calls } = await goCheck({}, { impl });
+    assert.deepEqual(result, { dispatched: true, ran: false }, cause);
+    assert.deepEqual(agents(calls).map((c) => c.args[1].agentType), [IMPLEMENTER], cause);
+    assert.equal(logs(calls).length, 1, cause);
+    const line = logs(calls)[0].args[0];
+    assert.ok(line.includes("review-1, gate-unit, review-3") && line.includes(cause), line);
+    assert.ok(!/[\r\n]/.test(line));
+  }
+});
+
+test("check: a list with no entry or only nit entries calls no agent and returns {dispatched: false}", async () => {
+  const nit = (id) => entry(id, { severity: "nit", mustFix: false });
+  for (const list of [[], [nit("a")], [nit("a"), nit("b")]]) {
+    const { result, calls } = await goCheck({ list });
+    assert.deepEqual(result, { dispatched: false });
+    assert.equal(agents(calls).length, 0);
+  }
+});
+
+test("check: a missing or mistyped arg returns {error} naming it, as in fix mode, and no agent is called", async () => {
+  const names = ["run", "runFolder", "list", "issues", "runner", "destinations", "round", "engine", "config"];
+  const cases = BAD_ARGS.filter(([, name]) => names.includes(name)).map(([over, name]) => [checkArgs(over), name]);
+  for (const name of names) {
+    const absent = checkArgs();
+    delete absent[name];
+    cases.push([absent, name]);
+  }
+  for (const [args, name] of cases) {
+    const { result, calls } = await runWorkflow(SCRIPT, { args, agent: () => assert.fail("a call was made") });
+    assert.deepEqual(Object.keys(result), ["error"], `${name} ${JSON.stringify(args)}`);
+    assert.match(result.error, new RegExp(`\\bargs\\.${name}\\b`));
+    assert.equal(agents(calls).length, 0, name);
+  }
+});
+
+test("check: no range is needed, and a given one is checked as redesign mode checks it", async () => {
+  const absent = checkArgs();
+  delete absent.range;
+  const without = await runWorkflow(SCRIPT, { args: absent, agent: respond({ impl: LANDED }) });
+  assert.deepEqual(without.result, { dispatched: true, ran: true });
+  for (const range of [RANGE, `${SHA}..${RUN}`]) {
+    assert.deepEqual((await goCheck({ range })).result, { dispatched: true, ran: true }, range);
+  }
+  const bad = [...badRanges.filter((r) => r !== undefined).map((range) => ({ range })), { range: `${SHA}..${RUN}`, redesign: REDESIGN }, { redesign: REDESIGN }];
+  for (const over of bad) {
+    const { result, calls } = await goCheck(over);
+    assert.deepEqual(Object.keys(result), ["error"], JSON.stringify(over));
+    assert.match(result.error, /\bargs\.range\b/);
+    assert.equal(agents(calls).length, 0);
+  }
+});
+
+test("a mode other than fix, redesign and check returns the error that names the three", async () => {
+  for (const mode of [undefined, 1, "", "plan", "Check", "check ", "check\n"]) {
+    const { result, calls } = await go({ mode });
+    assert.deepEqual(result, { error: "args.mode must be fix, redesign or check" }, String(mode));
+    assert.equal(agents(calls).length, 0);
   }
 });
