@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Patch: mid-build check, run options and smaller prompts in driver 3.0.7
+## Mid-build check, run options and smaller prompts in driver 3.1.0
 
 - Add gate.js --check to test a snapshot of the run branch during the build (#407)
 - Report on the progress board when a mid-build check is due (#408)
@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Add --until pr and --keep-open to the run skills (#427)
 - Add the light path to solve-issue (#428)
 - State the mid-build check in the profile docs, the schema and the process contract (#429)
-- Release driver 3.0.7 with the four other plugins (#430)
+- Release driver 3.1.0 with the four other plugins (#430)
 - Remove the run time estimates from the create outline and the progress board (#431)
 
 ## Patch: device tests at the end, one diagnose build and 10-minute progress in driver 3.0.6 and feeder 3.0.2
