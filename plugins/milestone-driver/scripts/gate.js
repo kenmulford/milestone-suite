@@ -6,10 +6,10 @@ const path = require("node:path");
 
 const { readConfig } = require("./read-config.js");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
-const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, DEFER_TO_CI, validDestinationRuns, isDiagnose, validFinish, openMustFix, readRunFile, readRunLog, issuesOf, verifyRef } = require("./engine/state.js");
+const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, DEFER_TO_CI, validDestinationRuns, isDiagnose, validFinish, openMustFix, readRunFile, readRunLog, issuesOf, verifyRef, runFolderOf } = require("./engine/state.js");
 const { runGit } = require("../hooks/guard/profile.js");
 const { oneLine, isObject } = require("./shared/text.js");
-const { NOFOLLOW, lstatOrNull, readPlain, writeAtomic } = require("./shared/files.js");
+const { NOFOLLOW, lstatOrNull, readPlain, writeAtomic, plainFolder } = require("./shared/files.js");
 const { folderName } = require("./shared/run-folder.js");
 const { resolveRepo: topFolder } = require("./shared/cli.js");
 const { trackedChanges } = require("./engine/save.js");
@@ -26,6 +26,12 @@ const NAMES = GATE_NAMES;
 const COMMAND_KEY = { unit: "unitTestCmd", preflight: "preflightCmd", e2e: "e2eTestCmd" };
 const STATUS = GATE_STATUS;
 const FLAGS = ["run", "repo"];
+// The flags that take no value.
+const BOOLEAN = ["check"];
+const CHECKED = ["unit", "preflight"];
+// Both commands of a check together, from the start of the first.
+const CHECK_MS = 30 * 60 * 1000;
+const CHECK_TREE = "check-tree";
 const TREE = /^[0-9a-f]{40,64}$/;
 
 class Refusal extends Error {}
@@ -38,9 +44,14 @@ function parseFlags(argv) {
     const m = /^--([a-z][a-z-]*)(?:=([\s\S]*))?$/.exec(argv[i]);
     if (m === null) throw new Refusal(`unknown argument ${oneLine(argv[i])}`);
     const name = m[1];
-    if (!FLAGS.includes(name)) throw new Refusal(`unknown flag --${name}`);
+    if (!FLAGS.includes(name) && !BOOLEAN.includes(name)) throw new Refusal(`unknown flag --${name}`);
     if (Object.hasOwn(flags, name)) throw new Refusal(`--${name} given twice`);
     let value = m[2];
+    if (BOOLEAN.includes(name)) {
+      if (value !== undefined) throw new Refusal(`--${name} takes no value`);
+      flags[name] = true;
+      continue;
+    }
     if (value === undefined) {
       const next = argv[i + 1];
       if (next === undefined || next.startsWith("--")) throw new Refusal(`--${name} needs a value`);
@@ -63,10 +74,15 @@ function resolveRepo(value) {
 
 // symbolic-ref names the branch in full, where --abbrev-ref prints heads/<name> when a tag has the same name. A call that fails is a refusal, never a pass.
 // With `tree`, HEAD^{tree} must also be that key: a gate that commits leaves the tree clean but not the one that was tested.
-function judge(repo, run, tree = null) {
+// With `commit`, which a check gives for its worktree, HEAD must be detached at that commit in place of on the run branch.
+function judge(repo, run, tree = null, commit = null) {
   const head = runGit(repo, ["-C", repo, "--no-optional-locks", "symbolic-ref", "-q", "HEAD"]);
   if (head.error || (head.status !== 0 && head.status !== 1)) throw new Refusal("git symbolic-ref HEAD failed");
-  if (head.status !== 0 || head.stdout.replace(/\r?\n$/, "") !== `refs/heads/${run}`) throw new Refusal(`HEAD is not on ${run}`);
+  if (commit !== null) {
+    if (head.status !== 1 || verifyRef(repo, "HEAD") !== commit) throw new Refusal(`HEAD is not detached at ${commit}`);
+  } else if (head.status !== 0 || head.stdout.replace(/\r?\n$/, "") !== `refs/heads/${run}`) {
+    throw new Refusal(`HEAD is not on ${run}`);
+  }
   let changed;
   try {
     changed = trackedChanges(repo);
@@ -78,21 +94,31 @@ function judge(repo, run, tree = null) {
   if (tree !== null && treeOf(repo) !== tree) throw new Refusal(`HEAD^{tree} is no longer ${tree}`);
 }
 
-function treeOf(repo) {
-  const out = runGit(repo, ["-C", repo, "--no-optional-locks", "rev-parse", "HEAD^{tree}"]);
+// A judgement that fails after a gate names that gate.
+function judgeAs(label, repo, run, tree, commit) {
+  try {
+    judge(repo, run, tree, commit);
+  } catch (err) {
+    if (err instanceof Refusal) throw new Refusal(`${label}: ${err.message}`);
+    throw err;
+  }
+}
+
+function treeOf(repo, commit = "HEAD") {
+  const out = runGit(repo, ["-C", repo, "--no-optional-locks", "rev-parse", `${commit}^{tree}`]);
   const tree = out.error || out.status !== 0 ? "" : out.stdout.trim();
-  if (!TREE.test(tree)) throw new Refusal("git rev-parse HEAD^{tree} failed");
+  if (!TREE.test(tree)) throw new Refusal(`git rev-parse ${commit}^{tree} failed`);
   return tree;
 }
 
 // ---- folded issues
 
 // Every range starts at origin/<integrationBranch>, because a local branch can hold old commits.
-function foldedIssues(repo, config, run) {
+function foldedIssues(repo, config, ref) {
   if (verifyRef(repo, `refs/remotes/origin/${config.integrationBranch}`) === null) {
     throw new Refusal(`origin/${config.integrationBranch} does not exist: fetch it first`);
   }
-  return [...issuesOf(readRunLog(repo, config, `refs/heads/${run}`))].sort((a, b) => a - b);
+  return [...issuesOf(readRunLog(repo, config, ref))].sort((a, b) => a - b);
 }
 
 // The first Labels line above `## Body`, so a body that holds a Labels line changes nothing. brief.js writes `Labels:` with no space for an issue with no label, and that one is readable and not ui. A file that is missing, is no regular file, cannot be read or has no such line counts as ui, because skipping e2e on a guess would pass a suite that never ran.
@@ -122,9 +148,8 @@ function openLog(log) {
   return fs.openSync(log, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NOFOLLOW, 0o666);
 }
 
-// A start that cannot happen, a signal and a spawn error are `fail` with no exit code.
-async function runGate(name, command, env, repo, folder, st, opts) {
-  const log = path.join(folder, `${name}.log`);
+// A start that cannot happen, a signal and a spawn error are `fail` with no exit code. `end`, which only a check gives, is when the command is stopped as a `timeout`; with no time left it is not started, and its log is emptied all the same.
+async function runGate(name, command, env, cwd, log, st, opts, end) {
   const entry = (status, exitCode) => ({ name, command, status, exitCode, log });
   let fd;
   try {
@@ -133,11 +158,22 @@ async function runGate(name, command, env, repo, folder, st, opts) {
     return entry("fail", null);
   }
   try {
-    const { code } = await runChild(command, { shell: opts.shell, cwd: repo, env, fd }, st);
+    const left = end === undefined ? undefined : Math.floor(end - Date.now());
+    if (left <= 0) return entry("timeout", null);
+    if (left !== undefined && opts.onStart) opts.onStart({ name, timeoutMs: left });
+    const { code, timedOut } = await runChild(command, { shell: opts.shell, cwd, env, fd }, st, left);
+    if (timedOut) return entry("timeout", null);
     return entry(code === 0 ? "pass" : "fail", code);
   } finally {
     fs.closeSync(fd);
   }
+}
+
+// contracts/driver.schema.json defines the github-ci value of preflightCmd as deferring to the pull request's own CI, so it is an unset key here and no other key has such a value.
+function commandOf(config, name) {
+  const set = config[COMMAND_KEY[name]];
+  if (typeof set !== "string" || set.trim() === "") return null;
+  return name === "preflight" && set.trim() === DEFER_TO_CI ? null : set;
 }
 
 // ---- the destination gate
@@ -242,6 +278,7 @@ function installSignals(st) {
       st.stopping = true;
       const code = 128 + (os.constants.signals[signal] ?? 0);
       const leave = () => {
+        if (st.cleanup !== null) st.cleanup();
         releaseLock(st);
         process.exit(code);
       };
@@ -264,6 +301,9 @@ function installSignals(st) {
     for (const [signal, handler] of handlers) process.removeListener(signal, handler);
   };
 }
+
+// A signal that came during a synchronous git call reaches its handler only after the event loop has polled, which two turns make sure of.
+const readSignals = () => new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
 
 // ---- gates.json
 
@@ -297,19 +337,26 @@ function ensureFolder(folder) {
   if (st === null || st.isSymbolicLink() || !st.isDirectory()) throw new Refusal(`${folder} is not a plain folder`);
 }
 
-// ---- the call
+// ---- the worktree of a check
 
-async function gateCall(argv, opts, st) {
-  const baseEnv = { ...process.env };
-  const flags = parseFlags(argv);
-  const run = flags.run;
-  if (run === undefined) throw new Refusal("--run <branch> is required");
-  if (!RUN_BRANCH.test(run)) throw new Refusal(`--run ${oneLine(run)} is not a run branch name`);
-  const repo = resolveRepo(flags.repo);
-  // Read here so a profile that cannot be read ends the call (exit 3) before any file; the reading under the lock is the one that decides.
-  readConfig(repo);
+// The second --force removes a locked worktree. git removes only a worktree it lists, so a failure here proves nothing.
+const removeWorktree = (repo, dir) => runGit(repo, ["-C", repo, "worktree", "remove", "--force", "--force", dir]);
 
-  judge(repo, run);
+// No `git worktree prune`, because a prune drops the records of other worktrees. True when nothing is left at the path.
+function dropWorktree(repo, dir) {
+  removeWorktree(repo, dir);
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // The return value says whether the folder is gone.
+  }
+  return lstatOrNull(dir) === null;
+}
+
+// runtimeDir refuses a link anywhere below the driver folder, and the worktree a killed check left can hold one, so that worktree goes first.
+function openRunFolder(repo, run) {
+  const left = path.join(runFolderOf(repo, run), CHECK_TREE);
+  if (plainFolder(repo, left)) removeWorktree(repo, left);
   let driver;
   try {
     driver = runtimeDir("driver", repo);
@@ -318,6 +365,69 @@ async function gateCall(argv, opts, st) {
   }
   const folder = path.join(driver, folderName(run));
   ensureFolder(folder);
+  return folder;
+}
+
+// The commands run in a detached worktree of the tested commit, because the main checkout can hold the work of a person or of an implementer.
+async function runInWorktree(repo, run, folder, commands, commit, tree, env, opts, st) {
+  const dir = path.join(folder, CHECK_TREE);
+  if (lstatOrNull(dir) !== null && !dropWorktree(repo, dir)) throw new Refusal(`${dir} cannot be removed`);
+  // Set before the add, so the signal handler also removes what a stopped add left.
+  st.cleanup = () => dropWorktree(repo, dir);
+  const gates = [];
+  let gone;
+  try {
+    // The doubled --force takes over a record, locked or not, whose folder is gone.
+    const add = runGit(repo, ["-C", repo, "worktree", "add", "--force", "--force", "--detach", dir, commit]);
+    if (add.error || add.status !== 0) throw new Refusal(`the worktree ${dir} cannot be made`);
+    const end = Date.now() + (opts.deadlineMs ?? CHECK_MS);
+    for (const [name, command] of commands) {
+      gates.push(await runGate(name, command, env, dir, path.join(folder, `check-${name}.log`), st, opts, end));
+      judgeAs(`the ${name} gate changed the check worktree`, dir, run, tree, commit);
+    }
+  } catch (err) {
+    // A signal sent to the process group also fails the git call in flight, and the signal then decides the exit.
+    await readSignals();
+    throw err;
+  } finally {
+    gone = st.cleanup();
+    st.cleanup = null;
+  }
+  if (!gone) throw new Refusal(`${dir} cannot be removed`);
+  return gates;
+}
+
+// ---- the call
+
+// A check takes no gate.lock and judges nothing of the main checkout, so it runs beside a build. It neither reads nor writes gates.json, so the final gate runs in full.
+async function checkCall(repo, run, config, env, opts, st) {
+  // Read once, so a fold during the check changes neither the commit, its tree nor its issues.
+  const commit = verifyRef(repo, `refs/heads/${run}`);
+  if (commit === null) throw new Refusal(`${run} has no local branch`);
+  const tree = treeOf(repo, commit);
+  const issues = foldedIssues(repo, config, commit);
+  const commands = CHECKED.map((name) => [name, commandOf(config, name)]).filter(([, command]) => command !== null);
+  const folder = openRunFolder(repo, run);
+  const gates = commands.length === 0 ? [] : await runInWorktree(repo, run, folder, commands, commit, tree, env, opts, st);
+  await readSignals();
+  const text = `${JSON.stringify({ commit, tree, issues, gates })}\n`;
+  writeAtomic(path.join(folder, "check.json"), text, Refusal);
+  return { status: gates.some((g) => g.status === "fail") ? EXIT_FAIL : 0, stdout: text, stderr: "" };
+}
+
+async function gateCall(argv, opts, st) {
+  const baseEnv = { ...process.env };
+  const flags = parseFlags(argv);
+  const run = flags.run;
+  if (run === undefined) throw new Refusal("--run <branch> is required");
+  if (!RUN_BRANCH.test(run)) throw new Refusal(`--run ${oneLine(run)} is not a run branch name`);
+  const repo = resolveRepo(flags.repo);
+  // Read here so a profile that cannot be read ends the call (exit 3) before any file; for a gate, the reading under the lock is the one that decides.
+  const first = readConfig(repo);
+  if (flags.check) return checkCall(repo, run, first, commandEnv(baseEnv, {}), opts, st);
+
+  judge(repo, run);
+  const folder = openRunFolder(repo, run);
 
   await takeLock(path.join(folder, "gate.lock"), st, opts);
   try {
@@ -327,15 +437,9 @@ async function gateCall(argv, opts, st) {
     // The first reading only made exit 3 come before any file; a waiting call may have been handed a new profile, so this reading decides.
     const config = readConfig(repo);
     const previous = readRunFile(repo, folder, "gates.json", validPrevious);
-    const commands = NAMES.map((name) => {
-      if (name === "destination") return null;
-      const set = config[COMMAND_KEY[name]];
-      if (typeof set !== "string" || set.trim() === "") return null;
-      // contracts/driver.schema.json defines this value of preflightCmd as deferring to the pull request's own CI, so it is an unset key here and no other key has such a value.
-      return name === "preflight" && set.trim() === DEFER_TO_CI ? null : set;
-    });
+    const commands = NAMES.map((name) => (name === "destination" ? null : commandOf(config, name)));
     let folded = null;
-    const foldedOnce = () => (folded ??= foldedIssues(repo, config, run));
+    const foldedOnce = () => (folded ??= foldedIssues(repo, config, `refs/heads/${run}`));
     // Read under the lock, because destination.js takes it to add a record. `command` holds each destination with its selectors, so a pass is reused only for the same ones.
     let plan = [];
     const destinationRuns = recordedRuns(repo, folder);
@@ -359,14 +463,7 @@ async function gateCall(argv, opts, st) {
       }
     }
 
-    const verify = (label) => {
-      try {
-        judge(repo, run, tree);
-      } catch (err) {
-        if (err instanceof Refusal) throw new Refusal(`${label}: ${err.message}`);
-        throw err;
-      }
-    };
+    const verify = (label) => judgeAs(label, repo, run, tree);
     const gates = [];
     for (let i = 0; i < NAMES.length; i++) {
       const name = NAMES[i];
@@ -380,7 +477,7 @@ async function gateCall(argv, opts, st) {
       } else {
         const env = commandEnv(baseEnv, name === "e2e" && isObject(config.e2eEnv) ? config.e2eEnv : {});
         if (name === "destination") gates.push(await runDestinations(plan, command, baseEnv, repo, folder, st, opts, verify));
-        else gates.push(await runGate(name, command, env, repo, folder, st, opts));
+        else gates.push(await runGate(name, command, env, repo, path.join(folder, `${name}.log`), st, opts));
         // A pass recorded for a tree the command changed would name a tree that was not tested, and the next gate would run on it.
         verify(`the ${name} gate changed the repo`);
       }
@@ -395,12 +492,15 @@ async function gateCall(argv, opts, st) {
   }
 }
 
-// `options` is for tests: pollMs shortens the wait, shell names a shell, deadlineMs shortens the time the destination commands have, timeoutMs stands in for the limit of each of them because a profile holds none under 60 seconds, onStart is called with {name, timeoutMs} before each of them, and onWait, afterGuard and beforeWrite are called at the points a race is made in.
+// `options` is for tests: pollMs shortens the wait, shell names a shell, deadlineMs shortens the time the destination commands or the commands of a check have, timeoutMs stands in for the limit of each destination command because a profile holds none under 60 seconds, onStart is called with {name, timeoutMs} before each destination command and each command of a check, and onWait, afterGuard and beforeWrite are called at the points a race is made in.
 async function execute(argv, options = {}) {
-  const st = { child: null, lockFile: null, stopping: false };
+  // `cleanup` removes the worktree of a check, and is null while the call holds none.
+  const st = { child: null, lockFile: null, stopping: false, cleanup: null };
+  const deadlineMs = Number.isSafeInteger(options.deadlineMs) && options.deadlineMs > 0 ? options.deadlineMs : undefined;
   const opts = {
+    deadlineMs,
     // Fixed here, so the wait for the lock counts against it.
-    deadline: Date.now() + (Number.isSafeInteger(options.deadlineMs) && options.deadlineMs > 0 ? options.deadlineMs : DEADLINE_MS),
+    deadline: Date.now() + (deadlineMs ?? DEADLINE_MS),
     onStart: options.onStart,
     timeoutMs: Number.isSafeInteger(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : undefined,
     pollMs: Number.isSafeInteger(options.pollMs) && options.pollMs > 0 ? options.pollMs : POLL_MS,

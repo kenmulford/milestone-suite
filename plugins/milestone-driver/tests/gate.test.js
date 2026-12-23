@@ -56,6 +56,10 @@ else if (mode === "hold") {
 } else if (mode === "stdin") {
   process.stdin.resume();
   process.stdin.on("end", () => console.log("stdin-closed"));
+} else if (mode === "where") {
+  const { spawnSync } = require("node:child_process");
+  const git = (...args) => spawnSync("git", args, { encoding: "utf8" }).stdout.trim();
+  fs.appendFileSync(a, JSON.stringify({ gate: b, cwd: process.cwd(), head: git("rev-parse", "HEAD"), branch: git("symbolic-ref", "-q", "HEAD") }) + "\\n");
 }
 `;
 
@@ -137,8 +141,8 @@ const gate = (w, rest = [], env = {}) => gateRaw(w, ["--run", w.run, "--repo", w
 // The in-process call takes the options a test uses to shorten or watch the wait.
 const inproc = (w, options = {}, rest = []) => execute(["--run", w.run, "--repo", w.root, ...rest], { pollMs: 5, ...options });
 
-function start(w, { script = GATE, env = {} } = {}) {
-  const child = spawn(NODE, [script, "--run", w.run, "--repo", w.root], { cwd: w.root, env: { ...w.repo.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+function start(w, { script = GATE, env = {}, rest = [] } = {}) {
+  const child = spawn(NODE, [script, "--run", w.run, "--repo", w.root, ...rest], { cwd: w.root, env: { ...w.repo.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";
   child.stdout.on("data", (d) => (stdout += d));
@@ -1622,7 +1626,7 @@ test("two calls started together run the suite once", { timeout: 60000 }, async 
 // ---- signals and links
 
 for (const [signal, code] of [["SIGTERM", 143], ["SIGINT", 130]]) {
-  test(`${signal} stops the command's group, releases the lock and writes no gates.json`, POSIX, { timeout: 60000 }, async () => {
+  test(`${signal} stops the command's group, releases the lock and writes no gates.json`, { ...POSIX, timeout: 60000 }, async () => {
     const w = world();
     profile(w, { unitTestCmd: cmd(w, "hold", w.file("pid")), preflightCmd: counted(w, "preflight") });
     const { child, done } = start(w);
@@ -1645,7 +1649,7 @@ for (const [signal, code] of [["SIGTERM", 143], ["SIGINT", 130]]) {
   });
 }
 
-test("a signal during the wait leaves the live holder's lock in place", POSIX, { timeout: 60000 }, async () => {
+test("a signal during the wait leaves the live holder's lock in place", { ...POSIX, timeout: 60000 }, async () => {
   const w = world();
   profile(w, { unitTestCmd: counted(w, "unit") });
   seedLock(w, `${process.pid}\n`);
@@ -1698,4 +1702,430 @@ test("changed submodule content and a moved submodule commit make the tree dirty
   w.repo.git(["checkout", "--", "README.md"], sub);
   w.repo.git(["commit", "--allow-empty", "-m", "moved"], sub);
   refused(gate(w), 2, /not clean/);
+});
+
+// ---- the check
+
+const checkPath = (w) => path.join(w.folder, "check.json");
+const readCheck = (w) => JSON.parse(fs.readFileSync(checkPath(w), "utf8"));
+const treePath = (w) => path.join(w.folder, "check-tree");
+const check = (w, env = {}) => gate(w, ["--check"], env);
+const inCheck = (w, options = {}) => inproc(w, options, ["--check"]);
+const worktrees = (w) =>
+  w
+    .git("worktree", "list", "--porcelain")
+    .split("\n")
+    .filter((line) => line.startsWith("worktree "))
+    .map((line) => path.basename(line));
+const tip = (w) => w.git("rev-parse", `refs/heads/${w.run}`).trim();
+const logOf = (w, name) => path.join(w.folder, `check-${name}.log`);
+const checkEntry = (w, name, command, status, exitCode) => ({ name, command, status, exitCode, log: logOf(w, name) });
+const onPath = (w, dir) => ({ PATH: `${dir}${path.delimiter}${w.repo.env.PATH}` });
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code !== "ESRCH";
+  }
+};
+
+function noTree(w) {
+  assert.ok(!fs.existsSync(treePath(w)), "check-tree is still there");
+  assert.ok(!worktrees(w).includes("check-tree"), "git still lists check-tree");
+}
+
+// The worktree a killed check leaves: a record git lists, with a folder.
+function leftTree(w) {
+  fs.mkdirSync(w.folder, { recursive: true });
+  w.git("worktree", "add", "--detach", treePath(w), "HEAD");
+  return treePath(w);
+}
+
+test("--check takes no value in any position, and every other flag still needs one", async () => {
+  const w = world();
+  for (const argv of [
+    ["--check", "--run", RUN, "--repo", w.root],
+    ["--run", RUN, "--check", "--repo", w.root],
+    ["--run", RUN, "--repo", w.root, "--check"],
+  ]) {
+    assert.deepEqual(ok(await execute(argv)).gates, [], argv.join(" "));
+  }
+  fs.rmSync(checkPath(w));
+  const cases = [
+    [["--run", RUN, "--repo", w.root, "--check=yes"], /--check takes no value/],
+    [["--run", RUN, "--repo", w.root, "--check="], /--check takes no value/],
+    [["--run", RUN, "--repo", w.root, "--check", "yes"], /unknown argument yes/],
+    [["--check", "--run", RUN, "--repo", w.root, "--check"], /--check given twice/],
+    [["--check", "--run", "--repo", w.root], /--run needs a value/],
+    [["--run", RUN, "--check", "--repo"], /--repo needs a value/],
+    [["--check", "--repo", w.root], /--run <branch> is required/],
+    [["--check", "--run", "main", "--repo", w.root], /not a run branch name/],
+  ];
+  for (const [argv, pattern] of cases) refused(await execute(argv), 2, pattern);
+  assert.ok(!fs.existsSync(checkPath(w)));
+});
+
+test("a check runs unit and then preflight in a detached worktree at the tip of the run branch, both after a failure, and removes it", () => {
+  const w = world();
+  commit(w, ["feat"]);
+  const seen = w.file("seen.jsonl");
+  profile(w, {
+    unitTestCmd: `${cmd(w, "where", seen, "unit")} && ${cmd(w, "exit", "3")}`,
+    preflightCmd: cmd(w, "where", seen, "preflight"),
+  });
+  const out = ok(check(w), 1);
+  const rows = fs.readFileSync(seen, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(rows, ["unit", "preflight"].map((name) => ({ gate: name, cwd: treePath(w), head: tip(w), branch: "" })));
+  assert.deepEqual(summary(out), [row("unit", "fail", 3), row("preflight", "pass", 0)]);
+  noTree(w);
+});
+
+test("a check runs no e2eTestCmd and no destination command, and e2eEnv reaches neither of its commands", () => {
+  const w = world();
+  commit(w, ["feat", "Issue: #7"]);
+  issueFile(w, 7, "ui");
+  fs.writeFileSync(path.join(w.folder, "destinations.json"), JSON.stringify({ runs: [attempt(7, "Tablet", [KEEPS])] }));
+  const dump = (name) => cmd(w, "env", w.file(`env-${name}.json`), "E2E_ONLY,MILESTONE_TESTS");
+  profile(w, {
+    unitTestCmd: dump("unit"),
+    preflightCmd: dump("preflight"),
+    e2eTestCmd: counted(w, "e2e"),
+    e2eEnv: { E2E_ONLY: "1" },
+    testDestinations: { Tablet: { cmd: counted(w, "tablet") } },
+  });
+  const out = ok(check(w));
+  assert.deepEqual(out.gates.map((g) => g.name), ["unit", "preflight"]);
+  assert.equal(count(w, "e2e"), 0);
+  assert.equal(count(w, "tablet"), 0);
+  for (const name of ["unit", "preflight"]) assert.deepEqual(JSON.parse(fs.readFileSync(w.file(`env-${name}.json`), "utf8")), { E2E_ONLY: null, MILESTONE_TESTS: null });
+});
+
+test("a dirty tracked file, another branch or a detached HEAD does not refuse a check, which leaves HEAD, the index and the files as they were", () => {
+  const w = world();
+  commit(w, ["feat"]);
+  const tested = tip(w);
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  const state = () => ({
+    head: w.git("rev-parse", "HEAD"),
+    ref: fs.readFileSync(path.join(w.root, ".git", "HEAD"), "utf8"),
+    index: w.git("ls-files", "-s"),
+    status: w.git("status", "--porcelain", "--untracked-files=no"),
+    text: fs.readFileSync(w.file("README.md"), "utf8"),
+  });
+  const unchanged = () => {
+    const before = state();
+    assert.equal(ok(check(w)).commit, tested);
+    assert.deepEqual(state(), before);
+  };
+  fs.appendFileSync(w.file("README.md"), "staged\n");
+  w.git("add", "README.md");
+  fs.appendFileSync(w.file("README.md"), "unstaged\n");
+  unchanged();
+  w.git("checkout", "-b", "other");
+  commit(w, ["other"], "other.txt");
+  unchanged();
+  w.git("checkout", "--detach");
+  unchanged();
+});
+
+test("a check takes no gate.lock, so it runs while a live process holds it", async () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  seedLock(w, `${process.pid}\n`);
+  ok(await inCheck(w, { onWait: () => assert.fail("the check waited for the lock") }));
+  assert.equal(fs.readFileSync(lockPath(w), "utf8"), `${process.pid}\n`);
+  assert.equal(count(w, "unit"), 1);
+});
+
+test("a check writes check-unit.log and check-preflight.log, and leaves unit.log and preflight.log as they were", () => {
+  const w = world();
+  profile(w, { unitTestCmd: cmd(w, "noise"), preflightCmd: cmd(w, "noise") });
+  fs.mkdirSync(w.folder, { recursive: true });
+  for (const name of ["unit", "preflight"]) fs.writeFileSync(path.join(w.folder, `${name}.log`), "of the gate\n");
+  ok(check(w));
+  for (const name of ["unit", "preflight"]) {
+    assert.match(fs.readFileSync(logOf(w, name), "utf8"), /OUT-NOISE[\s\S]*ERR-NOISE|ERR-NOISE[\s\S]*OUT-NOISE/);
+    assert.equal(fs.readFileSync(path.join(w.folder, `${name}.log`), "utf8"), "of the gate\n");
+  }
+});
+
+test("check.json holds the commit, its tree, its folded issues in ascending order and one gate for each set command, and stdout is the same bytes", () => {
+  const w = world();
+  commit(w, ["nine", "Issue: #9"]);
+  commit(w, ["five", "Issue: #5"]);
+  const unit = counted(w, "unit");
+  const preflight = counted(w, "preflight");
+  profile(w, { unitTestCmd: unit, preflightCmd: preflight });
+  const r = check(w);
+  const out = ok(r);
+  assert.equal(r.stdout, fs.readFileSync(checkPath(w), "utf8"));
+  assert.deepEqual(Object.keys(out), ["commit", "tree", "issues", "gates"]);
+  assert.equal(out.commit, tip(w));
+  assert.equal(out.tree, w.git("rev-parse", `${tip(w)}^{tree}`).trim());
+  assert.deepEqual(out.issues, [5, 9]);
+  assert.deepEqual(out.gates, [checkEntry(w, "unit", unit, "pass", 0), checkEntry(w, "preflight", preflight, "pass", 0)]);
+  profile(w, { preflightCmd: preflight });
+  assert.deepEqual(ok(check(w)).gates, [checkEntry(w, "preflight", preflight, "pass", 0)]);
+});
+
+test("a fold during a check changes neither the commit, the tree nor the issues it reports", () => {
+  const w = world();
+  commit(w, ["feat", "Issue: #5"]);
+  const tested = tip(w);
+  fs.writeFileSync(w.file("fold.js"), `const { execFileSync } = require("node:child_process");\nconst git = (...args) => execFileSync("git", ["-C", ${JSON.stringify(w.root)}, ...args], { encoding: "utf8" }).trim();\nconst next = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Issue: #6");\ngit("update-ref", "refs/heads/${RUN}", next);\n`);
+  profile(w, { unitTestCmd: `${q(NODE)} ${q(w.file("fold.js"))}` });
+  const out = ok(check(w));
+  assert.notEqual(tip(w), tested);
+  assert.equal(out.commit, tested);
+  assert.deepEqual(out.issues, [5]);
+});
+
+test("with no command set a check makes no worktree and writes check.json with no gate and no issue", POSIX, () => {
+  const w = world();
+  profile(w, { unitTestCmd: "  ", preflightCmd: " github-ci ", e2eTestCmd: counted(w, "e2e") });
+  const r = check(w, onPath(w, shimGit("git", "add", { before: "exit 128" })));
+  assert.deepEqual(ok(r), { commit: tip(w), tree: w.git("rev-parse", "HEAD^{tree}").trim(), issues: [], gates: [] });
+  assert.equal(r.stdout, fs.readFileSync(checkPath(w), "utf8"));
+  assert.equal(count(w, "e2e"), 0);
+  noTree(w);
+});
+
+test("a command that exits non-zero or cannot start is a fail, and check.json is still written", async () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit", 4) });
+  assert.deepEqual(summary(ok(check(w), 1)), [row("unit", "fail", 4)]);
+  const out = ok(await inCheck(w, { shell: w.file("no-such-shell") }), 1);
+  assert.deepEqual(summary(out), [row("unit", "fail", null)]);
+  assert.deepEqual(readCheck(w), out);
+});
+
+test("a command that ends on a signal is a fail with no exit code", POSIX, () => {
+  const w = world();
+  profile(w, { unitTestCmd: "kill -TERM $$", preflightCmd: counted(w, "preflight") });
+  assert.deepEqual(summary(ok(check(w), 1)), [row("unit", "fail", null), row("preflight", "pass", 0)]);
+  assert.deepEqual(summary(readCheck(w)), [row("unit", "fail", null), row("preflight", "pass", 0)]);
+});
+
+test("a command whose log cannot be opened is a fail that does not start, and check.json is still written", () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit"), preflightCmd: counted(w, "preflight") });
+  fs.mkdirSync(logOf(w, "unit"), { recursive: true });
+  assert.deepEqual(summary(ok(check(w), 1)), [row("unit", "fail", null), row("preflight", "pass", 0)]);
+  assert.equal(count(w, "unit"), 0);
+});
+
+test("both commands together have 30 minutes, and each gets the time left", async () => {
+  const w = world();
+  profile(w, { unitTestCmd: cmd(w, "slow", w.file("c-unit"), "300"), preflightCmd: counted(w, "preflight") });
+  const starts = [];
+  ok(await inCheck(w, { onStart: (s) => starts.push(s) }));
+  assert.deepEqual(starts.map((s) => s.name), ["unit", "preflight"]);
+  assert.ok(starts[0].timeoutMs <= 30 * 60000 && starts[0].timeoutMs > 29 * 60000, String(starts[0].timeoutMs));
+  assert.ok(starts[1].timeoutMs <= starts[0].timeoutMs - 250, `${starts[0].timeoutMs} then ${starts[1].timeoutMs}`);
+});
+
+test("a command stopped by the limit is a timeout with no exit code, one with no time left is not started and has its log emptied, and the exit is 0", POSIX, async () => {
+  const w = world();
+  const unit = cmd(w, "hold", w.file("pid"));
+  const preflight = counted(w, "preflight");
+  profile(w, { unitTestCmd: unit, preflightCmd: preflight });
+  fs.mkdirSync(w.folder, { recursive: true });
+  fs.writeFileSync(logOf(w, "preflight"), "old\n");
+  const out = ok(await inCheck(w, { deadlineMs: 2000 }));
+  assert.deepEqual(out.gates, [checkEntry(w, "unit", unit, "timeout", null), checkEntry(w, "preflight", preflight, "timeout", null)]);
+  assert.equal(count(w, "preflight"), 0);
+  assert.equal(fs.readFileSync(logOf(w, "preflight"), "utf8"), "");
+  await waitFor(() => !alive(Number(fs.readFileSync(w.file("pid"), "utf8"))));
+  noTree(w);
+});
+
+test("a command that exits 0 on the kill of the limit is still a timeout", POSIX, async () => {
+  const w = world();
+  profile(w, { unitTestCmd: cmd(w, "trap", w.file("pid")) });
+  assert.deepEqual(summary(ok(await inCheck(w, { deadlineMs: 2000 }))), [row("unit", "timeout", null)]);
+});
+
+// A first check leaves a check.json; the second runs `command` as `at`, which changes its worktree.
+function spoiled(title, at, command) {
+  test(title, () => {
+    const w = world();
+    const set = (hit) => profile(w, { unitTestCmd: hit === "unit" ? command(w) : counted(w, "unit"), preflightCmd: hit === "preflight" ? command(w) : counted(w, "preflight") });
+    set(null);
+    ok(check(w));
+    const before = fs.readFileSync(checkPath(w), "utf8");
+    set(at);
+    refused(check(w), 2, new RegExp(`the ${at} gate`));
+    assert.equal(fs.readFileSync(checkPath(w), "utf8"), before);
+    assert.equal(count(w, at === "unit" ? "preflight" : "unit"), at === "unit" ? 1 : 2);
+    noTree(w);
+  });
+}
+
+spoiled("a command that changes a tracked file of the check worktree is exit 2 that names its gate", "unit", (w) => cmd(w, "append", "README.md", "x"));
+spoiled("a preflight command that changes a tracked file of the check worktree is exit 2 that names it", "preflight", (w) => cmd(w, "append", "README.md", "x"));
+spoiled("a command that commits in the check worktree is exit 2, also with an unchanged tree", "unit", () => "git -c commit.gpgsign=false commit --allow-empty -m c");
+spoiled("a command that moves the HEAD of the check worktree onto a branch is exit 2", "unit", () => "git checkout -b other-branch");
+
+test("an untracked or an ignored file that a command writes in the check worktree is no refusal", () => {
+  const w = world();
+  fs.writeFileSync(w.file(".gitignore"), "ignored.txt\n");
+  w.git("add", ".gitignore");
+  w.git("commit", "-m", "ignore a file");
+  profile(w, { unitTestCmd: cmd(w, "write", "made.txt", "x"), preflightCmd: cmd(w, "write", "ignored.txt", "x") });
+  assert.deepEqual(summary(ok(check(w))), [row("unit", "pass", 0), row("preflight", "pass", 0)]);
+  noTree(w);
+});
+
+test("a check that exits 2 or 3 writes no check.json, leaves an earlier one and prints nothing on stdout", () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  ok(check(w));
+  const before = fs.readFileSync(checkPath(w), "utf8");
+  refused(gateRaw(w, ["--check", "--repo", w.root]), 2, /--run/);
+  refused(gateRaw(w, ["--check", "--run", RUN, "--repo", w.file("missing")]), 2, /does not exist/);
+  refused(gateRaw(w, ["--check", "--run", "milestone-7-none", "--repo", w.root]), 2, /milestone-7-none has no local branch/);
+  w.git("update-ref", "refs/remotes/origin/milestone-7-none", "HEAD");
+  refused(gateRaw(w, ["--check", "--run", "milestone-7-none", "--repo", w.root]), 2, /no local branch/);
+  profile(w, { integrationBranch: "nope" });
+  refused(check(w), 2, /origin\/nope/);
+  fs.writeFileSync(path.join(w.root, ".milestone-config", "driver.json"), "{ not json");
+  refused(check(w), 3, /^driver\.json: invalid JSON$/);
+  fs.rmSync(path.join(w.root, ".milestone-config", "driver.json"));
+  refused(check(w), 3, /^No \.milestone-config\/driver\.json/);
+  assert.equal(fs.readFileSync(checkPath(w), "utf8"), before);
+  assert.equal(count(w, "unit"), 1);
+});
+
+test("a worktree that cannot be made is exit 2, and what the add left is removed", POSIX, () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  fs.writeFileSync(path.join(w.root, ".git", "hooks", "post-checkout"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  refused(check(w), 2, /cannot be made/);
+  assert.equal(count(w, "unit"), 0);
+  assert.ok(!fs.existsSync(checkPath(w)));
+  noTree(w);
+});
+
+test("a worktree that cannot be removed is exit 2 and writes no check.json", { skip: POSIX.skip || (process.getuid?.() === 0 && "root removes a read-only folder") }, () => {
+  const w = world();
+  profile(w, { unitTestCmd: "mkdir locked && echo x > locked/f && chmod 500 locked" });
+  try {
+    refused(check(w), 2, /cannot be removed/);
+    assert.ok(!fs.existsSync(checkPath(w)));
+  } finally {
+    const kept = path.join(treePath(w), "locked");
+    if (fs.existsSync(kept)) fs.chmodSync(kept, 0o755);
+  }
+});
+
+const LEFT = [
+  ["is locked", (w) => w.git("worktree", "lock", treePath(w))],
+  ["holds a link", (w) => fs.symlinkSync(w.file("outside"), path.join(treePath(w), "link"))],
+  ["has lost its folder", (w) => fs.rmSync(treePath(w), { recursive: true })],
+  [
+    "is locked and has lost its folder",
+    (w) => {
+      w.git("worktree", "lock", treePath(w));
+      fs.rmSync(treePath(w), { recursive: true });
+    },
+  ],
+];
+
+for (const [what, spoil] of LEFT) {
+  test(`the next check replaces a check-tree that ${what}, and removes or prunes no other worktree`, what.includes("link") ? POSIX : {}, () => {
+    const w = world();
+    profile(w, { unitTestCmd: counted(w, "unit") });
+    const lost = path.join(temp("gate-lost-"), "lost");
+    w.git("worktree", "add", "--detach", lost, "HEAD");
+    fs.rmSync(lost, { recursive: true });
+    fs.mkdirSync(w.file("outside"));
+    fs.writeFileSync(w.file(path.join("outside", "keep.txt")), "keep\n");
+    leftTree(w);
+    spoil(w);
+    const others = () => worktrees(w).filter((name) => name !== "check-tree");
+    const before = others();
+    assert.deepEqual(summary(ok(check(w))), [row("unit", "pass", 0)]);
+    noTree(w);
+    assert.deepEqual(others(), before);
+    assert.ok(before.includes("lost"));
+    assert.equal(fs.readFileSync(w.file(path.join("outside", "keep.txt")), "utf8"), "keep\n");
+  });
+}
+
+test("the next check replaces a check-tree folder that git does not list", () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  fs.mkdirSync(treePath(w), { recursive: true });
+  fs.writeFileSync(path.join(treePath(w), "half.txt"), "x\n");
+  assert.deepEqual(summary(ok(check(w))), [row("unit", "pass", 0)]);
+  noTree(w);
+});
+
+test("gate.js without --check removes a check-tree that holds a link and is not refused for it", POSIX, () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  fs.symlinkSync(w.file("README.md"), path.join(leftTree(w), "link"));
+  assert.equal(ok(gate(w)).gates[0].status, "pass");
+  noTree(w);
+  assert.ok(fs.existsSync(w.file("README.md")));
+});
+
+test("a check never reads or writes gates.json, so the gate after it runs in full", () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  ok(check(w));
+  untouched(w);
+  ok(gate(w));
+  assert.equal(count(w, "unit"), 2);
+  const before = fs.readFileSync(gatesPath(w), "utf8");
+  ok(check(w));
+  assert.equal(count(w, "unit"), 3);
+  assert.equal(fs.readFileSync(gatesPath(w), "utf8"), before);
+  fs.writeFileSync(gatesPath(w), "not json");
+  ok(check(w));
+  assert.equal(fs.readFileSync(gatesPath(w), "utf8"), "not json");
+});
+
+for (const [signal, code] of [["SIGTERM", 143], ["SIGINT", 130]]) {
+  test(`${signal} during a check stops the command's group, removes the worktree and writes no check.json`, { ...POSIX, timeout: 60000 }, async () => {
+    const w = world();
+    profile(w, { unitTestCmd: cmd(w, "hold", w.file("pid")), preflightCmd: counted(w, "preflight") });
+    const { child, done } = start(w, { rest: ["--check"] });
+    await waitFor(() => fs.existsSync(w.file("pid")) && fs.readFileSync(w.file("pid"), "utf8") !== "");
+    const grandchild = Number(fs.readFileSync(w.file("pid"), "utf8"));
+    child.kill(signal);
+    const r = await done;
+    assert.equal(r.status, code, r.stdout + r.stderr);
+    assert.equal(r.stdout, "");
+    assert.ok(!fs.existsSync(checkPath(w)), "check.json was written");
+    noTree(w);
+    await waitFor(() => !alive(grandchild));
+    assert.equal(count(w, "preflight"), 0);
+  });
+}
+
+test("a signal that also fails the git call in flight still exits 143 and leaves no worktree", POSIX, () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  const killed = shimGit("git", "add", { before: 'kill -TERM "$PPID"; exit 1' });
+  const r = check(w, onPath(w, killed));
+  assert.equal(r.status, 143, r.stdout + r.stderr);
+  assert.equal(r.stdout, "");
+  assert.ok(!fs.existsSync(checkPath(w)), "check.json was written");
+  noTree(w);
+});
+
+test("a signal during the removal of the worktree still writes no check.json and exits 143", { ...POSIX, timeout: 60000 }, async () => {
+  const w = world();
+  profile(w, { unitTestCmd: counted(w, "unit") });
+  const slow = shimGit("git", "remove", { before: `echo x > '${w.file("removing")}'; sleep 1` });
+  const { child, done } = start(w, { rest: ["--check"], env: onPath(w, slow) });
+  await waitFor(() => fs.existsSync(w.file("removing")));
+  child.kill("SIGTERM");
+  const r = await done;
+  assert.equal(r.status, 143, r.stdout + r.stderr);
+  assert.equal(r.stdout, "");
+  assert.ok(!fs.existsSync(checkPath(w)), "check.json was written");
+  noTree(w);
 });
