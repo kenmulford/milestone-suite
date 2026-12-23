@@ -121,10 +121,13 @@ function mainFolder(repo) {
   return path.dirname(common);
 }
 
-function entryOf(config, name) {
+// The profile entry of the call's destination. A deferral is allowed only while a later gate still runs the tests in full.
+function entryOf(main, call) {
+  const config = readConfig(main);
+  if (call.defer && config.testsAtEnd !== true) throw new Refusal("--defer refused: testsAtEnd is not true in driver.json of the main working folder");
   const all = config.testDestinations;
-  if (!isObject(all) || !Object.hasOwn(all, name)) throw new Refusal(`--destination ${oneLine(name)} is not an entry of testDestinations`);
-  return all[name];
+  if (!isObject(all) || !Object.hasOwn(all, call.destination)) throw new Refusal(`--destination ${oneLine(call.destination)} is not an entry of testDestinations`);
+  return all[call.destination];
 }
 
 function runFolder(main, run) {
@@ -157,16 +160,6 @@ const sameRun = (call) => (r) => r.status !== "deferred" && r.issue === call.iss
 const leftOf = (runs, call) => Math.max(0, boundOf(call.phase) - runs.filter(sameRun(call)).length);
 // The mark of a rerun on its entry and its worker file, and of a deferral on its worker file alone, because the status of a deferred entry marks it. A full run has neither key, so a record of an earlier driver reads as a full run.
 const markOf = (call) => ({ ...(call.rerun ? { rerun: true } : {}), ...(call.defer ? { defer: true } : {}) });
-
-// A deferral is allowed only while a later gate still runs the tests in full.
-function judgeDefer(config, call) {
-  if (call.defer && config.testsAtEnd !== true) throw new Refusal("--defer refused: testsAtEnd is not true in driver.json of the main working folder");
-}
-
-function appendRun(folder, runs, call, outcome) {
-  runs.push({ issue: call.issue, destination: call.destination, phase: call.phase, tests: call.tests, ...outcome });
-  writeAtomic(path.join(folder, "destinations.json"), `${JSON.stringify({ runs })}\n`, Refusal);
-}
 
 // A rerun runs part of the set of the newest full run, in whatever phase and with whatever status that run was, so the set has to be known first. Outside a diagnose phase the runs of a diagnose phase are left out, because a diagnosis can list a temporary test that it deletes. Inside one they count, because a diagnosis reruns one test of its own full run. A diagnose phase keeps no run back, because its fix is proved in another phase.
 function judgeRerun(runs, call) {
@@ -265,9 +258,7 @@ async function runCall(argv, opts) {
   const until = Date.now() + opts.waitMs;
   const call = { ...judgeFlags(parseFlags(argv, RUN_FLAGS), false), until };
   const { repo, main } = locate(call);
-  const config = readConfig(main);
-  judgeDefer(config, call);
-  entryOf(config, call.destination);
+  entryOf(main, call);
   const folder = runFolder(main, call.run);
   readRuns(folder);
   const ctx = { call, pollMs: opts.pollMs, stateFile: path.join(folder, `destination-${call.issue}.worker`) };
@@ -352,31 +343,34 @@ function installSignals(st, claim) {
 // The profile is read again under the lock and that reading decides, as gate.js does, because a worker that waited may have been handed a new profile.
 async function underLock(ctx, st, say, opts) {
   const { call, main, repo, folder, claim } = ctx;
-  const config = readConfig(main);
-  judgeDefer(config, call);
-  const entry = entryOf(config, call.destination);
+  const entry = entryOf(main, call);
   const runs = readRuns(folder);
+  let outcome;
   if (call.defer) {
-    appendRun(folder, runs, call, { status: "deferred", exitCode: null, log: "" });
-    return { status: "done", result: { status: "deferred", exitCode: null, log: null, left: leftOf(runs, call) } };
+    outcome = { status: "deferred", exitCode: null, log: "", left: leftOf(runs, call) };
+  } else {
+    const same = runs.filter(sameRun(call)).length;
+    if (same >= boundOf(call.phase)) return { status: "done", result: { status: "bound", exitCode: null, log: null, left: 0 } };
+    // Judged again, because a worker that waited for the lock can find entries its caller did not.
+    if (call.rerun) judgeRerun(runs, call);
+    const log = path.join(folder, `destination-${call.issue}-${runs.filter((r) => r.issue === call.issue).length + 1}.log`);
+    const left = boundOf(call.phase) - same - 1;
+    const timeoutMs = call.timeoutMs ?? entry.timeoutSeconds * 1000;
+    // The two variables come last, so a key of either name in `env` never wins.
+    const env = commandEnv({ ...process.env }, { ...entry.env, MILESTONE_TESTS: call.tests.join(" "), MILESTONE_DESTINATION: call.destination });
+    if (opts.onStart) opts.onStart({ timeoutMs });
+    // The waiting expiry may pass during a long command, so the three holders move out together before the word does. A holder another call replaced means that call judged this worker dead, and the command does not start.
+    const expires = Date.now() + timeoutMs + 2 * KILL_GRACE_MS + EXPIRY_GRACE_MS;
+    if (!(await renewLock(st, expires)) || !(await renewLock(claim, expires))) throw new Refusal(`a lock of issue ${call.issue} was replaced before its command started`);
+    say({ status: "running", log, left, expires });
+    const { status, exitCode } = await runCommand(entry.cmd, env, repo, log, st, timeoutMs, call.shell ?? true);
+    outcome = { status, exitCode, log, marks: markOf(call), left };
   }
-  const same = runs.filter(sameRun(call)).length;
-  if (same >= boundOf(call.phase)) return { status: "done", result: { status: "bound", exitCode: null, log: null, left: 0 } };
-  // Judged again, because a worker that waited for the lock can find entries its caller did not.
-  if (call.rerun) judgeRerun(runs, call);
-  const log = path.join(folder, `destination-${call.issue}-${runs.filter((r) => r.issue === call.issue).length + 1}.log`);
-  const left = boundOf(call.phase) - same - 1;
-  const timeoutMs = call.timeoutMs ?? entry.timeoutSeconds * 1000;
-  // The two variables come last, so a key of either name in `env` never wins.
-  const env = commandEnv({ ...process.env }, { ...entry.env, MILESTONE_TESTS: call.tests.join(" "), MILESTONE_DESTINATION: call.destination });
-  if (opts.onStart) opts.onStart({ timeoutMs });
-  // The waiting expiry may pass during a long command, so the three holders move out together before the word does. A holder another call replaced means that call judged this worker dead, and the command does not start.
-  const expires = Date.now() + timeoutMs + 2 * KILL_GRACE_MS + EXPIRY_GRACE_MS;
-  if (!(await renewLock(st, expires)) || !(await renewLock(claim, expires))) throw new Refusal(`a lock of issue ${call.issue} was replaced before its command started`);
-  say({ status: "running", log, left, expires });
-  const outcome = await runCommand(entry.cmd, env, repo, log, st, timeoutMs, call.shell ?? true);
-  appendRun(folder, runs, call, { status: outcome.status, exitCode: outcome.exitCode, log, ...markOf(call) });
-  return { status: "done", result: { status: outcome.status, exitCode: outcome.exitCode, log, left } };
+  const { status, exitCode, log, marks, left } = outcome;
+  runs.push({ issue: call.issue, destination: call.destination, phase: call.phase, tests: call.tests, status, exitCode, log, ...marks });
+  writeAtomic(path.join(folder, "destinations.json"), `${JSON.stringify({ runs })}\n`, Refusal);
+  // A deferred entry holds an empty log, and its line names none.
+  return { status: "done", result: { status, exitCode, log: log || null, left } };
 }
 
 async function workCall(argv, opts, st, claim) {

@@ -1214,24 +1214,40 @@ test("each destination command gets timeoutSeconds once for each issue whose tes
   ]);
 });
 
-test("a destination command gets no more than its share of the time left before the call that runs the gate ends", async () => {
+test("a destination command may take more than an equal share of the time left before the call that runs the gate ends", async () => {
   const w = destWorld({ destinations: { Tablet: { cmd: EXIT_ZERO }, Desktop: { cmd: EXIT_ZERO } }, runs: [attempt(7, "Tablet", [STAYS]), attempt(7, "Desktop", [KEEPS])] });
   const seen = [];
   ok(await inproc(w, { deadlineMs: 60000, onStart: (s) => seen.push(s.timeoutMs) }));
   assert.equal(seen.length, 2);
-  assert.ok(seen[0] > 0 && seen[0] <= 30000, String(seen[0]));
-  assert.ok(seen[1] > 30000 && seen[1] <= 60000, String(seen[1]));
+  assert.ok(seen[0] > 30000 && seen[0] <= 60000, String(seen[0]));
 });
+
+// It ends with code 0 on the SIGTERM of the timeout, which must not read as a pass.
+const hangingTablet = (w) => {
+  profile(w, { testDestinations: { Tablet: { cmd: `exec ${cmd(w, "trap", w.file("pid-tablet"))}` }, Desktop: { cmd: counted(w, "desktop") } } });
+};
 
 test("a destination command that outlasts its limit is killed and is a fail that destination.log names, and the next one runs", POSIX, async () => {
   const w = destWorld({ runs: [attempt(7, "Tablet", [STAYS]), attempt(7, "Desktop", [KEEPS])] });
-  // It ends with code 0 on the SIGTERM of the timeout, which must not read as a pass.
-  const hang = `exec ${cmd(w, "trap", w.file("pid-tablet"))}`;
-  profile(w, { testDestinations: { Tablet: { cmd: hang }, Desktop: { cmd: EXIT_ZERO } } });
-  const out = ok(await inproc(w, { deadlineMs: 10000 }), 1);
+  hangingTablet(w);
+  const out = ok(await inproc(w, { deadlineMs: 60000, timeoutMs: 3000 }), 1);
   assert.deepEqual(summary(out)[3], row("destination", "fail", 1));
-  assert.match(logText(destLog(w)), /^Tablet\nTablet timed out after \d+ seconds\nDesktop\n/);
+  assert.match(logText(destLog(w)), /^Tablet\nTablet timed out after 3 seconds\nDesktop\nrun 1\n$/);
+  assert.equal(count(w, "desktop"), 1);
   assert.throws(() => process.kill(Number(fs.readFileSync(w.file("pid-tablet"), "utf8")), 0));
+  lockGone(w);
+});
+
+test("a destination with no time left is not started and is a fail that destination.log names, and gates.json is written", POSIX, async () => {
+  const w = destWorld({ runs: [attempt(7, "Tablet", [STAYS]), attempt(7, "Desktop", [KEEPS])] });
+  hangingTablet(w);
+  const seen = [];
+  const out = ok(await inproc(w, { deadlineMs: 5000, onStart: (s) => seen.push(s.name) }), 1);
+  assert.deepEqual(summary(out)[3], row("destination", "fail", 1));
+  assert.deepEqual(readGates(w), out);
+  assert.match(logText(destLog(w)), /^Tablet\nTablet timed out after \d+ seconds\nDesktop\nDesktop was not started: the gate had no time left\n$/);
+  assert.deepEqual(seen, ["Tablet"]);
+  assert.equal(count(w, "desktop"), 0);
   lockGone(w);
 });
 

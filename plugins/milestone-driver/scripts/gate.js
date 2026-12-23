@@ -196,7 +196,7 @@ function needsBreak(log) {
   }
 }
 
-// A destination that fails does not stop the next, because one fix round takes one `gate-destination` entry. The tree is judged after each, so a destination never runs on a tree another one changed. One command runs the tests of several issues, so its limit is `timeoutSeconds` once for each of them, and no more than its share of the time left before `opts.deadline`, so a test that hangs is a fail in gates.json and not a call that is killed before the file is written.
+// A destination that fails does not stop the next, because one fix round takes one `gate-destination` entry. The tree is judged after each, so a destination never runs on a tree another one changed. One command runs the tests of several issues, so its limit is `timeoutSeconds` once for each of them. A command is stopped only by that limit or by the end of the gate's time, `opts.deadline`, so a test that hangs is a fail in gates.json and not a call that is killed before the file is written. The time is not divided between destinations, because a division can kill a healthy command whose total still fits. A destination with no time left is not started and is a fail.
 async function runDestinations(plan, command, baseEnv, repo, folder, st, opts, verify) {
   const log = path.join(folder, "destination.log");
   const entry = (status, exitCode) => ({ name: "destination", command, status, exitCode, log });
@@ -208,12 +208,17 @@ async function runDestinations(plan, command, baseEnv, repo, folder, st, opts, v
   }
   const codes = [];
   try {
-    for (const [i, { name, dest, tests, issues }] of plan.entries()) {
+    for (const { name, dest, tests, issues } of plan) {
       fs.writeSync(fd, `${codes.length > 0 && needsBreak(log) ? "\n" : ""}${name}\n`);
+      const left = opts.deadline - Date.now();
+      if (left <= 0) {
+        fs.writeSync(fd, `${name} was not started: the gate had no time left\n`);
+        codes.push(1);
+        continue;
+      }
       // The two variables come last, so a key of either name in `env` never wins.
       const env = commandEnv(baseEnv, { ...dest.env, MILESTONE_TESTS: tests.join(" "), MILESTONE_DESTINATION: name });
-      const share = Math.max(0, opts.deadline - Date.now()) / (plan.length - i);
-      const timeoutMs = Math.floor(Math.min(dest.timeoutSeconds * 1000 * issues, share));
+      const timeoutMs = Math.floor(Math.min(opts.timeoutMs ?? dest.timeoutSeconds * 1000 * issues, left));
       if (opts.onStart) opts.onStart({ name, timeoutMs });
       const { code, timedOut } = await runChild(dest.cmd, { shell: opts.shell, cwd: repo, env, fd }, st, timeoutMs);
       if (timedOut) fs.writeSync(fd, `${needsBreak(log) ? "\n" : ""}${name} timed out after ${Math.round(timeoutMs / 1000)} seconds\n`);
@@ -390,13 +395,14 @@ async function gateCall(argv, opts, st) {
   }
 }
 
-// `options` is for tests: pollMs shortens the wait, shell names a shell, deadlineMs shortens the time the destination commands have, onStart is called with {name, timeoutMs} before each of them, and onWait, afterGuard and beforeWrite are called at the points a race is made in.
+// `options` is for tests: pollMs shortens the wait, shell names a shell, deadlineMs shortens the time the destination commands have, timeoutMs stands in for the limit of each of them because a profile holds none under 60 seconds, onStart is called with {name, timeoutMs} before each of them, and onWait, afterGuard and beforeWrite are called at the points a race is made in.
 async function execute(argv, options = {}) {
   const st = { child: null, lockFile: null, stopping: false };
   const opts = {
     // Fixed here, so the wait for the lock counts against it.
     deadline: Date.now() + (Number.isSafeInteger(options.deadlineMs) && options.deadlineMs > 0 ? options.deadlineMs : DEADLINE_MS),
     onStart: options.onStart,
+    timeoutMs: Number.isSafeInteger(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : undefined,
     pollMs: Number.isSafeInteger(options.pollMs) && options.pollMs > 0 ? options.pollMs : POLL_MS,
     shell: options.shell ?? true,
     onWait: options.onWait,
