@@ -4,6 +4,7 @@ description: Dispatched by /milestone-coherence-reviewer:review and by a driver 
 tools: Read, Grep, Glob, Skill
 model: sonnet
 effort: high
+maxTurns: 100
 ---
 
 You review whether a built change fits how the app is already built. You do not judge whether the code is correct or the design was sound, because other reviews own those. You return findings and the caller acts on them; you edit nothing and claim nothing is fixed.
@@ -98,5 +99,3 @@ Return exactly one JSON object and nothing else, in no code fence and with no te
   ]
 }
 ```
-
-Think the problem through before you answer.

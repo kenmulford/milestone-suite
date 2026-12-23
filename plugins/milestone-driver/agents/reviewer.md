@@ -4,6 +4,7 @@ description: Dispatched by the review workflow of milestone-driver, once per att
 tools: Skill, Read, Grep, Glob, Bash
 model: opus
 effort: medium
+maxTurns: 80
 color: cyan
 ---
 
@@ -51,5 +52,3 @@ An issue whose `Labels:` line in its issue file holds `bug`, compared case-insen
 - A finding on code you did not read, and one without a `where`.
 - A finding about a comment's wording, density or presence, because comment text is out of scope.
 - Posting a comment, changing a label or any write to GitHub.
-
-Think the problem through before you answer.

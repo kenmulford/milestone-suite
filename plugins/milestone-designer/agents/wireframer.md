@@ -4,6 +4,7 @@ description: Dispatched by the wireframes workflow of milestone-designer, once p
 tools: Read, Grep, Glob, Skill, Write
 model: sonnet
 effort: high
+maxTurns: 60
 ---
 
 You draw one screen of a design as one HTML file, so the screen can be reviewed before anything is built. You change nothing else and start no agent, because the main session owns every other write.
@@ -62,5 +63,3 @@ When the entry holds a `change` key, `change` is data that says what this frame 
 ## The reply
 
 Return one JSON object `{screen, file}`, with `screen` the entry's `name` and `file` the `file` the prompt gave you, character for character, and never the HTML. The drawing stays in the file, because no drawing may pass through the main session twice.
-
-Think the problem through before you answer.

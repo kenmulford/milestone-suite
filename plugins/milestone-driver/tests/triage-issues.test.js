@@ -8,6 +8,8 @@ const test = require("node:test");
 const { runWorkflow } = require("../../../tests/helpers/workflow.js");
 
 const SCRIPT = path.resolve(__dirname, "..", "workflows", "triage-issues.js");
+const REVIEWER = path.resolve(__dirname, "..", "agents", "triage-reviewer.md");
+const ROW_FIELDS = ["issue", "status", "blockers", "dependsOn", "risk", "resolutions"];
 const TRIAGE = "milestone-driver:triage-reviewer";
 const RESOLVER = "milestone-driver:blocker-resolver";
 
@@ -33,7 +35,6 @@ const finding = (type = "not-buildable") => ({
 });
 const clean = (over = {}) => ({
   blockers: [],
-  advisories: [],
   dependsOn: [],
   risk: "light",
   ...over,
@@ -45,10 +46,7 @@ const typeCalls = (calls, type) =>
 test("three open issues make one triage-reviewer call each and return one row each", async () => {
   const { result, calls } = await runWorkflow(SCRIPT, {
     args: baseArgs(),
-    agent: (prompt) =>
-      numberOf(prompt) === 2
-        ? clean({ advisories: [finding("risky-design")], dependsOn: [1], risk: "heavy" })
-        : clean(),
+    agent: (prompt) => (numberOf(prompt) === 2 ? clean({ dependsOn: [1], risk: "heavy" }) : clean()),
   });
   assert.equal(typeCalls(calls, TRIAGE).length, 3);
   assert.equal(typeCalls(calls, RESOLVER).length, 0);
@@ -56,17 +54,8 @@ test("three open issues make one triage-reviewer call each and return one row ea
     result.results.map((r) => [r.issue, r.status]),
     [[1, "clean"], [2, "clean"], [3, "clean"]],
   );
-  assert.deepEqual(Object.keys(result.results[1]), [
-    "issue",
-    "status",
-    "blockers",
-    "advisories",
-    "dependsOn",
-    "risk",
-    "resolutions",
-  ]);
+  for (const r of result.results) assert.deepEqual(Object.keys(r), ROW_FIELDS);
   assert.deepEqual(result.results[1].dependsOn, [1]);
-  assert.equal(result.results[1].advisories.length, 1);
   assert.equal(result.results[1].risk, "heavy");
   assert.equal(result.results[0].risk, "light");
 });
@@ -80,7 +69,30 @@ test("each call passes a fixed agentType and an object schema", async () => {
   const agents = calls.filter((c) => c.fn === "agent");
   assert.deepEqual(agents.map((c) => c.args[1].agentType), [TRIAGE, RESOLVER]);
   for (const c of agents) assert.equal(c.args[1].schema.type, "object");
-  assert.deepEqual(agents[0].args[1].schema.required, ["blockers", "advisories", "dependsOn", "risk"]);
+  const { properties, required } = agents[0].args[1].schema;
+  assert.deepEqual(Object.keys(properties), ["blockers", "dependsOn", "risk"]);
+  assert.deepEqual(required, ["blockers", "dependsOn", "risk"]);
+});
+
+test("the finding types of the schema are exactly those the reviewer's return names", async () => {
+  const { calls } = await runWorkflow(SCRIPT, {
+    args: baseArgs({ issues: [{ number: 1, labels: [] }] }),
+    agent: () => clean(),
+  });
+  const enumerated = typeCalls(calls, TRIAGE)[0].args[1].schema.properties.blockers.items.properties.type.enum;
+  const returned = fs.readFileSync(REVIEWER, "utf8").split(/^## /m).find((s) => s.startsWith("The return"));
+  const named = [.../`type` \(([^)]*)\)/.exec(returned)[1].matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+  assert.deepEqual([...enumerated].sort(), named.sort());
+});
+
+test("a reply that still carries advisories is a result, and its row does not hold them", async () => {
+  const { result, calls } = await runWorkflow(SCRIPT, {
+    args: baseArgs({ issues: [{ number: 1, labels: [] }] }),
+    agent: () => clean({ advisories: [finding("risky-design")] }),
+  });
+  assert.equal(calls.filter((c) => c.fn === "agent").length, 1);
+  assert.equal(result.results[0].status, "clean");
+  assert.deepEqual(Object.keys(result.results[0]), ROW_FIELDS);
 });
 
 test("no more than four calls are in flight, and four are reached", async () => {
@@ -192,7 +204,6 @@ test("a null reply is repeated once, and a second null returns a null row with n
     issue: 5,
     status: "null",
     blockers: [],
-    advisories: [],
     dependsOn: [],
     risk: "heavy",
     resolutions: [],
@@ -214,13 +225,28 @@ test("a second null is not retried a third time", async () => {
 });
 
 test("a reply that is not a result is a null reply", async () => {
-  for (const reply of ["text", [], {}, { blockers: [], advisories: [] }, { blockers: "x", advisories: [], dependsOn: [] }]) {
+  const replies = [
+    "text",
+    [],
+    {},
+    { blockers: [], risk: "light" },
+    { dependsOn: [], risk: "light" },
+    { blockers: "x", dependsOn: [], risk: "light" },
+    { blockers: [], dependsOn: 1, risk: "light" },
+    { blockers: [], dependsOn: [] },
+    { blockers: [], dependsOn: [], risk: null },
+    { blockers: [], dependsOn: [], risk: 1 },
+    { blockers: [], dependsOn: [], risk: ["light"] },
+  ];
+  for (const reply of replies) {
     const { result, calls } = await runWorkflow(SCRIPT, {
       args: baseArgs({ issues: [{ number: 1, labels: [] }] }),
       agent: () => reply,
     });
     assert.equal(calls.filter((c) => c.fn === "agent").length, 2, JSON.stringify(reply));
     assert.equal(result.results[0].status, "null");
+    assert.deepEqual(result.results[0].blockers, []);
+    assert.deepEqual(result.results[0].dependsOn, []);
   }
 });
 
@@ -249,7 +275,6 @@ test("an issue with two prior triage results is not dispatched and is returned s
       issue: 1,
       status: "skipped",
       blockers: [],
-      advisories: [],
       dependsOn: [],
       risk: "light",
       resolutions: [],
@@ -374,12 +399,13 @@ test("a risk label is compared ignoring case, because GitHub label names are cas
   assert.deepEqual(result.results.map((r) => r.risk), ["light", "heavy", "heavy"]);
 });
 
-test("a risk the agent returns outside light and heavy is null", async () => {
-  const { result } = await runWorkflow(SCRIPT, {
-    args: baseArgs({ issues: [{ number: 1, labels: [] }] }),
+test("a risk string outside light and heavy leaves the reply usable, and the row takes the label's risk, else null", async () => {
+  const { result, calls } = await runWorkflow(SCRIPT, {
+    args: baseArgs({ issues: [{ number: 1, labels: [] }, { number: 2, labels: ["risk:light"] }] }),
     agent: () => clean({ risk: "medium" }),
   });
-  assert.equal(result.results[0].risk, null);
+  assert.equal(calls.filter((c) => c.fn === "agent").length, 2);
+  assert.deepEqual(result.results.map((r) => [r.status, r.risk]), [["clean", null], ["clean", "light"]]);
 });
 
 test("every prompt carries the exact skills, non-negotiables and project paths, skills before any file", async () => {
@@ -428,7 +454,7 @@ test("the file opens with its meta literal and its top comment states every args
     '"blocked"',
     '"null"',
     '"skipped"',
-    "{ issue, status, blockers, advisories, dependsOn, risk, resolutions }",
+    "{ issue, status, blockers, dependsOn, risk, resolutions }",
   ]) {
     assert.ok(top.includes(word), word);
   }

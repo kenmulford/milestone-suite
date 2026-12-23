@@ -12,7 +12,7 @@ const PLUGIN = path.resolve(__dirname, "..");
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = {
   "agents/coherence-reviewer.md":
-    "a894644680e36274456dce209d7a6758ad085923f83732660ddf5307f8bbde7b",
+    "87d55e1733a8ef09de3e2ffc4e13b57e7df49c9d768dd6fecfba1873e0026e63",
   "skills/review/SKILL.md":
     "77f366a53ea02049ddd3413ad16277289bbaa365f2e8baeded74b98e50daee2b",
   "skills/review/propose.md":

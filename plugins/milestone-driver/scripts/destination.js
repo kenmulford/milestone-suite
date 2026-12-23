@@ -10,7 +10,7 @@ const { spawn } = require("node:child_process");
 
 const { readConfig } = require("./read-config.js");
 const { runGit } = require("../hooks/guard/profile.js");
-const { RUN_BRANCH, SELECTOR, validDestinationRuns, isDiagnose, runFolderOf } = require("./engine/state.js");
+const { RUN_BRANCH, SELECTOR, validDestinationRuns, isDiagnose, EARLIER_RUNS, runFolderOf } = require("./engine/state.js");
 const { oneLine, isObject } = require("./shared/text.js");
 const { NOFOLLOW, lstatOrNull, readPlain, writeAtomic, plainFolder } = require("./shared/files.js");
 const { resolveRepo: topFolder } = require("./shared/cli.js");
@@ -24,6 +24,9 @@ const EXIT_OF = { pass: 0, running: 0, busy: 0, deferred: 0, fail: EXIT_FAIL, ti
 const BOUND = 6;
 const DIAGNOSE_BOUND = 7;
 const boundOf = (phase) => (isDiagnose(phase) ? DIAGNOSE_BOUND : BOUND);
+// Each try opens new phases, so without a total over them every try of one issue gets the phase limits again. The build phases share one total with their diagnose phases, and the fix phases with theirs.
+const TOTAL = 13;
+const sideOf = (phase) => phase.replace(/^diagnose-/, "").split("-")[0];
 const MAX_TESTS = 20;
 // A foreground Bash call ends at 600000 ms, so the wait stays under it.
 const WAIT_MS = 540000;
@@ -155,13 +158,29 @@ function readRuns(folder) {
   return parsed.runs;
 }
 
-// The bound limits runs that start a command, so a deferred entry is not one of them.
-const sameRun = (call) => (r) => r.status !== "deferred" && r.issue === call.issue && r.destination === call.destination && r.phase === call.phase;
-const leftOf = (runs, call) => Math.max(0, boundOf(call.phase) - runs.filter(sameRun(call)).length);
+// With no record of a start, or one that holds no count, every entry counts, so a doubt never adds runs.
+function earlierRuns(folder) {
+  const read = readPlain(path.join(folder, EARLIER_RUNS), EARLIER_RUNS, Refusal);
+  if (read === null) return 0;
+  try {
+    const { earlier } = JSON.parse(read.bytes.toString("utf8"));
+    return Number.isSafeInteger(earlier) && earlier > 0 ? earlier : 0;
+  } catch {
+    return 0;
+  }
+}
+
+// The bounds limit the commands this run of the driver started, so neither a deferred entry nor an entry of an earlier run is one of them.
+const spentRuns = (runs, call) => runs.slice(call.earlier).filter((r) => r.status !== "deferred" && r.issue === call.issue && r.destination === call.destination);
+// A diagnose phase leaves 1 run of the total, because the full run that proves its fix is made in a build or fix phase.
+const totalLeftOf = (runs, call) => Math.max(0, TOTAL - (isDiagnose(call.phase) ? 1 : 0) - spentRuns(runs, call).filter((r) => sideOf(r.phase) === sideOf(call.phase)).length);
+const leftOf = (runs, call) => Math.max(0, Math.min(boundOf(call.phase) - spentRuns(runs, call).filter((r) => r.phase === call.phase).length, totalLeftOf(runs, call)));
+// `spent` says the total, whatever the phase limit holds, leaves the asking phase no run.
+const boundResult = (runs, call) => ({ status: "bound", exitCode: null, log: null, left: 0, ...(totalLeftOf(runs, call) === 0 ? { spent: true } : {}) });
 // The mark of a rerun on its entry and its worker file, and of a deferral on its worker file alone, because the status of a deferred entry marks it. A full run has neither key, so a record of an earlier driver reads as a full run.
 const markOf = (call) => ({ ...(call.rerun ? { rerun: true } : {}), ...(call.defer ? { defer: true } : {}) });
 
-// A rerun runs part of the set of the newest full run, in whatever phase and with whatever status that run was, so the set has to be known first. Outside a diagnose phase the runs of a diagnose phase are left out, because a diagnosis can list a temporary test that it deletes. Inside one they count, because a diagnosis reruns one test of its own full run. A diagnose phase keeps no run back, because its fix is proved in another phase.
+// A rerun runs part of the set of the newest full run, in whatever phase and with whatever status that run was, so the set has to be known first. Outside a diagnose phase the runs of a diagnose phase are left out, because a diagnosis can list a temporary test that it deletes. Inside one they count, because a diagnosis reruns one test of its own full run. A diagnose phase may rerun on its last run, because its fix is proved in another phase.
 function judgeRerun(runs, call) {
   const diagnosing = isDiagnose(call.phase);
   const full = runs.findLast((r) => r.issue === call.issue && r.destination === call.destination && !r.rerun && (diagnosing || !isDiagnose(r.phase)));
@@ -203,8 +222,8 @@ function readState(file) {
 const sameKey = (s, call) =>
   s.destination === call.destination && s.phase === call.phase && (s.rerun === true) === call.rerun && (s.defer === true) === call.defer && JSON.stringify(s.tests) === JSON.stringify(call.tests);
 
-function reply({ status, exitCode = null, log = null, left }) {
-  return { status: EXIT_OF[status] ?? EXIT_FAIL, stdout: `${JSON.stringify({ status, exitCode, log, left })}\n`, stderr: "" };
+function reply({ status, exitCode = null, log = null, left, spent }) {
+  return { status: EXIT_OF[status] ?? EXIT_FAIL, stdout: `${JSON.stringify({ status, exitCode, log, left, ...(spent ? { spent: true } : {}) })}\n`, stderr: "" };
 }
 
 // ---- the call
@@ -261,6 +280,7 @@ async function runCall(argv, opts) {
   entryOf(main, call);
   const folder = runFolder(main, call.run);
   readRuns(folder);
+  call.earlier = earlierRuns(folder);
   const ctx = { call, pollMs: opts.pollMs, stateFile: path.join(folder, `destination-${call.issue}.worker`) };
 
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
@@ -277,7 +297,7 @@ async function runCall(argv, opts) {
     }
     let child = null;
     if (seen === null) {
-      if (!call.defer && leftOf(runs, call) === 0) return reply({ status: "bound", left: 0 });
+      if (!call.defer && leftOf(runs, call) === 0) return reply(boundResult(runs, call));
       // Judged only before a new worker, because the repeated line of a rerun at work or just finished must get its result.
       if (call.rerun) judgeRerun(runs, call);
       child = startWorker(call, opts, repo);
@@ -349,12 +369,12 @@ async function underLock(ctx, st, say, opts) {
   if (call.defer) {
     outcome = { status: "deferred", exitCode: null, log: "", left: leftOf(runs, call) };
   } else {
-    const same = runs.filter(sameRun(call)).length;
-    if (same >= boundOf(call.phase)) return { status: "done", result: { status: "bound", exitCode: null, log: null, left: 0 } };
+    const open = leftOf(runs, call);
+    if (open === 0) return { status: "done", result: boundResult(runs, call) };
     // Judged again, because a worker that waited for the lock can find entries its caller did not.
     if (call.rerun) judgeRerun(runs, call);
     const log = path.join(folder, `destination-${call.issue}-${runs.filter((r) => r.issue === call.issue).length + 1}.log`);
-    const left = boundOf(call.phase) - same - 1;
+    const left = open - 1;
     const timeoutMs = call.timeoutMs ?? entry.timeoutSeconds * 1000;
     // The two variables come last, so a key of either name in `env` never wins.
     const env = commandEnv({ ...process.env }, { ...entry.env, MILESTONE_TESTS: call.tests.join(" "), MILESTONE_DESTINATION: call.destination });
@@ -377,6 +397,7 @@ async function workCall(argv, opts, st, claim) {
   const call = judgeFlags(parseFlags(argv, WORKER_FLAGS), true);
   const { repo, main } = locate(call);
   const folder = runFolder(main, call.run);
+  call.earlier = earlierRuns(folder);
   const pollMs = call.pollMs ?? POLL_MS;
   const stateFile = path.join(folder, `destination-${call.issue}.worker`);
   const say = (patch) => writeAtomic(stateFile, `${JSON.stringify({ pid: process.pid, destination: call.destination, phase: call.phase, tests: call.tests, ...markOf(call), ...patch })}\n`, Refusal);

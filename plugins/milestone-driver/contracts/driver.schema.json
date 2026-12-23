@@ -78,7 +78,7 @@
     "testsAtEnd": {
       "type": "boolean",
       "default": false,
-      "meaning": "true means implementers write tests and run none, and the tests run once at milestone end. A test of a `testDestinations` entry is written and recorded in the build with `--defer` and runs at milestone end, and a bug with an unproven cause still runs its device tests in the build, because only a run settles a cause."
+      "meaning": "true means implementers write tests and run none, the driver runs the unit and preflight commands after every 10 folded issues, and every test runs at the milestone end. A test of a `testDestinations` entry is written and recorded in the build with `--defer` and runs at milestone end, and a bug with an unproven cause still runs its device tests in the build, because only a run settles a cause."
     },
     "quickIssueGate": {
       "type": "boolean",

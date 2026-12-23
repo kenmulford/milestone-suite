@@ -9,6 +9,7 @@ const { repoPool, isolateGit } = require("./helpers/repo.js");
 const { tempPool } = require("./helpers/temp.js");
 const { spansOf, readText } = require("./helpers/skill-lines.js");
 const { table } = require("../scripts/contracts.js");
+const { timeOf } = require("../contracts/cost.js");
 
 isolateGit();
 
@@ -62,6 +63,24 @@ test("the copier table gives both plugins the counting rules and the rates, each
     assert.equal(fs.existsSync(path.join(ROOT, "plugins", plugin, "scripts", "prices.json")), false, `${plugin} holds its own rates`);
     assert.ok(readText(path.join(ROOT, "plugins", plugin, "scripts", "cost.js")).includes('require("../contracts/cost.js")'), plugin);
   }
+});
+
+test("timeOf returns the epoch milliseconds of a real YYYY-MM-DDTHH:MM:SSZ time and NaN for anything else", () => {
+  assert.equal(timeOf("2026-12-20T11:00:00Z"), Date.UTC(2026, 11, 20, 11));
+  const bad = [
+    undefined,
+    null,
+    1,
+    "2026-12-20T11:00:00.000Z",
+    "2026-12-20T11:00:00",
+    "2026-12-20T12:00:00+00:00",
+    " 2026-12-20T11:00:00Z",
+    "2026-12-20T12:00:00Z\n",
+    "2026-12-20",
+    "2026-02-30T11:00:00Z",
+    "2026-12-20T24:00:00Z",
+  ];
+  for (const value of bad) assert.ok(Number.isNaN(timeOf(value)), JSON.stringify(value));
 });
 
 test("the driver and the feeder price one transcript alike", () => {

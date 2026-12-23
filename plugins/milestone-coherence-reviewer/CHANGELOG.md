@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.6
+
+- `maxTurns` is 100 for the coherence reviewer agent, because a call that never ends holds its slot.
+- The `driver.schema.json` copy follows the contract, because `testsAtEnd` now also means that the driver runs the unit and preflight commands after every 10 folded issues.
+
 ## 1.1.5
 
 - The `driver.schema.json` copy follows the contract, because the contract's `testsAtEnd` meaning changed.

@@ -3,6 +3,7 @@
 // finish.js: the file side of the review step.
 //   range --run <branch> --repo <dir>                                  prints {kind, files} read from range.diff
 //   write --run <branch> --round <k> --result <file> --repo <dir>      writes finish.json and, after a coherence run, the coherence write-up
+//   light --run <branch> --repo <dir>                                  writes the finish.json of a run that options.json records as light, with no write-up
 //   stamp --run <branch> --repo <dir>                                  moves the Reviewed: and Tree: lines of the write-up to HEAD
 //   update --run <branch> --round <k> --answers <file> --introduced <file> --repo <dir>   records a fix round in finish.json and stamps the write-up
 //   update --record --run <branch> --round <k> --answers <file> --repo <dir>   answers findings from a restated criterion: fixed closes only an issue-file finding whose criterion the edit changed or removed, open reopens a decision finding, restated.json goes, and commit, tree and round stay
@@ -15,7 +16,7 @@ const { runGit } = require("../hooks/guard/profile.js");
 const { matchesGlob } = require("../hooks/guard/glob.js");
 const { readConfig } = require("./read-config.js");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
-const { RUN_BRANCH, RESTATED, FINDING_STATE, runFolderOf, readRunLog, conflictsOf } = require("./engine/state.js");
+const { RUN_BRANCH, RESTATED, FINDING_STATE, runFolderOf, readRunFile, readRunLog, conflictsOf, validFinish, openMustFix } = require("./engine/state.js");
 const { oneLine, isObject, stripBom } = require("./shared/text.js");
 const { readPlain: readFile, plainFolder } = require("./shared/files.js");
 const { EXIT_PROFILE, UsageError, StopError, statusOf, resolveRepo, parseFlags } = require("./shared/cli.js");
@@ -28,6 +29,7 @@ const NO_HEADER = "range.diff holds bytes but no diff --git a/ b/ header";
 const COMMANDS = {
   range: ["run"],
   write: ["run", "round", "result"],
+  light: ["run"],
   stamp: ["run"],
   update: ["run", "round", "answers", "introduced", "record"],
 };
@@ -326,6 +328,26 @@ function writeCommand(repo, flags) {
   return { commit, tree, round, finish: pairs[0][0], writeUp, findings: findings.length, mustFix: findings.filter((f) => f.mustFix).length };
 }
 
+// ---- light
+
+// A light run has no review, and `engine.js ready` still requires a finish.json.
+function lightCommand(repo, flags) {
+  const run = runOf(flags);
+  const { commit, tree } = headOf(repo, run);
+  const folder = runFolderOf(repo, run);
+  if (!plainFolder(repo, folder)) throw new StopError("the run folder is missing or holds a link");
+  const options = readRunFile(repo, folder, "options.json", (v) => isObject(v) && v.light === true && isText(v.reason));
+  if (options === null) throw new StopError("options.json is missing, cannot be read or does not record a light run with a reason");
+  // A light run has no review to find such a finding again, so replacing it would merge the bug or drop its conflict line from the pull request body.
+  const findings = readRunFile(repo, folder, "finish.json", validFinish)?.findings ?? [];
+  const held = [...openMustFix(findings), ...findings.filter((f) => f.state === "decision")];
+  if (held.length > 0) throw new StopError(`finish.json holds ${oneLine(held.map((f) => f.id).join(", "))}, which a light run has no review to settle: run without --light`);
+  const finishFile = path.join(folder, "finish.json");
+  const notices = [`Light run: ${options.reason}. No triage, code review or full test suite ran.`];
+  replaceFiles([[finishFile, `${JSON.stringify({ commit, tree, round: 1, findings: [], coherence: null, notices }, null, 2)}\n`]]);
+  return { commit, tree, round: 1, finish: finishFile, writeUp: null, findings: 0, mustFix: 0 };
+}
+
 // ---- stamp
 
 // The write-up's bytes with the two head lines moved to commit and tree. Latin-1 keeps every other byte as it is.
@@ -555,6 +577,7 @@ function dispatch(argv) {
   const repo = resolveRepo(flags.repo);
   if (name === "range") return rangeCommand(repo, flags);
   if (name === "write") return writeCommand(repo, flags);
+  if (name === "light") return lightCommand(repo, flags);
   if (name === "update") return updateCommand(repo, flags);
   return stampCommand(repo, flags);
 }

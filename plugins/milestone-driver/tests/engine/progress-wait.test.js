@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 
-const { support, BASE, POSIX, T } = require("./support.js");
+const { support, BASE, POSIX, PROFILE, T } = require("./support.js");
 const progress = require("../../scripts/engine/progress.js");
 
 const S = support();
@@ -50,8 +50,8 @@ const BOARD = [
 ];
 
 // A world with the run branch over origin/main, the trailers on it and the run folder `brief` and `progress --launched` leave. `progressFile` null leaves progress.json out.
-function setup({ desc = DESC, rows = open(1, 2, 3, 4, 5, 6), branch = BASE, messages = [], progressFile = recordText() } = {}) {
-  const w = S.world();
+function setup({ desc = DESC, rows = open(1, 2, 3, 4, 5, 6), branch = BASE, messages = [], progressFile = recordText(), profile } = {}) {
+  const w = S.world({ profile });
   S.plantLocal(w, branch, messages.map(trailer), "origin/main");
   const folder = S.runFolder(w, branch);
   S.writeFile(path.join(folder, "milestone.md"), desc);
@@ -120,7 +120,7 @@ test("--wait takes no value, because wait is listed in BOOLEAN", T, () => {
 test("--wait polls at once and ends with the board when a launched issue has finished, another is left and 10 minutes have passed", T, () => {
   const { w, folder } = setup({ messages: [1, 2] });
   const { out, polls, sleeps } = waiting(w);
-  assert.deepEqual(out, { result: "board", lines: BOARD, watch: true });
+  assert.deepEqual(out, { result: "board", lines: BOARD, watch: true, check: false });
   assert.equal(polls.length, 1);
   assert.deepEqual(sleeps, []);
   assert.deepEqual(recordOf(folder).done, [1, 2]);
@@ -129,7 +129,7 @@ test("--wait polls at once and ends with the board when a launched issue has fin
 test("a call through engine.js prints one board line with exit 0", T, () => {
   const { w } = setup({ messages: [1, 2], progressFile: recordText({ at: LONG_AGO }) });
   const out = board(w, ["--run", BASE, "--wait"]);
-  assert.deepEqual(out, { result: "board", lines: BOARD, watch: true });
+  assert.deepEqual(out, { result: "board", lines: BOARD, watch: true, check: false });
 });
 
 test("--wait polls every 30 seconds until an issue finishes, also when no wave does, and the time it writes is the clock of that poll", T, () => {
@@ -146,6 +146,7 @@ test("--wait polls every 30 seconds until an issue finishes, also when no wave d
       "5 of 6 issues left",
     ],
     watch: true,
+    check: false,
   });
   assert.deepEqual(polls, [start, start + STEP, start + 2 * STEP, start + 3 * STEP]);
   assert.equal(sleeps.length, 3);
@@ -155,7 +156,7 @@ test("--wait polls every 30 seconds until an issue finishes, also when no wave d
 test("a milestone with no Wave line gets a watcher and a board that counts the done issues", T, () => {
   const { w } = setup({ desc: "Goal: only a goal\n" });
   const { out } = waiting(w, { onSleep: (k) => k === 1 && fold(w, 1) });
-  assert.deepEqual(out, { result: "board", lines: ["Issues (1 of 6 done)", "5 of 6 issues left"], watch: true });
+  assert.deepEqual(out, { result: "board", lines: ["Issues (1 of 6 done)", "5 of 6 issues left"], watch: true, check: false });
 });
 
 test("an issue the saved done list holds, one finished before the launch included, is not newly finished", T, () => {
@@ -215,7 +216,7 @@ test("before it ends with a board, --wait writes the time, the done issues and t
 test("a progress.json that holds reported, whatever its value, is read and the key is ignored and not written again", T, () => {
   for (const reported of [[], [1, 2, 3], [1.5], "x", null, {}]) {
     const waited = setup({ messages: [1, 2], progressFile: recordText({ reported }) });
-    assert.deepEqual(waiting(waited.w).out, { result: "board", lines: BOARD, watch: true }, JSON.stringify(reported));
+    assert.deepEqual(waiting(waited.w).out, { result: "board", lines: BOARD, watch: true, check: false }, JSON.stringify(reported));
     assert.ok(!("reported" in recordOf(waited.folder)), JSON.stringify(reported));
     for (const rest of [[], ["--final"], ["--launched", "1,2"]]) {
       const { w, folder } = setup({ progressFile: recordText({ reported }) });
@@ -263,7 +264,7 @@ test("watch needs no Wave line and no second wave, and is false for an issue/ ru
 test("an issue finished before 10 minutes have passed since the last board is reported at the first poll after them, with the issues that finished meanwhile", T, () => {
   const early = setup({ messages: [1], progressFile: recordText({ at: "2026-12-20T09:55:00Z" }) });
   const { out, polls } = waiting(early.w, { onSleep: (k) => k === 3 && fold(early.w, 1, 2) });
-  assert.deepEqual(out, { result: "board", lines: BOARD, watch: true });
+  assert.deepEqual(out, { result: "board", lines: BOARD, watch: true, check: false });
   assert.equal(polls.length, 11);
   assert.equal(polls.at(-1), Date.parse(NOW) + 5 * MINUTE);
   assert.equal(recordOf(early.folder).at, "2026-12-20T10:05:00Z");
@@ -517,6 +518,131 @@ test("no line of a board result starts with the red mark, and a label is one lin
     assert.ok(!line.startsWith(RED), line);
     assert.doesNotMatch(line, /[\r\n\u2028\u2029]/);
   }
+});
+
+// A profile under which a check can be due. An override of undefined leaves its key out of driver.json.
+const checking = (o = {}) => ({ ...PROFILE, testsAtEnd: true, unitTestCmd: "npm test", preflightCmd: "npm run lint", ...o });
+const upTo = (n) => Array.from({ length: n }, (_, i) => i + 1);
+// 12 issues launched, so 10 of them can finish and a board still has one left.
+const many = ({ messages = upTo(10), profile = checking(), rows = open(...upTo(12)), progressFile = recordText({ launched: upTo(12) }) } = {}) => setup({ rows, messages, profile, progressFile });
+const checkText = (issues) => `${JSON.stringify({ commit: "a".repeat(40), tree: "b".repeat(40), issues, gates: [] })}\n`;
+const writeCheck = (folder, text) => fs.writeFileSync(path.join(folder, "check.json"), text);
+const checkOf = ({ w }) => {
+  const { out } = waiting(w);
+  assert.equal(out.result, "board", JSON.stringify(out));
+  return out.check;
+};
+
+test("with testsAtEnd and a command set, check is true at 10 issues with a trailer and false at 9, and only the check key is new", T, () => {
+  const due = many();
+  const { out } = waiting(due.w);
+  assert.deepEqual(Object.keys(out), ["result", "lines", "watch", "check"]);
+  assert.equal(out.check, true);
+  assert.equal(out.watch, true);
+  assert.deepEqual(out.lines, board(due.w, ["--run", BASE]).lines);
+  assert.deepEqual(Object.keys(recordOf(due.folder)), ["launched", "at", "done", "notes"]);
+  assert.ok(!fs.existsSync(path.join(due.folder, "check.json")));
+  assert.equal(checkOf(many({ messages: upTo(9) })), false);
+});
+
+test("unitTestCmd alone and preflightCmd alone each give check true at 10 uncovered issues", T, () => {
+  for (const o of [{ preflightCmd: undefined }, { unitTestCmd: undefined }, { preflightCmd: "github-ci" }, { preflightCmd: undefined, unitTestCmd: "github-ci" }]) {
+    assert.equal(checkOf(many({ profile: checking(o) })), true, JSON.stringify(o));
+  }
+});
+
+test("check is false when testsAtEnd is false or absent, or when no command is set", T, () => {
+  const off = [
+    { testsAtEnd: false },
+    { testsAtEnd: undefined },
+    { unitTestCmd: undefined, preflightCmd: undefined },
+    { unitTestCmd: "", preflightCmd: "" },
+    { unitTestCmd: "  \t", preflightCmd: "  " },
+    { unitTestCmd: undefined, preflightCmd: "github-ci" },
+    { unitTestCmd: " ", preflightCmd: " github-ci " },
+  ];
+  for (const o of off) {
+    const run = many({ profile: checking(o) });
+    assert.equal(checkOf(run), false, JSON.stringify(o));
+  }
+});
+
+test("check counts distinct issues with a trailer, so a repeat, a closed issue and a saved done issue add nothing", T, () => {
+  // #10 is closed and #11 is in the saved done list, and neither has a trailer.
+  const rows = [...open(...upTo(9)), row(10, "closed", "completed"), ...open(11, 12, 13)];
+  const run = many({ rows, messages: [...upTo(9), 9], progressFile: recordText({ launched: upTo(13), done: [11] }) });
+  assert.equal(checkOf(run), false);
+  assert.deepEqual(recordOf(run.folder).done, upTo(11));
+  // A trailer counts though milestone-issues.json does not list its issue, because the gate reads every folded issue.
+  assert.equal(checkOf(many({ messages: [...upTo(9), 99] })), true);
+});
+
+test("check leaves out the issues of check.json and never writes the file", T, () => {
+  for (const [issues, expected] of [
+    [[], true],
+    [[1, 2], true],
+    [[1, 2, 3], false],
+    [[1, 2, 2, 40, 41], true],
+    [upTo(12), false],
+  ]) {
+    const run = many({ messages: upTo(12), progressFile: recordText({ launched: upTo(14) }), rows: open(...upTo(14)) });
+    writeCheck(run.folder, checkText(issues));
+    assert.equal(checkOf(run), expected, JSON.stringify(issues));
+    assert.equal(fs.readFileSync(path.join(run.folder, "check.json"), "utf8"), checkText(issues));
+  }
+});
+
+test("a check.json that is not JSON or has no issues array of positive integers counts as an empty list", T, () => {
+  const all = upTo(10);
+  const damaged = [
+    "not json",
+    "",
+    "null",
+    "[]",
+    "{}",
+    JSON.stringify({ commit: "x", gates: [] }),
+    JSON.stringify({ issues: "1,2,3,4,5,6,7,8,9,10" }),
+    JSON.stringify({ issues: [...all, 0] }),
+    JSON.stringify({ issues: [...all, -1] }),
+    JSON.stringify({ issues: [...all, 1.5] }),
+    JSON.stringify({ issues: [...all, "11"] }),
+  ];
+  for (const text of damaged) {
+    const run = many();
+    writeCheck(run.folder, text);
+    assert.equal(checkOf(run), true, text);
+    assert.equal(fs.readFileSync(path.join(run.folder, "check.json"), "utf8"), text);
+  }
+  // Only the issues list is read, so a file with no other key covers its issues.
+  const bare = many();
+  writeCheck(bare.folder, JSON.stringify({ issues: all }));
+  assert.equal(checkOf(bare), false);
+});
+
+test("a check.json that is a link counts as an empty list", POSIX, () => {
+  const run = many();
+  const target = path.join(run.folder, "elsewhere.json");
+  fs.writeFileSync(target, checkText(upTo(10)));
+  fs.symlinkSync(target, path.join(run.folder, "check.json"));
+  assert.equal(checkOf(run), true);
+  assert.equal(fs.readFileSync(target, "utf8"), checkText(upTo(10)));
+});
+
+test("only the board result of --wait holds check", T, () => {
+  for (const [rest, keys] of [
+    [["--launched", "1,2,11,12"], ["lines", "watch"]],
+    [["--final"], ["lines"]],
+    [[], ["lines", "watch"]],
+  ]) {
+    assert.deepEqual(Object.keys(board(many().w, ["--run", BASE, ...rest])), keys, rest.join(" "));
+  }
+  const idle = many({ progressFile: recordText({ launched: upTo(12), done: upTo(10) }) });
+  assert.deepEqual(waiting(idle.w, { advance: () => 11 * STEP }).out, { result: "idle" });
+  const ended = many();
+  ended.w.git("switch", BASE);
+  assert.deepEqual(waiting(ended.w).out, { result: "ended" });
+  const stop = many({ progressFile: recordText({ launched: [11] }) });
+  assert.deepEqual(waiting(stop.w).out, { stop: NO_WATCHER });
 });
 
 test("progress.js starts no command of its own, so no value of the run folder reaches a command line", () => {

@@ -599,6 +599,7 @@ test("README states the progress board, its watcher, the final board, the shippe
     "`Added during the build:`",
     "Each section holds at most 3 lines",
     "    ✅ Wave 1 (2 issues): helper classes",
+    "    3 of 6 issues left\n",
     "A milestone with no `- Wave` lines shows `Issues (<d> of <n> done)` and gets a watcher by the same rule.",
     "A `solve-issue` run prints no waves and starts no watcher",
     "prints one line with no red marker, `Summary skipped: <reason>`, and the run goes on",
@@ -607,10 +608,11 @@ test("README states the progress board, its watcher, the final board, the shippe
   const cost = sectionOf(text, "Cost record");
   for (const statement of [
     "`cost.js --shipped <n>` writes `shipped`",
+    "because the record then shows the cost per issue",
     "The run passes it only when no issue was folded at its first `brief` of step 3",
-    "reads the newest 10 records with `shipped` of 1 or more from the last 30 days",
   ])
     has(cost, statement);
+  assert.ok(!/estimat/i.test(cost), "wrong: the cost record section still names an estimate");
   has(text, "Git, GitHub and three files in the run folder, `gates.json`, `finish.json` and `version.json`, are the only state it keeps. `progress.json` and `milestone-issues.json` hold board data and never decide a step.");
   const step = text.split("\n").find((l) => l.startsWith("17. "));
   has(step, "the goal, the waves and the two sections `Changed from the plan:` and `Added during the build:`, then one line for each issue that did not ship, and one line for every issue of a milestone with no `- Wave` lines and of a `solve-issue` run");

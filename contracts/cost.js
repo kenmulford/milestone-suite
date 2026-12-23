@@ -6,8 +6,6 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { timeOf } = require("./estimate.js");
-
 const PRICES_FILE = path.join(__dirname, "prices.json");
 const PROMPT = ["input", "cacheWrite5m", "cacheWrite1h", "cacheRead"];
 const RATES = [...PROMPT, "output"];
@@ -15,8 +13,16 @@ const RATES = [...PROMPT, "output"];
 const SESSION = /^[A-Za-z0-9-]+$/;
 // Windows has no O_NOFOLLOW; there the lstat before each open is the only check.
 const NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
+const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 class CostError extends Error {}
+
+// The time is read back through the formatter, because Date.parse rolls 30 February over to March and reads T24:00:00Z as the next day.
+function timeOf(value) {
+  if (typeof value !== "string" || !STAMP.test(value)) return NaN;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) || new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z") !== value ? NaN : ms;
+}
 
 // A value read from a file or a path is data and may hold line breaks, so a message never carries one.
 const oneLine = (text) => String(text).replace(/[\p{Cc}\u{2028}\u{2029}]+/gu, " ").trim().slice(0, 300);

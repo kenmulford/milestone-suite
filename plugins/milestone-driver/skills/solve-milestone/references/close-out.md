@@ -135,7 +135,7 @@ When one kept comment has an author whose permission prints `admin` or `write`, 
    A failed list, remove or comment call follows the failed-call rule above, and the close line still runs, because neither a label nor a comment gates anything.
 
    Rerun: Source reads the state again, so a closed issue is skipped, an open one whose shipped comment is posted gets no second comment from the dedupe, and an open one is closed.
-8. **Milestone.** Only for a milestone run. Read the list again with the first line of Source. Close the milestone only when the list holds at least one issue and none has state `OPEN`:
+8. **Milestone.** Only for a milestone run. Read the list again with the first line of Source. Read `<run folder>/options.json` with the Read tool. When it holds `keepOpen` `true`, make no close call, because the run was asked to leave the milestone open. A missing or unreadable file closes as without the option. Close the milestone only when the list holds at least one issue and none has state `OPEN`:
 
    `gh api -X PATCH "repos/{owner}/{repo}/milestones/<number>" -f state=closed`
 

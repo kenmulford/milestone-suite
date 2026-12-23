@@ -15,7 +15,6 @@ isolateGit();
 const COST = path.resolve(__dirname, "..", "scripts", "cost.js");
 const PRICES = JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "contracts", "prices.json"), "utf8"));
 const { execute } = require(COST);
-const { estimate } = require("../contracts/estimate.js");
 
 const SINCE = "2026-12-03T10:00:00Z";
 // The run folder is stamped by step 4, a little after the start time of step 1.
@@ -198,23 +197,6 @@ test("a link on the path of the run folder or at the record name stops the recor
   fs.symlinkSync(victim, path.join(named.folder, RECORD));
   assert.equal(call(named).status, 1);
   assert.equal(fs.readFileSync(victim, "utf8"), "kept");
-});
-
-test("the time estimate is the same before and after a feeder record", () => {
-  const w = world();
-  main(w, [msg("m1", 1_000_000)]);
-  const now = Date.parse("2026-12-03T12:00:00Z");
-  for (const [i, minutes] of [10, 20, 30].entries()) {
-    const run = path.join(w.root, ".milestone-config", ".runtime", "driver", `milestone-${i + 1}-x`);
-    fs.mkdirSync(run, { recursive: true });
-    const until = new Date(Date.parse(SINCE) + minutes * 60_000).toISOString().replace(".000Z", "Z");
-    fs.writeFileSync(path.join(run, "cost-a.json"), JSON.stringify({ since: SINCE, until, shipped: 1 }));
-  }
-  const before = estimate(w.root, 4, now);
-  assert.equal(typeof before, "string");
-  assert.equal(call(w).status, 0);
-  assert.equal(Object.hasOwn(readRecord(w), "shipped"), false);
-  assert.equal(estimate(w.root, 4, now), before);
 });
 
 test("the script run in its own process prints one line", () => {

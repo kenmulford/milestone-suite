@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.9
+
+- `maxTurns` is 40 for the UX architect and 60 for the wireframer, because a call that never ends holds its slot.
+- The `driver.schema.json` copy follows the contract, because `testsAtEnd` now also means that the driver runs the unit and preflight commands after every 10 folded issues.
+
 ## 1.0.8
 
 - The `driver.schema.json` copy follows the contract, because the contract's `testsAtEnd` meaning changed.

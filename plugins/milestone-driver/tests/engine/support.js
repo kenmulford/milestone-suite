@@ -58,6 +58,28 @@ function support() {
     return { repo, root: repo.root, home, git: (...args) => repo.git(args), file: (rel) => path.join(repo.root, rel) };
   }
 
+  // A world with `seed` pushed on main and a run branch there, .milestone-config ignored as in a consumer repo. w.linked makes a worktree of main with the same profile, detached or on a new branch `name`.
+  function seededWorld(seed = {}, { branch = BASE, exclude = true } = {}) {
+    const w = world();
+    if (exclude) writeFile(path.join(w.root, ".git", "info", "exclude"), ".milestone-config/\n");
+    const names = Object.keys(seed);
+    if (names.length > 0) {
+      for (const name of names) writeFile(w.file(name), seed[name]);
+      w.git("add", "--", ...names);
+      w.git("commit", "-m", "seed");
+      w.git("push", "origin", "main");
+    }
+    w.git("branch", branch);
+    w.tip = () => w.git("rev-parse", "--verify", `refs/heads/${branch}`).trim();
+    w.linked = (name) => {
+      const dir = temp("engine-wt-");
+      w.git("worktree", "add", ...(name ? ["-b", name] : ["--detach"]), dir, "main");
+      writeFile(path.join(dir, ".milestone-config", "driver.json"), fs.readFileSync(w.file(".milestone-config/driver.json"), "utf8"));
+      return dir;
+    };
+    return w;
+  }
+
   // The rows are what the real gh prints for the argv the engine sends; a call the table does not hold exits 99.
   function table(o = {}) {
     const ms = o.number ?? 6;
@@ -249,7 +271,7 @@ function support() {
     return path.join(w.root, "sub");
   }
 
-  return { world, table, exec, addSubmodule, call, begin, save, brief, parsed, stopped, usage, plant, plantLocal, plantRemote, advanceOrigin, sha, exists, head, refs, runFolder, shimGit, mkStub, temp, writeFile };
+  return { world, seededWorld, table, exec, addSubmodule, call, begin, save, brief, parsed, stopped, usage, plant, plantLocal, plantRemote, advanceOrigin, sha, exists, head, refs, runFolder, shimGit, mkStub, temp, writeFile };
 }
 
 module.exports = { support, PLUGIN, API, PROFILE, TITLE, BASE, POSIX, T, issue, labels, openPr, mergedPr };

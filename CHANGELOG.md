@@ -5,6 +5,34 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Mid-build check, run options and smaller prompts in driver 3.1.0
+
+- Add gate.js --check to test a snapshot of the run branch during the build (#407)
+- Report on the progress board when a mid-build check is due (#408)
+- Add engine.js options to record the run options and show them on the board (#409)
+- Let gate.js and finish.js serve a light run (#410)
+- Bound the device runs of one issue over all its tries (#411)
+- Add engine.js prepare and land for the implementer's git steps (#412)
+- Add engine.js ship to take a run from the last gate to the merge (#413)
+- Split the implementer's rules into one file per case (#414)
+- Have the implementer prepare and land its work with two commands (#415)
+- Give every agent a maxTurns limit and drop its closing sentence (#416)
+- Drop the closing sentence from the workflow prompts and test calls that end with no result (#417)
+- Stop one issue from holding the build and fill free slots with retries (#418)
+- Name the case rule files in the implementer's build and fix prompts (#419)
+- Add a check mode to the fix workflow (#420)
+- Stop writing the Edits line in issue bodies (#421)
+- Have the triage reviewer return blockers, dependencies and risk only (#422)
+- Remove advisories from the triage workflow's schema and rows (#423)
+- Run solve-milestone from the last gate to the merge through ship (#424)
+- Drop the advisory only state from the triage board and the run (#425)
+- Run the mid-build check and its fix beside the build (#426)
+- Add --until pr and --keep-open to the run skills (#427)
+- Add the light path to solve-issue (#428)
+- State the mid-build check in the profile docs, the schema and the process contract (#429)
+- Release driver 3.1.0 with the four other plugins (#430)
+- Remove the run time estimates from the create outline and the progress board (#431)
+
 ## Patch: device tests at the end, one diagnose build and 10-minute progress in driver 3.0.6 and feeder 3.0.2
 
 - Add a `--defer` flag to `destination.js` that records an issue's device tests without running them (#395)

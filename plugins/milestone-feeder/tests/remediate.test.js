@@ -38,10 +38,11 @@ test("remediator: frontmatter holds tools Read, Grep, Glob, model sonnet and eff
   const text = agent();
   const { data, errors } = parseFrontmatter(text);
   assert.deepEqual(errors, []);
-  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort"]);
+  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "maxTurns"]);
   assert.equal(data.name, "remediator");
   assert.equal(data.model, "sonnet");
   assert.equal(data.effort, "high");
+  assert.equal(data.maxTurns, "40");
   const lines = text.split("\n");
   assert.deepEqual(lines.slice(1, lines.indexOf("---", 1)).filter((l) => l.startsWith("tools")), ["tools: Read, Grep, Glob"]);
   const tools = String(data.tools).split(",").map((t) => t.trim());
@@ -49,11 +50,12 @@ test("remediator: frontmatter holds tools Read, Grep, Glob, model sonnet and eff
   assert.ok(data.description.includes("/milestone-feeder:remediate"));
 });
 
-test("remediator: the prompt ends with the closing sentence alone; LF only, no BOM, no dash glyph, no capital emphasis", () => {
+test("remediator: the prompt ends with one newline and holds no closing sentence; LF only, no BOM, no dash glyph, no capital emphasis", () => {
   const bytes = fs.readFileSync(AGENT_FILE);
   assert.notEqual(bytes[0], 0xef, "BOM");
   const text = bytes.toString("utf8");
-  assert.ok(text.endsWith("\nThink the problem through before you answer.\n"));
+  assert.ok(!text.includes("Think the problem through before you answer."));
+  assert.ok(text.endsWith("\n"));
   assert.ok(!text.endsWith("\n\n"));
   assert.ok(!text.includes("\r"));
   assert.ok(!/[–—]/.test(text));
