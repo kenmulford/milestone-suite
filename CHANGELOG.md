@@ -5,6 +5,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Docs-only test reruns and Windows lock waits in driver 3.2.0
+
+- Rerun only the failed tests after a docs-only fix (#432)
+- Fix refused gate.lock waits on Windows and two randomly failing tests (#436)
+
 ## Mid-build check, run options and smaller prompts in driver 3.1.0
 
 - Add gate.js --check to test a snapshot of the run branch during the build (#407)
