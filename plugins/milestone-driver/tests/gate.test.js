@@ -510,6 +510,80 @@ test("a deferred e2e does not wait on a destination gate, which runs as before",
   assert.equal(ran(w).length, 1);
 });
 
+// ---- a light run
+
+const writeOptions = (w, value) => fs.writeFileSync(path.join(w.folder, "options.json"), typeof value === "string" ? value : JSON.stringify(value));
+const LIGHT = { light: true, until: "merge", keepOpen: false, reason: "a small change" };
+
+test("a light run starts no e2eTestCmd for a ui issue, writes no e2e.log and records e2e as n/a", () => {
+  const w = deferWorld();
+  writeOptions(w, LIGHT);
+  const out = ok(gate(w));
+  assert.deepEqual(out.gates[2], na("e2e"));
+  assert.deepEqual(summary(out), [row("unit", "pass", 0), row("preflight", "pass", 0), row("e2e", "n/a", null), row("destination", "n/a", null)]);
+  assert.equal(count(w, "e2e"), 0);
+  assert.ok(!fs.existsSync(path.join(w.folder, "e2e.log")));
+  assert.deepEqual(readGates(w).gates[2], na("e2e"));
+});
+
+test("a light run still runs unit, preflight and the destination gate, and a failure of any of them is a fail with exit 1", () => {
+  for (const failing of ["unit", "preflight", "tablet"]) {
+    const w = destWorld();
+    issueFile(w, 7, "ui");
+    profile(w, { testDestinations: { Tablet: { cmd: TABLET } }, unitTestCmd: counted(w, "unit"), preflightCmd: counted(w, "preflight"), e2eTestCmd: counted(w, "e2e") });
+    writeOptions(w, LIGHT);
+    setExit(w, failing, 1);
+    const out = ok(gate(w, [], withNode), 1);
+    const want = (name, key) => row(name, key === failing ? "fail" : "pass", key === failing ? 1 : 0);
+    assert.deepEqual(summary(out), [want("unit", "unit"), want("preflight", "preflight"), row("e2e", "n/a", null), want("destination", "tablet")], failing);
+    assert.equal(count(w, "unit"), 1, failing);
+    assert.equal(count(w, "preflight"), 1, failing);
+    assert.equal(count(w, "e2e"), 0, failing);
+    assert.equal(ran(w).length, 1, failing);
+  }
+});
+
+test("a light run with an open must-fix finding on the tree records e2e as n/a, not deferred", () => {
+  const w = deferWorld();
+  writeOptions(w, LIGHT);
+  writeFinish(w, [finding()]);
+  assert.deepEqual(ok(gate(w)).gates[2], na("e2e"));
+  assert.equal(count(w, "e2e"), 0);
+});
+
+test("a light run records an e2e pass held for the tree as n/a, and a later call that is not light runs e2eTestCmd", () => {
+  const w = deferWorld();
+  assert.deepEqual(summary(ok(gate(w)))[2], row("e2e", "pass", 0));
+  writeOptions(w, LIGHT);
+  assert.deepEqual(ok(gate(w)).gates[2], na("e2e"));
+  assert.equal(count(w, "e2e"), 1);
+  writeOptions(w, { ...LIGHT, light: false });
+  assert.deepEqual(summary(ok(gate(w)))[2], row("e2e", "pass", 0));
+  assert.equal(count(w, "e2e"), 2);
+  assert.equal(count(w, "unit"), 1);
+});
+
+test("an options.json that is missing, not JSON or holds no boolean true at light leaves every gate as it was", () => {
+  const cases = {
+    missing: () => {},
+    "light false": (w) => writeOptions(w, { ...LIGHT, light: false }),
+    "light as a string": (w) => writeOptions(w, { ...LIGHT, light: "true" }),
+    "light as a number": (w) => writeOptions(w, { ...LIGHT, light: 1 }),
+    "no light key": (w) => writeOptions(w, { until: "pr" }),
+    "not JSON": (w) => writeOptions(w, "{ nope"),
+    "an array": (w) => writeOptions(w, "[true]"),
+    "a bare true": (w) => writeOptions(w, "true"),
+    "a folder at its name": (w) => fs.mkdirSync(path.join(w.folder, "options.json")),
+  };
+  for (const [name, make] of Object.entries(cases)) {
+    const w = deferWorld();
+    make(w);
+    const out = ok(gate(w));
+    assert.deepEqual(summary(out), [row("unit", "pass", 0), row("preflight", "pass", 0), row("e2e", "pass", 0), row("destination", "n/a", null)], name);
+    assert.equal(count(w, "e2e"), 1, name);
+  }
+});
+
 test("a non-zero exit is a fail with its code and log, the other gates still run and the exit is 1", () => {
   const w = world();
   commit(w, ["feat", "Issue: #5"]);

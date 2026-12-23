@@ -1390,6 +1390,132 @@ test("update --record: the usage comment lists it with its flags and COMMANDS.up
   assert.match(text, /update: \[[^\]]*"record"[^\]]*\]/);
 });
 
+// ---- light
+
+const OPTIONS = { light: true, until: "merge", keepOpen: false, reason: "a small change" };
+const optionsPath = (s) => path.join(s.folder, "options.json");
+const putOptions = (s, value = OPTIONS) => fs.writeFileSync(optionsPath(s), typeof value === "string" ? value : JSON.stringify(value));
+const light = (s, extra = []) => finish("light", "--run", s.branch, "--repo", REAL, ...extra);
+const LIGHT_FILE = () => ({ commit: headSha(), tree: treeSha(), round: 1, findings: [], coherence: null, notices: ["Light run: a small change. No triage, code review or full test suite ran."] });
+
+function lightStops(s, pattern, label) {
+  const before = picture(s);
+  const r = light(s);
+  assert.equal(r.status, 1, `${label}: ${r.stdout}${r.stderr}`);
+  assert.deepEqual(Object.keys(r.json), ["stop"], label);
+  assert.match(r.json.stop, pattern, label);
+  assert.ok(!/[\r\n]/.test(r.json.stop), label);
+  assert.deepEqual(picture(s), before, label);
+}
+
+test("light: finish.json holds exactly the expected bytes and the line printed names it", () => {
+  const s = scenario();
+  putOptions(s);
+  const r = light(s);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.stderr, "");
+  const want = { commit: headSha(), tree: treeSha(), round: 1, finish: finishPath(s), writeUp: null, findings: 0, mustFix: 0 };
+  assert.equal(r.stdout, `${JSON.stringify(want)}\n`);
+  assert.equal(finishText(s), `${JSON.stringify(LIGHT_FILE(), null, 2)}\n`);
+  assert.ok(!fs.existsSync(writeUpOf(s)));
+});
+
+test("light: it replaces an earlier finish.json and leaves an earlier write-up as it was", () => {
+  const s = scenario();
+  putOptions(s);
+  putFinish(s, FILE([FIND("review-1")], { round: 3, coherence: { findings: [], proposals: [] } }));
+  const text = STAMPED(s.unit, "a".repeat(40), "b".repeat(40), "\n");
+  put(s, text);
+  const r = light(s);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.json.writeUp, null);
+  assert.equal(finishText(s), `${JSON.stringify(LIGHT_FILE(), null, 2)}\n`);
+  assert.equal(bytes(s), text);
+});
+
+test("light: update then records a fix round in that finish.json, and stamp stamps nothing", () => {
+  const s = scenario();
+  putOptions(s);
+  assert.equal(light(s).status, 0);
+  const u = update(s, [{ id: "gate-unit", state: "fixed" }], [{ where: "src/a.js:1", text: "a new bug" }]);
+  assert.equal(u.status, 0, u.stdout + u.stderr);
+  const file = JSON.parse(finishText(s));
+  assert.equal(file.round, 2);
+  assert.deepEqual(file.findings, [FIND("verify-2-1", { where: "src/a.js:1", text: "a new bug" })]);
+  assert.deepEqual(file.notices, LIGHT_FILE().notices);
+  const r = stamp(s);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(r.json, { stamped: false, writeUp: null });
+});
+
+test("light: an options.json that is missing, not JSON, not light or with no reason text stops and writes nothing", () => {
+  const cases = {
+    missing: () => {},
+    "a folder at its name": (s) => fs.mkdirSync(optionsPath(s)),
+    "not JSON": (s) => putOptions(s, "{ nope"),
+    "not an object": (s) => putOptions(s, "true"),
+    "light false": (s) => putOptions(s, { ...OPTIONS, light: false }),
+    "light as a string": (s) => putOptions(s, { ...OPTIONS, light: "true" }),
+    "no reason": (s) => putOptions(s, { light: true }),
+    "a null reason": (s) => putOptions(s, { ...OPTIONS, reason: null }),
+    "a blank reason": (s) => putOptions(s, { ...OPTIONS, reason: " \n " }),
+    "a reason that is no string": (s) => putOptions(s, { ...OPTIONS, reason: 7 }),
+  };
+  for (const [name, make] of Object.entries(cases)) {
+    const s = scenario();
+    make(s);
+    lightStops(s, /options\.json/, name);
+  }
+});
+
+test("light: an options.json that is a link stops and writes nothing", LINK, () => {
+  const s = scenario();
+  const out = path.join(temp("finish-out-"), "options.json");
+  fs.writeFileSync(out, JSON.stringify(OPTIONS));
+  fs.symlinkSync(out, optionsPath(s));
+  lightStops(s, /options\.json/, "a link");
+});
+
+test("light: a missing run folder, a detached HEAD and a HEAD that is not the run branch stop and write nothing", () => {
+  const s = scenario();
+  fs.rmSync(s.folder, { recursive: true });
+  lightStops(s, /run folder/, "no run folder");
+  assert.ok(!fs.existsSync(s.folder));
+
+  const t = scenario();
+  putOptions(t);
+  repo.git(["switch", "--detach"]);
+  lightStops(t, /detached/, "detached");
+  repo.git(["switch", "-c", `${t.branch}-other`]);
+  lightStops(t, /not the run branch/, "another branch");
+  repo.git(["switch", t.branch]);
+});
+
+test("light: a missing or bad --run and a flag other than --run and --repo are {error} with exit 2", () => {
+  const s = scenario();
+  putOptions(s);
+  const before = picture(s);
+  for (const [argv, pattern] of [
+    [["light", "--repo", REAL], /--run must be a run branch name/],
+    [["light", "--run", "main", "--repo", REAL], /--run must be a run branch name/],
+    [["light", "--run", "--repo", REAL], /--run needs a value/],
+    [["light", "--run", s.branch, "--repo", REAL, "--round", "1"], /unknown argument --round/],
+    [["light", "--run", s.branch, "--repo", REAL, "--result", "x.json"], /unknown argument --result/],
+    [["light", "--run", s.branch, "--repo", REAL, "--record"], /unknown argument --record/],
+  ]) {
+    const r = finish(...argv);
+    assert.equal(r.status, 2, JSON.stringify(argv));
+    assert.deepEqual(Object.keys(r.json), ["error"], JSON.stringify(argv));
+    assert.match(r.json.error, pattern, JSON.stringify(argv));
+  }
+  assert.deepEqual(picture(s), before);
+});
+
+test("light: the usage comment lists it with its flags", () => {
+  const text = fs.readFileSync(FINISH, "utf8");
+  assert.match(text.slice(0, text.indexOf('const fs = require("node:fs")')), /light --run <branch> --repo <dir>/);
+});
+
 test("the script is Node on built-ins only, exports its entry points and sets process.exitCode under require.main", () => {
   const text = fs.readFileSync(FINISH, "utf8");
   assert.ok(text.startsWith('"use strict";\n'));

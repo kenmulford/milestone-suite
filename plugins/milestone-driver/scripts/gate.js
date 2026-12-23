@@ -450,6 +450,8 @@ async function gateCall(argv, opts, st) {
       plan = destinationPlan(config, issues, destinationRuns);
       if (plan.length > 0) commands[3] = JSON.stringify(plan.map(({ name, dest, tests }) => [name, dest.cmd, tests]));
     }
+    // Only a boolean true skips the suite, so a missing or doubtful options.json runs it.
+    if (readRunFile(repo, folder, "options.json", (v) => isObject(v) && v.light === true) !== null) commands[2] = null;
     let deferE2e = false;
     if (commands[2] !== null) {
       // The skip tests each ui issue with a plan of its own, because the pooled plan holds a selector when only one of two issues has one, and the other would merge with no ui check. It tests for a selector and never for a pass, so a failing destination still ends the call with exit 1. The run's branch name does not matter, because its scope is the issues it folds.
