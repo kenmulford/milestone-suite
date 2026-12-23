@@ -22,6 +22,8 @@ const ask = (n, question) => ({ issue: n, commit: "", folded: false, question, f
 const HOOK = "[zsh $HOME/.claude/hooks/commit-gate.sh]: approve the commit";
 const refuse = (n, failure = "", refused = HOOK, commit = "") => ({ issue: n, commit, folded: false, question: "", failure, refused });
 const answer = (text) => ({ answered: true, answer: text, question: "", default: "" });
+const NO_RESULT = "three calls returned no result";
+const noResult = (issue, tries = 0, commit = null) => ({ issue, commit, failure: NO_RESULT, tries });
 
 function base(over = {}) {
   return {
@@ -277,36 +279,140 @@ test("a reply missing refused is a null return that is dispatched again and spen
   const typed = await go(base({ issues: [iss(1)], config: width(1) }), (e) => (e.nth < 3 ? { ...ok(1), refused: 5 } : null));
   assert.equal(typed.seen.length, 3);
   assert.notEqual(typed.result.halted, null, "a refused that is not a string is a null return");
-  assert.deepEqual(typed.result.failed, []);
+  assert.deepEqual(typed.result.failed, [noResult(1)]);
 });
 
-test("tries 2 and 3 run alone after every first pass, lowest number first, and a dependent made ready by a retry goes next", async () => {
-  const issues = [iss(1), iss(2), iss(3), iss(5, [2])];
-  const plan = { 1: [ok], 2: [bad, ok], 3: [bad, ok], 5: [ok] };
-  const r = await go(base({ issues, config: width(4) }), (e) => plan[e.issue][e.nth - 1](e.issue));
-  assert.deepEqual(order(r), [1, 2, 3, 2, 5, 3]);
-  assert.deepEqual(r.seen.map((s) => s.liveAtStart), [1, 2, 3, 1, 1, 1]);
-  assert.deepEqual(r.seen.map((s) => lineOf(s.prompt, "Try: ")[0]), ["Try: 1 of 3", "Try: 1 of 3", "Try: 1 of 3", "Try: 2 of 3", "Try: 1 of 3", "Try: 2 of 3"]);
-  assert.ok(r.seen.every((s) => s.opts.isolation === "worktree"));
-  assert.deepEqual(r.result.built, [1, 2, 3, 5]);
+for (const w of [2, 4, 8]) {
+  test(`at width ${w} a retry starts once fewer than 2 calls are live, so two retries are live together`, async () => {
+    const issues = [iss(1), iss(2), iss(3), iss(4)];
+    const r = await go(base({ issues, config: width(w) }), (e) => (e.nth === 1 ? bad(e.issue) : ok(e.issue)));
+    assert.deepEqual(order(r), [1, 2, 3, 4, 1, 2, 3, 4]);
+    assert.deepEqual(r.seen.slice(4).map((s) => s.liveAtStart), [2, 2, 2, 2]);
+    assert.deepEqual(r.seen[5].liveIssues, [1], "the retry of issue 2 starts beside the retry of issue 1");
+    assert.deepEqual(r.seen.slice(4).map((s) => lineOf(s.prompt, "Try: ")[0]), Array(4).fill("Try: 2 of 3"));
+    assert.ok(r.seen.every((s) => s.opts.isolation === "worktree"));
+    assert.deepEqual(r.result.built, [1, 2, 3, 4]);
+  });
+}
+
+test("pending retries start lowest issue number first, whatever order their tries failed in", async () => {
+  const wait = { 1: 2, 2: 1, 3: 0, 4: 3 };
+  const r = await go(base({ issues: [iss(1), iss(2), iss(3), iss(4)], config: width(4) }), async (e) => {
+    if (e.nth > 1) return ok(e.issue);
+    for (let i = 0; i < wait[e.issue]; i++) await tick();
+    return e.issue === 4 ? ok(4) : bad(e.issue);
+  });
+  assert.deepEqual(order(r), [1, 2, 3, 4, 1, 2, 3]);
+  assert.deepEqual(r.result.built, [1, 2, 3, 4]);
 });
 
-test("an issue goes through its tries before the next retry begins", async () => {
+test("a first-pass issue that becomes ready takes a free slot before any pending retry, and no retry starts while 2 calls are live", async () => {
+  const issues = [iss(1), iss(2), iss(3), iss(4, [2])];
+  const r = await go(base({ issues, config: width(4) }), (e) => (e.issue === 1 && e.nth === 1 ? bad(1) : ok(e.issue)));
+  assert.deepEqual(order(r), [1, 2, 3, 4, 1]);
+  assert.deepEqual(r.seen.map((s) => s.liveAtStart), [1, 2, 3, 2, 2]);
+  assert.deepEqual(r.seen[4].liveIssues, [4], "the retry waits until issue 3 has returned");
+  assert.deepEqual(r.result.built, [1, 2, 3, 4]);
+});
+
+test("width 1 never has more than one call live, and its retries follow every ready first pass", async () => {
+  const issues = [iss(1), iss(2), iss(3, [2])];
+  const r = await go(base({ issues, config: width(1) }), (e) => (e.issue === 1 && e.nth === 1 ? bad(1) : e.issue === 2 && e.nth === 1 ? bad(2) : ok(e.issue)));
+  assert.equal(r.max(), 1);
+  assert.deepEqual(order(r), [1, 2, 1, 2, 3]);
+  assert.deepEqual(r.result.built, [1, 2, 3]);
+});
+
+test("two issues that fail every try alternate their retries", async () => {
   const r = await go(base({ issues: [iss(1), iss(2)], config: width(4) }), (e) => bad(e.issue));
-  assert.deepEqual(order(r), [1, 2, 1, 1, 2, 2]);
-  assert.deepEqual(r.result.failed.map((f) => f.issue), [1, 2]);
+  assert.deepEqual(order(r), [1, 2, 1, 2, 1, 2]);
+  assert.deepEqual(r.result.failed.map((f) => [f.issue, f.tries]), [[1, 3], [2, 3]]);
 });
 
-test("a null is not a try: it is dispatched again, and a non-null result resets the counter", async () => {
-  const plan = [null, null, bad(1), null, null, bad(1), bad(1)];
-  let k = 0;
-  const r = await go(base({ issues: [iss(1)], config: width(1) }), () => plan[k++]);
-  assert.equal(r.seen.length, 7);
+test("a null is not a try: it is dispatched again, and a non-null result resets the count in a row", async () => {
+  const plan = { 1: [null, null, bad(1), ok(1)], 2: [null, null, ok(2)] };
+  const r = await go(base({ issues: [iss(1), iss(2)], config: width(1) }), (e) => plan[e.issue][e.nth - 1]);
+  assert.deepEqual(order(r), [1, 1, 1, 2, 2, 2, 1]);
+  assert.deepEqual(r.seen.map((s) => lineOf(s.prompt, "Try: ")[0]), [...Array(6).fill("Try: 1 of 3"), "Try: 2 of 3"]);
   assert.equal(r.result.halted, null);
-  assert.equal(r.result.failed.length, 1);
-  assert.deepEqual(lineOf(r.seen[2].prompt, "Try: "), ["Try: 1 of 3"]);
-  assert.deepEqual(lineOf(r.seen[5].prompt, "Try: "), ["Try: 2 of 3"]);
-  assert.deepEqual(lineOf(r.seen[6].prompt, "Try: "), ["Try: 3 of 3"]);
+  assert.deepEqual(r.result.failed, []);
+  assert.deepEqual(r.result.built, [1, 2]);
+});
+
+test("the third null return of an issue fails it with tries 0 and no commit, and no further call is made for it", async () => {
+  const throws = () => { throw new Error("boom"); };
+  for (const reply of [() => null, throws, () => ({ foo: 1 })]) {
+    let k = 0;
+    const r = await go(base({ issues: [iss(1), iss(2)], config: width(1) }), (e) => {
+      if (e.issue === 2) return ok(2);
+      k++;
+      return reply();
+    });
+    assert.equal(k, 3);
+    assert.deepEqual(r.result.failed, [noResult(1)]);
+  }
+});
+
+test("the null count of an issue is kept over another issue's result and its own failed try and question, and the row holds its tries and last commit", async () => {
+  const plan = { 1: [null, ask(1, "which one?"), null, bad(1, "red", "aaaaaa1"), null, ok(1)], 2: [ok(2)] };
+  const r = await go(base({ issues: [iss(1), iss(2)], config: width(1) }), (e) => (e.kind === "resolve" ? answer("a") : plan[e.issue][e.nth - 1]));
+  assert.deepEqual(r.seen.map((s) => `${s.kind}${s.issue}`), ["impl1", "impl1", "resolve1", "impl1", "impl1", "impl2", "impl1"]);
+  assert.deepEqual(r.result.failed, [noResult(1, 1, "aaaaaa1")]);
+  assert.deepEqual(r.result.built, [2]);
+  assert.equal(r.result.halted, null);
+});
+
+test("after an issue fails on its third null the other issues are still dispatched and its dependents are held", async () => {
+  const issues = [iss(1), iss(2), iss(3, [1]), iss(4, [3]), iss(5), iss(6), iss(7)];
+  const r = await go(base({ issues, config: width(2) }), (e) => (e.issue === 1 ? null : ok(e.issue)));
+  assert.equal(order(r).filter((n) => n === 1).length, 3);
+  assert.ok(order(r).lastIndexOf(1) < order(r).indexOf(7), "issue 7 starts after the third null of issue 1");
+  assert.equal(r.result.halted, null);
+  assert.deepEqual(r.result.failed, [noResult(1)]);
+  assert.deepEqual(r.result.built, [2, 5, 6, 7]);
+  assert.deepEqual(r.result.held, [{ issue: 3, dependsOn: [1] }, { issue: 4, dependsOn: [3] }]);
+});
+
+const SPENT = "Device runs spent: /logs/run-12.log";
+
+test("a failed try whose failure starts Device runs spent: ends the issue at that try, and its dependents are held", async () => {
+  const issues = [iss(1), iss(2, [1])];
+  const first = await go(base({ issues, config: width(1) }), () => bad(1, `  \n${SPENT}  `, "aaaaaa1"));
+  assert.deepEqual(order(first), [1]);
+  assert.deepEqual(first.result.failed, [{ issue: 1, commit: "aaaaaa1", failure: SPENT, tries: 1 }]);
+  assert.deepEqual(first.result.held, [{ issue: 2, dependsOn: [1] }]);
+  const second = await go(base({ issues: [iss(1)], config: width(1) }), (e) => (e.nth === 1 ? bad(1, "red", "aaaaaa1") : bad(1, SPENT)));
+  assert.deepEqual(second.seen.map((s) => s.nth), [1, 2]);
+  assert.deepEqual(second.result.failed, [{ issue: 1, commit: "aaaaaa1", failure: SPENT, tries: 2 }]);
+  const unshaped = await go(base({ issues: [iss(1)], config: width(1) }), () => bad(1, SPENT, "not-a-sha"));
+  assert.equal(unshaped.seen.length, 1);
+  assert.deepEqual(unshaped.result.failed, [{ issue: 1, commit: null, failure: `the commit was not a sha: ${SPENT}`, tries: 1 }]);
+});
+
+test("the Device runs spent: prefix is byte-exact and case-sensitive on the trimmed failure", async () => {
+  for (const near of ["device runs spent: x", "Device runs spent : x", "The Device runs spent: x"]) {
+    const r = await go(base({ issues: [iss(1)], config: width(1) }), (e) => (e.nth === 1 ? bad(1, near) : ok(1)));
+    assert.deepEqual(r.seen.map((s) => lineOf(s.prompt, "Try: ")[0]), ["Try: 1 of 3", "Try: 2 of 3"], near);
+    assert.deepEqual(r.result.built, [1], near);
+  }
+});
+
+test("the Device runs spent: prefix changes nothing on a built result, a question, another issue's number or a refusal", async () => {
+  const built = await go(base({ issues: [iss(1)], config: width(1) }), () => ({ ...ok(1), failure: SPENT }));
+  assert.deepEqual(built.result.built, [1]);
+  assert.deepEqual(built.result.failed, []);
+  const asked = await go(base({ issues: [iss(1)], config: width(1) }), (e) => {
+    if (e.kind === "resolve") return answer("a");
+    return e.nth === 1 ? { ...ask(1, "q?"), failure: SPENT } : ok(1);
+  });
+  assert.deepEqual(asked.seen.map((s) => `${s.kind}${s.nth}`), ["impl1", "resolve1", "impl2"]);
+  assert.deepEqual(asked.result.built, [1]);
+  const other = await go(base({ issues: [iss(1)], config: width(1) }), () => bad(7, SPENT));
+  assert.equal(other.seen.length, 3);
+  assert.deepEqual(other.result.failed, [{ issue: 1, commit: null, failure: "the result named issue #7, not #1", tries: 3 }]);
+  const refused = await go(base({ issues: [iss(1)], config: width(1) }), () => refuse(1, SPENT));
+  assert.equal(refused.seen.length, 1);
+  assert.deepEqual(refused.result.failed, [{ issue: 1, commit: null, failure: SPENT, tries: 1 }]);
 });
 
 test("three nulls in a row stop new dispatch and carry the red line", async () => {
@@ -316,6 +422,7 @@ test("three nulls in a row stop new dispatch and carry the red line", async () =
   assert.deepEqual(Object.keys(r.result), KEYS);
   assert.deepEqual(r.result.built, []);
   assert.deepEqual(r.result.held, []);
+  assert.deepEqual(r.result.failed, [noResult(1)], "the third null in a row was also the third of its issue");
 });
 
 test("a throw and a reply that is not of the schema's shape are null returns", async () => {
@@ -350,6 +457,7 @@ test("nulls count in the order of arrival, and live calls are awaited with their
   assert.notEqual(r.result.halted, null);
   const last = /#(\d+)$/.exec(r.result.halted)[1];
   assert.equal(last, "1", "the third null to arrive was issue 1, which waited a tick");
+  assert.deepEqual(r.result.failed, [], "no issue had three null returns of its own");
   assert.equal(r.seen.filter((s) => s.issue === 4).length, 1);
   assert.equal(r.seen.length, 6, "two re-dispatches started before the third null, and none after");
 });
@@ -443,16 +551,12 @@ test("answered true with an empty answer is no answer", async () => {
   assert.deepEqual(r.result.parked, [{ issue: 1, question: "own question", default: "d" }]);
 });
 
-test("a null or a throw of the resolver parks the issue with its own question and does not touch the null counter", async () => {
+test("a null or a throw of the resolver parks the issue with its own question and moves neither null count", async () => {
   for (const reply of [() => null, () => { throw new Error("boom"); }, () => ({ answered: "yes" })]) {
-    const nullsOf2 = [null, null, ok(2)];
-    let k = 0;
-    const r = await go(base({ issues: [iss(1), iss(2)], config: width(1) }), (e) => {
-      if (e.kind === "resolve") return reply();
-      if (e.issue === 1) return ask(1, "own question");
-      return nullsOf2[k++];
-    });
+    const plan = { 1: [null, null, ask(1, "own question")], 2: [null, null, ok(2)] };
+    const r = await go(base({ issues: [iss(1), iss(2)], config: width(1) }), (e) => (e.kind === "resolve" ? reply() : plan[e.issue][e.nth - 1]));
     assert.deepEqual(r.result.parked, [{ issue: 1, question: "own question", default: "" }]);
+    assert.deepEqual(r.result.failed, []);
     assert.equal(r.result.halted, null);
     assert.deepEqual(r.result.built, [2]);
   }
@@ -530,6 +634,7 @@ test("an issue that depends on an open issue this run does not build is held wit
 test("a list with every issue held makes no call", async () => {
   const r = await go(base({ issues: [iss(1, [8]), iss(2, [1])], open: [8], config: width(4) }), () => assert.fail("no call"));
   assert.equal(r.seen.length, 0);
+  assert.deepEqual(Object.keys(r.result), KEYS);
   assert.deepEqual(r.result.built, []);
   assert.equal(r.result.held.length, 2);
 });
@@ -759,7 +864,7 @@ test("an issue that a halt left undispatched is listed nowhere, and one whose de
   assert.deepEqual(order(r), [1, 2, 1, 1, 2, 4, 4, 4]);
   assert.equal(r.result.halted, "🔴 Build halted: three null returns in a row, last issue #4");
   assert.deepEqual(r.result.built, [2]);
-  assert.deepEqual(r.result.failed.map((f) => f.issue), [1]);
+  assert.deepEqual(r.result.failed.map((f) => f.issue), [1, 4]);
   assert.deepEqual(r.result.held, [{ issue: 3, dependsOn: [1] }]);
   assert.deepEqual(r.result.parked, []);
 });
@@ -793,6 +898,15 @@ test("the header comment states the Cause not found: park beside the other quest
   const park = header.findIndex((l) => l.includes('"Cause not found:"'));
   assert.ok(at >= 0 && park === at + 1, "the park line follows the question lines");
   assert.match(header[park], /parks the issue at once with an empty default, makes no resolver call/);
+});
+
+test("the header comment states the two null rules, the retry start rule and the Device runs spent: rule", () => {
+  const header = require("node:fs").readFileSync(SCRIPT, "utf8").split("\n").filter((l) => l.startsWith("//")).join("\n");
+  assert.match(header, /third null return of one issue over the whole build ends it as failed/);
+  assert.match(header, /Three null returns in a row across the build/);
+  assert.match(header, /no first-pass issue is ready and fewer than 2 calls are live/);
+  assert.match(header, /starts with "Device runs spent:", byte for byte, ends the issue/);
+  assert.doesNotMatch(header, /runs alone/);
 });
 
 test("the script uses no Date, Math.random or import", () => {

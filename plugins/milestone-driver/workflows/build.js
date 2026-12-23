@@ -22,13 +22,14 @@
 //   halted  null, or the red line of the null rule
 //
 // Calls: the width counts every live call, resolvers included, and a free slot takes the lowest ready issue at once.
-// Queues: the first pass takes every ready issue lowest number first. A try 2 or 3 starts only when nothing is live and no first-pass call is ready,
-// takes the lowest issue number that has one pending, and runs alone, so one issue goes through its tries before the next retry begins.
-// An issue that a retry's fold makes ready is a first-pass issue, so it goes next, after that retry and before any later retry.
+// Queues: the first pass takes every ready issue lowest number first, and a free slot goes to a ready first-pass issue before any pending retry.
+// A retry, which is a try 2 or 3, starts only when no first-pass issue is ready and fewer than 2 calls are live, which at width 1 means none.
+// Pending retries start lowest issue number first, so two retries can be live together.
 //
-// Results: a null, a throw of agent() and a reply that is not an object of the schema's shape are one null return, which is dispatched again and spends no try.
-// Three null returns in arrival order, reset by any non-null implementer result, stop new dispatch; live calls are awaited and their results kept.
-// A resolver null is no answer, so the issue parks with its own question and no default, and the null counter does not move.
+// Results: a null, a throw of agent() and a reply that is not an object of the schema's shape are one null return, which spends no try.
+// The third null return of one issue over the whole build ends it as failed with "three calls returned no result"; until then it is dispatched again.
+// Three null returns in a row across the build, in arrival order and reset by any non-null implementer result, stop new dispatch; live calls are awaited and their results kept.
+// A resolver null is no answer, so the issue parks with its own question and no default, and neither null count moves.
 // A commit is accepted only as 7 to 64 lowercase hex characters; any other non-empty text is no commit and the try fails, whatever else the result holds.
 // A result with a commit and folded true is built, whatever else it holds, so a question that comes with a commit is dropped.
 // Failure, question and answer text is cut at 2000 characters, by whole characters.
@@ -36,6 +37,7 @@
 // A question whose trimmed text starts with "Cause not found:", byte for byte, parks the issue at once with an empty default, makes no resolver call and leaves asked as it was, also after an answered question.
 // A result whose refused is not blank and that holds no folded commit ends the issue as failed after that try, whatever the earlier tries and the question hold,
 // because a hook refusal repeats identically on a retry. Its failure is the result's failure, else "a hook refused a command: <refused>".
+// A failed try whose failure, trimmed, starts with "Device runs spent:", byte for byte, ends the issue at that try, because no later try has a device run left.
 export const meta = {
   name: 'build',
   description: 'Build the issues of a run with one implementer each, at a fixed width, with three tries per issue',
@@ -49,9 +51,13 @@ const RUN_BRANCH = /^(?:milestone-[1-9]\d*|issue\/[1-9]\d*)(?:-[a-z0-9-]+)?$/;
 const TRIES = 3;
 const NULLS = 3;
 const FALLBACK_WIDTH = 4;
+// A retry starts only below this many live calls. It is above 1 because retries one at a time leave the other slots empty.
+const RETRY_LIVE = 2;
 
 // A string consumer repos hold, so its bytes stay. The question parks at once with no resolver, because only a run settles a cause.
 const NO_CAUSE = 'Cause not found:';
+// references/implementer/destination.md has the implementer start its failure with this.
+const RUNS_SPENT = 'Device runs spent:';
 
 const IMPLEMENTER = 'milestone-driver:implementer';
 const RESOLVER = 'milestone-driver:blocker-resolver';
@@ -234,16 +240,17 @@ function judge(r, number) {
     const reported = r.failure.trim();
     return { kind: 'failed', refused: true, commit: SHA.test(commit) ? commit : '', failure: cut(reported || `a hook refused a command: ${refused}`) };
   }
+  const spent = r.failure.trim().startsWith(RUNS_SPENT);
   if (commit !== '' && !SHA.test(commit)) {
     const reported = r.failure.trim();
-    return { kind: 'failed', commit: '', failure: cut(`the commit was not a sha${reported === '' ? '' : `: ${reported}`}`) };
+    return { kind: 'failed', spent, commit: '', failure: cut(`the commit was not a sha${reported === '' ? '' : `: ${reported}`}`) };
   }
   const question = cut(r.question.trim());
   if (commit !== '' && r.folded) return { kind: 'built' };
   if (commit === '' && question !== '') return { kind: 'question', question };
   const note = commit !== '' && question !== '' ? ` The result held a question and a commit, which is not a question: ${question}` : '';
   const base = r.failure.trim() || (commit === '' ? 'the result held no commit' : 'the fold did not land');
-  return { kind: 'failed', commit, failure: cut(`${base}${note}`) };
+  return { kind: 'failed', spent, commit, failure: cut(`${base}${note}`) };
 }
 
 async function run() {
@@ -307,6 +314,7 @@ async function run() {
       answers: [],
       commit: null,
       failure: '',
+      nulls: 0,
     };
   });
   const byNumber = new Map(states.map((s) => [s.number, s]));
@@ -362,11 +370,16 @@ async function run() {
   }
 
   let live = 0;
-  let nulls = 0;
+  let nullsInRow = 0;
 
   const park = (s, question, fallback) => {
     s.end = 'parked';
     parked.push({ issue: s.number, question, default: fallback });
+  };
+
+  const endFailed = (s, failure) => {
+    s.end = 'failed';
+    failed.push({ issue: s.number, commit: s.commit, failure, tries: s.tries });
   };
 
   async function implement(s) {
@@ -374,11 +387,13 @@ async function run() {
     if (width > 1) opts.isolation = 'worktree';
     const verdict = judge(await ask(implementerPrompt(s), opts), s.number);
     if (verdict.kind === 'null') {
-      nulls++;
-      if (nulls >= NULLS && halted === null) halted = `🔴 Build halted: three null returns in a row, last issue #${s.number}`;
+      nullsInRow++;
+      if (nullsInRow >= NULLS && halted === null) halted = `🔴 Build halted: three null returns in a row, last issue #${s.number}`;
+      s.nulls++;
+      if (s.nulls >= NULLS) endFailed(s, 'three calls returned no result');
       return;
     }
-    nulls = 0;
+    nullsInRow = 0;
     if (verdict.kind === 'built') {
       s.end = 'built';
       built.push(s.number);
@@ -396,9 +411,8 @@ async function run() {
       s.tries++;
       if (verdict.commit !== '') s.commit = verdict.commit;
       s.failure = verdict.failure;
-      if (verdict.refused || s.tries >= TRIES) {
-        s.end = 'failed';
-        failed.push({ issue: s.number, commit: s.commit, failure: s.failure, tries: s.tries });
+      if (verdict.refused || verdict.spent || s.tries >= TRIES) {
+        endFailed(s, s.failure);
       } else {
         s.phase = 'retry';
       }
@@ -417,7 +431,8 @@ async function run() {
   }
 
   const ready = (s) => s.end === null && !s.running && [...s.deps].every((d) => byNumber.get(d).end === 'built');
-  const pick = () => states.find((s) => s.phase === 'first' && ready(s)) ?? (live === 0 ? states.find((s) => s.phase === 'retry' && ready(s)) : undefined);
+  // The pump's own bound, live < width, is what keeps width 1 to one call.
+  const pick = () => states.find((s) => s.phase === 'first' && ready(s)) ?? (live < RETRY_LIVE ? states.find((s) => s.phase === 'retry' && ready(s)) : undefined);
 
   phase('Build');
   await new Promise((done, fail) => {
