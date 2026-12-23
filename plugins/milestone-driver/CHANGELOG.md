@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.6
+
+- With `testsAtEnd` `true`, a build with a proven cause or no bug records its device tests with `destination.js run --defer` and runs none, and the gate runs them once, because the gate already runs every recorded selector in one command per destination.
+- The review judges a deferred device test on its test and code, because the gate runs the test before the merge.
+- An unproven bug gets one build for its red run, its breadcrumbs and a suspected fix behind a runtime switch, because the red run, the breadcrumbs and the candidate fixes each took a build of their own.
+- The gate, and a rerun outside a `diagnose-` phase, take no test list from a `diagnose-` run, because a diagnosis that ends in `Not diagnosed:` leaves a run that lists a deleted temporary test.
+- The progress watcher ends with a `board` result when an issue has finished and 10 minutes have passed since the last board, with or without waves, because a long build of a milestone with no waves printed nothing.
+- Existing users: with `testsAtEnd: true` device tests now run at the gate, so a profile that dropped `testDestinations` to save time can set it again.
+- Existing users: an entry of `<run folder>/destinations.json` can hold `"status": "deferred"`, which marks tests that are recorded and not run.
+- Existing users: the board prints at most every 10 minutes, whenever an issue has finished, also in a milestone with no waves.
+
 ## 3.0.5
 
 - A fix list of more than 8 entries at a milestone end is split into groups by file and likely cause, and the groups run in parallel at the width of `build`, because one implementer works through a long list one entry at a time.
