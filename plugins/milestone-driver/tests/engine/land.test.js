@@ -12,25 +12,7 @@ const S = support();
 const SEED = { "f.txt": Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n") + "\n" };
 const line5 = (text) => SEED["f.txt"].replace("line 5", text);
 
-// A seed on main and a run branch there, with .milestone-config ignored as in a consumer repo.
-function world() {
-  const w = S.world();
-  S.writeFile(path.join(w.root, ".git", "info", "exclude"), ".milestone-config/\n");
-  for (const [name, text] of Object.entries(SEED)) fs.writeFileSync(w.file(name), text);
-  w.git("add", "--", ...Object.keys(SEED));
-  w.git("commit", "-m", "seed");
-  w.git("push", "origin", "main");
-  w.git("branch", BASE);
-  w.tip = () => w.git("rev-parse", `refs/heads/${BASE}`).trim();
-  return w;
-}
-
-function linked(w, branch) {
-  const dir = S.temp("land-wt-");
-  w.git("worktree", "add", ...(branch ? ["-b", branch] : ["--detach"]), dir, "main");
-  S.writeFile(path.join(dir, ".milestone-config", "driver.json"), fs.readFileSync(w.file(".milestone-config/driver.json"), "utf8"));
-  return dir;
-}
+const world = () => S.seededWorld(SEED);
 
 // One issue's try in the checkout `dir`: the two commands, and the build between them that the implementer makes itself.
 function attempt(w, n, dir = w.root, width = dir === w.root ? 1 : 8) {
@@ -102,8 +84,8 @@ const checkedOut = (w) => w.git("worktree", "list", "--porcelain").split("\n").i
 
 // Two tries of one width that change the same line: the first folds, the second is left to land.
 function collide(w, opts) {
-  const a = attempt(w, 5, linked(w, "wt-a"));
-  const b = attempt(w, 6, linked(w));
+  const a = attempt(w, 5, w.linked("wt-a"));
+  const b = attempt(w, 6, w.linked());
   const start = b.head();
   a.prepare();
   b.prepare([], opts);
@@ -129,8 +111,8 @@ test("width 1: land folds the commit and leaves HEAD detached on the new tip", P
 
 test("a higher width returns to the start branch, or detached to the start commit", POSIX, () => {
   const w = world();
-  const a = attempt(w, 5, linked(w, "wt-a"));
-  const b = attempt(w, 6, linked(w));
+  const a = attempt(w, 5, w.linked("wt-a"));
+  const b = attempt(w, 6, w.linked());
   const startB = b.head();
   a.prepare();
   b.prepare();
@@ -146,7 +128,7 @@ test("a higher width returns to the start branch, or detached to the start commi
 
 test("--group folds as a group, with mode group in place of issue", POSIX, () => {
   const w = world();
-  const a = attempt(w, 5, linked(w, "wt-a"));
+  const a = attempt(w, 5, w.linked("wt-a"));
   a.prepare();
   a.build({ "a.txt": "a\n" });
   const out = S.parsed(a.land({}, ["--group"]));
@@ -158,12 +140,12 @@ test("--group folds as a group, with mode group in place of issue", POSIX, () =>
 
 test("an issue the run branch holds is a noop with the folded commit and returns to the start", POSIX, () => {
   const w = world();
-  const a = attempt(w, 5, linked(w, "wt-a"));
+  const a = attempt(w, 5, w.linked("wt-a"));
   a.prepare();
   a.build({ "a.txt": "a\n" });
   a.land();
   const folded = w.tip();
-  const again = attempt(w, 5, linked(w, "wt-again"));
+  const again = attempt(w, 5, w.linked("wt-again"));
   again.prepare();
   again.build({ "b.txt": "b\n" });
   assert.deepEqual(S.parsed(again.land()), { command: "land", status: "noop", branch: BASE, issue: 5, commit: folded });
@@ -173,8 +155,8 @@ test("an issue the run branch holds is a noop with the folded commit and returns
 
 test("a fold that conflicts and rebases cleanly folds again", POSIX, () => {
   const w = world();
-  const a = attempt(w, 5, linked(w, "wt-a"));
-  const b = attempt(w, 6, linked(w, "wt-b"));
+  const a = attempt(w, 5, w.linked("wt-a"));
+  const b = attempt(w, 6, w.linked("wt-b"));
   a.prepare();
   b.prepare();
   a.build({ "a.txt": "a\n" });
@@ -224,8 +206,8 @@ for (const backend of ["merge", "apply"]) {
 
 test("a fold that still conflicts after the third rebase is refused, starts no rebase and stays on the commit", POSIX, () => {
   const w = world();
-  const a = attempt(w, 5, linked(w, "wt-a"));
-  const b = attempt(w, 6, linked(w, "wt-b"));
+  const a = attempt(w, 5, w.linked("wt-a"));
+  const b = attempt(w, 6, w.linked("wt-b"));
   a.prepare();
   b.prepare();
   a.build({ "a.txt": "a\n" });
@@ -285,7 +267,7 @@ test("a missing or unreadable start note is refused with the commit, and nothing
 
 test("a fold that returns refused gives its stop and the commit, with no return to the start", POSIX, () => {
   const w = world();
-  const a = attempt(w, 5, linked(w, "wt-a"));
+  const a = attempt(w, 5, w.linked("wt-a"));
   a.prepare();
   const own = a.build({ "a.txt": "a\n" });
   w.git("worktree", "add", S.temp("blocker-"), BASE);
@@ -296,8 +278,8 @@ test("a fold that returns refused gives its stop and the commit, with no return 
 
 test("a failed git call is refused with the commit", POSIX, () => {
   const w = world();
-  const a = attempt(w, 5, linked(w, "wt-a"));
-  const b = attempt(w, 6, linked(w, "wt-b"));
+  const a = attempt(w, 5, w.linked("wt-a"));
+  const b = attempt(w, 6, w.linked("wt-b"));
   a.prepare();
   b.prepare();
   a.build({ "a.txt": "a\n" });
@@ -311,7 +293,7 @@ test("a failed git call is refused with the commit", POSIX, () => {
 
 test("a return to the start that fails keeps the status and the commit, adds stop and exits 1", POSIX, () => {
   const w = world();
-  const a = attempt(w, 5, linked(w, "wt-a"));
+  const a = attempt(w, 5, w.linked("wt-a"));
   a.prepare();
   a.build({ "a.txt": "a\n" });
   w.git("branch", "-D", "wt-a");
@@ -354,7 +336,7 @@ test("a flag that is wrong is a usage error and changes nothing", POSIX, () => {
 
 test("a profile error exits 3 with one stderr line, and --group reads no profile", POSIX, () => {
   const w = world();
-  const a = attempt(w, 5, linked(w, "wt-a"));
+  const a = attempt(w, 5, w.linked("wt-a"));
   a.prepare();
   a.build({ "a.txt": "a\n" });
   fs.writeFileSync(path.join(a.dir, ".milestone-config", "driver.json"), "{");
@@ -369,7 +351,7 @@ test("neither command runs git add or git commit", POSIX, () => {
   const w = world();
   const s = shim();
   const opts = { shim: s.dir };
-  const earlier = attempt(w, 4, linked(w, "wt-early"));
+  const earlier = attempt(w, 4, w.linked("wt-early"));
   earlier.prepare();
   const picked = earlier.build({ "f.txt": line5("E5") });
 
@@ -380,7 +362,7 @@ test("neither command runs git add or git commit", POSIX, () => {
   assert.equal(one.prepare(["--earlier", picked], opts).kept.length, 1);
 
   const { b } = collide(w, opts);
-  const c = attempt(w, 7, linked(w, "wt-c"));
+  const c = attempt(w, 7, w.linked("wt-c"));
   c.prepare(["--earlier", picked], opts);
   assert.equal(S.parsed(b.land(opts), 1).status, "conflict");
   b.stage({ "f.txt": line5("A5\nB5") });

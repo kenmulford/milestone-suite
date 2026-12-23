@@ -8,7 +8,7 @@ const path = require("node:path");
 const { readConfig } = require("../read-config.js");
 const { oneLine, firstLine, isObject } = require("../shared/text.js");
 const { StopError } = require("../shared/cli.js");
-const { HEX, start, must, verify, isAncestor } = require("../shared/git.js");
+const { HEX, start, must, verify, isAncestor, unmergedFiles } = require("../shared/git.js");
 const { folderName, ensureRunFolder } = require("../shared/run-folder.js");
 const { writeAtomic } = require("../shared/files.js");
 const { ProbeError, RUN_BRANCH, runFolderOf, readRunFile } = require("./state.js");
@@ -35,11 +35,6 @@ function writeNote(repo, branch, note) {
   writeAtomic(path.join(folder, NOTE), `${JSON.stringify(note)}\n`, StopError);
 }
 
-const unmergedFiles = (ctx) =>
-  must(ctx, ["diff", "--name-only", "--diff-filter=U", "-z"], "git diff")
-    .out.split("\0")
-    .filter((name) => name !== "");
-
 const isCount = (v) => typeof v === "string" && /^[1-9]\d*$/.test(v) && Number.isSafeInteger(Number(v));
 
 // The flags prepare and land share; `known` names the command's own besides them.
@@ -52,8 +47,11 @@ function flagProblem(args, known) {
 }
 
 function bring(ctx, sha, tip) {
-  if (isAncestor(ctx, sha, tip)) return { earlier: "held" };
-  const pick = start(ctx, ["cherry-pick", "--no-commit", sha]);
+  // An agent reports the sha, so it can name no commit or more than one. merge-base exits 128 on either, which would refuse every later try.
+  const commit = verify(ctx, sha);
+  if (commit === null) return { earlier: "unknown" };
+  if (isAncestor(ctx, commit, tip)) return { earlier: "held" };
+  const pick = start(ctx, ["cherry-pick", "--no-commit", commit]);
   if (pick.status === 0) {
     // The pick stages what it brings, and the implementer stages by name.
     must(ctx, ["restore", "--staged", "--", "."]);
@@ -103,4 +101,4 @@ function run(args) {
   return prepare({ repo: args.repo, branch: args.run, width: Number(args.width), earlier: args.earlier });
 }
 
-module.exports = { run, readNote, writeNote, unmergedFiles, flagProblem, isCount };
+module.exports = { run, readNote, writeNote, flagProblem, isCount };

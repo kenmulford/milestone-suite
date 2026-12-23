@@ -14,9 +14,9 @@ const { lstatOrNull, plainFolder } = require("../shared/files.js");
 const { StopError } = require("../shared/cli.js");
 const { readTargets, targetsOf, versionedBytes, readHeld, replan, setTargets } = require("../version.js");
 const { renameHeading, headingRenamed } = require("../changelog.js");
-const { HEX, text, engineEnv, start, must, verify } = require("../shared/git.js");
+const { HEX, text, engineEnv, start, must, verify, unmergedFiles, openOperation } = require("../shared/git.js");
 const { ProbeError, RUN_BRANCH, SAFE_NAME, GATE_NAMES, GATE_STATUS, LISTED, runCanaries, readRunFile, readRunLog, conflictsOf, runFolderOf, issuesOf, openMustFix, FINDING_STATE } = require("./state.js");
-const { trackedChanges, UNFINISHED } = require("./save.js");
+const { trackedChanges } = require("./save.js");
 
 const LIMIT = 20000;
 const GATE_JS = path.join(__dirname, "..", "gate.js");
@@ -136,15 +136,10 @@ function headProblem(ctx, branch) {
   return r.out.replace(/\n$/, "") === `refs/heads/${branch}` ? null : `HEAD is not the run branch ${branch}`;
 }
 
-function openOperation(ctx) {
-  const args = ["rev-parse", "--path-format=absolute"];
-  for (const [name] of UNFINISHED) args.push("--git-path", name);
-  const paths = must(ctx, args).out.split(/\r?\n/);
-  const found = UNFINISHED.find(([name], i) => paths[i] !== undefined && paths[i] !== "" && fs.existsSync(paths[i]));
+function operationProblem(ctx) {
+  const found = openOperation(ctx);
   return found === undefined ? null : `an unfinished ${found[1]} is in progress (${found[0]})`;
 }
-
-const unmerged = (ctx) => must(ctx, ["diff", "--name-only", "-z", "--diff-filter=U"], "git diff").out.split("\0").filter((n) => n !== "");
 
 function list(names) {
   return names.length > 5 ? `${names.slice(0, 5).join(", ")} and ${names.length - 5} more` : names.join(", ");
@@ -157,7 +152,7 @@ function landedProblem(ctx, branch, parentsOk, wrongParents, openWhat) {
   if (!(parents.every((p) => HEX.test(p)) && parentsOk(parents))) return wrongParents;
   const changed = trackedChanges(ctx.repo);
   if (changed.length > 0) return `the tree has tracked changes: ${list(changed)}`;
-  return openOperation(ctx) === null ? null : openWhat;
+  return operationProblem(ctx) === null ? null : openWhat;
 }
 
 // ---- merges
@@ -181,11 +176,11 @@ function mergeOne(ctx, branch, ref, tip) {
   const headBefore = shaOf(ctx, "HEAD^{commit}");
   const subject = `Merge ${ref.replace(/^refs\/remotes\//, "")}`;
   const merged = start(ctx, [...pinnedConfig(branch), "merge", "--no-ff", "--no-edit", "--no-gpg-sign", "--no-autostash", "--no-verify-signatures", "--no-log", "-m", subject, tip], { env: { GIT_TERMINAL_PROMPT: "0" } });
-  const inProgress = () => openOperation(ctx) !== null;
-  const restored = () => shaOf(ctx, "HEAD^{commit}") === headBefore && headProblem(ctx, branch) === null && trackedChanges(ctx.repo).length === 0 && unmerged(ctx).length === 0 && !inProgress();
+  const inProgress = () => operationProblem(ctx) !== null;
+  const restored = () => shaOf(ctx, "HEAD^{commit}") === headBefore && headProblem(ctx, branch) === null && trackedChanges(ctx.repo).length === 0 && unmergedFiles(ctx).length === 0 && !inProgress();
 
   if (merged.status !== 0) {
-    const files = unmerged(ctx);
+    const files = unmergedFiles(ctx);
     const detail = firstLine(merged.err) || firstLine(merged.out) || `exit ${merged.status}`;
     if (files.length === 0) {
       // A hook that refused leaves the merge half done; it was started here, so it is ended here.
@@ -369,9 +364,9 @@ function check(ctx, branch, canaries, stop) {
   const { repo } = ctx;
   const step9 = (why) => ({ stop: oneLine(why), action: "step9" });
 
-  const problem = headProblem(ctx, branch) ?? openOperation(ctx);
+  const problem = headProblem(ctx, branch) ?? operationProblem(ctx);
   if (problem !== null) return stop(problem);
-  const conflicted = unmerged(ctx);
+  const conflicted = unmergedFiles(ctx);
   if (conflicted.length > 0) return stop(`unmerged paths: ${list(conflicted)}`);
   const changed = trackedChanges(repo);
   if (changed.length > 0) return stop(`tracked changes in the tree: ${list(changed)}`);

@@ -11,24 +11,7 @@ const S = support();
 const SEED = { "f.txt": Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n") + "\n", "gone.txt": "gone\n" };
 const line5 = (text) => SEED["f.txt"].replace("line 5", text);
 
-// A seed on main and a run branch there, with .milestone-config ignored as in a consumer repo.
-function world() {
-  const w = S.world();
-  S.writeFile(path.join(w.root, ".git", "info", "exclude"), ".milestone-config/\n");
-  for (const [name, text] of Object.entries(SEED)) fs.writeFileSync(w.file(name), text);
-  w.git("add", "--", ...Object.keys(SEED));
-  w.git("commit", "-m", "seed");
-  w.git("push", "origin", "main");
-  w.git("branch", BASE);
-  return w;
-}
-
-function linked(w, branch) {
-  const dir = S.temp("prepare-wt-");
-  w.git("worktree", "add", ...(branch ? ["-b", branch] : ["--detach"]), dir, "main");
-  S.writeFile(path.join(dir, ".milestone-config", "driver.json"), fs.readFileSync(w.file(".milestone-config/driver.json"), "utf8"));
-  return dir;
-}
+const world = () => S.seededWorld(SEED);
 
 // One commit of `changes` (null removes the file) on top of `from`, held by `branch`, made in another worktree so the checkout under test is not touched.
 function commitOn(w, branch, changes, from = branch) {
@@ -99,7 +82,7 @@ test("width 1: a detached commit that no ref holds is kept before the switch lea
 test("a higher width saves nothing and reads no profile", T, () => {
   const w = world();
   const tip = commitOn(w, BASE, { "a.txt": "a\n" });
-  const dir = linked(w, "wt-a");
+  const dir = w.linked("wt-a");
   fs.writeFileSync(path.join(dir, "gone.txt"), "edited\n");
   fs.writeFileSync(path.join(dir, "new.txt"), "new\n");
   fs.writeFileSync(path.join(dir, ".milestone-config", "driver.json"), "{");
@@ -117,7 +100,7 @@ test("a higher width saves nothing and reads no profile", T, () => {
 
 test("a linked worktree with no ignore entry stays clean", T, () => {
   const w = world();
-  const dir = linked(w);
+  const dir = w.linked();
   fs.writeFileSync(w.file(".git/info/exclude"), "");
   fs.rmSync(path.join(dir, ".milestone-config"), { recursive: true });
   S.parsed(prepare(w, [], { dir, width: 8 }));
@@ -150,7 +133,7 @@ test("a pick that conflicts is undone: tracked files match HEAD, untracked files
   const w = world();
   const earlier = commitOn(w, "side", { "f.txt": line5("C5"), "new.txt": "new\n" }, "main");
   const tip = commitOn(w, BASE, { "f.txt": line5("A5") });
-  const dir = linked(w);
+  const dir = w.linked();
   fs.writeFileSync(path.join(dir, "keep.txt"), "keep\n");
   const out = S.parsed(prepare(w, ["--earlier", earlier], { dir, width: 8 }));
   assert.deepEqual(out, { command: "prepare", status: "ready", branch: BASE, commit: tip, kept: [], earlier: "conflict", files: ["f.txt"] });
@@ -203,20 +186,31 @@ test("a failed save is refused and leaves HEAD where it was", T, () => {
   assert.equal(read(w.root, "f.txt"), "edited\n");
 });
 
-test("a failed git call is refused: a switch that an untracked file blocks, and an earlier commit that does not exist", T, () => {
+test("a failed git call is refused: a switch that an untracked file blocks", T, () => {
   const w = world();
   commitOn(w, BASE, { "a.txt": "a\n" });
-  const dir = linked(w);
+  const dir = w.linked();
   fs.writeFileSync(path.join(dir, "a.txt"), "in the way\n");
   refused(prepare(w, [], { dir, width: 8 }), /git switch/);
   assert.equal(read(dir, "a.txt"), "in the way\n");
-  refused(prepare(w, ["--earlier", "0123456789abcdef"]), /git merge-base/);
+});
+
+test("an earlier value that names no commit is reported as unknown, with nothing brought", T, () => {
+  const w = world();
+  const tip = commitOn(w, BASE, { "a.txt": "a\n" });
+  const tree = w.git("rev-parse", `${tip}^{tree}`).trim();
+  for (const value of ["0123456789abcdef", tree]) {
+    const out = S.parsed(prepare(w, ["--earlier", value]));
+    assert.deepEqual(out, { command: "prepare", status: "ready", branch: BASE, commit: tip, kept: [], earlier: "unknown" });
+    assert.equal(at(w), tip);
+    assert.equal(w.git("status", "--porcelain"), "");
+  }
 });
 
 test("a pick that fails with no conflicted file is a failed git call", T, () => {
   const w = world();
   const earlier = commitOn(w, "side", { "new.txt": "theirs\n" }, "main");
-  const dir = linked(w);
+  const dir = w.linked();
   fs.writeFileSync(path.join(dir, "new.txt"), "mine\n");
   refused(prepare(w, ["--earlier", earlier], { dir, width: 8 }), /git cherry-pick/);
   assert.equal(read(dir, "new.txt"), "mine\n");

@@ -33,7 +33,7 @@ function moved(clause, name) {
 // Each file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to a file fails its test until the new digest is recorded here.
 const DIGESTS = {
-  "implementer.md": "e463c3a1e3e051df283be5d0e8e738b189d2d610877c358563a9d21beebf04e5",
+  "implementer.md": "ac5f9269240644ceec0595c8132e44c0ffc263719d378155021c5dd824c84e4a",
   "destination.md": "936f0a69b42a246f5ab8c175da306c47dd625fb2784de86c2ad84590a3a4eaf2",
   "diagnose.md": "17db8ab33a1faac5e6d738545c84e51b36f54139bd0b8598284e6416537df713",
   "fix.md": "5f3f400b6c47d1f57e4ef70587f6d93d1763e2faef4eadb5bbba48675657e96e",
@@ -137,6 +137,7 @@ test("the rules are stated in their own words", () => {
     "A brief with a hex `Earlier commit:` value adds `--earlier \"<earlier commit>\"` to the line, and a value that is not hex is never typed:",
     "`prepare` brings the changes of that commit in unstaged, so their files are among those of step 2, and brings nothing when the run branch already holds it.",
     "When its line reports `earlier` as `conflict`, the pick conflicted and was undone, so rebuild the files from `git show` of the earlier commit.",
+    "When it reports `unknown`, the value names no commit, so build the issue without it.",
     "Status `folded` or `noop` (the issue is already folded): return `folded` true with the `commit` it printed and run no further git command, because `land` returns the checkout to its place, and a `stop` beside that status only says that it could not.",
     "Resolve each listed file keeping both edits, stage them with the step 2 line and run the same `land` line again, for at most 3 printed conflicts in one try.",
     "A conflict you cannot resolve, or a fourth one, is aborted with the line below when a rebase is in progress, because a checkout left in a rebase stops the next run.",
@@ -792,26 +793,7 @@ function fillPath(template, dir, n) {
   return out;
 }
 
-function world(seed = {}, { exclude = true } = {}) {
-  const w = S.world();
-  if (exclude) S.writeFile(path.join(w.root, ".git", "info", "exclude"), ".milestone-config/\n");
-  const names = Object.keys(seed);
-  if (names.length > 0) {
-    for (const name of names) S.writeFile(w.file(name), seed[name]);
-    w.git("add", "--", ...names);
-    w.git("commit", "-m", "seed");
-    w.git("push", "origin", "main");
-  }
-  w.git("branch", RUN);
-  w.tip = () => w.git("rev-parse", "--verify", `refs/heads/${RUN}`).trim();
-  w.linked = (branch) => {
-    const dir = S.temp("impl-wt-");
-    w.git("worktree", "add", ...(branch ? ["-b", branch] : ["--detach"]), dir, RUN);
-    S.writeFile(path.join(dir, ".milestone-config", "driver.json"), fs.readFileSync(path.join(w.root, ".milestone-config", "driver.json"), "utf8"));
-    return dir;
-  };
-  return w;
-}
+const world = (seed, opts) => S.seededWorld(seed, { branch: RUN, ...opts });
 
 const trailers = (w) => w.git("log", "--format=%B", `origin/main..${RUN}`).split("\n").filter((l) => l.startsWith("Issue: #"));
 

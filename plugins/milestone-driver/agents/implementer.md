@@ -58,7 +58,7 @@ Each command is one line, and every value in angle brackets is filled from the b
 
    `node "<engine>" prepare --repo "<own checkout>" --run "<run branch>" --width <width> --earlier "<earlier commit>"`
 
-   `prepare` brings the changes of that commit in unstaged, so their files are among those of step 2, and brings nothing when the run branch already holds it. When its line reports `earlier` as `conflict`, the pick conflicted and was undone, so rebuild the files from `git show` of the earlier commit.
+   `prepare` brings the changes of that commit in unstaged, so their files are among those of step 2, and brings nothing when the run branch already holds it. When its line reports `earlier` as `conflict`, the pick conflicted and was undone, so rebuild the files from `git show` of the earlier commit. When it reports `unknown`, the value names no commit, so build the issue without it.
 
 2. Stage by name with one command that lists every file this issue's edits wrote or changed, each as a literal path, and read the status before you commit. The command holds no loop, variable, command substitution, pipe, `;`, `&&`, `||` or redirection, because a guard hook commonly allows a plain command and refuses a compound one that could build a protected name such as `.env.example`. The `...` stands for one more quoted path per file and is never typed. Never `git add -A`, `git add .` or `git commit -a`, because another issue's leftovers and the untracked files of the run would enter the commit. A file you did not write stays untracked.
 

@@ -3,26 +3,20 @@
 // engine.js land --run <branch> --width <n> (--issue <n> | --group): the implementer's git steps after its commit. A call after a conflict goes on from the stopped rebase.
 
 const childProcess = require("node:child_process");
-const fs = require("node:fs");
-const path = require("node:path");
 
 const { oneLine, firstLine } = require("../shared/text.js");
 const { StopError } = require("../shared/cli.js");
-const { start, must, verify } = require("../shared/git.js");
+const { start, must, verify, unmergedFiles, openOperation } = require("../shared/git.js");
 const { ProbeError } = require("./state.js");
 const { fold } = require("./fold.js");
-const { readNote, writeNote, unmergedFiles, flagProblem, isCount } = require("./prepare.js");
+const { readNote, writeNote, flagProblem, isCount } = require("./prepare.js");
 
 const BOOLEAN = ["group"];
 // Over all land calls of one prepare: the count is in the start note.
 const MAX_REBASES = 3;
 const HEADS = "refs/heads/";
 
-// The git dir of this checkout, because a linked worktree holds its rebase in its own.
-function rebasing(ctx) {
-  const dir = must(ctx, ["rev-parse", "--absolute-git-dir"], "git rev-parse").out.replace(/\r?\n$/, "");
-  return ["rebase-merge", "rebase-apply"].some((name) => fs.existsSync(path.join(dir, name)));
-}
+const rebasing = (ctx) => openOperation(ctx, "rebase") !== undefined;
 
 // The implementer's own commit: the one a stopped rebase is applying, else HEAD. "" when git names none, so the line that reports a failure never fails itself.
 function ownCommit(ctx) {
