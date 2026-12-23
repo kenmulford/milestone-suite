@@ -17,8 +17,8 @@ const read = (file) => fs.readFileSync(file, "utf8");
 // A sentence-by-sentence test leaves most single-sentence edits green, so each file is pinned whole.
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = new Map([
-  [TRIAGE, "a87a64a10e229076b1b5551caffd9f0b807a9919f60057cd4c32dd5a194281a3"],
-  [RESOLVER, "39aa179e77f3f0846086990628ae2e5bf7c28d5dcedf0687895723b2fb08dddc"],
+  [TRIAGE, "ee613cb9f886a04a67d31cd13c721d440c8f48fcc3f8f8c4476f05cf88b31025"],
+  [RESOLVER, "b02da046abfae546514736aad5bcb42e61d04d8e38d9aba81d3f2aaf166a1c73"],
 ]);
 
 for (const [file, want] of DIGESTS) {
@@ -84,35 +84,43 @@ test("the plugin has no design-reviewer agent file", () => {
   }
 });
 
-test("triage-reviewer carries the ui lens", () => {
+test("triage-reviewer carries the ui lens, which leaves a state to criterion 3 and reports no answered control", () => {
   const text = read(TRIAGE);
   assert.ok(text.includes("## The `ui` lens"));
-  assert.ok(
-    text.includes(
-      "It applies when the record builds or changes a screen, dialog, form field or style, and is skipped otherwise.",
-    ),
-  );
-});
-
-test("triage-reviewer states what is a blocker, an advisory, a dependency and a line pointer", () => {
-  const text = read(TRIAGE);
   for (const clause of [
-    "A requirement that is missing, because the build needs a choice the record does not make, or that rests on something that does not exist",
-    "is a blocker of type `not-buildable`",
-    "Two recorded statements that cannot both hold, or a statement that contradicts a `nonNegotiables` entry, are a blocker of type `contradiction`.",
-    "A choice answered by precedent, `.project/` or a domain skill is an advisory that names the precedent to follow and cites it",
-    "put that issue number in `dependsOn` and report an advisory of type `undeclared-dependency` naming the reference",
-    "A pointer by line number is an advisory of type `line-pointer` and never a blocker",
+    "It applies when the record builds or changes a screen, dialog, form field or style, and is skipped otherwise.",
+    "A state left out is judged by criterion 3",
+    "a control the build cannot place from the record is a `not-buildable` blocker, unless a `.project/` design doc or a sibling screen answers it, which makes it no finding.",
   ]) {
     assert.ok(text.includes(clause), clause);
   }
 });
 
-test("triage-reviewer states the existing-install discovery path, site coverage with its scope, and that it never designs the fix", () => {
+test("triage-reviewer states what is a blocker, what is no finding and what goes in dependsOn", () => {
   const text = read(TRIAGE);
   for (const clause of [
-    "Existing-install discovery path: when the issue adds a config key, changes a default or adds a behavior an existing install would not show on its own",
+    "A requirement that is missing, because the build needs a choice the record does not make, or that rests on something that does not exist",
+    "is a blocker of type `not-buildable`",
+    "Two recorded statements that cannot both hold, or a statement that contradicts a `nonNegotiables` entry, are a blocker of type `contradiction`.",
+    "A choice answered by precedent, `.project/` or a domain skill is no finding.",
+    "The blocker is for a search that comes back dry where the outcomes materially differ.",
+    "A state, branch or error path the record leaves out is a blocker of type `missing-criteria` when the issue cannot be delivered without it, and no finding otherwise.",
+    "put that issue number in `dependsOn`, with no finding.",
+    "A dependency you cannot ground, or one that makes a cycle with the order in `milestone.md`, is a blocker of type `undeclared-dependency`.",
+    "A pointer by line number is no finding, because the builder finds the symbol.",
+  ]) {
+    assert.ok(text.includes(clause), clause);
+  }
+});
+
+test("triage-reviewer states that a missing discovery path is no finding, site coverage with its scope, and that it never designs the fix", () => {
+  const text = read(TRIAGE);
+  for (const clause of [
+    "A missing existing-install discovery path is no finding.",
+    "One part of completeness applies only when its trigger holds, and otherwise passes:",
     "Site coverage: when the issue makes a behavior conditional, renames a symbol or changes a contract, grep the repo for its other sites",
+    "Unlisted sites are no finding when the issue still delivers.",
+    "When they mean the change takes no effect, return every site the record does not list as one blocker, never one per site.",
     "State the scope searched in the description, such as `searched <pattern> in <folder>; sites outside it not checked`.",
     "Designing the fix for a gap.",
   ]) {
@@ -130,23 +138,32 @@ test("triage-reviewer puts a missing choice or behavior as a question with no pr
   }
 });
 
-test("triage-reviewer names the return fields the workflow schema requires", () => {
+test("triage-reviewer returns blockers, dependencies and a risk, with finding types the workflow schema accepts", () => {
   const text = read(TRIAGE);
-  for (const field of ["`blockers`", "`advisories`", "`dependsOn`", "`risk`", "`toClear`"]) {
-    assert.ok(text.includes(field), field);
+  assert.ok(parseFrontmatter(text).data.description.endsWith("it returns blockers, dependencies and a risk."));
+  const returned = text.slice(text.indexOf("\n## The return\n"), text.indexOf("\n## What you refuse\n"));
+  for (const clause of [
+    "`blockers`",
+    "`dependsOn`",
+    "`risk`",
+    "`toClear`",
+    "`type` (`contradiction`, `not-buildable`, `missing-criteria`, `undeclared-dependency` or `risky-design`)",
+    "A clean issue returns `blockers` empty.",
+  ]) {
+    assert.ok(returned.includes(clause), clause);
   }
   const schema = fs.readFileSync(path.join(PLUGIN, "workflows", "triage-issues.js"), "utf8");
-  for (const type of [
-    "contradiction",
-    "not-buildable",
-    "missing-criteria",
-    "undeclared-dependency",
-    "risky-design",
-    "line-pointer",
-  ]) {
+  for (const type of ["contradiction", "not-buildable", "missing-criteria", "undeclared-dependency", "risky-design"]) {
     assert.ok(text.includes(`\`${type}\``), type);
     assert.ok(schema.includes(`'${type}'`), type);
   }
+});
+
+test("neither triage agent names an advisory, and triage-reviewer names no line-pointer type", () => {
+  for (const file of [TRIAGE, RESOLVER]) {
+    assert.ok(!/advisor/i.test(read(file)), path.basename(file));
+  }
+  assert.ok(!read(TRIAGE).includes("line-pointer"));
 });
 
 test("blocker-resolver answers from the record with evidence and the edit, or returns the question and one default", () => {

@@ -16,17 +16,17 @@ function section(text, heading) {
   return text.slice(start, next < 0 ? undefined : next);
 }
 
-test("a hand-check criterion, one whose actor is a person and not the build, is neither a blocker nor an advisory", () => {
+test("a hand-check criterion, one whose actor is a person and not the build, is no finding", () => {
   const check = section(read(), "What you check");
   assert.ok(
-    check.includes("A hand-check criterion, one whose actor is a person and not the build, is neither a blocker nor an advisory, because it does not hold the build."),
+    check.includes("A hand-check criterion, one whose actor is a person and not the build, is no finding, because it does not hold the build."),
   );
 });
 
-test("an app-run criterion is buildable for its code, and its run alone is neither a blocker nor an advisory", () => {
+test("an app-run criterion is buildable for its code, and its run alone is no finding", () => {
   const check = section(read(), "What you check");
   assert.ok(
-    check.includes("A criterion that needs the app launched or run on a device or simulator, beyond the commands the gates run, is buildable for the code it needs and a hand check for its run, so the run alone is neither a blocker nor an advisory, because only the run is left for a person."),
+    check.includes("A criterion that needs the app launched or run on a device or simulator, beyond the commands the gates run, is buildable for the code it needs and a hand check for its run, so the run alone is no finding, because only the run is left for a person."),
   );
 });
 

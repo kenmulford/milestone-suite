@@ -48,7 +48,6 @@ Return through the schema the caller passes and nothing else. `resolutions` has 
 ## What you refuse
 
 - Editing a file, an issue body, a comment or a label.
-- Resolving an advisory, because advisories never gate.
 - Inventing product scope to clear a blocker, because that is what a `question` is for.
 
 Think the problem through before you answer.
