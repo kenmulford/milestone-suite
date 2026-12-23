@@ -141,8 +141,8 @@ function assertNothingTracked(root) {
   }
 }
 
-// A link anywhere in the folder would be followed by the next write, and the prune leaves a link in designer and a link below the first level, so the whole tree is walked and no link is entered.
-function assertNoLinks(dir) {
+// A link anywhere in the folder would be followed by the next write, and the prune leaves a link in designer and a link below the first level, so the whole tree is walked and no link is entered. `skips` names a folder that the walk stays out of.
+function assertNoLinks(dir, skips) {
   let names;
   try {
     names = fs.readdirSync(dir);
@@ -156,7 +156,7 @@ function assertNoLinks(dir) {
     const st = lstatOrNull(full);
     if (st === null) continue;
     if (st.isSymbolicLink()) throw new Error(`${full} must not be a link`);
-    if (st.isDirectory()) assertNoLinks(full);
+    if (st.isDirectory() && !skips(full)) assertNoLinks(full, skips);
   }
 }
 
@@ -200,7 +200,8 @@ function runtimeDir(name, root = process.cwd(), now = Date.now()) {
       }
     }
   }
-  assertNoLinks(dir);
+  // driver/<run>/check-tree is the worktree of a mid-build check. It holds the links that the repo tracks and that its commands make, and no script writes through it. A link at that name is still refused.
+  assertNoLinks(dir, (full) => name === "driver" && path.basename(full) === "check-tree" && path.dirname(path.dirname(full)) === dir);
   return dir;
 }
 

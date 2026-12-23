@@ -829,7 +829,6 @@ const RED = String.fromCodePoint(0x1f534);
 const rows = (...tags) => tags.map((tag) => ({ tag, title: `Row ${tag}`, labels: [], body: `Body ${tag}\n` }));
 const stamp = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
-// The working directory of the command is the repo whose run records give the estimate, so each test makes its own.
 function outline(text, cwd = temp("plan-outline-")) {
   return cli(["outline", put(temp("plan-file-"), "plan.md", text)], cwd);
 }
@@ -855,14 +854,13 @@ function seedRuns(root, minutes) {
   });
 }
 
-const NO_ESTIMATE = "Estimated time: not enough past runs in this repo";
 const FIVE = {
   issues: rows("#A", "#B", "#C", "#D", "#E"),
   waves: "- Wave 1: #A, #B\n- Wave 2: #C (depends on #A, #B)\n- Wave 3 (parallel): #D (depends on #C), #E (depends on #C)\n",
   summary: { goal: "Export", waves: ["helper classes", "statement view models", "connect views"] },
 };
 
-test("outline prints one Wave line per wave with its label, one blank line, Total issues and the Estimated time line", () => {
+test("outline prints one Wave line per wave with its label, one blank line and Total issues", () => {
   assert.equal(
     outlineOf(FIVE),
     [
@@ -871,7 +869,6 @@ test("outline prints one Wave line per wave with its label, one blank line, Tota
       "Wave 3 (2 issues): connect views",
       "",
       "Total issues: 5",
-      NO_ESTIMATE,
       "",
     ].join("\n"),
   );
@@ -898,25 +895,11 @@ test("outline reads the label of a wave from the Wave <k>: line of its number an
   assert.match(res.stdout, /^Wave 1 \(2 issues\): one\nWave 2 \(1 issue\): #C\nWave 3 \(2 issues\): three\n/);
 });
 
-test("outline prints the estimate of contracts/estimate.js for the repo of the working directory and the total", () => {
-  const one = { issues: rows("#A"), waves: "- Wave 1: #A\n" };
-  const cases = [
-    [[10, 20, 30], FIVE, 5, "Estimated time: about 1.5 to 2 hours"],
-    [[20, 20, 20], { issues: rows("#A", "#B"), waves: "- Wave 1: #A, #B\n" }, 2, "Estimated time: about 40 minutes"],
-    [[60, 60, 60], one, 1, "Estimated time: about 1 hour"],
-    [[10, 20, 30], one, 1, "Estimated time: about 15 to 25 minutes"],
-  ];
-  for (const [minutes, extra, total, line] of cases) {
-    const cwd = temp("plan-outline-");
-    seedRuns(cwd, minutes);
-    assert.ok(outlineOf(extra, cwd).endsWith(`\nTotal issues: ${total}\n${line}\n`), line);
-  }
-});
-
-test("outline prints the no-estimate line with fewer than 3 past runs in the repo of the working directory", () => {
+test("outline ends at its Total issues line in a repo with 3 cost records, so it prints no time", () => {
   const cwd = temp("plan-outline-");
-  seedRuns(cwd, [10, 20]);
-  assert.ok(outlineOf({ issues: rows("#A"), waves: "- Wave 1: #A\n" }, cwd).endsWith(`\n${NO_ESTIMATE}\n`));
+  seedRuns(cwd, [10, 20, 30]);
+  const out = outlineOf(FIVE, cwd);
+  assert.ok(out.endsWith("\n\nTotal issues: 5\n"), out);
 });
 
 test("outline does not count a parked or dropped row, a tag with no surviving row, or list a wave left with no counted issue", () => {
@@ -939,7 +922,7 @@ test("outline does not count a parked or dropped row, a tag with no surviving ro
   });
   assert.equal(
     out,
-    ["Wave 1 (1 issue): one", "Wave 3 (1 issue): three", "Wave 5 (1 issue): five", "", "Total issues: 3", NO_ESTIMATE, ""].join("\n"),
+    ["Wave 1 (1 issue): one", "Wave 3 (1 issue): three", "Wave 5 (1 issue): five", "", "Total issues: 3", ""].join("\n"),
   );
 });
 
@@ -955,10 +938,10 @@ test("outline does not count an unmarked row whose Dependencies reach a parked o
     waves: "- Wave 1: #A, #B, #E\n- Wave 2: #C, #D (depends on #E)\n",
     summary: { goal: "g", waves: ["one", "two"] },
   });
-  assert.equal(out, ["Wave 1 (1 issue): one", "Wave 2 (1 issue): two", "", "Total issues: 2", NO_ESTIMATE, ""].join("\n"));
+  assert.equal(out, ["Wave 1 (1 issue): one", "Wave 2 (1 issue): two", "", "Total issues: 2", ""].join("\n"));
 });
 
-test("a plan whose every row is parked or dropped prints no wave line, the blank line, Total issues: 0 and no Estimated time line", () => {
+test("a plan whose every row is parked or dropped prints no wave line, the blank line and Total issues: 0", () => {
   const cwd = temp("plan-outline-");
   seedRuns(cwd, [10, 20, 30]);
   const out = outlineOf(
@@ -981,7 +964,7 @@ test("a wave with no Wave <k>: line shows its counted tags joined by a comma and
   });
   assert.equal(
     out,
-    ["Wave 1 (2 issues): #A, #B", "Wave 2 (1 issue): #C", "", "Total issues: 3", NO_ESTIMATE, ""].join("\n"),
+    ["Wave 1 (2 issues): #A, #B", "Wave 2 (1 issue): #C", "", "Total issues: 3", ""].join("\n"),
   );
   const mixed = rendered({ ...FIVE }).replace("Wave 2: statement view models\n", "");
   assert.match(outline(mixed).stdout, /^Wave 1 \(2 issues\): helper classes\nWave 2 \(1 issue\): #C\nWave 3 \(2 issues\): connect views\n/);
@@ -992,7 +975,7 @@ const REPO_SUMMARIES = [
   { ...REPOS[1], summary: { goal: "Show", waves: ["Screen", "Polish"] } },
 ];
 
-test("outline of a plan with repo groups prints one block per repo in repos order, each opened by its name, and the estimate only in the home block", () => {
+test("outline of a plan with repo groups prints one block per repo in repos order, each opened by its name", () => {
   const cwd = temp("plan-outline-");
   seedRuns(cwd, [20, 20, 20]);
   assert.equal(
@@ -1002,7 +985,6 @@ test("outline of a plan with repo groups prints one block per repo in repos orde
       "Wave 1 (1 issue): Core",
       "",
       "Total issues: 1",
-      "Estimated time: about 20 minutes",
       "",
       "acme/app",
       "Wave 1 (1 issue): Screen",
@@ -1014,11 +996,11 @@ test("outline of a plan with repo groups prints one block per repo in repos orde
   );
   const reversed = outlineOf({ ...GROUPED, home: "acme/app", repos: [...REPO_SUMMARIES].reverse() }, cwd);
   assert.ok(reversed.startsWith("acme/app\n"));
-  assert.ok(reversed.includes("Total issues: 2\nEstimated time: about 40 minutes\n\nacme/api\n"));
+  assert.ok(reversed.includes("Total issues: 2\n\nacme/api\n"));
   assert.ok(reversed.endsWith("Total issues: 1\n"));
 });
 
-test("a repo block with no counted issue still prints its name, the blank line and Total issues: 0, and the home block of 0 has no estimate", () => {
+test("a repo block with no counted issue still prints its name, the blank line and Total issues: 0", () => {
   const out = outlineOf({
     ...GROUPED,
     issues: GROUPED.issues.map((e) => (e.tag === "#A" ? { tag: "#A", title: "Parked", marker: "parked", repo: "acme/api" } : e)),
@@ -1043,7 +1025,6 @@ test("outline of more than 8 counted waves prints 7 wave lines and one Waves <a>
       "Waves 8-10 (3 issues)",
       "",
       "Total issues: 10",
-      NO_ESTIMATE,
       "",
     ].join("\n"),
   );

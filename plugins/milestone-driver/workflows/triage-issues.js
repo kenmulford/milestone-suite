@@ -10,7 +10,7 @@
 //   projectPaths   string[], the .project/ paths the agents ground in
 //
 // Returns { results } in the order of args.issues, or { error }. Each row is
-//   { issue, status, blockers, advisories, dependsOn, risk, resolutions }
+//   { issue, status, blockers, dependsOn, risk, resolutions }
 // where status is "clean" (no blocker), "blocked" (at least one), "null" (two null triage replies) or "skipped"
 // (the issue already held two triage results). A null row and a skipped row carry empty lists.
 //
@@ -34,7 +34,6 @@ const FINDING_TYPES = [
   'missing-criteria',
   'undeclared-dependency',
   'risky-design',
-  'line-pointer',
 ];
 
 const FINDING = {
@@ -50,11 +49,10 @@ const TRIAGE_SCHEMA = {
   type: 'object',
   properties: {
     blockers: { type: 'array', items: FINDING },
-    advisories: { type: 'array', items: FINDING },
     dependsOn: { type: 'array', items: { type: 'integer' } },
     risk: { type: 'string', enum: RISKS },
   },
-  required: ['blockers', 'advisories', 'dependsOn', 'risk'],
+  required: ['blockers', 'dependsOn', 'risk'],
 };
 const RESOLVER_SCHEMA = {
   type: 'object',
@@ -138,8 +136,7 @@ function labelRisk(issue) {
 }
 
 // A dependsOn number below 1 would make build refuse all its args, so such a reply is no reply.
-const usable = (r) =>
-  isObject(r) && Array.isArray(r.blockers) && Array.isArray(r.advisories) && Array.isArray(r.dependsOn) && r.dependsOn.every(isNumber);
+const usable = (r) => isObject(r) && Array.isArray(r.blockers) && Array.isArray(r.dependsOn) && r.dependsOn.every(isNumber) && typeof r.risk === 'string';
 
 async function ask(prompt, opts) {
   try {
@@ -153,7 +150,6 @@ const row = (issue, status, fields = {}) => ({
   issue: issue.number,
   status,
   blockers: [],
-  advisories: [],
   dependsOn: [],
   risk: labelRisk(issue),
   resolutions: [],
@@ -198,7 +194,6 @@ async function handle(issue) {
 
   return row(issue, reply.blockers.length > 0 ? 'blocked' : 'clean', {
     blockers: reply.blockers,
-    advisories: reply.advisories,
     dependsOn: reply.dependsOn,
     risk: labelRisk(issue) ?? (RISKS.includes(reply.risk) ? reply.risk : null),
     resolutions,

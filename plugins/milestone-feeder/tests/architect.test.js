@@ -18,10 +18,11 @@ test("architect: frontmatter keys in order, opus, medium effort, Read Grep Glob 
   const text = agentText();
   const { data, errors } = parseFrontmatter(text);
   assert.deepEqual(errors, []);
-  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort"]);
+  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "maxTurns"]);
   assert.equal(data.name, "architect");
   assert.equal(data.model, "opus");
   assert.equal(data.effort, "medium");
+  assert.equal(data.maxTurns, "60");
   const lines = text.split("\n");
   const head = lines.slice(1, lines.indexOf("---", 1));
   assert.deepEqual(head.filter((l) => l.startsWith("tools")), ["tools: Read, Grep, Glob, Skill"]);
@@ -30,9 +31,10 @@ test("architect: frontmatter keys in order, opus, medium effort, Read Grep Glob 
   assert.ok(data.description.includes("breakdown workflow"));
 });
 
-test("architect: ends with the closing sentence alone, LF only, no BOM, no dash sentence breaks, no capital emphasis", () => {
+test("architect: ends with one newline and holds no closing sentence, LF only, no BOM, no dash sentence breaks, no capital emphasis", () => {
   const text = agentText();
-  assert.ok(text.endsWith("\nThink the problem through before you answer.\n"));
+  assert.ok(!text.includes("Think the problem through before you answer."));
+  assert.ok(text.endsWith("\n"));
   assert.ok(!text.endsWith("\n\n"));
   assert.ok(!text.includes("\r"));
   assert.notEqual(text.charCodeAt(0), 0xfeff);

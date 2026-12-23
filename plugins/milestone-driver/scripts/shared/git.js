@@ -2,11 +2,24 @@
 
 // The git calls of fold.js, ready.js and save.js, which take a runner `ctx.spawn` in place of spawnSync, so a test can inject one: the same cwd, environment and limits reach it.
 
+const path = require("node:path");
+
 const { gitEnv } = require("../../hooks/guard/profile.js");
 const { ProbeError } = require("../engine/state.js");
 const { firstLine } = require("./text.js");
+const { lstatOrNull } = require("./files.js");
 
 const HEX = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+// What a person can leave half done in a checkout, by the git-dir entry that says so. begin and ready stop on the first one found.
+const UNFINISHED = [
+  ["MERGE_HEAD", "merge"],
+  ["rebase-merge", "rebase"],
+  ["rebase-apply", "rebase"],
+  ["CHERRY_PICK_HEAD", "cherry-pick"],
+  ["REVERT_HEAD", "revert"],
+  ["sequencer", "cherry-pick or revert"],
+];
 
 const text = (v) => (Buffer.isBuffer(v) ? v.toString("utf8") : typeof v === "string" ? v : "");
 
@@ -46,4 +59,15 @@ function isAncestor(ctx, older, newer) {
   return r.status === 0;
 }
 
-module.exports = { HEX, text, engineEnv, start, must, verify, isAncestor };
+const unmergedFiles = (ctx) =>
+  must(ctx, ["diff", "--name-only", "-z", "--diff-filter=U"], "git diff")
+    .out.split("\0")
+    .filter((name) => name !== "");
+
+// The first [marker, operation] of UNFINISHED in the git dir of this checkout, or undefined; a linked worktree holds its markers in its own. `wanted` looks for that operation alone, because a rebase that redoes a merge leaves MERGE_HEAD beside its own marker.
+function openOperation(ctx, wanted) {
+  const dir = must(ctx, ["rev-parse", "--absolute-git-dir"], "git rev-parse").out.replace(/\r?\n$/, "");
+  return UNFINISHED.find(([marker, operation]) => (wanted === undefined || operation === wanted) && lstatOrNull(path.join(dir, marker)) !== null);
+}
+
+module.exports = { HEX, text, engineEnv, start, must, verify, isAncestor, unmergedFiles, openOperation };

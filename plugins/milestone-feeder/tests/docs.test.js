@@ -355,13 +355,11 @@ test("the README states the last message of plan, the outline of create and the 
   assert.ok(!plan.includes("It ends with one line"), "wrong: plan still ends with one line");
   const create = sectionOf(text, "create");
   for (const statement of [
-    "`create` prints the output of `plan-file.js outline`: one `Wave <k> (<n> issues): <label>` line per wave, a blank line, `Total issues: <n>` and the `Estimated time:` line.",
+    "`create` prints the output of `plan-file.js outline`: one `Wave <k> (<n> issues): <label>` line per wave, a blank line and `Total issues: <n>`.",
     "also in the turn that starts the driver",
-    "`Estimated time: not enough past runs in this repo`",
-    "fewer than 3 usable cost records",
-    "the block of a repo other than the home repo has no estimate line",
   ])
     has(create, statement);
+  assert.ok(!/estimat/i.test(create), "wrong: create still names an estimate");
 
   const skill = read(PLUGIN, "skills", "plan", "SKILL.md");
   const end = skill.slice(skill.indexOf("\n15. **End.**"));

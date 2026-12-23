@@ -25,11 +25,11 @@ const PLUGINS = Object.keys(DESCRIPTIONS);
 
 // The release of the official Trello server in driver 3.0.0 and feeder 3.0.0; the next release moves these values.
 const VERSIONS = {
-  "milestone-bootstrapper": "1.4.3",
-  "milestone-designer": "1.0.8",
-  "milestone-feeder": "3.0.2",
-  "milestone-driver": "3.0.6",
-  "milestone-coherence-reviewer": "1.1.5",
+  "milestone-bootstrapper": "1.4.4",
+  "milestone-designer": "1.0.9",
+  "milestone-feeder": "3.0.3",
+  "milestone-driver": "3.0.7",
+  "milestone-coherence-reviewer": "1.1.6",
 };
 
 function readJson(...parts) {

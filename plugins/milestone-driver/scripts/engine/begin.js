@@ -1,26 +1,22 @@
 "use strict";
 
+const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
 const { readConfig } = require("../read-config.js");
 const { oneLine, isObject } = require("../shared/text.js");
 const { lstatOrNull } = require("../shared/files.js");
+const { openOperation } = require("../shared/git.js");
 const { folderName, ensureRunFolder } = require("../shared/run-folder.js");
 const { ProbeError, PR_LIMIT, linkedWorktreeStop, git, verifyRef, resolveTarget, loadIssues, runBranchName, hasOpenPullRequest, ghJson, commitMessages, trailerIssues, issuesOf, readRunLog, runFolderOf } = require("./state.js");
-const { saveRun, LIST, BUILDER_HEAD, UNFINISHED, tryGit, currentBranch, trackedChanges, untrackedFiles } = require("./save.js");
+const { saveRun, LIST, BUILDER_HEAD, tryGit, currentBranch, trackedChanges, untrackedFiles } = require("./save.js");
 
 const EXCLUDE_LINE = ".claude/worktrees/";
 const ISSUE_HEAD = /^issue\/([1-9]\d*)(?:-.*)?$/;
 
 // What git printed when a call failed, as one line.
 const firstLine = (r) => oneLine((r.error ? r.error.message : (r.stderr || "").split(/\r?\n/)[0]) || `exit ${r.status}`);
-
-function unfinishedOperation(repo) {
-  const dir = git(repo, ["rev-parse", "--absolute-git-dir"]).replace(/\r?\n$/, "");
-  const found = UNFINISHED.find(([marker]) => lstatOrNull(path.join(dir, marker)) !== null);
-  return found === undefined ? null : found[1];
-}
 
 const STOP_MAX = 300;
 
@@ -194,8 +190,8 @@ function begin(repo, config, args) {
   const linked = linkedWorktreeStop(repo, "begin");
   if (linked !== null) return { stop: linked };
   saveRun(repo, config, runBranch);
-  const unfinished = unfinishedOperation(repo);
-  if (unfinished !== null) return { stop: `a ${unfinished} is unfinished in this checkout, so finish or abort it first` };
+  const unfinished = openOperation({ repo, spawn: childProcess.spawnSync });
+  if (unfinished !== undefined) return { stop: `a ${unfinished[1]} is unfinished in this checkout, so finish or abort it first` };
   const changed = trackedChanges(repo);
   if (changed.length > 0) return { stop: trackedStop(changed) };
   const present = untrackedFiles(repo);

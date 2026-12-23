@@ -1029,6 +1029,30 @@ for (const [name, [step, setup, messages]] of Object.entries(ENTRIES)) {
   });
 }
 
+test("--start --lock records how many runs destinations.json holds, and a call that takes no lock records nothing", T, () => {
+  const w = freshG(["work"]);
+  const env = { CLAUDE_PID: MINE };
+  const o = { issues: [issue(5)] };
+  const record = path.join(folderOf(w), "destinations-start.json");
+  const start = () => parsed(go(w, o, { args: ["--start", "--lock"], env, spawn: true }).r);
+  const run = { issue: 5, destination: "Tablet", phase: "build-1", tests: ["A/b"], status: "fail", exitCode: 1, log: "x" };
+  start();
+  assert.ok(!fs.existsSync(folderOf(w)), "a start makes no run folder");
+  writeJson(path.join(folderOf(w), "destinations.json"), { runs: [run, run] });
+  parsed(go(w, o, { args: ["--start"], env }).r);
+  assert.ok(!fs.existsSync(record));
+  start();
+  assert.equal(fs.readFileSync(record, "utf8"), '{"earlier":2}\n');
+  fs.rmSync(path.join(folderOf(w), "destinations.json"));
+  start();
+  assert.equal(fs.readFileSync(record, "utf8"), '{"earlier":0}\n');
+  writeJson(path.join(folderOf(w), "destinations.json"), { runs: [run] });
+  fs.writeFileSync(lockFile(w), JSON.stringify({ pid: process.pid, branch: "other" }));
+  stopped(go(w, o, { args: ["--start", "--lock"], env, spawn: true }).r, /milestone-driver\.lock/);
+  assert.equal(fs.readFileSync(record, "utf8"), '{"earlier":0}\n');
+  fresh(w);
+});
+
 test("takeLock: a process of another user counts as live, a dead one's lock is replaced and this session's own is rewritten", T, () => {
   const { takeLock, readLock } = st();
   const w = fresh(B());

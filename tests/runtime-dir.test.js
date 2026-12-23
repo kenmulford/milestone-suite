@@ -889,3 +889,35 @@ test(
     });
   },
 );
+
+test("the link check does not enter the check-tree folder of a driver run, which holds a repo's own links", linkSkip, () => {
+  withRoot((root) => {
+    const target = outsideTarget(root);
+    const bin = path.join(runtime(root), "driver", "milestone-1-x", "check-tree", "node_modules", ".bin");
+    fs.mkdirSync(bin, { recursive: true });
+    fs.symlinkSync(target, path.join(bin, "tool"));
+    assert.equal(runtimeDir("driver", root), path.join(runtime(root), "driver"));
+  });
+});
+
+const STILL_REFUSED = [
+  ["at the name of the check-tree folder", "driver", ["milestone-1-x", "check-tree"]],
+  ["beside a check-tree folder", "driver", ["milestone-1-x", "sub", "range.diff"]],
+  ["in a check-tree folder that no run folder holds", "driver", ["check-tree", "range.diff"]],
+  ["in a check-tree folder below a run folder's own folder", "driver", ["milestone-1-x", "sub", "check-tree", "range.diff"]],
+  ["in a check-tree folder of another runtime folder", "coherence", ["milestone-1-x", "check-tree", "range.diff"]],
+];
+
+for (const [where, name, parts] of STILL_REFUSED) {
+  test(`a link ${where} is still refused`, linkSkip, () => {
+    withRoot((root) => {
+      const link = path.join(runtime(root), name, ...parts);
+      fs.mkdirSync(path.dirname(link), { recursive: true });
+      fs.symlinkSync(outsideTarget(root), link);
+      assert.throws(
+        () => runtimeDir(name, root),
+        (err) => err.message === `${link} must not be a link`,
+      );
+    });
+  });
+}

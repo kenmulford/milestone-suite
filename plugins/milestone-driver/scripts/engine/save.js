@@ -12,15 +12,6 @@ const LIST = "untracked.json";
 const SAVED = "refs/milestone-saved/";
 // The heads another run can hold: issue/*, and milestone-<number> with or without a slug.
 const BUILDER_HEAD = /^(?:issue\/.+|milestone-[1-9]\d*(?:-.*)?)$/;
-// What a person can leave half done in this checkout, by the git-dir entry that says so. begin and ready stop on the first one found.
-const UNFINISHED = [
-  ["MERGE_HEAD", "merge"],
-  ["rebase-merge", "rebase"],
-  ["rebase-apply", "rebase"],
-  ["CHERRY_PICK_HEAD", "cherry-pick"],
-  ["REVERT_HEAD", "revert"],
-  ["sequencer", "cherry-pick or revert"],
-];
 
 const lines = (text) => text.split(/\r?\n/);
 
@@ -151,4 +142,4 @@ function run(args) {
   }
 }
 
-module.exports = { run, saveRun, LIST, BUILDER_HEAD, UNFINISHED, tryGit, currentBranch, trackedChanges, untrackedFiles };
+module.exports = { run, saveRun, LIST, BUILDER_HEAD, tryGit, currentBranch, trackedChanges, untrackedFiles };

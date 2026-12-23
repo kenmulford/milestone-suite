@@ -85,12 +85,12 @@ Call the Workflow tool with the workflow `milestone-driver:triage-issues` and on
 | Repeat | the issues whose row has status `null`, with the labels of the latest brief | the value of the launch it repeats | the value of the launch it repeats |
 | Second | each remediated issue the second brief lists, with its labels | `{"<n>": 1}` for each | each of them whose first row holds a non-empty `resolutions` list |
 
-The workflow returns `{results}` in the order of `issues`, or `{error}`. Each row holds `issue`, `status`, `blockers`, `advisories`, `dependsOn`, `risk` and `resolutions`. `status` is `clean` for no blocker, `blocked` for at least one, `null` after two null replies of the reviewer and `skipped` for an issue that already held two results. A `skipped` row cannot happen because no count above 1 is passed, and it is read as `null`. A `null` row and a `skipped` row carry empty lists. The row's `risk` is the `risk:heavy` or `risk:light` label when the issue has one and the agent's rating otherwise, so the skill never recomputes it.
+The workflow returns `{results}` in the order of `issues`, or `{error}`. Each row holds `issue`, `status`, `blockers`, `dependsOn`, `risk` and `resolutions`. `status` is `clean` for no blocker, `blocked` for at least one, `null` after two null replies of the reviewer and `skipped` for an issue that already held two results. A `skipped` row cannot happen because no count above 1 is passed, and it is read as `null`. A `null` row and a `skipped` row carry empty lists. The row's `risk` is the `risk:heavy` or `risk:light` label when the issue has one and the agent's rating otherwise, so the skill never recomputes it.
 
 ## Results
 
 - A result is a row with status `clean` or `blocked`. A `null` row is no result.
-- A blocker of a row survives unless the row's `resolutions` holds an entry whose `gap` equals the blocker's `description`, whose `verdict` is `resolved` and whose `evidence` is not empty. A blocker with no entry survives, and a row whose `resolutions` is empty because the resolver failed keeps every blocker. A row with status `blocked` and no surviving blocker is not blocked any more: it gets the resolved comment, it is not remediated and the board shows it as clean or advisory only.
+- A blocker of a row survives unless the row's `resolutions` holds an entry whose `gap` equals the blocker's `description`, whose `verdict` is `resolved` and whose `evidence` is not empty. A blocker with no entry survives, and a row whose `resolutions` is empty because the resolver failed keeps every blocker. A row with status `blocked` and no surviving blocker is not blocked any more: it gets the resolved comment, it is not remediated and the board shows it as clean.
 - A parked issue is a final row with a surviving blocker, an issue whose remediation did not run or failed, an issue whose second row is `null`, or an outside issue. Its park lines follow the one resolver result the issue has, which is the first row's `resolutions` when that list is not empty and the second row's otherwise. Each `question` entry of it whose `gap` equals the `description` of a surviving blocker of the row the issue parks on is one line with its `question` and its `default`. When no entry matches, each `question` entry of it is one line, because the second triage words the same gap in its own way. With no `question` entry, each surviving blocker of the row the issue parks on is one line with its `toClear` as the question and the default `the issue stays parked until its record answers this`.
 - An outside issue is one that `brief` printed in `outside`, and `<login>` is that entry's `login`. It is triaged and its comments are posted as for any other issue, it is never remediated, and it parks with this question and this default even when its triage is clean:
 
@@ -98,7 +98,7 @@ The workflow returns `{results}` in the order of `issues`, or `{error}`. Each ro
 
   `it stays parked until an account with write access edits it or comments`
 
-- The state of an issue on the board is the first that applies: held, outside, not triaged, parked, advisory only, clean. `clean` is no surviving blocker and no advisory, and `advisory only` is no surviving blocker and at least one advisory.
+- The state of an issue on the board is the first that applies: held, outside, not triaged, parked, clean. `clean` is no surviving blocker.
 
 ## Comments
 
@@ -125,7 +125,7 @@ Print these lines in this order. Every line starts with the words shown, and age
 
   `milestone-feeder is not installed, so no issue is remediated and each blocked issue parks.`
 
-- One line for each issue of the first list, in issue order, by its state: `#<n> clean, risk <risk>.` or `#<n> advisory only, risk <risk>.` followed by one line `  Advisory: <description>` for each advisory, then `#<n> held, edited after its triage, so it is not built.`, `#<n> outside, opened by <login>.`, `#<n> not triaged, no result after two tries, so it is not built.`, `#<n> parked.` or `#<n> closed during this run.` A risk the row does not hold is `unrated`. A clean or advisory only issue whose blockers the resolver answered adds `Blockers answered from the record, see its resolved comment.`
+- One line for each issue of the first list, in issue order, by its state: `#<n> clean, risk <risk>.`, `#<n> held, edited after its triage, so it is not built.`, `#<n> outside, opened by <login>.`, `#<n> not triaged, no result after two tries, so it is not built.`, `#<n> parked.` or `#<n> closed during this run.` A risk the row does not hold is `unrated`. A clean issue whose blockers the resolver answered adds `Blockers answered from the record, see its resolved comment.`
 - One line for each park line of each parked and outside issue, with the question and one default:
 
   `🔴 #<n> parked: <question> Default: <default>`

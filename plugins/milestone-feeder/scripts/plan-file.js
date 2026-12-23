@@ -3,14 +3,12 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { slug } = require("../contracts/slug.js");
-const { estimate } = require("../contracts/estimate.js");
 const { parseWaves, capWaves, issueCount } = require("../contracts/wave-summary.js");
 const { fenceMask } = require("./lib/markdown.js");
 const { stripBom, lf, foldPath: fold, isObject, REPO_NAME, readText: readFile, writeAtomic: writeFileAtomic } = require("./lib/text.js");
 
 const USAGE =
   "usage: plan-file parse <file> | plan-file outline <file> | plan-file render <input.json> [--out <file> | --out-dir <dir>]";
-const NO_ESTIMATE = "not enough past runs in this repo";
 const TAG = /^#[A-Za-z0-9]+$/;
 const ISSUE_HEADING = /^### (#[A-Za-z0-9]+) - (.*)$/;
 const TAG_HEADING = /^### #\S* - /;
@@ -502,14 +500,6 @@ function readText(file, what) {
   }
 }
 
-// The run records that estimate reads sit under the repo root, so a working directory inside the repo finds them.
-function repoRootOf(start) {
-  for (let dir = start; ; dir = path.dirname(dir)) {
-    if (fs.existsSync(path.join(dir, ".git"))) return dir;
-    if (path.dirname(dir) === dir) return start;
-  }
-}
-
 // A wave counts the tags that name a surviving row, so a parked or dropped row and a stale tag add nothing, and a wave with none is not listed.
 function outlineBlock(wavesText, survivors) {
   const entries = [];
@@ -524,19 +514,16 @@ function outlineBlock(wavesText, survivors) {
   return { lines: capWaves(entries), total };
 }
 
-// Only the home repo has run records on hand, so no other block has an estimate.
-function outlinePlan(plan, root) {
+function outlinePlan(plan) {
   // The rows deploy.js creates, not only the unmarked ones, because it also skips a row whose Dependencies reach a parked or dropped row. deploy-core requires this file, so it is read here and not at the top, because a require at the top would load it half made.
   const { sortRows } = require("./lib/deploy-core.js");
   const survivors = new Set(sortRows(plan).rows.map((i) => i.tag));
   const scopes = plan.repos
-    ? plan.repos.map((r) => ({ heading: r.repo, waves: r.waves, home: r.repo === plan.home }))
-    : [{ heading: undefined, waves: plan.waves, home: true }];
-  const blocks = scopes.map(({ heading, waves, home }) => {
+    ? plan.repos.map((r) => ({ heading: r.repo, waves: r.waves }))
+    : [{ heading: undefined, waves: plan.waves }];
+  const blocks = scopes.map(({ heading, waves }) => {
     const { lines, total } = outlineBlock(waves, survivors);
-    const out = [...(heading === undefined ? [] : [heading]), ...lines, "", `Total issues: ${total}`];
-    if (home && total > 0) out.push(`Estimated time: ${estimate(root, total) ?? NO_ESTIMATE}`);
-    return out.join("\n");
+    return [...(heading === undefined ? [] : [heading]), ...lines, "", `Total issues: ${total}`].join("\n");
   });
   return `${blocks.join("\n\n")}\n`;
 }
@@ -572,7 +559,7 @@ function run(argv) {
     return;
   }
   if (sub === "outline") {
-    process.stdout.write(outlinePlan(parsePlan(readText(file, "file")), repoRootOf(process.cwd())));
+    process.stdout.write(outlinePlan(parsePlan(readText(file, "file"))));
     return;
   }
   let data;

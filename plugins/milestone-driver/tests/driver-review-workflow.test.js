@@ -336,20 +336,25 @@ test("coherence: an absent agent, a null return and a thrown error give coherenc
 
 test("coherence: a return the write-up cannot use counts as null with a notice", async () => {
   const f = COH.findings[0];
+  const { sources } = COH;
   const badReturns = [
     "text",
     [],
     {},
-    { findings: [], proposals: "x" },
-    { findings: {}, proposals: [] },
-    { findings: ["x"], proposals: [] },
-    { findings: [{ ...f, what: 3 }], proposals: [] },
-    { findings: [{ ...f, fix: undefined }], proposals: [] },
-    { findings: [{ ...f, size: "big" }], proposals: [] },
-    { findings: [], proposals: [null] },
-    { findings: [], proposals: [{ heading: "h", rule: "r", exemplar: "e", citation: "c", sites: "a", diverging: [] }] },
-    { findings: [], proposals: [{ heading: "h", rule: "r", exemplar: "e", citation: "c", sites: ["a"], diverging: [1] }] },
-    { findings: [], proposals: [{ heading: "h", rule: "r", exemplar: "e", sites: ["a"], diverging: [] }] },
+    { findings: [], proposals: [] },
+    { sources: null, findings: [], proposals: [] },
+    { sources: "ok", findings: [], proposals: [] },
+    { sources: [], findings: [], proposals: [] },
+    { sources, findings: [], proposals: "x" },
+    { sources, findings: {}, proposals: [] },
+    { sources, findings: ["x"], proposals: [] },
+    { sources, findings: [{ ...f, what: 3 }], proposals: [] },
+    { sources, findings: [{ ...f, fix: undefined }], proposals: [] },
+    { sources, findings: [{ ...f, size: "big" }], proposals: [] },
+    { sources, findings: [], proposals: [null] },
+    { sources, findings: [], proposals: [{ heading: "h", rule: "r", exemplar: "e", citation: "c", sites: "a", diverging: [] }] },
+    { sources, findings: [], proposals: [{ heading: "h", rule: "r", exemplar: "e", citation: "c", sites: ["a"], diverging: [1] }] },
+    { sources, findings: [], proposals: [{ heading: "h", rule: "r", exemplar: "e", sites: ["a"], diverging: [] }] },
   ];
   for (const bad of badReturns) {
     const { result } = await go({}, { coherence: bad });
@@ -357,7 +362,7 @@ test("coherence: a return the write-up cannot use counts as null with a notice",
     assert.match(result.notices[0], /^coherence skipped: /);
     assert.deepEqual(result.review.findings, [F]);
   }
-  const good = { findings: [], proposals: [{ heading: "h", rule: "r", exemplar: "e", citation: "c", sites: ["a", "b", "c"], diverging: [] }] };
+  const good = { sources, findings: [], proposals: [{ heading: "h", rule: "r", exemplar: "e", citation: "c", sites: ["a", "b", "c"], diverging: [] }] };
   assert.deepEqual((await go({}, { coherence: good })).result.coherence, good);
 });
 

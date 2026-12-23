@@ -25,7 +25,7 @@ const example = () => {
   return JSON.parse(blocks[0][1]);
 };
 
-test("the frontmatter holds exactly the five keys, in order, with their values", () => {
+test("the frontmatter holds exactly the six keys, in order, with their values", () => {
   const { data, errors } = parseFrontmatter(text());
   assert.deepEqual(errors, []);
   assert.deepEqual(Object.keys(data), [
@@ -34,10 +34,12 @@ test("the frontmatter holds exactly the five keys, in order, with their values",
     "tools",
     "model",
     "effort",
+    "maxTurns",
   ]);
   assert.equal(data.name, "coherence-reviewer");
   assert.equal(data.model, "sonnet");
   assert.equal(data.effort, "high");
+  assert.equal(data.maxTurns, "100");
   assert.ok(data.description.includes("/milestone-coherence-reviewer:review"));
   assert.ok(data.description.includes("a driver build"));
   assert.ok(data.description.includes("Read-only"));
@@ -63,9 +65,10 @@ test("the tools line is byte-exact, so the agent cannot run git or write a file"
   assert.deepEqual(tools, ["tools: Read, Grep, Glob, Skill"]);
 });
 
-test("the last line is the closing sentence alone, after a final newline", () => {
+test("the file ends with one newline and holds no closing sentence", () => {
   const t = text();
-  assert.ok(t.endsWith("\nThink the problem through before you answer.\n"));
+  assert.ok(!t.includes("Think the problem through before you answer."));
+  assert.ok(t.endsWith("\n"));
   assert.ok(!t.endsWith("\n\n"));
 });
 

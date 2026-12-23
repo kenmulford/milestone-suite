@@ -24,6 +24,7 @@ const NAMES = [
   "Implementer verify",
   "Integration and build cadence",
   "Test gates",
+  "Mid-build check",
   "Review cadence",
   "Park labels",
 ];
@@ -875,7 +876,7 @@ test("drop rules: rows are kept in order until the body would pass 60,000 charac
 
 // ---- the contract
 
-test("the contract table has the seven rows, three columns, and keys the profile knows", () => {
+test("the contract table has the eight rows, three columns, and keys the profile knows", () => {
   const text = fs.readFileSync(CONTRACT, "utf8");
   assert.ok(!text.includes("\r") && text.endsWith("\n") && !/[–—]/.test(text));
   const lines = text.split("\n").filter((l) => l.startsWith("|"));
@@ -911,8 +912,8 @@ test("each contract row states what the built scripts, workflows and agents do",
     ["Implementer verify", read("agents", "implementer.md"), "run only the unit test files the issue touches"],
     ["Implementer verify", read("agents", "implementer.md"), "With `Tests at end: true` write the tests and run none"],
     ["Implementer verify", read("workflows", "build.js"), "Tests at end: ${config.testsAtEnd === true}"],
-    ["Implementer verify", read("agents", "implementer.md"), "run the runner line before any source change"],
-    ["Implementer verify", read("agents", "implementer.md"), "This step is not skipped by"],
+    ["Implementer verify", read("references", "implementer", "destination.md"), "run the runner line before any source change"],
+    ["Implementer verify", read("references", "implementer", "destination.md"), "This step is not skipped by"],
     ["Implementer verify", read("workflows", "build.js"), "Runner: ${args.runner}"],
     ["Implementer verify", read("scripts", "destination.js"), "MILESTONE_DESTINATION"],
     ["Integration", read("workflows", "build.js"), "function widthOf(c)"],
@@ -922,6 +923,9 @@ test("each contract row states what the built scripts, workflows and agents do",
     ["Test gates", read("scripts", "gate.js"), "gates.json"],
     ["Test gates", read("scripts", "gate.js"), "destinations.json"],
     ["Test gates", read("scripts", "gate.js"), "testDestinations"],
+    ["Mid-build check", read("scripts", "gate.js"), "check.json"],
+    ["Mid-build check", read("scripts", "engine", "progress.js"), "check.json"],
+    ["Mid-build check", read("skills", "solve-milestone", "references", "progress.md"), "Mid-build check skipped:"],
     ["Review cadence", read("scripts", "engine", "fold.js"), "const FIX_CAP = 3;"],
     ["Review cadence", read("scripts", "engine", "fold.js"), "const REDESIGN_CAP = 1;"],
     ["Park labels", read("contracts", "comments.json"), '"parked": "\u{1f534} Parked - "'],
@@ -941,6 +945,8 @@ test("each contract row states what the built scripts, workflows and agents do",
   assert.ok(gatesRow.includes("has the `ui` label, and the recorded tests of each `testDestinations` entry,"));
   assert.ok(gatesRow.includes("With `quickIssueGate` `true`, `e2eTestCmd` is not run when every folded `ui` issue has a destination test of its own, and the key assumes the consumer runs its full suite after the merge, as a CI job on the integration branch, because a selective gate with no full run after it lets a break in a flow no issue touched go unseen."));
   assert.equal(gatesRow.slice(1, -1).split("|")[2].trim(), "`unitTestCmd`, `e2eTestCmd`, `preflightCmd`, `testDestinations`, `quickIssueGate`");
+  const checkRow = contract.split("\n").find((l) => l.startsWith("| Mid-build check |"));
+  assert.equal(checkRow.slice(1, -1).split("|")[2].trim(), "`testsAtEnd`, `unitTestCmd`, `preflightCmd`");
   assert.ok(contract.includes("`parallel` is unset, `testDestinations` is unset, `quickIssueGate` is `false`, and each command key is unset."));
   assert.ok(contract.includes("3 implementer dispatches and 1 planner dispatch"));
   assert.ok(contract.includes("`\u{1f534} Parked - `"));
@@ -1072,18 +1078,20 @@ test("solve-issue reads these steps and the board as written and holds no proces
 
 const AGENT = fs.readFileSync(path.join(PLUGIN, "agents", "process-auditor.md"), "utf8");
 
-test("process-auditor: five keys in order, sonnet, high effort, read-only tools", () => {
+test("process-auditor: six keys in order, sonnet, high effort, 40 turns, read-only tools", () => {
   const { data, errors } = parseFrontmatter(AGENT);
   assert.deepEqual(errors, []);
-  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort"]);
+  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "maxTurns"]);
   assert.equal(data.name, "process-auditor");
+  assert.equal(data.maxTurns, "40");
   const head = AGENT.split("\n").slice(1, AGENT.split("\n").indexOf("---", 1));
   assert.deepEqual(head.filter((l) => /^(tools|model|effort):/.test(l)), ["tools: Read, Grep, Glob", "model: sonnet", "effort: high"]);
   assert.ok(!/\b(Bash|Edit|Write)\b/.test(head.join("\n")));
 });
 
-test("process-auditor: ends with the closing sentence, LF only, no dash breaks, no capital emphasis", () => {
-  assert.ok(AGENT.endsWith("\nThink the problem through before you answer.\n"));
+test("process-auditor: ends with one newline and no closing sentence, LF only, no dash breaks, no capital emphasis", () => {
+  assert.ok(!AGENT.includes("Think the problem through before you answer."));
+  assert.ok(AGENT.endsWith("\n"));
   assert.ok(!AGENT.endsWith("\n\n") && !AGENT.includes("\r") && AGENT.charCodeAt(0) !== 0xfeff);
   assert.ok(!/[–—]/.test(AGENT));
   assert.ok(!/\b(?:NEVER|ALWAYS|MUST|CRITICAL|IMPORTANT)\b/.test(AGENT));

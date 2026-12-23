@@ -14,20 +14,21 @@ const CLOSING = "Think the problem through before you answer.";
 test("roadmap-splitter: frontmatter keys in order, opus, medium effort and the three read tools", () => {
   const { data, errors } = parseFrontmatter(agentText());
   assert.deepEqual(errors, []);
-  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort"]);
+  assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "maxTurns"]);
   assert.equal(data.name, "roadmap-splitter");
   assert.equal(data.model, "opus");
   assert.equal(data.effort, "medium");
+  assert.equal(data.maxTurns, "40");
   assert.equal(data.tools, "Read, Grep, Glob");
   assert.ok(data.description.includes("breakdown"));
   assert.ok(data.description.includes("the roadmap reference of the plan skill"));
 });
 
-test("roadmap-splitter: the prompt ends with the closing sentence alone, LF only, no BOM, no dash, no capital emphasis", () => {
+test("roadmap-splitter: the prompt ends with one newline and holds no closing sentence, LF only, no BOM, no dash, no capital emphasis", () => {
   const text = agentText();
-  assert.ok(text.endsWith(`\n${CLOSING}\n`));
+  assert.ok(!text.includes(CLOSING));
+  assert.ok(text.endsWith("\n"));
   assert.ok(!text.endsWith("\n\n"));
-  assert.equal(text.split(CLOSING).length - 1, 1);
   assert.ok(!text.includes("\r"));
   assert.notEqual(text.charCodeAt(0), 0xfeff);
   assert.ok(!/[–—]/.test(text));

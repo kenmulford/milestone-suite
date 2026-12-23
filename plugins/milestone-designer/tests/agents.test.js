@@ -15,29 +15,30 @@ const textOf = (name) => fs.readFileSync(fileOf(name), "utf8");
 const toolsOf = (data) => String(data.tools).split(",").map((t) => t.trim());
 
 const CASES = [
-  ["ux-architect", "Read, Grep, Glob, Skill", ["Bash", "Edit", "Write", "Agent"]],
-  ["wireframer", "Read, Grep, Glob, Skill, Write", ["Bash", "Edit", "Agent"]],
+  ["ux-architect", "Read, Grep, Glob, Skill", ["Bash", "Edit", "Write", "Agent"], "40"],
+  ["wireframer", "Read, Grep, Glob, Skill, Write", ["Bash", "Edit", "Agent"], "60"],
 ];
 
-for (const [name, tools, banned] of CASES) {
-  test(`${name}: strict frontmatter in order, sonnet, high effort and the exact tool list`, () => {
+for (const [name, tools, banned, maxTurns] of CASES) {
+  test(`${name}: strict frontmatter in order, sonnet, high effort, ${maxTurns} turns and the exact tool list`, () => {
     const { data, errors } = parseFrontmatter(textOf(name));
     assert.deepEqual(errors, []);
-    assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort"]);
+    assert.deepEqual(Object.keys(data), ["name", "description", "tools", "model", "effort", "maxTurns"]);
     assert.equal(data.name, name);
     assert.equal(data.model, "sonnet");
     assert.equal(data.effort, "high");
+    assert.equal(data.maxTurns, maxTurns);
     assert.equal(data.tools, tools);
     assert.ok(String(data.description).trim().length > 0);
     for (const b of banned) assert.ok(!toolsOf(data).includes(b), `${b} is listed`);
   });
 
-  test(`${name}: ends with the closing sentence alone, LF only, no BOM, no dash breaks, no capital emphasis`, () => {
+  test(`${name}: ends with one newline and holds no closing sentence, LF only, no BOM, no dash breaks, no capital emphasis`, () => {
     const text = textOf(name);
     assertSkillFile(fileOf(name));
-    assert.ok(text.endsWith(`\n${CLOSING}\n`));
+    assert.ok(!text.includes(CLOSING));
+    assert.ok(text.endsWith("\n"));
     assert.ok(!text.endsWith("\n\n"));
-    assert.equal(text.split(CLOSING).length - 1, 1);
     assertNoEmphasis(text);
   });
 

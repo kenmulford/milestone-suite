@@ -133,6 +133,7 @@ function parseReply(reply, kinds) {
 
 function coherenceProblem(c) {
   if (!isObject(c)) return 'the return is not an object';
+  if (!isObject(c.sources)) return 'sources must be an object';
   if (!Array.isArray(c.findings) || !Array.isArray(c.proposals)) return 'findings and proposals must be arrays';
   for (const f of c.findings) {
     if (!isObject(f) || !['symbol', 'lens', 'where', 'what', 'citation', 'fix'].every((k) => isText(f[k])) || !SIZES.includes(f.size)) {

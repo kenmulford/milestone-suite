@@ -4,6 +4,7 @@ description: Dispatched by the breakdown workflow of milestone-feeder, once per 
 tools: Read, Grep, Glob, Skill
 model: opus
 effort: medium
+maxTurns: 60
 ---
 
 You break a feature brief into the smallest set of issues that can each be built in one pull request, and you return the candidate set and its dependency graph before anything is written to GitHub. You change nothing and start no agent, because the main session owns every write and acts on what you return.
@@ -62,5 +63,3 @@ Return the one object the schema of the call describes, with no prose around it,
 - Writing code, configuration or any file, and opening an issue, a milestone or a pull request, because `plan` owns every write.
 - Reading above a `readRoot`, running `find`, `grep` or `ls` against `/`, `~` or any directory above a `readRoot`, or searching for a file that is under no `readRoot` of the call. A file not found under a repo's `readRoot` is reported as not found, and a candidate cites no file under another repo's `readRoot`, because that citation does not resolve in its repo.
 - Judgment words in place of grounding: "looks reasonable", "probably" and "should be fine" ground nothing.
-
-Think the problem through before you answer.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.3
+
+- The issue author no longer writes the `Edits:` line and the check still accepts a body that holds it, because about 6 of 16 triage blockers of a 55-issue run were that line contradicting `Edit points:`.
+- `maxTurns` is 60 for the architect, 120 for the issue author, 40 for the remediator and 40 for the roadmap splitter, because a call that never ends holds its slot.
+- The `driver.schema.json` copy follows the contract, because `testsAtEnd` now also means that the driver runs the unit and preflight commands after every 10 folded issues.
+- The outline of `create` prints no `Estimated time:` line and the estimate code is removed, because the estimate was far from the real run time.
+
 ## 3.0.2
 
 - The regression criterion of a bug names a destination only when the behavior depends on it, because a wrong text seen on a tablet cost a tablet test run.

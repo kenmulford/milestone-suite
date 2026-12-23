@@ -38,7 +38,6 @@ const table = {
     "milestone-designer",
     "milestone-coherence-reviewer",
   ],
-  "estimate.js": ["milestone-driver", "milestone-feeder"],
   "cost.js": ["milestone-driver", "milestone-feeder"],
   "prices.json": ["milestone-driver", "milestone-feeder"],
   "wave-summary.js": ["milestone-driver", "milestone-feeder"],
