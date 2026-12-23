@@ -225,6 +225,7 @@ test("what makes the check due and what does not", () => {
     ["unitTestCmd", driver({ unitTestCmd: "u2" }), "due"],
     ["e2eTestCmd", driver({ e2eTestCmd: "e2" }), "due"],
     ["preflightCmd", driver({ preflightCmd: "f2" }), "due"],
+    ["unitTestRerunCmd", driver({ unitTestRerunCmd: "r {files}" }), "due"],
     ["a command key that stops being a string", driver({ unitTestCmd: 5 }), "due"],
     ["README.md", (d) => put(d, "README.md", "changed\n"), "current"],
     ["another driver.json key", driver({ parallel: true, integrationBranch: "main" }), "current"],
@@ -944,7 +945,7 @@ test("each contract row states what the built scripts, workflows and agents do",
   const gatesRow = contract.split("\n").find((l) => l.startsWith("| Test gates |"));
   assert.ok(gatesRow.includes("has the `ui` label, and the recorded tests of each `testDestinations` entry,"));
   assert.ok(gatesRow.includes("With `quickIssueGate` `true`, `e2eTestCmd` is not run when every folded `ui` issue has a destination test of its own, and the key assumes the consumer runs its full suite after the merge, as a CI job on the integration branch, because a selective gate with no full run after it lets a break in a flow no issue touched go unseen."));
-  assert.equal(gatesRow.slice(1, -1).split("|")[2].trim(), "`unitTestCmd`, `e2eTestCmd`, `preflightCmd`, `testDestinations`, `quickIssueGate`");
+  assert.equal(gatesRow.slice(1, -1).split("|")[2].trim(), "`unitTestCmd`, `unitTestRerunCmd`, `e2eTestCmd`, `preflightCmd`, `testDestinations`, `quickIssueGate`");
   const checkRow = contract.split("\n").find((l) => l.startsWith("| Mid-build check |"));
   assert.equal(checkRow.slice(1, -1).split("|")[2].trim(), "`testsAtEnd`, `unitTestCmd`, `preflightCmd`");
   assert.ok(contract.includes("`parallel` is unset, `testDestinations` is unset, `quickIssueGate` is `false`, and each command key is unset."));

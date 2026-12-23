@@ -37,6 +37,7 @@ const KEYS = [
   ["sourceGlobs", "strings", true],
   ["uiSurfaceGlobs", "strings"],
   ["unitTestCmd", "string"],
+  ["unitTestRerunCmd", "string"],
   ["e2eTestCmd", "string"],
   ["e2eEnv", "object"],
   ["testDestinations", "object", false, readDestinations],

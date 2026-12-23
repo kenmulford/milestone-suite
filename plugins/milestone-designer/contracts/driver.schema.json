@@ -33,6 +33,11 @@
       "default": null,
       "meaning": "Command that runs the unit tests; absent turns the unit gate off."
     },
+    "unitTestRerunCmd": {
+      "type": "string",
+      "default": null,
+      "meaning": "Command that reruns only the unit test files that failed, with `{files}` replaced by their paths joined by one space. After a red unit gate, a fix that changed documents alone since the full run (`README.md`, `CHANGELOG.md` or a file under a `docs/` folder, never a `SKILL.md`, an agent file or a file under `references/`) runs it in place of `unitTestCmd`, and the other gates that passed keep their pass. A rerun tree merges only on green pull request checks, so the key assumes those checks run the full suite. Absent, or with no `{files}`, the full suite runs."
+    },
     "e2eTestCmd": {
       "type": "string",
       "default": null,

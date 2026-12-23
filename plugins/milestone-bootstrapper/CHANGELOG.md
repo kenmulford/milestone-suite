@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.5
+
+- The `driver.schema.json` copy follows the contract, because the contract gained `unitTestRerunCmd`.
+- The bootstrap plan keeps an existing `unitTestRerunCmd` and never proposes one, because the command depends on the repo's test runner.
+
 ## 1.4.4
 
 - The `driver.schema.json` copy follows the contract, because `testsAtEnd` now also means that the driver runs the unit and preflight commands after every 10 folded issues.

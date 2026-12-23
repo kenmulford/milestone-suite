@@ -32,6 +32,7 @@
 // The entries of a group that did not land stay "open" whatever the verify reply holds.
 // verified is true only when the verify call gave a usable reply, and a reply that gives no list id an answer is not usable. The implementer may have committed even when ran is false, so no review saw those commits then.
 // answers holds one {id, state} per list id in list order; state is "fixed" or "decision" only on an unambiguous answer of the verify reply, else "open", and an unverified result is never "decision".
+// The answer of gate-unit also holds failedTests when the verify reply names failed test files, which gate.js may rerun alone.
 // introduced holds the {where, text} new must-fix problems of the verify reply, and a malformed entry makes the whole reply unusable, because a dropped finding is a lost finding.
 // With verified false, answers are all "open" and introduced holds one entry {where: args.range, text: "No review verified the commits of this range. Review them."},
 // because answers of gate, merge and ci ids name no finding, and without that entry finish.js update would move commit and tree to commits that no review saw.
@@ -64,7 +65,11 @@ const VERIFY_SCHEMA = {
   properties: {
     answers: {
       type: 'array',
-      items: { type: 'object', properties: { id: { type: 'string' }, state: { type: 'string', enum: STATES } }, required: ['id', 'state'] },
+      items: {
+        type: 'object',
+        properties: { id: { type: 'string' }, state: { type: 'string', enum: STATES }, failedTests: { type: 'array', items: { type: 'string' } } },
+        required: ['id', 'state'],
+      },
     },
     introduced: {
       type: 'array',
@@ -240,13 +245,17 @@ function verdict(reply, list) {
   }
   const ids = new Set(list.map((e) => e.id));
   const states = new Map();
+  let failedTests = null;
   for (const e of reply.answers) {
     if (!isObject(e) || typeof e.id !== 'string' || !ids.has(e.id)) continue;
     const state = STATES.includes(e.state) ? e.state : 'open';
     states.set(e.id, states.has(e.id) && states.get(e.id) !== state ? 'open' : state);
+    // gate.js reruns these files alone, so a list with a bad entry names none.
+    if (e.id === 'gate-unit' && Array.isArray(e.failedTests) && e.failedTests.length > 0 && e.failedTests.every(isText)) failedTests = e.failedTests;
   }
   if (states.size === 0) return { cause: 'the reply answers no id of the list' };
-  return { answers: list.map((e) => ({ id: e.id, state: states.get(e.id) ?? 'open' })), introduced };
+  const answer = (id) => ({ id, state: states.get(id) ?? 'open', ...(id === 'gate-unit' && failedTests !== null ? { failedTests } : {}) });
+  return { answers: list.map((e) => answer(e.id)), introduced };
 }
 
 async function verify(list) {

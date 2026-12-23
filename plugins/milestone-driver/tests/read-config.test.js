@@ -65,6 +65,7 @@ test("a valid profile exits 0 and prints one JSON line of the keys read", () => 
     sourceGlobs: ["src/**", "lib/**"],
     uiSurfaceGlobs: ["ui/**"],
     unitTestCmd: "npm test",
+    unitTestRerunCmd: "npm test -- {files}",
     e2eTestCmd: "npm run e2e",
     e2eEnv: { endpoint: "http://localhost", device: "sim" },
     testDestinations: {
@@ -149,7 +150,7 @@ test("a folder at driver.json exits 3 and names driver.json", () => {
   assertRejected(read(dir), "driver.json");
 });
 
-const STRING_KEYS = ["integrationBranch", "protectedBranch", "unitTestCmd", "e2eTestCmd", "preflightCmd"];
+const STRING_KEYS = ["integrationBranch", "protectedBranch", "unitTestCmd", "unitTestRerunCmd", "e2eTestCmd", "preflightCmd"];
 const ARRAY_KEYS = ["protectedBranches", "sourceGlobs", "uiSurfaceGlobs", "domainSkills", "nonNegotiables"];
 const BOOLEAN_KEYS = ["parallel", "testsAtEnd", "quickIssueGate", "versioning"];
 

@@ -12,6 +12,7 @@ const { readConfig } = require("../read-config.js");
 const { flat, oneLine, isObject, firstLine } = require("../shared/text.js");
 const { lstatOrNull, plainFolder } = require("../shared/files.js");
 const { StopError } = require("../shared/cli.js");
+const { documentsOnly } = require("../shared/documents.js");
 const { readTargets, targetsOf, versionedBytes, readHeld, replan, setTargets } = require("../version.js");
 const { renameHeading, headingRenamed } = require("../changelog.js");
 const { HEX, text, engineEnv, start, must, verify, unmergedFiles, openOperation } = require("../shared/git.js");
@@ -450,14 +451,19 @@ function check(ctx, branch, canaries, stop) {
   if (wrongVersion !== null) return stop(wrongVersion);
 
   let gates = readRunFile(repo, folder, "gates.json", validGates);
+  // A unit gate that reran only the failed tests rests on the full run of another tree, and only documents may lie between the two. gate.js keeps nothing of a file whose mark does not hold, so the call below runs every gate.
+  const badMark = (held) => {
+    const { rerunOf } = held.gates.find((g) => g.name === "unit");
+    return rerunOf !== undefined && !documentsOnly(repo, rerunOf, held.tree);
+  };
   // A deferred gate holds no result, and the push needs every gate's, so the gate runs again now that no must-fix finding is open.
-  if (gates === null || gates.tree !== tree || gates.gates.some((g) => g.status === "deferred")) {
+  if (gates === null || gates.tree !== tree || badMark(gates) || gates.gates.some((g) => g.status === "deferred")) {
     const r = child(ctx, GATE_JS, ["--run", branch, "--repo", repo]);
     if (r.status !== 0 && r.status !== 1) return stop(firstLine(r.err) || (typeof r.status === "number" ? `gate.js exit ${r.status}` : "gate.js did not exit"));
     if (shaOf(ctx, "HEAD^{commit}") !== head || headProblem(ctx, branch) !== null) return stop("HEAD moved while gate.js ran");
     const now = shaOf(ctx, "HEAD^{tree}");
     gates = readRunFile(repo, folder, "gates.json", validGates);
-    if (gates === null || gates.tree !== now) return stop(`gate.js left no readable gates.json for ${now}`);
+    if (gates === null || gates.tree !== now || badMark(gates)) return stop(`gate.js left no readable gates.json for ${now}`);
     if (r.status === 1 && !gates.gates.some((g) => g.status === "fail")) return stop("gate.js exited 1 but gates.json holds no failed gate");
   }
   const failed = GATE_NAMES.filter((n) => gates.gates.some((g) => g.name === n && g.status === "fail"));

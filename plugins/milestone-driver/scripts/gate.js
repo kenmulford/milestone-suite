@@ -8,7 +8,8 @@ const { readConfig } = require("./read-config.js");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
 const { ProbeError, RUN_BRANCH, GATE_NAMES, GATE_STATUS, commandOf, validDestinationRuns, isDiagnose, validFinish, openMustFix, readRunFile, readRunLog, issuesOf, verifyRef, runFolderOf } = require("./engine/state.js");
 const { runGit } = require("../hooks/guard/profile.js");
-const { oneLine, isObject } = require("./shared/text.js");
+const { oneLine, isObject, stripBom } = require("./shared/text.js");
+const { documentsOnly } = require("./shared/documents.js");
 const { NOFOLLOW, lstatOrNull, readPlain, writeAtomic, plainFolder } = require("./shared/files.js");
 const { folderName } = require("./shared/run-folder.js");
 const { resolveRepo: topFolder } = require("./shared/cli.js");
@@ -25,7 +26,7 @@ const DEADLINE_MS = 7200000 - 300000;
 const NAMES = GATE_NAMES;
 const COMMAND_KEY = { unit: "unitTestCmd", preflight: "preflightCmd", e2e: "e2eTestCmd" };
 const STATUS = GATE_STATUS;
-const FLAGS = ["run", "repo"];
+const FLAGS = ["run", "repo", "answers"];
 // The flags that take no value.
 const BOOLEAN = ["check"];
 const CHECKED = ["unit", "preflight"];
@@ -33,6 +34,9 @@ const CHECKED = ["unit", "preflight"];
 const CHECK_MS = 30 * 60 * 1000;
 const CHECK_TREE = "check-tree";
 const TREE = /^[0-9a-f]{40,64}$/;
+const PLACEHOLDER = "{files}";
+// A failed test path enters a shell command with no quotes, so it holds nothing a shell reads and starts with no `-`.
+const PLAIN_PATH = /^[\p{L}\p{N}_.][\p{L}\p{N}_./@+-]*$/u;
 
 class Refusal extends Error {}
 
@@ -313,10 +317,15 @@ const validPrevious = (v) =>
       STATUS.includes(g.status) &&
       (g.command === null || typeof g.command === "string") &&
       (g.exitCode === null || Number.isSafeInteger(g.exitCode)) &&
-      (g.log === null || typeof g.log === "string"),
+      (g.log === null || typeof g.log === "string") &&
+      [g.rerunOf, g.fullCommand, g.rerunTemplate].every((v) => v === undefined || typeof v === "string") &&
+      (g.failed === undefined || (Array.isArray(g.failed) && g.failed.every((f) => typeof f === "string"))),
   );
 
 const reusable = (prior, command) => prior.status === "pass" && prior.exitCode === 0 && prior.command === command;
+
+// A rerun entry records the two commands it rests on, because its `command` has the files filled in and a later call cannot rebuild it.
+const sameCommands = (config, entry) => entry.fullCommand === commandOf(config, "unitTestCmd") && entry.rerunTemplate === commandOf(config, "unitTestRerunCmd");
 
 function ensureFolder(folder) {
   if (lstatOrNull(folder) === null) {
@@ -328,6 +337,46 @@ function ensureFolder(folder) {
   }
   const st = lstatOrNull(folder);
   if (st === null || st.isSymbolicLink() || !st.isDirectory()) throw new Refusal(`${folder} is not a plain folder`);
+}
+
+// ---- the rerun of the failed unit tests
+
+// The test files that the fix answer for gate-unit names. A file that cannot be read or has another shape names none.
+function namedTests(file) {
+  try {
+    const at = path.resolve(file);
+    const answers = JSON.parse(stripBom(readPlain(at, at, Error).bytes.toString("utf8")));
+    const tests = answers.find((a) => a.id === "gate-unit").failedTests;
+    return Array.isArray(tests) && tests.every((t) => typeof t === "string") ? tests : [];
+  } catch {
+    return [];
+  }
+}
+
+function trackedIn(repo, tree) {
+  const out = runGit(repo, ["-C", repo, "--no-optional-locks", "ls-tree", "-r", "-z", "--name-only", tree]);
+  if (out.error || out.status !== 0) throw new Refusal(`git ls-tree ${tree} failed`);
+  return new Set(out.stdout.split("\0"));
+}
+
+// {command, mark} of a rerun, or null for the full suite. `mark` is what the gate entry records, and its `rerunOf` is the tree of the last full run. A fix round that committed nothing leaves the previous tree, so it runs the full suite.
+function planRerun(repo, config, previous, tree, answers) {
+  const template = commandOf(config, "unitTestRerunCmd");
+  if (answers === undefined || template === null || !template.includes(PLACEHOLDER) || previous === null || previous.gates[0].status !== "fail") return null;
+  const [unit] = previous.gates;
+  const full = commandOf(config, "unitTestCmd");
+  // A red run of another command says nothing of which tests the current one fails.
+  if (!(unit.rerunOf === undefined ? unit.command === full : sameCommands(config, unit))) return null;
+  const base = unit.rerunOf ?? previous.tree;
+  if (previous.tree === tree || !documentsOnly(repo, base, tree)) return null;
+  const named = namedTests(answers);
+  if (named.length === 0) return null;
+  // The log of a failed rerun holds only that run, so a file that passed it and that a later fix breaks again is named nowhere.
+  const files = [...new Set([...(unit.failed ?? []), ...named])];
+  const tracked = trackedIn(repo, tree);
+  if (!files.every((f) => PLAIN_PATH.test(f) && tracked.has(f))) return null;
+  const mark = { rerunOf: base, fullCommand: full, rerunTemplate: template, failed: files };
+  return { command: template.replaceAll(PLACEHOLDER, () => files.join(" ")), mark };
 }
 
 // ---- the worktree of a check
@@ -429,7 +478,10 @@ async function gateCall(argv, opts, st) {
     const tree = treeOf(repo);
     // The first reading only made exit 3 come before any file; a waiting call may have been handed a new profile, so this reading decides.
     const config = readConfig(repo);
-    const previous = readRunFile(repo, folder, "gates.json", validPrevious);
+    let previous = readRunFile(repo, folder, "gates.json", validPrevious);
+    // A mark that does not hold puts every pass of the file in doubt, because the passes beside it were kept on its word.
+    const mark = previous?.gates[0].rerunOf;
+    if (mark !== undefined && !documentsOnly(repo, mark, previous.tree)) previous = null;
     const commands = NAMES.map((name) => (name === "destination" ? null : commandOf(config, COMMAND_KEY[name])));
     let folded = null;
     const foldedOnce = () => (folded ??= foldedIssues(repo, config, `refs/heads/${run}`));
@@ -458,21 +510,28 @@ async function gateCall(argv, opts, st) {
       }
     }
 
+    const rerun = commands[0] === null ? null : planRerun(repo, config, previous, tree, flags.answers);
     const verify = (label) => judgeAs(label, repo, run, tree);
     const gates = [];
     for (let i = 0; i < NAMES.length; i++) {
       const name = NAMES[i];
       const command = commands[i];
+      const prior = previous?.gates[i];
+      // A pass of a rerun is compared with its own command, so the two recorded commands are what a changed profile breaks.
+      const rerunPass = name === "unit" && prior?.rerunOf !== undefined && sameCommands(config, prior);
       if (command === null) {
         gates.push({ name, command: null, status: "n/a", exitCode: null, log: null });
-      } else if (previous !== null && previous.tree === tree && reusable(previous.gates[i], command)) {
-        gates.push(previous.gates[i]);
+      } else if (previous !== null && (previous.tree === tree || rerun !== null) && reusable(prior, rerunPass ? prior.command : command)) {
+        // A rerun keeps the passes of the tree before it, because only documents changed since.
+        gates.push(prior);
       } else if (name === "e2e" && deferE2e) {
         gates.push({ name, command: null, status: "deferred", exitCode: null, log: null });
       } else {
         const env = commandEnv(baseEnv, name === "e2e" && isObject(config.e2eEnv) ? config.e2eEnv : {});
+        const log = path.join(folder, `${name}.log`);
         if (name === "destination") gates.push(await runDestinations(plan, command, baseEnv, repo, folder, st, opts, verify));
-        else gates.push(await runGate(name, command, env, repo, path.join(folder, `${name}.log`), st, opts));
+        else if (name === "unit" && rerun !== null) gates.push({ ...(await runGate(name, rerun.command, env, repo, log, st, opts)), ...rerun.mark });
+        else gates.push(await runGate(name, command, env, repo, log, st, opts));
         // A pass recorded for a tree the command changed would name a tree that was not tested, and the next gate would run on it.
         verify(`the ${name} gate changed the repo`);
       }

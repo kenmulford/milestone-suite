@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.4
+
+- The `driver.schema.json` copy follows the contract, because the contract gained `unitTestRerunCmd`.
+
 ## 3.0.3
 
 - The issue author no longer writes the `Edits:` line and the check still accepts a body that holds it, because about 6 of 16 triage blockers of a 55-issue run were that line contradicting `Edit points:`.

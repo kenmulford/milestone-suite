@@ -802,6 +802,7 @@ test("the criteria fix reads a fresh range, a range that is no longer empty gets
   ]);
   assert.ok(!itemOf(nine, 9).includes("goes back to the CHANGELOG commit of step 8"), "the return starts at the version line, which an empty range skipped");
   contains(itemOf(nine, 6), ["Run the save line of step 8, because a fix that died with edits leaves an unclean tree, which the gate refuses, then start the gate line again as in item 3, where an empty range starts no gate"]);
+  contains(itemOf(nine, 6), ["When the list held `gate-unit`, add `--answers \"<run folder>/answers-<k>.json\"` to that gate line, because after a fix of documents alone `gate.js` then reruns only the failed test files the `gate-unit` answer names."]);
   contains(itemOf(nine, 7), ["run the brief line, because the planner reads `range.diff`"]);
 });
 

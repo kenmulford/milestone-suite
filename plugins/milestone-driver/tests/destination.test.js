@@ -476,6 +476,7 @@ test("a diagnose phase is bounded at 7 runs: the first call leaves 6, the 7th le
     assert.deepEqual(ok(await inproc(w, { phase }), 1), { status: "fail", exitCode: 1, log: logPath(w, 7, 1), left: 6 });
     seedRuns(w, seed(6, { phase }));
     assert.equal(ok(await inproc(w, { phase }), 1).left, 0);
+    await waitFor(() => !fs.existsSync(claimPath(w)));
     const before = fs.readFileSync(runsPath(w), "utf8");
     const files = listing(w);
     const again = await inproc(w, { phase });
@@ -878,8 +879,8 @@ test("a call that waited for gate.lock reads both counts under it, and is bound 
   const before = fs.readFileSync(runsPath(w), "utf8");
   fs.rmSync(lockPath(w));
   const r = await call;
-  assert.equal(r.stdout, SPENT_LINE);
-  assert.equal(r.status, 1);
+  assert.equal(r.stdout, SPENT_LINE, `status ${r.status}, stderr: ${r.stderr}`);
+  assert.equal(r.status, 1, r.stderr);
   assert.equal(r.stderr, "");
   assert.equal(count(w, "t"), 0);
   assert.equal(fs.readFileSync(runsPath(w), "utf8"), before);
@@ -1515,6 +1516,99 @@ test("the atomic write tries a rename again on Windows when it is refused with E
     assert.deepEqual(fs.readdirSync(dir), ["word"]);
   } finally {
     fs.renameSync = realRename;
+    Object.defineProperty(process, "platform", realPlatform);
+  }
+});
+
+// Windows refuses a create or a read of a file that is being deleted, so the refusal is simulated to run on every system.
+test("a create or a read of a lock that Windows refuses with EPERM, EACCES or EBUSY is tried again, fails with its code when it lasts, and fails at once on another system", async () => {
+  const { readLock, takeLock, renewLock, releaseLock } = require(LOCKED);
+  const file = path.join(temp("refused-"), "x.lock");
+  const guard = `${file}.replace`;
+  const real = { openSync: fs.openSync, lstatSync: fs.lstatSync };
+  const realPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  const on = (platform) => Object.defineProperty(process, "platform", { ...realPlatform, value: platform });
+  const creates = (target) => ["openSync", (p, flags) => p === target && flags === "wx"];
+  const opens = (target) => ["openSync", (p, flags) => p === target && flags !== "wx"];
+  const stats = (target) => ["lstatSync", (p) => p === target];
+  // Refuses the first `times` calls that match, and counts every one that does.
+  const refuse = ([name, matches], code, times) => {
+    Object.assign(fs, real);
+    let calls = 0;
+    fs[name] = (...args) => {
+      if (matches(...args) && ++calls <= times) throw Object.assign(new Error(`${code}: operation not permitted`), { code });
+      return real[name](...args);
+    };
+    return () => calls;
+  };
+  const mine = `${process.pid}\n`;
+  const st = { lockFile: null };
+  const take = () => takeLock(file, st, { pollMs: 10 });
+  try {
+    on("win32");
+    for (const code of ["EPERM", "EACCES", "EBUSY"]) {
+      let calls = refuse(creates(file), code, 3);
+      await take();
+      assert.equal(calls(), 4);
+      assert.equal(fs.readFileSync(file, "utf8"), mine);
+
+      calls = refuse(creates(guard), code, 3);
+      assert.equal(await renewLock(st, 1800000000000), true);
+      assert.equal(calls(), 4);
+
+      for (const read of [stats(file), opens(file)]) {
+        calls = refuse(read, code, 3);
+        assert.equal(readLock(file).pid, process.pid);
+        assert.equal(calls(), 4);
+      }
+
+      calls = refuse(opens(file), code, 3);
+      assert.equal(await renewLock(st, 1800000000000), true);
+      assert.equal(calls(), 4);
+
+      calls = refuse(opens(file), code, 3);
+      releaseLock(st);
+      assert.equal(calls(), 4);
+      assert.ok(!fs.existsSync(file));
+
+      fs.writeFileSync(file, `${deadPid()}\n`);
+      calls = refuse(opens(file), code, 3);
+      await take();
+      assert.ok(calls() > 3);
+      assert.equal(fs.readFileSync(file, "utf8"), mine);
+      Object.assign(fs, real);
+      releaseLock(st);
+    }
+
+    const bounded = (calls) => assert.ok(calls() > 1 && calls() < 1000, String(calls()));
+    let calls = refuse(creates(file), "EPERM", 1000);
+    await assert.rejects(take(), /x\.lock cannot be created \(EPERM\)/);
+    bounded(calls);
+    fs.writeFileSync(file, mine);
+    calls = refuse(creates(guard), "EACCES", 1000);
+    await assert.rejects(renewLock({ lockFile: file }, 1800000000000), /x\.lock\.replace cannot be created \(EACCES\)/);
+    bounded(calls);
+    for (const read of [stats(file), opens(file)]) {
+      calls = refuse(read, "EBUSY", 1000);
+      assert.throws(() => readLock(file), /x\.lock cannot be read: EBUSY/);
+      bounded(calls);
+    }
+
+    on("linux");
+    for (const read of [stats(file), opens(file)]) {
+      calls = refuse(read, "EPERM", 1);
+      assert.throws(() => readLock(file), /x\.lock cannot be read: EPERM/);
+      assert.equal(calls(), 1);
+    }
+    calls = refuse(creates(guard), "EPERM", 1);
+    await assert.rejects(renewLock({ lockFile: file }, 1800000000000), /x\.lock\.replace cannot be created \(EPERM\)/);
+    assert.equal(calls(), 1);
+    fs.rmSync(file);
+    calls = refuse(creates(file), "EPERM", 1);
+    await assert.rejects(take(), /x\.lock cannot be created \(EPERM\)/);
+    assert.equal(calls(), 1);
+  } finally {
+    Object.assign(fs, real);
     Object.defineProperty(process, "platform", realPlatform);
   }
 });

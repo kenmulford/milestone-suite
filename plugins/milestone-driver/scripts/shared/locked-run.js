@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const { spawn, spawnSync } = require("node:child_process");
 
 const { gitEnv } = require("../../hooks/guard/profile.js");
-const { readPlain, writeAtomic } = require("./files.js");
+const { pastRefusal, readPlain, writeAtomic } = require("./files.js");
 
 const KILL_GRACE_MS = 2000;
 const RENEW_ATTEMPTS = 100;
@@ -16,7 +16,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // {kind: none | pid | unknown}. A lock holds `<pid>` or `<pid> <expires ms>`, and expires is null for a bare pid. An expiry is a 13-digit millisecond time, so a second number of any other length is a stray and the lock is held, not dead. A holder creates the file before it writes its id, so a file with no id is held, not dead.
 function readLock(file) {
-  const read = readPlain(file, file, Error);
+  // readPlain hands on no code, only the message of the fs error, which starts with it.
+  const read = pastRefusal(
+    () => readPlain(file, file, Error),
+    (err) => /cannot be read: ([A-Z]+):/.exec(err.message)?.[1],
+  );
   if (read === null) return { kind: "none" };
   const m = /^([1-9]\d*)(?: (\d{13}))?$/.exec(read.bytes.toString("utf8").trim());
   if (m !== null && Number.isSafeInteger(Number(m[1])) && (m[2] === undefined || Number.isSafeInteger(Number(m[2])))) {
@@ -43,7 +47,7 @@ function holderDead({ pid, expires }) {
 function tryCreate(file, expires) {
   let fd;
   try {
-    fd = fs.openSync(file, "wx");
+    fd = pastRefusal(() => fs.openSync(file, "wx"));
   } catch (err) {
     if (err.code === "EEXIST") return false;
     throw new Error(`${file} cannot be created (${err.code || "error"})`);
@@ -64,7 +68,7 @@ function underGuard(file, opts, fn) {
   const guard = `${file}.replace`;
   let fd;
   try {
-    fd = fs.openSync(guard, "wx");
+    fd = pastRefusal(() => fs.openSync(guard, "wx"));
   } catch (err) {
     if (err.code === "EEXIST") return undefined;
     throw new Error(`${guard} cannot be created (${err.code || "error"})`);

@@ -73,6 +73,7 @@ test("driver keys are exactly the listed keys", () => {
       "sourceGlobs",
       "uiSurfaceGlobs",
       "unitTestCmd",
+      "unitTestRerunCmd",
       "e2eTestCmd",
       "e2eEnv",
       "testDestinations",

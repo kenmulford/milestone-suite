@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.7
+
+- The `driver.schema.json` copy follows the contract, because the contract gained `unitTestRerunCmd`.
+
 ## 1.1.6
 
 - `maxTurns` is 100 for the coherence reviewer agent, because a call that never ends holds its slot.
