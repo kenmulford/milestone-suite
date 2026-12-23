@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.0.7
+## 3.1.0
 
 - The implementer's rules for a destination test, a diagnosis and a fix are in `references/implementer/destination.md`, `references/implementer/diagnose.md` and `references/implementer/fix.md`, and a prompt names the ones its call needs, because a feature build with no destinations read 6,749 words of which about 3,300 applied to it.
 - The implementer prepares and lands its work with `engine.js prepare` and `engine.js land` and still runs `git add` and `git commit` itself, because the two commands replace the git steps it ran one by one.

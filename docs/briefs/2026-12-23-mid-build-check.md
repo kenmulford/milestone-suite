@@ -4,7 +4,7 @@ With `testsAtEnd` on, the driver runs the unit and preflight commands on the run
 
 **Source.** Ken, 2026-12-23: "unit and preflight mid-build check - i agree with fable. start here." The interval of 10 folded issues is the one in the analysis Ken agreed with. On the light path, same day: "agents can def choose lightpath themselves.", "why would we defer light path?" and, on limits, "diff size is misleading if there's a whitespace change", "i don't want to implement any non-negotiables right now. we can tighten the control later if needed." On the run options and loop limits, same day: "i agree with your items 1,3,4. ... i didn't say to ignore implementing most of the feedback." On the release: "this should all be 3.0.7."
 
-One milestone and one release, `Patch: mid-build check, run options and smaller prompts in driver 3.0.7`. Code facts below were checked on `develop` at `877198a` on 2026-12-23.
+One milestone and one release, `Patch: mid-build check, run options and smaller prompts in driver 3.0.7`. It was built under that title and the driver ships as 3.1.0, because the new flags and the mid-build check are features and the repo uses semver (Ken, 2026-12-23). Code facts below were checked on `develop` at `877198a` on 2026-12-23.
 
 Measured on one consumer run of 55 issues with `testsAtEnd: true`: the first gate ran after all 55 issues were built, and 15 of the 44 entries of its fix list were tests that had been written and never run. One-issue runs in this repo cost $4.01 to $6.22 and took 13 to 25 minutes, and the main session was 52 to 66% of that cost.
 
