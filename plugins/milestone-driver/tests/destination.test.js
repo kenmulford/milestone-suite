@@ -500,16 +500,16 @@ test("a busy reply for a diagnose phase reports 7 less the runs of that phase, a
   assert.equal(count(w, "t"), 0);
 });
 
-test("diagnose runs do not spend the runs of build-N or fix-N, and the bound of build-N and fix-N stays 6", async () => {
+test("diagnose runs do not count in the limit of build-N or fix-N, which stays 6, and do count in their total", async () => {
   const w = world();
   profile(w, { Tablet: { cmd: counted(w, "t") } });
   seedRuns(w, seed(7, { phase: "diagnose-build-1" }));
   assert.deepEqual(ok(await inproc(w, { phase: "build-1" })), { status: "pass", exitCode: 0, log: logPath(w, 7, 8), left: 5 });
   assert.equal(ok(await inproc(w, { phase: "fix-1" })).left, 5);
   seedRuns(w, [...seed(6, { phase: "build-2" }), ...seed(7, { phase: "diagnose-build-2" }), ...seed(6, { phase: "fix-2" })]);
-  for (const phase of ["build-2", "fix-2"]) {
+  for (const [phase, line] of [["build-2", SPENT_LINE], ["fix-2", BOUND_LINE]]) {
     const again = await inproc(w, { phase });
-    assert.equal(again.stdout, '{"status":"bound","exitCode":null,"log":null,"left":0}\n');
+    assert.equal(again.stdout, line);
     assert.equal(again.status, 1);
   }
   assert.equal(count(w, "t"), 2);
@@ -535,6 +535,7 @@ test("a diagnose phase is refused when its number is out of range or its spellin
 
 const ONE = [TESTS[1]];
 const BOUND_LINE = '{"status":"bound","exitCode":null,"log":null,"left":0}\n';
+const SPENT_LINE = '{"status":"bound","exitCode":null,"log":null,"left":0,"spent":true}\n';
 const ENTRY_KEYS = ["issue", "destination", "phase", "tests", "status", "exitCode", "log"];
 
 // Nothing of the run folder changes: no entry, no new file.
@@ -778,6 +779,123 @@ test("a run record whose rerun is not true is no record", async () => {
   assert.equal(count(w, "t"), 0);
 });
 
+// ---- the totals
+
+const runsOf = (...groups) => groups.flatMap(([n, phase]) => seed(n, { phase }));
+
+// A bound reply starts no command and writes nothing.
+async function boundCall(w, o, line) {
+  const before = fs.readFileSync(runsPath(w), "utf8");
+  const files = listing(w);
+  const started = count(w, "t");
+  const r = await inproc(w, o);
+  assert.equal(r.stdout, line, o.phase);
+  assert.equal(r.status, 1);
+  assert.equal(r.stderr, "");
+  assert.equal(count(w, "t"), started);
+  assert.equal(fs.readFileSync(runsPath(w), "utf8"), before);
+  assert.deepEqual(listing(w), files);
+}
+
+test("the build phases and their diagnose phases of one issue and destination share 13 runs, and the fix phases share another 13", async () => {
+  for (const [side, other] of [
+    ["build", "fix"],
+    ["fix", "build"],
+  ]) {
+    const w = world();
+    profile(w, { Tablet: { cmd: counted(w, "t") }, Desktop: { cmd: counted(w, "d") } });
+    seedRuns(w, runsOf([6, `${side}-1`], [7, `diagnose-${side}-1`]));
+    // The first two phases are bound by the total alone, the last two by their own limit too.
+    for (const phase of [`${side}-2`, `diagnose-${side}-2`, `${side}-1`, `diagnose-${side}-1`]) await boundCall(w, { phase }, SPENT_LINE);
+    assert.equal(ok(await inproc(w, { phase: `${other}-1` })).left, 5);
+    assert.equal(ok(await inproc(w, { phase: `${side}-2`, destination: "Desktop" })).left, 5);
+    assert.equal(ok(await inproc(w, { phase: `${side}-2`, issue: "8" })).left, 5);
+  }
+});
+
+test("left is the lower count of the phase limit and the total in busy, deferred, running and run result replies", { timeout: 60000 }, async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: waiting(w, "t") } }, { testsAtEnd: true });
+  seedRuns(w, runsOf([6, "build-1"], [5, "diagnose-build-1"]));
+  fs.writeFileSync(lockPath(w), `${process.pid}\n`);
+  assert.equal(ok(await inproc(w, { phase: "build-2" }, { waitMs: 300 })).left, 2);
+  assert.equal(ok(await inproc(w, { phase: "diagnose-build-2" }, { waitMs: 300 })).left, 1);
+  fs.rmSync(lockPath(w));
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+  assert.deepEqual(ok(await inproc(w, { phase: "build-2", defer: true })), deferredReply(2));
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+  const first = ok(await inproc(w, { phase: "build-2" }, { waitMs: 300 }));
+  assert.equal(first.status, "running");
+  assert.equal(first.left, 1);
+  release(w, "t", 0);
+  const last = ok(await inproc(w, { phase: "build-2" }, { waitMs: 20000 }));
+  assert.equal(last.status, "pass");
+  assert.equal(last.left, 1);
+
+  const even = world();
+  profile(even, { Tablet: { cmd: counted(even, "t") } });
+  seedRuns(even, runsOf([6, "build-1"], [6, "diagnose-build-1"]));
+  const out = ok(await inproc(even, { phase: "build-2" }));
+  assert.equal(out.status, "pass");
+  assert.equal(out.left, 0);
+});
+
+test("a diagnose phase leaves 1 run of its total for the full run that proves a fix", async () => {
+  for (const side of ["build", "fix"]) {
+    const w = world();
+    profile(w, { Tablet: { cmd: counted(w, "t") } });
+    seedRuns(w, runsOf([6, `${side}-1`], [5, `diagnose-${side}-1`]));
+    assert.equal(ok(await inproc(w, { phase: `diagnose-${side}-2` })).left, 0);
+    await waitFor(() => !fs.existsSync(claimPath(w)));
+    await boundCall(w, { phase: `diagnose-${side}-2` }, SPENT_LINE);
+    assert.equal(ok(await inproc(w, { phase: `${side}-2` })).left, 0);
+    assert.equal(count(w, "t"), 2);
+  }
+});
+
+test("a build or fix phase refuses a rerun that would take the last run of the total, while the line without --rerun runs", async () => {
+  for (const side of ["build", "fix"]) {
+    const w = world();
+    profile(w, { Tablet: { cmd: counted(w, "t") } });
+    seedRuns(w, runsOf([6, `${side}-1`], [5, `diagnose-${side}-1`]));
+    const phase = `${side}-2`;
+    assert.equal(ok(await inproc(w, { phase, tests: ONE, rerun: true })).left, 1);
+    await waitFor(() => !fs.existsSync(claimPath(w)));
+    await refusedRerun(w, { phase, tests: ONE }, new RegExp(`^--rerun refused: the last run of ${phase} is kept for the full set: run every test without --rerun$`));
+    assert.equal(ok(await inproc(w, { phase, tests: ONE })).left, 0);
+    assert.equal(count(w, "t"), 2);
+  }
+});
+
+test("a call that waited for gate.lock reads both counts under it, and is bound once other entries spent the total", { timeout: 60000 }, async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  seedRuns(w, seed(1));
+  fs.writeFileSync(lockPath(w), `${process.pid}\n`);
+  const call = inproc(w, { phase: "build-2" }, { waitMs: 20000 });
+  await waitFor(() => fs.existsSync(workerPath(w)));
+  seedRuns(w, runsOf([6, "build-1"], [7, "diagnose-build-1"]));
+  const before = fs.readFileSync(runsPath(w), "utf8");
+  fs.rmSync(lockPath(w));
+  const r = await call;
+  assert.equal(r.stdout, SPENT_LINE);
+  assert.equal(r.status, 1);
+  assert.equal(r.stderr, "");
+  assert.equal(count(w, "t"), 0);
+  assert.equal(fs.readFileSync(runsPath(w), "utf8"), before);
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+  lockGone(w);
+});
+
+test("a run folder that already holds more than 13 runs of one total is bound, and its record keeps its shape", async () => {
+  const { validDestinationRuns } = require(path.resolve(__dirname, "..", "scripts", "engine", "state.js"));
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  seedRuns(w, runsOf([6, "build-1"], [7, "diagnose-build-1"], [6, "build-2"]));
+  for (const phase of ["build-3", "diagnose-build-3"]) await boundCall(w, { phase }, SPENT_LINE);
+  assert.ok(validDestinationRuns(readRuns(w)));
+});
+
 // ---- deferrals
 
 // The command counts itself, so a deferral that starts it is seen.
@@ -949,6 +1067,17 @@ test("a --defer call is never bound, and on a phase that holds 6 run entries it 
   assert.equal(readRuns(w).runs.length, 7);
   assert.deepEqual(readRuns(w).runs[6], DEFERRED_ENTRY);
   assert.equal(count(w, "t"), 0);
+});
+
+test("a --defer call is recorded with left 0 once the total is spent, and deferred entries count toward no total", async () => {
+  const w = deferWorld();
+  seedRuns(w, [...seed(1), ...deferredRuns(13)]);
+  assert.equal(ok(await inproc(w, { phase: "build-2" })).left, 5);
+  await waitFor(() => !fs.existsSync(claimPath(w)));
+  seedRuns(w, runsOf([6, "build-1"], [7, "diagnose-build-1"]));
+  assert.deepEqual(ok(await inproc(w, { phase: "build-2", defer: true })), deferredReply(0));
+  assert.equal(readRuns(w).runs.length, 14);
+  assert.equal(count(w, "t"), 1);
 });
 
 test("a rerun after a deferred entry takes its selectors as the full set", async () => {
