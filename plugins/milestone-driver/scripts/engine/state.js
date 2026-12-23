@@ -9,7 +9,7 @@ const { runGit, readProfile, denyText, gitEnv } = require("../../hooks/guard/pro
 const { readConfig } = require("../read-config.js");
 const { hasWriteAccess } = require("../../contracts/outside.js");
 const { flat, oneLine, isObject, stripBom } = require("../shared/text.js");
-const { lstatOrNull } = require("../shared/files.js");
+const { lstatOrNull, writeAtomic } = require("../shared/files.js");
 const { folderName } = require("../shared/run-folder.js");
 
 const API = "repos/{owner}/{repo}/";
@@ -342,6 +342,8 @@ const validDestinationRun = (r) =>
 const validDestinationRuns = (v) => isObject(v) && Array.isArray(v.runs) && v.runs.every(validDestinationRun);
 // A diagnosis can list a temporary test that it deletes, so its runs are bounded and looked up apart from the others.
 const isDiagnose = (phase) => phase.startsWith("diagnose-");
+// How many entries destinations.json held when the newest start took the run lock. destination.js leaves them out of its bounds, or an issue that spent its runs would stay bound in every later run of the branch. A file of its own, because the entries keep their shape.
+const EARLIER_RUNS = "destinations-start.json";
 const validFinish = (v) =>
   isObject(v) &&
   typeof v.commit === "string" &&
@@ -835,7 +837,20 @@ function startProblem(repo, config) {
   return safe ? null : "integrationBranch is not a safe branch name";
 }
 
-// Order: profile, the start checks (a linked worktree, an unsafe integrationBranch), probes, the two canaries, the permission-rule check, then the lock. The first failure stops the call.
+class RunFolderError extends ProbeError {
+  constructor(message) {
+    super("run folder", message);
+  }
+}
+
+// A branch with no run folder yet has no earlier runs, and the start makes no folder.
+function recordEarlierRuns(repo, folder) {
+  if (!runFolderTrusted(repo, folder)) return;
+  const kept = readTrusted(folder, "destinations.json", validDestinationRuns);
+  writeAtomic(path.join(folder, EARLIER_RUNS), `${JSON.stringify({ earlier: kept === null ? 0 : kept.runs.length })}\n`, RunFolderError);
+}
+
+// Order: profile, the start checks (a linked worktree, an unsafe integrationBranch), probes, the two canaries, the permission-rule check, the lock, then the record of the earlier device runs, so a session that does not get the lock resets no count. The first failure stops the call.
 function run(args) {
   const problem = usageProblem(args);
   if (problem !== null) return { error: problem };
@@ -852,7 +867,10 @@ function run(args) {
       if (canary !== null) return { stop: canary };
       const rule = checkPermissionRules(repo, config);
       if (rule !== null) return { stop: rule };
-      if (args.lock === true) takeLock(repo, branch);
+      if (args.lock === true) {
+        takeLock(repo, branch);
+        recordEarlierRuns(repo, result.runFolder);
+      }
     }
     return result;
   } catch (err) {
@@ -871,6 +889,7 @@ module.exports = {
   SELECTOR,
   validDestinationRuns,
   isDiagnose,
+  EARLIER_RUNS,
   validFinish,
   FINDING_STATE,
   ProbeError,

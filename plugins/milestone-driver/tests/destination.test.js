@@ -896,6 +896,35 @@ test("a run folder that already holds more than 13 runs of one total is bound, a
   assert.ok(validDestinationRuns(readRuns(w)));
 });
 
+const startedAfter = (w, text) => fs.writeFileSync(path.join(w.folder, "destinations-start.json"), text);
+
+test("the runs an earlier start left spend neither the phase limit nor the total, and the runs since the start spend both", { timeout: 60000 }, async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  const earlier = runsOf([6, "build-1"], [7, "diagnose-build-1"], [6, "fix-1"], [7, "diagnose-fix-1"]);
+  seedRuns(w, earlier);
+  startedAfter(w, `{"earlier":${earlier.length}}\n`);
+  for (const phase of ["build-1", "fix-1"]) {
+    const out = ok(await inproc(w, { phase }));
+    assert.deepEqual([out.left, out.log], [5, logPath(w, 7, readRuns(w).runs.length)]);
+    await waitFor(() => !fs.existsSync(claimPath(w)));
+  }
+  seedRuns(w, [...earlier, ...runsOf([6, "build-1"])]);
+  await boundCall(w, { phase: "build-1" }, BOUND_LINE);
+  seedRuns(w, [...earlier, ...runsOf([6, "build-1"], [7, "diagnose-build-1"])]);
+  await boundCall(w, { phase: "build-2" }, SPENT_LINE);
+});
+
+test("a start record that holds no count leaves every run counted", async () => {
+  const w = world();
+  profile(w, { Tablet: { cmd: counted(w, "t") } });
+  seedRuns(w, runsOf([6, "build-1"], [7, "diagnose-build-1"]));
+  for (const text of ["{ nope", "null", '{"earlier":"13"}', '{"earlier":-1}']) {
+    startedAfter(w, text);
+    await boundCall(w, { phase: "build-2" }, SPENT_LINE);
+  }
+});
+
 // ---- deferrals
 
 // The command counts itself, so a deferral that starts it is seen.

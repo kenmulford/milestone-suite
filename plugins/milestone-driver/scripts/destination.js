@@ -10,7 +10,7 @@ const { spawn } = require("node:child_process");
 
 const { readConfig } = require("./read-config.js");
 const { runGit } = require("../hooks/guard/profile.js");
-const { RUN_BRANCH, SELECTOR, validDestinationRuns, isDiagnose, runFolderOf } = require("./engine/state.js");
+const { RUN_BRANCH, SELECTOR, validDestinationRuns, isDiagnose, EARLIER_RUNS, runFolderOf } = require("./engine/state.js");
 const { oneLine, isObject } = require("./shared/text.js");
 const { NOFOLLOW, lstatOrNull, readPlain, writeAtomic, plainFolder } = require("./shared/files.js");
 const { resolveRepo: topFolder } = require("./shared/cli.js");
@@ -158,13 +158,23 @@ function readRuns(folder) {
   return parsed.runs;
 }
 
-// The bounds limit runs that start a command, so a deferred entry is not one of them.
-const sameTarget = (call) => (r) => r.status !== "deferred" && r.issue === call.issue && r.destination === call.destination;
-const sameRun = (call) => (r) => sameTarget(call)(r) && r.phase === call.phase;
-const sameTotal = (call) => (r) => sameTarget(call)(r) && sideOf(r.phase) === sideOf(call.phase);
+// With no record of a start, or one that holds no count, every entry counts, so a doubt never adds runs.
+function earlierRuns(folder) {
+  const read = readPlain(path.join(folder, EARLIER_RUNS), EARLIER_RUNS, Refusal);
+  if (read === null) return 0;
+  try {
+    const { earlier } = JSON.parse(read.bytes.toString("utf8"));
+    return Number.isSafeInteger(earlier) && earlier > 0 ? earlier : 0;
+  } catch {
+    return 0;
+  }
+}
+
+// The bounds limit the commands this run of the driver started, so neither a deferred entry nor an entry of an earlier run is one of them.
+const spentRuns = (runs, call) => runs.slice(call.earlier).filter((r) => r.status !== "deferred" && r.issue === call.issue && r.destination === call.destination);
 // A diagnose phase leaves 1 run of the total, because the full run that proves its fix is made in a build or fix phase.
-const totalLeftOf = (runs, call) => Math.max(0, TOTAL - (isDiagnose(call.phase) ? 1 : 0) - runs.filter(sameTotal(call)).length);
-const leftOf = (runs, call) => Math.max(0, Math.min(boundOf(call.phase) - runs.filter(sameRun(call)).length, totalLeftOf(runs, call)));
+const totalLeftOf = (runs, call) => Math.max(0, TOTAL - (isDiagnose(call.phase) ? 1 : 0) - spentRuns(runs, call).filter((r) => sideOf(r.phase) === sideOf(call.phase)).length);
+const leftOf = (runs, call) => Math.max(0, Math.min(boundOf(call.phase) - spentRuns(runs, call).filter((r) => r.phase === call.phase).length, totalLeftOf(runs, call)));
 // `spent` says the total, whatever the phase limit holds, leaves the asking phase no run.
 const boundResult = (runs, call) => ({ status: "bound", exitCode: null, log: null, left: 0, ...(totalLeftOf(runs, call) === 0 ? { spent: true } : {}) });
 // The mark of a rerun on its entry and its worker file, and of a deferral on its worker file alone, because the status of a deferred entry marks it. A full run has neither key, so a record of an earlier driver reads as a full run.
@@ -270,6 +280,7 @@ async function runCall(argv, opts) {
   entryOf(main, call);
   const folder = runFolder(main, call.run);
   readRuns(folder);
+  call.earlier = earlierRuns(folder);
   const ctx = { call, pollMs: opts.pollMs, stateFile: path.join(folder, `destination-${call.issue}.worker`) };
 
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
@@ -386,6 +397,7 @@ async function workCall(argv, opts, st, claim) {
   const call = judgeFlags(parseFlags(argv, WORKER_FLAGS), true);
   const { repo, main } = locate(call);
   const folder = runFolder(main, call.run);
+  call.earlier = earlierRuns(folder);
   const pollMs = call.pollMs ?? POLL_MS;
   const stateFile = path.join(folder, `destination-${call.issue}.worker`);
   const say = (patch) => writeAtomic(stateFile, `${JSON.stringify({ pid: process.pid, destination: call.destination, phase: call.phase, tests: call.tests, ...markOf(call), ...patch })}\n`, Refusal);
