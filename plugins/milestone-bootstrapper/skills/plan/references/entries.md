@@ -19,6 +19,7 @@ A Repo setup row the owner answered holds the evidence `answered`. An existing v
 | `sourceGlobs` | always | Source folders at the repo root and under each app root, such as `src`, `Sources`, `app`, `lib` | One glob per source folder, prefixed by its app root. A manifest inside a subfolder makes that folder a second app root. |
 | `uiSurfaceGlobs` | when shown | An existing driver.json value; view, component, page or screen folders and files (`*.tsx`, `*.vue`, `*.swift` views, `*.xaml`) | The globs of those folders; absent when the repo has no UI. |
 | `unitTestCmd` | always | A `test` script in a manifest; `Package.swift`, `Cargo.toml`, `pyproject.toml` test config; a Makefile `test` target | The command the repo shows, such as `npm test`, `swift test`, `cargo test` or `pytest`. |
+| `unitTestRerunCmd` | when shown | An existing driver.json value only | The existing value only. |
 | `e2eTestCmd` | when shown | An existing driver.json value; an `e2e` script; Playwright, Cypress or UI-test config | The command the repo shows. |
 | `e2eEnv` | when shown | An existing driver.json value only | The existing value only. |
 | `testDestinations` | when shown | An existing driver.json value only | The existing value only. |

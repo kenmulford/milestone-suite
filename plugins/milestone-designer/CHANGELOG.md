@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.10
+
+- The `driver.schema.json` copy follows the contract, because the contract gained `unitTestRerunCmd`.
+
 ## 1.0.9
 
 - `maxTurns` is 40 for the UX architect and 60 for the wireframer, because a call that never ends holds its slot.

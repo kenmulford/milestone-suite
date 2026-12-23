@@ -268,6 +268,22 @@ test("fix: the verify call holds Mode: verify, the list, the issue files and the
   assert.deepEqual(schema.properties.answers.items.required, ["id", "state"]);
   assert.deepEqual(schema.properties.answers.items.properties.state.enum, ["fixed", "open", "decision"]);
   assert.deepEqual(schema.properties.introduced.items.required, ["where", "text"]);
+  assert.deepEqual(schema.properties.answers.items.properties.failedTests, { type: "array", items: { type: "string" } });
+});
+
+test("fix: the gate-unit answer keeps the failed test files the verify reply names, and no other answer does", async () => {
+  const failedTests = ["tests/a.test.js", "tests/b.test.js"];
+  const verifyOf = (given) => ({ answers: LIST.map((e) => ({ id: e.id, state: "fixed", failedTests: given })), introduced: [] });
+  const { result } = await go({}, { verify: verifyOf(failedTests) });
+  assert.deepEqual(result.answers, [
+    { id: "review-1", state: "fixed" },
+    { id: "gate-unit", state: "fixed", failedTests },
+    { id: "review-3", state: "fixed" },
+  ]);
+  for (const bad of [[], "tests/a.test.js", ["tests/a.test.js", 3], [" "], undefined]) {
+    const none = await go({}, { verify: verifyOf(bad) });
+    assert.deepEqual(none.result.answers, LIST.map((e) => ({ id: e.id, state: "fixed" })), JSON.stringify(bad));
+  }
 });
 
 test("a list with no entry or only nit entries makes no call and returns {dispatched: false}, in both modes", async () => {

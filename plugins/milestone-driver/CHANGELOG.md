@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.2.0
+
+- With the new `driver.json` key `unitTestRerunCmd`, a fix of a red unit gate that changed documents alone reruns only the failed test files, because a one-line README fix reran the whole suite.
+- A rerun tree merges only on green pull request checks, because the failed files alone cannot show that the other tests still pass.
+- A Windows refusal of a lock file or a cost file that is being deleted is tried again, because it ended the wait for a lock that was about to be free.
+
 ## 3.1.0
 
 - The implementer's rules for a destination test, a diagnosis and a fix are in `references/implementer/destination.md`, `references/implementer/diagnose.md` and `references/implementer/fix.md`, and a prompt names the ones its call needs, because a feature build with no destinations read 6,749 words of which about 3,300 applied to it.

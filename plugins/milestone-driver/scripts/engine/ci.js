@@ -80,7 +80,7 @@ function verdict(o) {
   return out;
 }
 
-// The one loop. `gh` is (args, check, probe) and throws a ProbeError for a failed call; `gate` says whether gates.json passed on the tree of `sha`.
+// The one loop. `gh` is (args, check, probe) and throws a ProbeError for a failed call; `gate` is true when gates.json passed on the tree of `sha`, and "rerun" when its unit gate ran the failed tests alone, which proves nothing of the other tests.
 //
 // A poll reads the head first, so a list of check runs is only ever read after the head was seen to equal `sha`. The list is of `sha` itself, whatever the head is by then: a push between the two reads moves the head after the read, never the list, and the verdict names `sha`.
 function watch({ pr, sha, gh, sleep: wait, now, gate, first = null, defer = false }) {
@@ -130,9 +130,10 @@ function watch({ pr, sha, gh, sleep: wait, now, gate, first = null, defer = fals
       if (elapsed < NO_CHECK_MS) return null;
       // The profile named the pull request's own CI as the decider, so a passing local gate is not read.
       if (defer) return done("none", { line: `${RED} Pull request #${pr} has no checks, and preflightCmd ${DEFER_TO_CI} leaves the decision to them. Left open.` });
-      if (gate()) return done("green", { basis: "gate" });
-      const line = `${RED} Pull request #${pr} has no checks and no passing local gate. Left open. Set unitTestCmd so a local gate can run.`;
-      return done("none", { line });
+      const local = gate();
+      if (local === true) return done("green", { basis: "gate" });
+      const why = local === "rerun" ? "has no checks, and its unit gate was a rerun of the failed tests alone. Left open." : "has no checks and no passing local gate. Left open. Set unitTestCmd so a local gate can run.";
+      return done("none", { line: `${RED} Pull request #${pr} ${why}` });
     }
     if (waiting.length > 0 || checks.some((c) => c.state === "pending")) return null;
     if (failing.length > 0 || checks.some((c) => c.state === "fail")) return done("red");
@@ -181,11 +182,9 @@ function run(args, deps = {}) {
     const gate = () => {
       const gates = readRunFile(repo, folder, "gates.json", (v) => isObject(v) && typeof v.tree === "string" && Array.isArray(v.gates) && v.gates.every((g) => isObject(g) && typeof g.status === "string"));
       if (gates === null) return false;
-      return (
-        gates.tree === git(repo, ["rev-parse", "--verify", `${sha}^{tree}`]).trim() &&
-        gates.gates.some((g) => g.status === "pass") &&
-        !gates.gates.some((g) => g.status === "fail")
-      );
+      if (gates.tree !== git(repo, ["rev-parse", "--verify", `${sha}^{tree}`]).trim()) return false;
+      if (gates.gates.some((g) => g.name === "unit" && g.rerunOf !== undefined)) return "rerun";
+      return gates.gates.some((g) => g.status === "pass") && !gates.gates.some((g) => g.status === "fail");
     };
     return watch({ pr, sha, gh, sleep: deps.sleep ?? sleep, now: deps.now ?? (() => performance.now()), gate, first, defer });
   } catch (err) {

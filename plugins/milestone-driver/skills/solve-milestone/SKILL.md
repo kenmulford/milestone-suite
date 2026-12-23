@@ -255,7 +255,7 @@ Each launch below takes `<k>`, which is 1 for the first review and the number af
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/finish.js" update --run "<run branch>" --round "<k>" --answers "<run folder>/answers-<k>.json" --introduced "<run folder>/introduced-<k>.json" --repo "<root>"`
 
-   f. Run the save line of step 8, because a fix that died with edits leaves an unclean tree, which the gate refuses, then start the gate line again as in item 3, where an empty range starts no gate, and build the list again.
+   f. Run the save line of step 8, because a fix that died with edits leaves an unclean tree, which the gate refuses, then start the gate line again as in item 3, where an empty range starts no gate, and build the list again. When the list held `gate-unit`, add `--answers "<run folder>/answers-<k>.json"` to that gate line, because after a fix of documents alone `gate.js` then reruns only the failed test files the `gate-unit` answer names.
 
 7. When `verified` is true and `introduced` is not empty, run the redesign line below. When it is not refused, run the brief line, because the planner reads `range.diff`, then launch `fix` in `redesign` mode once, before the next fold line. Its `redesign` entries go to the next `fix` launch of `fix` mode, whose `range` is `origin/<integrationBranch>...<run branch>`, because that review then covers the whole run branch. A redesign refused with `bound` changes nothing, and the loop goes on, and any other exit 1 is the red line of item 8.
 
