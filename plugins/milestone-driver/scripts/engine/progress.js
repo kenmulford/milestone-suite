@@ -7,6 +7,7 @@
 //
 // engine.js progress --run <branch> --final [--shipped <n>,<n>] [--filed <k>:<n>,<k>:<n>]: the completed summary that opens the final board, printed as {lines}. The run branch may be deleted by then, so the notes and the done issues saved in progress.json stand in for it, and the file is written only when the branch was read.
 // Every call but --launched reads the `Note:` lines of the run branch commits and saves them to progress.json beside the done issues, and --launched saves an empty list of notes.
+// When the options.json that `engine.js options` wrote has an option set, the lines of a --launched call on a milestone- run branch and of every --final call start with an `Options:` line.
 
 const path = require("node:path");
 
@@ -19,6 +20,7 @@ const { plainFolder, readPlain, writeAtomic } = require("../shared/files.js");
 const { ProbeError, RUN_BRANCH, branchRef, readRunLog, issuesOf, trailerIssues, readRunFile, runFolderOf } = require("./state.js");
 const { currentBranch } = require("./save.js");
 const { sleep } = require("./ci.js");
+const { FILE: OPTIONS, MAX_REASON } = require("./options.js");
 
 const BOOLEAN = ["wait", "final"];
 const INTERVAL_MS = 30000;
@@ -76,6 +78,11 @@ const validListed = (v) =>
 const validProgress = (v) => isObject(v) && (v.launched === null || isNumbers(v.launched)) && validStamp(v.at) && isNumbers(v.done) && Array.isArray(v.notes) && v.notes.every(validNote);
 
 const validCoherence = (v) => isObject(v) && typeof v.title === "string";
+
+// The options of an options.json that differ from a default run, as they are typed and in one order.
+const setOptions = (v) => [...(v.until === "pr" ? ["--until pr"] : []), ...(v.keepOpen ? ["--keep-open"] : []), ...(v.light ? ["--light"] : [])];
+const validOptions = (v) =>
+  isObject(v) && typeof v.light === "boolean" && typeof v.keepOpen === "boolean" && (v.until === "pr" || v.until === "merge") && (typeof v.reason === "string" || (v.reason === null && setOptions(v).length === 0));
 
 // The Note lines of the messages, which come newest first, as notes oldest first. A commit with an Issue trailer gives issue notes and one with none gives fix notes, because a fix commit carries no trailer.
 function notesOf(messages) {
@@ -263,9 +270,16 @@ function filedLines(repo, folder, filed) {
 // A section with no line is left out with its heading.
 const section = (heading, entries) => (entries.length === 0 ? [] : ["", heading, ...capped(entries)]);
 
-// The completed summary: the goal and the waves, then what changed from the plan and what was added. A solve-issue run has no goal or waves.
+// No line for a default run. A file that cannot be trusted prints none either, because the line only informs and never stops a board.
+function optionsLines(repo, folder) {
+  const options = readRunFile(repo, folder, OPTIONS, validOptions);
+  const set = options === null ? [] : setOptions(options);
+  return set.length === 0 ? [] : [`Options: ${set.join(" ")} - ${printable(options.reason, MAX_REASON)}`];
+}
+
+// The completed summary: the options of the run, the goal and the waves, then what changed from the plan and what was added. A solve-issue run has no goal or waves.
 function finalLines(repo, run, runBranch, filed) {
-  const head = [];
+  const head = optionsLines(repo, run.folder);
   if (!runBranch.startsWith("issue/")) {
     const goal = goalOf(run.text);
     if (goal !== "") head.push(`Goal: ${goal}`);
@@ -315,8 +329,10 @@ function progress(repo, config, args, now) {
     result = { lines: finalLines(repo, run, runBranch, filed) };
   } else {
     const lines = boardLines(run, launched, { repo, now, checkedOut: () => runBranchCheckedOut(repo, runBranch) });
+    // Only the first board of a run shows its options, so a later board does not repeat them.
+    const head = given === null ? [] : optionsLines(repo, run.folder);
     // A solve-issue run has no waves to print, though its progress.json holds the done issues the final board reads.
-    result = { lines: runBranch.startsWith("issue/") ? [] : lines, watch: watchOf(runBranch, launchedIssues(run, launched).left) };
+    result = { lines: runBranch.startsWith("issue/") ? [] : [...head, ...lines], watch: watchOf(runBranch, launchedIssues(run, launched).left) };
   }
 
   // A final board of a deleted run branch read only what an earlier call saved, so it writes nothing.

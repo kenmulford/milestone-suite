@@ -477,3 +477,123 @@ test("progress.js starts no command of its own, so no value of milestone.md or m
   const text = fs.readFileSync(path.join(__dirname, "..", "..", "scripts", "engine", "progress.js"), "utf8");
   assert.doesNotMatch(text, /child_process|\bspawn|\bexecFile/);
 });
+
+// ---- the Options line
+
+const options = (o = {}) => `${JSON.stringify({ light: false, until: "merge", keepOpen: false, reason: null, ...o }, null, 2)}\n`;
+const ALL = options({ light: true, until: "pr", keepOpen: true, reason: "a person asked" });
+const ALL_LINE = "Options: --until pr --keep-open --light - a person asked";
+const noted = (n) => `feat(#${n}): build ${n}\n\nNote: note ${n}\n\nIssue: #${n}`;
+const dropBranch = (w, branch = BASE) => w.git("update-ref", "-d", `refs/heads/${branch}`);
+const withOptions = (ctx, text) => {
+  S.writeFile(path.join(ctx.folder, "options.json"), text);
+  return ctx;
+};
+
+test("with an option set the lines of a launch start with the Options line, the set options in one order", T, () => {
+  const cases = [
+    [ALL, ALL_LINE],
+    [options({ until: "pr", reason: "why" }), "Options: --until pr - why"],
+    [options({ keepOpen: true, reason: "why" }), "Options: --keep-open - why"],
+    [options({ light: true, reason: "why" }), "Options: --light - why"],
+    [options({ light: true, until: "pr", reason: "why" }), "Options: --until pr --light - why"],
+  ];
+  for (const [text, line] of cases) {
+    const { w } = withOptions(setup({ desc: "", rows: open(1, 2) }), text);
+    assert.deepEqual(linesOf(w, ["--run", BASE, "--launched", "1,2"]), [line, "Issues (0 of 2 done)", "2 of 2 issues left"]);
+  }
+});
+
+test("the reason of options.json prints on one line, with no leading red mark and at most 200 characters", T, () => {
+  const { w } = withOptions(setup({ desc: "", rows: open(1) }), options({ light: true, reason: `${RED} two\nlines ${"\u{1F600}".repeat(300)}` }));
+  const [first] = linesOf(w, ["--run", BASE, "--launched", "1"]);
+  assert.equal(first, `Options: --light - two lines ${"\u{1F600}".repeat(200 - "two lines ".length)}`);
+});
+
+test("the options that the options command records are the ones the boards print", T, () => {
+  const { w } = setup({ desc: "", rows: open(1) });
+  const reason = path.join(w.home, "reason.txt");
+  fs.writeFileSync(reason, "a small\nchange\n");
+  S.parsed(S.exec(w, ["options", "--repo", w.root, "--run", BASE, "--light", "--reason-file", reason]));
+  assert.equal(linesOf(w, ["--run", BASE, "--launched", "1"])[0], "Options: --light - a small change");
+  assert.equal(linesOf(w, ["--run", BASE, "--final"])[0], "Options: --light - a small change");
+  S.parsed(S.exec(w, ["options", "--repo", w.root, "--run", BASE]));
+  assert.deepEqual(linesOf(w, ["--run", BASE, "--launched", "1"]), ["Issues (0 of 1 done)", "1 of 1 issues left"]);
+});
+
+test("the final board of a milestone run starts with the Options line, also after the run branch is deleted", T, () => {
+  const { w } = withOptions(setup({ messages: [noted(1)] }), ALL);
+  const want = [
+    ALL_LINE,
+    "Goal: Export statements",
+    `${ARROW} Wave 1 (1 of 2 issues): helper classes`,
+    "   Wave 2 (2 issues): statement view models",
+    "   Wave 3 (1 issue): connect views",
+    "",
+    "Changed from the plan:",
+    "- #1 note 1",
+  ];
+  assert.deepEqual(linesOf(w, ["--run", BASE, "--final"]), want);
+  dropBranch(w);
+  assert.deepEqual(linesOf(w, ["--run", BASE, "--final"]), want);
+});
+
+test("on an issue run one empty entry stands between the Options line and the first section, also after the run branch is deleted", T, () => {
+  const { w } = withOptions(setup({ branch: ISSUE_BRANCH, desc: "", rows: open(5), messages: [noted(5)] }), ALL);
+  const want = [ALL_LINE, "", "Changed from the plan:", "- #5 note 5"];
+  assert.deepEqual(linesOf(w, ["--run", ISSUE_BRANCH, "--final"]), want);
+  dropBranch(w, ISSUE_BRANCH);
+  assert.deepEqual(linesOf(w, ["--run", ISSUE_BRANCH, "--final"]), want);
+  const bare = withOptions(setup({ branch: ISSUE_BRANCH, desc: "", rows: open(5), messages: [trailer(5)] }), ALL);
+  assert.deepEqual(linesOf(bare.w, ["--run", ISSUE_BRANCH, "--final"]), [ALL_LINE]);
+});
+
+test("with no option set, or an options.json that is missing, damaged, a link or not the expected shape, no Options line prints and nothing else changes", T, () => {
+  const set = { light: true, until: "merge", keepOpen: false, reason: "why" };
+  const bad = [
+    undefined,
+    options(),
+    options({ reason: "none is set" }),
+    "not json",
+    "",
+    "[]",
+    "null",
+    JSON.stringify({ ...set, light: "yes" }),
+    JSON.stringify({ ...set, keepOpen: 1 }),
+    JSON.stringify({ ...set, until: "push" }),
+    JSON.stringify({ ...set, reason: null }),
+    JSON.stringify({ ...set, reason: 5 }),
+    JSON.stringify({ light: false, until: "pr", keepOpen: false, reason: null }),
+    JSON.stringify({ until: "merge", keepOpen: true, reason: "why" }),
+    JSON.stringify({ light: false, until: "merge", keepOpen: false }),
+  ];
+  const launch = ["Issues (1 of 2 done)", "1 of 2 issues left"];
+  const final = ["Changed from the plan:", "- #1 note 1"];
+  const check = (w, label) => {
+    assert.deepEqual(board(w, ["--run", BASE, "--launched", "1,2"]), { lines: launch, watch: false }, label);
+    assert.deepEqual(linesOf(w, ["--run", BASE, "--final"]), final, label);
+  };
+  for (const text of bad) {
+    const ctx = setup({ desc: "", rows: open(1, 2), messages: [noted(1)] });
+    if (text !== undefined) withOptions(ctx, text);
+    check(ctx.w, String(text));
+  }
+  if (POSIX.skip) return;
+  const { w, folder } = setup({ desc: "", rows: open(1, 2), messages: [noted(1)] });
+  fs.writeFileSync(path.join(w.root, "real.json"), ALL);
+  fs.symlinkSync(path.join(w.root, "real.json"), path.join(folder, "options.json"));
+  check(w, "a link");
+});
+
+test("the watcher board, a call with neither --launched nor --final and a launch of an issue run print no Options line", T, () => {
+  const saved = JSON.stringify({ launched: [1, 2, 3], at: "2026-12-20T09:00:00Z", done: [], notes: [] });
+  const { w } = withOptions(setup({ desc: "", rows: open(1, 2, 3), messages: [trailer(1)], progressFile: saved }), ALL);
+  const update = progress.run({ _: [], repo: fs.realpathSync.native(w.root), run: BASE, wait: true }, { now: () => Date.parse(NOW), sleep: () => {} });
+  assert.equal(update.result, "board");
+  assert.deepEqual(update.lines, ["Issues (1 of 3 done)", "2 of 3 issues left"]);
+  assert.deepEqual(linesOf(w, ["--run", BASE]), ["Issues (1 of 3 done)", "2 of 3 issues left"]);
+
+  const single = withOptions(setup({ branch: ISSUE_BRANCH, desc: "", rows: open(5) }), ALL);
+  assert.deepEqual(linesOf(single.w, ["--run", ISSUE_BRANCH, "--launched", "5"]), []);
+  assert.deepEqual(linesOf(single.w, ["--run", ISSUE_BRANCH]), []);
+});
