@@ -15,15 +15,82 @@ const FILE = path.join(PLUGIN, "agents", "implementer.md");
 const ENGINE = path.join(PLUGIN, "scripts", "engine.js");
 const RUN = "milestone-6-build";
 const read = () => fs.readFileSync(FILE, "utf8");
+const CASE_DIR = path.join(PLUGIN, "references", "implementer");
+const CASES = ["destination.md", "diagnose.md", "fix.md"];
+const readCase = (name) => fs.readFileSync(path.join(CASE_DIR, name), "utf8");
 const S = support();
 
-// The file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
-// A change to the file fails this test until the new digest is recorded here.
-const DIGEST = "1d56af66f1cbef149712b99df2547c39e2655704ce62a93e8be76cfa6db31035";
+function once(text, clause) {
+  assert.equal(text.split(clause).length - 1, 1, clause);
+}
 
-test("implementer.md is the text whose digest is recorded", () => {
-  const got = crypto.createHash("sha256").update(read().replaceAll("\r\n", "\n")).digest("hex");
-  assert.equal(got, DIGEST, `implementer.md changed. Read the diff, decide that each changed sentence is meant, then record the new digest: ${got}`);
+// A moved rule stands once in its case file and no longer in the agent file.
+function moved(clause, name) {
+  once(readCase(name), clause);
+  assert.ok(!read().includes(clause), `${clause} is not in implementer.md`);
+}
+
+// Each file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
+// A change to a file fails its test until the new digest is recorded here.
+const DIGESTS = {
+  "implementer.md": "3c0a4196a28b5e7caf5e30c67ad884bf4df112b54fb40fb4fbb7b4f65761c50d",
+  "destination.md": "936f0a69b42a246f5ab8c175da306c47dd625fb2784de86c2ad84590a3a4eaf2",
+  "diagnose.md": "17db8ab33a1faac5e6d738545c84e51b36f54139bd0b8598284e6416537df713",
+  "fix.md": "0b412546c03fe775c676f78863b8b5049674203802d175c5a2ba4787f7b2f38b",
+};
+
+for (const [name, digest] of Object.entries(DIGESTS)) {
+  test(`${name} is the text whose digest is recorded`, () => {
+    const text = name === "implementer.md" ? read() : readCase(name);
+    const got = crypto.createHash("sha256").update(text.replaceAll("\r\n", "\n")).digest("hex");
+    assert.equal(got, digest, `${name} changed. Read the diff, decide that each changed sentence is meant, then record the new digest: ${got}`);
+  });
+}
+
+test("each case file has LF line ends, no BOM, one final newline and no dash sentence break", () => {
+  assert.deepEqual(fs.readdirSync(CASE_DIR).sort(), CASES);
+  for (const name of CASES) {
+    const text = readCase(name);
+    assert.ok(!text.includes("\r"), name);
+    assert.notEqual(text.charCodeAt(0), 0xfeff, name);
+    assert.ok(text.endsWith("\n") && !text.endsWith("\n\n"), name);
+    assert.ok(!/[–—]/.test(text), name);
+  }
+});
+
+test("no sentence of a case file is still in implementer.md, and the four files name one another with no folder path", () => {
+  const agent = read();
+  for (const name of CASES) {
+    const lines = readCase(name).split("\n").filter((l) => l !== "" && !l.startsWith("## "));
+    for (const sentence of lines.flatMap((l) => l.trim().replace(/^- /, "").split(/(?<=[.:]) (?=[A-Z`])/))) {
+      assert.ok(!agent.includes(sentence), `${name}: ${sentence}`);
+    }
+  }
+  for (const text of [agent, ...CASES.map(readCase)]) assert.ok(!/\/(implementer|destination|diagnose|fix)\.md/.test(text));
+});
+
+test("implementer.md lists the Case rules line, reads the files it names and no case file when it says none, and lets their pointers widen the read limit", () => {
+  const text = read();
+  const brief = text.slice(text.indexOf("## The brief"), text.indexOf("## Where you work"));
+  assert.ok(brief.includes("`Project docs:`, `Case rules` and `Labels`."));
+  for (const clause of [
+    "Read each file that the `Case rules` line names with the Read tool before you change a file, and none when it says none or the brief has no such line. Each holds rules of this agent and is followed as this file is.",
+    "Read only the issue file, the `.project/` paths the brief names, the files of the `Case rules` line, a file one of them says to read and the repo, and search nothing above the repo root.",
+  ]) {
+    once(text, clause);
+    assert.ok(brief.includes(`- ${clause}`), clause);
+  }
+  assert.ok(!text.includes("the `.project/` paths the brief names and the repo"));
+  assert.deepEqual([...text.matchAll(/`([a-z]+\.md)`/g)].map((m) => m[1]), ["destination.md"], "the one case file the agent file names is the pointer of a destination test");
+});
+
+test("The build lets a file outside Edit points change only when a criterion needs it", () => {
+  const text = read();
+  const build = text.slice(text.indexOf("## The build"), text.indexOf("## The git sequence"));
+  const clause = "Change a file that `Edit points:` does not name only when a criterion cannot be met without it, and say so in a `Choice:` line, because a change outside the named files is one nobody planned.";
+  once(text, clause);
+  assert.ok(build.includes(clause));
+  assert.ok(!text.includes("Touch no file the issue does not name"));
 });
 
 test("frontmatter: seven keys in order, the full tool list, sonnet, high effort, 250 turns and the color green", () => {
@@ -66,13 +133,9 @@ test("the rules are stated in their own words", () => {
     "Write the failing test first.",
     "run only the unit test files the issue touches, with a timeout of 600000 ms",
     "Change an existing file with Edit and make a new file with Write, because Write on an existing file rewrites it whole and hides what changed.",
-    "With `Tests at end: true` write the tests and run none. A UI test the issue touches is written and not run, because the finish runs it. A destination test follows the destination rules below.",
+    "With `Tests at end: true` write the tests and run none. A UI test the issue touches is written and not run, because the finish runs it. A destination test follows the destination rules of `destination.md`.",
     "A `risk:light` line in the brief skips the failing-test-first step. The commit body then holds a `Verified:` line that says how you checked the change.",
     "A comment records a non-obvious why: a constraint, an ordering requirement, a hazard of one platform or a rejected alternative.",
-    "A finding in the brief is the whole job of that try. Change only what the finding names, leave a test that already fails on it as it is, and add no file but the test that shows the finding.",
-    "Grep the repo for the faulty pattern before you edit, because a finding names one site and the same defect often sits in others, and fix each copy.",
-    "A finding that a criterion is not met is work even when the code is already built.",
-    "leave its test unchanged when the test already holds the criterion. Report it fixed, never out of scope.",
     "An issue that needs no change gets one empty commit, and its body holds the evidence",
     "Commit with the message in a file, never with `-m`, because text from the issue on a command line is text a shell reads.",
     "`--no-verify` is never passed",
@@ -103,6 +166,14 @@ test("the rules are stated in their own words", () => {
     "A double quote does not stop a shell reading `$`, a backtick or a backslash, so `<earlier commit>` is used only when it is hex, a `<path>` or `<start branch>` that holds a double quote, a dollar sign, a backtick or a backslash goes in single quotes, and one that also holds a single quote is not typed into a command: the try returns it as `failure`.",
   ]) {
     assert.ok(text.includes(clause), clause);
+  }
+  for (const clause of [
+    "A finding in the brief is the whole job of that try. Change only what the finding names, leave a test that already fails on it as it is, and add no file but the test that shows the finding.",
+    "Grep the repo for the faulty pattern before you edit, because a finding names one site and the same defect often sits in others, and fix each copy.",
+    "A finding that a criterion is not met is work even when the code is already built.",
+    "leave its test unchanged when the test already holds the criterion. Report it fixed, never out of scope.",
+  ]) {
+    moved(clause, "fix.md");
   }
 });
 
@@ -156,14 +227,13 @@ test("the brief lists Runner, Destinations and Phase, writes the runner in doubl
 });
 
 test("a criterion that names a destination is proved red and then green through the runner, a test that never shows it parks the issue as one question, and the step is not skipped by risk:light", () => {
-  const text = read();
-  const build = text.slice(text.indexOf("## The build"), text.indexOf("## The git sequence"));
+  const text = readCase("destination.md");
   const clauses = [
     "An issue is tied to a destination when a line of its `## Acceptance criteria` holds a name of the `Destinations:` line, compared as written. An issue that is not tied, as every issue is with `Destinations: none`, gets no runner call, also under `Tests at end: true`.",
     "For each criterion that names a destination, write the test that asserts it, run the runner line before any source change with a timeout of 600000 ms, and read the log the run names",
     "The red-then-green run rules here and below do not apply to a build that defers.",
     "The first run of a `build-` or `fix-` phase is a full run, which gives `--test` once per test of the issue for that destination, 1 to 20 times, and no `--rerun`, because the gate runs the list of the newest full run.",
-    "A `gate-destination` entry is the exception, by its rule above.",
+    "A `gate-destination` entry is the exception, by its rule in `fix.md`.",
     "The run is red only when its `status` is `fail` and the log shows the test failing where the criterion's behavior is asserted.",
     "A test that fails at a step the criterion does not describe, such as the way to a screen that exists, is a broken test: repair it and run again, because a test that never reached the bug says nothing about the fix.",
     "A `pass` before any source change means the test does not show the criterion. Rewrite the test once. When it passes again before any source change, delete it and return a `question` that quotes the criterion and the selector, with nothing built",
@@ -174,6 +244,7 @@ test("a criterion that names a destination is proved red and then green through 
     "The same line keeps its `--rerun` or `--defer` when it had one.",
     "`bound` ends the try with the `log` path as `failure`, because the runner allows 6 runs per issue, destination and phase.",
     "A rerun counts toward that bound.",
+    "On a `bound` reply with `spent: true` that `failure` starts with `Device runs spent:`, because a new try has no run left.",
     "The next call is a full run when the log names no failing selector, or when every test of the issue failed, which includes an issue with one test.",
     "A test added, renamed or deleted makes the next call a full run, because the list changed.",
     "In a `build-` or `fix-` phase, a reply with a `left` of 1 makes the next call a full run, because the runner refuses a rerun that would take the last run and a fix with no full run cannot count as done.",
@@ -181,25 +252,49 @@ test("a criterion that names a destination is proved red and then green through 
     "This step is not skipped by `risk:light`, because the runner takes the run's lock and the label sizes the change, not the device.",
     "gets one commit-body line `Not automatable: <criterion> because <reason>` and is built as a criterion beyond the gates.",
   ];
-  let at = build.indexOf("A UI test the e2e gate runs stays build work");
-  assert.ok(at >= 0);
+  let at = -1;
   for (const clause of clauses) {
-    assert.equal(text.split(clause).length - 1, 1, clause);
-    const next = build.indexOf(clause);
-    assert.ok(next > at, `${clause} stands in The build, after the one before it`);
+    moved(clause, "destination.md");
+    const next = text.indexOf(clause);
+    assert.ok(next > at, `${clause} stands after the one before it`);
     at = next;
   }
   const line = 'node "<runner>" run --repo "<own checkout>" --run "<run branch>" --issue <n> --destination "<name>" --phase "<phase>" --test "<selector>"';
-  assert.ok(SPANS.includes(line));
-  assert.ok(build.indexOf(line) > build.indexOf("For each criterion that names a destination"));
-  assert.ok(build.indexOf(line) < build.indexOf("A `pass` before any source change"));
-  for (const gone of ["run the same line until", "Every call passes every test", "A destination test is the exception", "This step runs whatever"]) assert.ok(!text.includes(gone), gone);
+  assert.ok(spansOf(text).includes(line));
+  assert.ok(text.indexOf(line) > text.indexOf("For each criterion that names a destination"));
+  assert.ok(text.indexOf(line) < text.indexOf("A `pass` before any source change"));
+  for (const gone of ["run the same line until", "Every call passes every test", "A destination test is the exception", "This step runs whatever"]) {
+    for (const body of [read(), ...CASES.map(readCase)]) assert.ok(!body.includes(gone), gone);
+  }
+});
+
+test("destination.md is the heading and the ten destination bullets in their order, and it ends with the criterion no test can drive", () => {
+  const lines = readCase("destination.md").trimEnd().split("\n");
+  assert.deepEqual(lines.filter((l) => l.startsWith("## ")), ["## Destination tests"]);
+  assert.deepEqual(lines.slice(0, 2), ["## Destination tests", ""]);
+  const heads = [
+    "An issue is tied to a destination",
+    "A build brief with `Tests at end: true`",
+    "For each criterion that names a destination",
+    "The run is red only when",
+    "A `pass` before any source change",
+    "Then change the source.",
+    "The next call is a full run",
+    "Write a destination test to skip",
+    "This step is not skipped by",
+    "A criterion that names a destination and that no test can drive there",
+  ];
+  const bullets = lines.filter((l) => l.startsWith("- "));
+  assert.deepEqual(bullets.map((l, i) => l.startsWith(`- ${heads[i]}`)), heads.map(() => true));
+  assert.ok(bullets.at(-1).endsWith("is built as a criterion beyond the gates."));
+  assert.equal(lines.at(-1), bullets.at(-1));
+  assert.ok(bullets.some((l) => l.includes("A rerun counts toward that bound. On a `bound` reply with `spent: true`")), "the spent sentence stands in the bound bullet");
 });
 
 test("a build with Tests at end true defers the device tests of an issue that is not unproven, in one bullet right before the red run rule, with no red or green run", () => {
-  const text = read();
+  const text = readCase("destination.md");
   const clauses = [
-    "A build brief with `Tests at end: true`, for an issue that `## Diagnose` does not call unproven, defers its device tests: write the destination tests, change the source and then make one `--defer` call per destination with every selector of the issue for that destination, as the runner line below with `--defer` added.",
+    "A build brief with `Tests at end: true`, for an issue that `## Diagnose` of `diagnose.md` does not call unproven, defers its device tests: write the destination tests, change the source and then make one `--defer` call per destination with every selector of the issue for that destination, as the runner line below with `--defer` added.",
     "No red run and no green run is made for that issue, because the cause is already proven or there is no bug, and the gate runs the test before the merge.",
     "`--defer` is given only with `testsAtEnd` true, on a `build-` phase and with no `--rerun`, because a deferral is allowed only while a later gate still runs the tests in full.",
     "A `deferred` reply ends the step for that destination with no log to read.",
@@ -209,14 +304,46 @@ test("a build with Tests at end true defers the device tests of an issue that is
   const at = lines.findIndex((l) => l.startsWith("- For each criterion that names a destination"));
   assert.ok(at > 0);
   assert.equal(lines[at - 1], `- ${clauses.join(" ")}`);
-  for (const clause of clauses) assert.equal(text.split(clause).length - 1, 1, clause);
+  for (const clause of clauses) moved(clause, "destination.md");
   assert.ok(text.indexOf("This step is not skipped by `risk:light`") > text.indexOf(clauses[0]), "the risk:light rule covers the defer call");
-  assert.equal(SPANS.filter((s) => s.startsWith('node "<runner>"')).length, 1, "the defer call has no command line of its own");
+  const lineCount = [read(), ...CASES.map(readCase)].flatMap(spansOf).filter((s) => s.startsWith('node "<runner>"')).length;
+  assert.equal(lineCount, 1, "the defer call has no command line of its own");
+});
+
+test("fix.md opens with its heading and the sentence that reads diagnose.md for an entry with no faulty step, then holds the moved rules in their order", () => {
+  const text = readCase("fix.md");
+  const first = "When an entry of the list names no faulty step, read `diagnose.md`, in the folder of this file, with the Read tool before you change a file, because only the entry's text shows that.";
+  once(text, first);
+  assert.ok(text.startsWith(`## Mode: fix\n\n${first}\n\n- A finding in the brief`));
+  assert.ok(!read().includes(first));
+  const lines = text.split("\n");
+  assert.deepEqual(lines.filter((l) => l.startsWith("## ")), ["## Mode: fix"]);
+  const heads = [
+    "- A finding in the brief",
+    "- A finding that a criterion is not met",
+    "- In `Mode: fix`, an entry whose `source` is `review`",
+    "- The test is a unit test file",
+    "- When that test passes before any source change",
+    "- In `Mode: fix`, an entry whose only fix breaks",
+    "- An entry `gate-destination`",
+    "- An entry whose `source` is `criteria`",
+    "- In `Mode: fix`, run only the test files",
+    "A prompt that says `Mode: fix` replaces the fold steps",
+    "A `Mode: fix` prompt that also has an `Engine:` line",
+    "- Run steps 2 and 3",
+    "- Work only on the entries",
+    "- Steps 5 and 6 stand",
+    "- Step 8 and the conflict rules",
+    "- Return through the schema",
+    "In `Mode: fix` the implementer writes one `Note:` line",
+  ];
+  const body = lines.slice(4).filter((l) => l !== "" && !l.startsWith("  "));
+  assert.equal(body.length, heads.length);
+  assert.deepEqual(body.map((l, i) => l.startsWith(heads[i])), heads.map(() => true));
 });
 
 test("Mode: fix shows each must-fix review entry by a test before the source changes, keeps a test that passes first as Not reproduced, and takes the failing gate run as the red run of a gate-destination entry", () => {
-  const text = read();
-  const build = text.slice(text.indexOf("## The build"), text.indexOf("## The git sequence"));
+  const text = readCase("fix.md");
   const clauses = [
     "In `Mode: fix`, an entry whose `source` is `review` and whose `mustFix` is true is shown by a test before the source changes: a test that already fails on it, or else one test written for it and run, because a finding that no test shows is a guess.",
     "The test is a unit test file run by its path or, when the behavior shows only on a destination, a destination test run by the runner line with the number of the issue whose criteria name it and every selector of that issue. With `Destinations: none` it is a unit test file.",
@@ -227,43 +354,39 @@ test("Mode: fix shows each must-fix review entry by a test before the source cha
     "A full run lists the tests that the newest entry with no `rerun` key and a `phase` that does not start with `diagnose-` lists for that issue and destination.",
     "An entry whose log shows the test failing at a step the criterion does not describe, such as the way to a screen that exists, holds a broken test, whose faulty step is in the test and not in the source: repair the test, change no source and make one full run in the `fix-<round>` phase, because a deferred test runs for the first time at the gate.",
     "A `fail` of that run is judged by these log rules again.",
-    "An entry whose log shows no faulty step is diagnosed by `## Diagnose` and makes the runs of that section.",
+    "An entry whose log shows no faulty step is diagnosed by `## Diagnose` of `diagnose.md` and makes the runs of that section.",
     "These rules hold in every fix round whatever `testsAtEnd` is, because a fix brief carries no `Tests at end:` line.",
-    "`destinations.json` stands in the folder of the files of the `Issue files:` line, and a runner call in this mode reads `running`, `busy` and `bound` as the destination rules below read them.",
-    "An entry whose `source` is `criteria` and whose text names a destination follows the destination rules below, because its fix is proved by the same red and green runs.",
+    "`destinations.json` stands in the folder of the files of the `Issue files:` line, and a runner call in this mode reads `running`, `busy` and `bound` as the destination rules of `destination.md` read them.",
+    "An entry whose `source` is `criteria` and whose text names a destination follows the destination rules of `destination.md`, because its fix is proved by the same red and green runs.",
     "In `Mode: fix`, run only the test files this try changes or writes and the runner line, never `unitTestCmd`, `e2eTestCmd` or a `cmd` of `testDestinations`, because `gate.js` runs them after the round. These rules hold whatever `testsAtEnd` is, because the fix round is the milestone end.",
   ];
-  let at = build.indexOf("A finding that a criterion is not met is work even when the code is already built.");
+  let at = text.indexOf("A finding that a criterion is not met is work even when the code is already built.");
   assert.ok(at >= 0);
   for (const clause of clauses) {
-    assert.equal(text.split(clause).length - 1, 1, clause);
-    const next = build.indexOf(clause);
-    assert.ok(next > at, `${clause} stands in The build, after the one before it`);
+    moved(clause, "fix.md");
+    const next = text.indexOf(clause);
+    assert.ok(next > at, `${clause} stands after the one before it`);
     at = next;
   }
-  assert.ok(at < build.indexOf("An issue that needs no change gets one empty commit"), "the Mode: fix lines stand before the empty-commit lines that the other tests pin");
-  assert.ok(build.includes("is shown by a test before the source changes"));
-  assert.ok(build.includes("never `unitTestCmd`, `e2eTestCmd` or a `cmd` of `testDestinations`"));
-  assert.ok(text.includes("run only the unit test files the issue touches, with a timeout of 600000 ms"));
-  assert.ok(text.includes("With `Tests at end: true` write the tests and run none."));
+  assert.ok(read().includes("run only the unit test files the issue touches, with a timeout of 600000 ms"));
+  assert.ok(read().includes("With `Tests at end: true` write the tests and run none."));
 });
 
 test("Mode: fix runs a destination test of an issue with the list of its newest full run, so no earlier test drops out of the gate", () => {
   const clause =
     "The selectors of that issue are those the newest entry of `destinations.json` with no `rerun` key and a `phase` that does not start with `diagnose-` lists for that issue and destination, and each test this call adds, bar one it renames or deletes, because the gate runs only the list of the newest such entry and a full run without an earlier test drops that test from it.";
-  assert.equal(read().split(clause).length - 1, 1);
+  moved(clause, "fix.md");
 });
 
 test("Mode: fix leaves an entry whose only fix breaks a criterion of a folded issue unfixed with a Conflict line, once, right after the Not reproduced bullet, and commits empty when every entry conflicts", () => {
-  const text = read();
-  const build = text.slice(text.indexOf("## The build"), text.indexOf("\n## Diagnose\n"));
+  const text = readCase("fix.md");
   const clauses = [
     "In `Mode: fix`, an entry whose only fix breaks an acceptance criterion of a folded issue, as its `issue-<n>.md` holds it, gets no source change and the commit-body line `Conflict: <id> (#<n> \"<opening words of the criterion>\")`, because the criterion is the triaged scope and only a person changes scope.",
     "An entry whose fix breaks no criterion gets no `Conflict:` line and is fixed as before.",
     "A fix round in which every entry is named by a `Conflict:` line has nothing to stage, so it commits with the empty-commit line of step 6 and the commit body still holds each `Conflict:` line, because the verify review reads the line from the commit body.",
   ];
-  for (const clause of clauses) assert.equal(text.split(clause).length - 1, 1, clause);
-  const lines = build.split("\n").filter((l) => l.startsWith("- "));
+  for (const clause of clauses) moved(clause, "fix.md");
+  const lines = text.split("\n").filter((l) => l.startsWith("- "));
   const at = lines.findIndex((l) => l.includes("add the commit-body line `Not reproduced: <id> (<test>)`"));
   assert.ok(at >= 0);
   assert.ok(lines[at + 1].startsWith("- In `Mode: fix`, an entry whose only fix breaks an acceptance criterion"), "the Conflict bullet follows the Not reproduced bullet directly");
@@ -320,51 +443,41 @@ const FIX_ROUND_CLAUSES = [
   "In `Mode: fix`, an entry whose `text` names a missing `Cause:` line of an issue is worked by the steps above, or by the copy rule when the issue file holds a proven `Cause:` line, and its fix commit body holds that line naming the issue as `#<n>`, because a fix commit has no `Issue:` line and the review reads it for the issue only by that name.",
 ];
 
-test("the fix-round clauses stand once in the Diagnose section, in order, before The git sequence and after its last Diagnose clause", () => {
-  const text = read();
-  const gitAt = text.indexOf("\n## The git sequence\n");
+test("the fix-round clauses stand once in the Diagnose section, in order, after its last Diagnose clause", () => {
+  const text = readCase("diagnose.md");
   let at = text.indexOf(DIAGNOSE_CLAUSES[DIAGNOSE_CLAUSES.length - 1]);
-  assert.ok(at > text.indexOf("\n## Diagnose\n"));
+  assert.ok(at > 0);
   for (const clause of FIX_ROUND_CLAUSES) {
-    assert.equal(text.split(clause).length - 1, 1, clause);
+    moved(clause, "diagnose.md");
     const next = text.indexOf(clause);
     assert.ok(next > at, `${clause} stands after the one before it`);
-    assert.ok(next < gitAt, `${clause} stands before The git sequence`);
     at = next;
   }
-  const section = text.slice(text.indexOf("\n## Diagnose\n"), gitAt);
   for (const clause of FIX_ROUND_CLAUSES) {
-    assert.ok(section.split("\n").some((l) => l.startsWith("- ") && l.includes(clause)), `a bullet of its own: ${clause}`);
+    assert.ok(text.split("\n").some((l) => l.startsWith("- ") && l.includes(clause)), `a bullet of its own: ${clause}`);
   }
-  assert.ok(!/[–—]/.test(section));
-  assert.ok(!/\b[A-Z]{4,}\b/.test(section.replace(/\*\* DEBUG <letter> - <step> \*\*/g, "")), "no capital-letter emphasis");
+  assert.ok(!/[–—]/.test(text));
+  assert.ok(!/\b[A-Z]{4,}\b/.test(text.replace(/\*\* DEBUG <letter> - <step> \*\*/g, "")), "no capital-letter emphasis");
 });
 
-test("the red run of a diagnosis is its breadcrumb run, so no sentence of the file starts the diagnosis after a red run", () => {
-  const text = read();
-  for (const gone of ["after the red run", "starts from the red run", "whose red run fails", "before the fix is written", "run the tests green and remove", "exception to the full first run"]) assert.ok(!text.includes(gone), gone);
+test("the red run of a diagnosis is its breadcrumb run, so no sentence of a file starts the diagnosis after a red run", () => {
+  for (const text of [read(), ...CASES.map(readCase)]) {
+    for (const gone of ["after the red run", "starts from the red run", "whose red run fails", "before the fix is written", "run the tests green and remove", "exception to the full first run"]) assert.ok(!text.includes(gone), gone);
+  }
 });
 
-test("the Diagnose section stands after the last line of The build and before The git sequence", () => {
-  const text = read();
-  assert.equal(text.split("\n## Diagnose\n").length - 1, 1);
-  const at = text.indexOf("\n## Diagnose\n");
-  const build = text.slice(text.indexOf("## The build"), at);
-  const lastLine = build.trimEnd().split("\n").pop();
-  assert.ok(lastLine.startsWith("- A criterion that names a destination and that no test can drive there"), lastLine);
-  assert.ok(lastLine.endsWith("is built as a criterion beyond the gates."));
-  assert.ok(at < text.indexOf("\n## The git sequence\n"));
-  assert.ok(text.slice(0, at).endsWith("\n"));
-  assert.ok(text.slice(at).startsWith("\n## Diagnose\n\n- "), "a blank line follows the heading");
-  assert.deepEqual(text.split("\n").filter((l) => l.startsWith("## ")), ["## The brief", "## Where you work", "## The build", "## Diagnose", "## The git sequence", "## The commit message", "## When to ask", "## The return"]);
+test("the Diagnose section is diagnose.md whole, and the headings of implementer.md hold no case section", () => {
+  const text = readCase("diagnose.md");
+  assert.ok(text.startsWith("## Diagnose\n\n- "), "a blank line follows the heading");
+  assert.ok(text.trimEnd().split("\n").slice(2).every((l) => l.startsWith("- ")), "the heading and its bullets and nothing else");
+  assert.deepEqual(read().split("\n").filter((l) => l.startsWith("## ")), ["## The brief", "## Where you work", "## The build", "## The git sequence", "## The commit message", "## When to ask", "## The return"]);
 });
 
 test("the Diagnose section states each rule of the four steps in its own words, once and in order, each a bullet of its own", () => {
-  const text = read();
-  const section = text.slice(text.indexOf("\n## Diagnose\n"), text.indexOf("\n## The git sequence\n"));
+  const section = readCase("diagnose.md");
   let at = -1;
   for (const clause of DIAGNOSE_CLAUSES) {
-    assert.equal(text.split(clause).length - 1, 1, clause);
+    moved(clause, "diagnose.md");
     const next = section.indexOf(clause);
     assert.ok(next > at, `${clause} stands in Diagnose, after the one before it`);
     at = next;
@@ -380,8 +493,7 @@ test("the Cause: and unproven: bytes of the Diagnose section are the cause and c
   const contract = JSON.parse(fs.readFileSync(path.join(PLUGIN, "contracts", "issue-body.json"), "utf8"));
   assert.equal(typeof contract.cause, "string");
   assert.equal(typeof contract.causeUnproven, "string");
-  const text = read();
-  const section = text.slice(text.indexOf("\n## Diagnose\n"), text.indexOf("\n## The git sequence\n"));
+  const section = readCase("diagnose.md");
   assert.ok(section.includes(`no \`${contract.cause}\` line or a line that reads \`${contract.cause} ${contract.causeUnproven}\``));
   const spans = [...section.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
   assert.ok(spans.includes(contract.cause));
@@ -399,14 +511,14 @@ test("the diagnose phase the section names is accepted by the runner", () => {
   assert.ok(phase);
   const re = new RegExp(phase.slice(1, -1));
   for (const value of ["build-1", "fix-1"]) assert.ok(re.test(`diagnose-${value}`), value);
-  assert.ok(read().includes("`--phase diagnose-<Phase value>`"));
+  assert.ok(readCase("diagnose.md").includes("`--phase diagnose-<Phase value>`"));
 });
 
 test("the runner line has the call shape of destination.js", () => {
   const source = fs.readFileSync(path.join(PLUGIN, "scripts", "destination.js"), "utf8");
   const flags = [...(/const RUN_FLAGS = \[([^\]]+)\]/.exec(source)?.[1] ?? "").matchAll(/"([a-z]+)"/g)].map((m) => m[1]);
   assert.deepEqual(flags, ["repo", "run", "issue", "destination", "phase", "test"]);
-  const line = SPANS.find((s) => s.startsWith('node "<runner>"'));
+  const line = spansOf(readCase("destination.md")).find((s) => s.startsWith('node "<runner>"'));
   assert.ok(line);
   assert.deepEqual([...line.matchAll(/--([a-z]+)/g)].map((m) => m[1]), flags);
 });
@@ -436,6 +548,8 @@ test("the Note rule is one paragraph after the choice bullets, states each claus
   const departure = section.indexOf("- `Departure: <component> at <path> departs from");
   const none = section.indexOf("- A line that starts with none of these is no choice");
   assert.ok(departure >= 0 && none > departure);
+  const [fixSentence] = clauses.splice(3, 1);
+  moved(fixSentence, "fix.md");
   let at = none;
   for (const clause of clauses) {
     assert.equal(text.split(clause).length - 1, 1, clause);
@@ -444,7 +558,7 @@ test("the Note rule is one paragraph after the choice bullets, states each claus
     at = next;
   }
   const paragraph = section.slice(section.indexOf(clauses[0]) - 1).split("\n\n")[0].replace(/^\n/, "");
-  assert.ok(paragraph.startsWith(clauses[0]) && paragraph.endsWith(clauses.at(-1)), "the five clauses are one paragraph");
+  assert.ok(paragraph.startsWith(clauses[0]) && paragraph.endsWith(clauses.at(-1)), "the four clauses are one paragraph");
   assert.ok(section.includes(`\n\n${clauses[0]}`), "the paragraph follows a blank line, so it is no bullet");
   const bullets = section.split("\n").filter((l) => l.startsWith("- "));
   assert.equal(bullets.length, 4, "the four bullets stay and the Note rule is none of them");
@@ -453,27 +567,23 @@ test("the Note rule is one paragraph after the choice bullets, states each claus
   }
 });
 
-test("the Mode: fix sentence stands before step 1 of the git sequence", () => {
-  const text = read();
-  const sentence =
-    "A prompt that says `Mode: fix` replaces the fold steps: commit on the checked-out branch with `git commit`, do not run `git switch --detach` or `engine.js fold`, add no `Issue:` line, and end with the commit sha.";
-  assert.equal(text.split(sentence).length - 1, 1);
-  assert.ok(text.indexOf("## The git sequence") < text.indexOf(sentence));
-  assert.ok(text.indexOf(sentence) < text.indexOf("\n1. At width 1 only"));
+test("the Mode: fix sentence stands in fix.md and no longer in the git sequence of implementer.md", () => {
+  moved("A prompt that says `Mode: fix` replaces the fold steps: commit on the checked-out branch with `git commit`, do not run `git switch --detach` or `engine.js fold`, add no `Issue:` line, and end with the commit sha.", "fix.md");
 });
 
 test("a Mode: fix prompt with an Engine: line is one group, which builds on the run tip in its own worktree and lands with fold --group", () => {
-  const text = read();
+  const text = readCase("fix.md");
   const at = text.indexOf("A `Mode: fix` prompt that also has an `Engine:` line is one group of a longer fix list");
   assert.ok(at > text.indexOf("A prompt that says `Mode: fix` replaces the fold steps"));
-  const group = text.slice(at, text.indexOf("\nThe brief's width decides the sequence."));
+  const group = text.slice(at, text.indexOf("\nIn `Mode: fix` the implementer writes"));
   for (const clause of [
+    "and it takes the numbered steps of `## The git sequence` of your agent file as this list says instead of the sentence above:",
     "Run steps 2 and 3 before you read or change a file, because other groups land on the run branch while you work. A group is never width 1, so step 1 is not run",
     "Work only on the entries of its `List:` line, because another call has each of the others.",
     "Step 8 and the conflict rules after it stand as at a higher width",
     "`folded` true only when the line above printed `folded`",
   ]) {
-    assert.equal(text.split(clause).length - 1, 1, clause);
+    moved(clause, "fix.md");
     assert.ok(group.includes(clause), clause);
   }
   assert.deepEqual(spansOf(group), ['node "<engine>" fold --repo "<own checkout>" --run "<run branch>" --group']);
@@ -563,7 +673,9 @@ test("every command of The git sequence is one plain command: no loop, variable,
   assert.ok(section.includes(intro));
   const lines = spansOf(section);
   assert.ok(lines.length >= 16, `${lines.length} command lines`);
-  for (const line of lines) {
+  const group = spansOf(readCase("fix.md"));
+  assert.deepEqual(group, ['node "<engine>" fold --repo "<own checkout>" --run "<run branch>" --group']);
+  for (const line of [...lines, ...group]) {
     const bare = line.replace(/<[^<>]*>/g, "").replace(/"[^"]*"/g, '""');
     assert.ok(!/[;&|$<>\\`(){}]|\bfor\b|\bwhile\b|\bxargs\b/.test(bare), `a compound word in: ${line}`);
   }

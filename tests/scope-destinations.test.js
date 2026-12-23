@@ -22,6 +22,7 @@ function mdFiles(dir) {
 function promptFiles() {
   const files = [path.join('plugins', 'milestone-feeder', 'agents', 'issue-author.md')];
   files.push(...mdFiles(path.join(DRIVER, 'agents')));
+  files.push(...mdFiles(path.join(DRIVER, 'references', 'implementer')));
   const skills = fs.readdirSync(path.join(REPO_ROOT, DRIVER, 'skills')).sort();
   for (const skill of skills) {
     const dir = path.join(DRIVER, 'skills', skill);
@@ -52,6 +53,9 @@ test('the two pinned epic stop phrases pass', () => {
 test('the author and driver prompts name no vague later or future milestone', () => {
   const files = promptFiles();
   assert.ok(files.length >= 10, `the scan found ${files.length} prompt files`);
+  for (const name of ['destination.md', 'diagnose.md', 'fix.md']) {
+    assert.ok(files.includes(path.join(DRIVER, 'references', 'implementer', name)), `the scan reads ${name}`);
+  }
   for (const file of files) {
     const text = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
     assert.deepEqual(vagueLines(text), [], `${file} names a later or future milestone with no #<n> or title`);
