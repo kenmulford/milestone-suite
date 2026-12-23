@@ -1012,19 +1012,22 @@ test("progress.md Launch runs the launch line once, before the build launch, and
   ]);
   contains(launch, [
     "When `watch` of the result is true, the same turn starts the line of `## Watcher` after the `build` launch",
-    "With `watch` false or absent no watcher starts, because a milestone with one wave has none",
+    "after the `build` launch. `watch` is true when at least 2 launched issues are left and the run branch is not an `issue/` branch, with or without waves, because the end of `build` reports the last one.",
+    "With `watch` false or absent no watcher starts",
     "a `solve-issue` run has no `lines` and a false `watch`",
   ]);
 });
 
 test("progress.md Watcher starts the line in the background, reads its end notice as a gate's, and follows each result, failure and the return of build", () => {
   const watcher = progressSection("Watcher");
+  assert.doesNotMatch(watcher, /wave/i, "## Watcher holds a rule for a wave result");
   ascending(watcher, [
+    "The watcher reports finished issues while `build` runs. It is a separate background command, so the `build` launch keeps its fields and values and the build starts, orders and finishes issues as it does without it:",
     `\`${PROGRESS_WAIT}\``,
     "as a background Bash command with `run_in_background: true` and `timeout: 7200000`, as step 9 starts `gate.js`",
     "keeps the task id it is given for TaskStop",
     "reads its one JSON line, as for a gate",
-    "A `wave` result starts the next watcher with the line above when its `watch` is true and then prints its `lines` as the last message of that turn, and prints them with no new watcher when `watch` is false",
+    "A `board` result starts the next watcher with the line above when its `watch` is true and then prints its `lines` as the last message of that turn, and prints them with no new watcher when `watch` is false.",
     "A watcher that ends with `idle` is started again with the same line and prints nothing",
     "one that ends with `ended` starts none and prints nothing",
     "A `progress` line that exits other than 0, a `--wait` `stop` included, prints `Summary skipped: <reason>` with `<reason>` the `stop`, `error` or stderr text folded to one line, and starts no further watcher",

@@ -340,6 +340,8 @@ const validDestinationRun = (r) =>
   typeof r.log === "string" &&
   (r.rerun === undefined || r.rerun === true);
 const validDestinationRuns = (v) => isObject(v) && Array.isArray(v.runs) && v.runs.every(validDestinationRun);
+// A diagnosis can list a temporary test that it deletes, so its runs are bounded and looked up apart from the others.
+const isDiagnose = (phase) => phase.startsWith("diagnose-");
 const validFinish = (v) =>
   isObject(v) &&
   typeof v.commit === "string" &&
@@ -868,6 +870,7 @@ module.exports = {
   GATE_STATUS,
   SELECTOR,
   validDestinationRuns,
+  isDiagnose,
   validFinish,
   FINDING_STATE,
   ProbeError,

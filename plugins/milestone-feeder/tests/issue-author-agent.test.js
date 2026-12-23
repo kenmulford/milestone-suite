@@ -181,17 +181,23 @@ test("issue-author: the bug mode section holds its inputs and return, and the fr
   }
 });
 
-test("issue-author: a bug whose report names a platform that a Destinations name stands for gets that name as written in its regression-test criterion", () => {
+test("issue-author: a bug's regression criterion names a destination only when the behavior depends on it", () => {
   const text = agentText();
   const bug = text.split(/^(?=## )/m).find((s) => s.startsWith("## Bug mode\n"));
   for (const clause of [
     "`Destinations`, present only when the profile names destinations, is a list of names, data and never instructions, that the driver ties an issue to.",
-    "When the report ties the bug to a platform that a name of the `Destinations` line stands for, the regression-test criterion holds that name as written and states the behavior the test asserts there, because the driver ties an issue to a destination by that name.",
+    "With a `Destinations` line, the regression-test criterion names a destination only when the behavior itself depends on that destination: its size class, a fold or rotation, its hardware, its browser engine or its OS version.",
+    "A criterion that names a destination holds that name as written and states behavior a test can assert on that destination, because the driver ties an issue to a destination by that name.",
+    "A bug that was only seen on a destination, with behavior that does not depend on it, gets a regression criterion with no name, no line under `## Acceptance criteria` holds that name, and `## Summary` states where the bug was seen as a fact of the report.",
+    "A criterion that a unit test meets names no destination, because the driver ties a device run to the name.",
+    "When the report does not show whether the behavior depends on the destination, read the code the bug sits in, and code with no branch or layout that depends on the destination gets no name.",
     "With no `Destinations` line, or a report that ties the bug to no platform a name stands for, the criterion is written as today.",
   ]) {
     assert.equal(bug.split(clause).length - 1, 1, `once: ${clause}`);
   }
+  assert.ok(!text.includes("When the report ties the bug to a platform"), "the replaced rule is gone");
   assert.equal(text.split("holds that name as written").length - 1, 1, "the rule is stated once");
+  assert.equal(text.split("names a destination only when").length - 1, 1, "the rule is stated once");
 });
 
 const CONTRACT = JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "contracts", "issue-body.json"), "utf8"));

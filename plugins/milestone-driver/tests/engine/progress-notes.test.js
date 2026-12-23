@@ -23,7 +23,7 @@ const listing = (rows) => `${JSON.stringify(rows, null, 2)}\n`;
 const built = (n, ...notes) => `feat(#${n}): build ${n}\n\n${notes.map((t) => `Note: ${t}\n`).join("")}${notes.length > 0 ? "\n" : ""}Issue: #${n}`;
 // A fix commit has no trailer.
 const fix = (...notes) => `fix: milestone-end round\n\n${notes.map((t) => `Note: ${t}`).join("\n")}`;
-const saved = (o = {}) => ({ launched: [1, 2, 3, 4, 5, 6], reported: [], at: SAVED_AT, done: [], notes: [], ...o });
+const saved = (o = {}) => ({ launched: [1, 2, 3, 4, 5, 6], at: SAVED_AT, done: [], notes: [], ...o });
 const savedText = (o) => `${JSON.stringify(saved(o), null, 2)}\n`;
 
 const DESC = [
@@ -140,7 +140,7 @@ test("the notes come from origin/main..<run branch> only, so a commit that origi
 test("a run branch whose commits hold no Note line saves no note and prints no note line, as a run that predates the notes does", T, () => {
   const { w, folder } = setup({ messages: [built(1), built(2)], progressFile: savedText() });
   const update = direct(w, { wait: true });
-  assert.equal(update.result, "wave");
+  assert.equal(update.result, "board");
   assert.ok(!update.lines.some((l) => l.startsWith("Note:") || /^and \d+ more$/.test(l)), update.lines.join("|"));
   assert.deepEqual(recordOf(folder).notes, []);
   const out = finalOf(w);
@@ -149,11 +149,11 @@ test("a run branch whose commits hold no Note line saves no note and prints no n
 
 // ---- the notes of an update
 
-test("--wait adds one Note line per issue note of the finished waves, after the wave lines and before the issues left line", T, () => {
-  const messages = [built(1, "reuses DateParser"), built(2, "second helper", "third thing"), built(3, "belongs to an unfinished wave"), fix("a fix is no issue note")];
-  const { w } = setup({ messages, progressFile: savedText() });
+test("--wait adds one Note line per note of the issues finished since the last board, after the wave lines and before the issues left line, and none for an issue of an earlier board", T, () => {
+  const messages = [built(1, "reuses DateParser"), built(2, "second helper", "third thing"), built(3, "was on an earlier board"), fix("a fix is no issue note")];
+  const { w } = setup({ messages, progressFile: savedText({ done: [3], notes: [{ issue: 3, text: "was on an earlier board" }] }) });
   const out = direct(w, { wait: true });
-  assert.equal(out.result, "wave");
+  assert.equal(out.result, "board");
   assert.deepEqual(out.lines, [
     `${DONE} Wave 1 (2 issues): helper classes`,
     `${ARROW} Wave 2 (1 of 2 issues): statement view models`,
@@ -177,7 +177,19 @@ test("an update with 5 notes prints the first 3 and then 'and 2 more', and one w
   assert.ok(!lines.some((l) => /^and \d+ more$/.test(l)));
 });
 
-test("a call that reports no wave adds no Note line, and neither does a launch or a call without a flag", T, () => {
+test("an issue outside the launch that finished since the last board gives its note on the next board", T, () => {
+  const { w } = setup({ messages: [built(1, "launched"), built(2, "outside the launch")], progressFile: savedText({ launched: [1, 3, 5] }) });
+  const out = direct(w, { wait: true });
+  assert.equal(out.result, "board");
+  assert.deepEqual(out.lines.slice(-3), ["Note: #1 launched", "Note: #2 outside the launch", "2 of 3 issues left"]);
+});
+
+test("the notes of a milestone with no Wave line sit before the issues left line", T, () => {
+  const { w } = setup({ desc: "", messages: [built(1, "no waves here")], progressFile: savedText() });
+  assert.deepEqual(direct(w, { wait: true }).lines, ["Issues (1 of 6 done)", "Note: #1 no waves here", "5 of 6 issues left"]);
+});
+
+test("a launch and a call without a flag add no Note line", T, () => {
   const messages = [built(1, "a note"), built(2, "another")];
   const { w } = setup({ messages, progressFile: savedText() });
   for (const rest of [["--run", BASE, "--launched", "1,2,3,4,5,6"], ["--run", BASE]]) {
@@ -247,10 +259,10 @@ test("a --launched call replaces the whole file with an empty list of notes and 
   assert.deepEqual(finalOf(later.w).lines.slice(-3), ["", "Changed from the plan:", "- #1 kept"]);
 });
 
-test("a --wait call that reports a wave saves the notes and done issues it read and keeps every other key", T, () => {
+test("a --wait call that returns a board saves the notes and done issues it read and keeps every other key", T, () => {
   const old = { ...saved({ done: [9], notes: [{ issue: 9, text: "older" }] }), extra: { kept: [1] } };
   const { w, folder } = setup({ messages: [built(1, "n1"), built(2)], progressFile: `${JSON.stringify(old, null, 2)}\n` });
-  assert.equal(direct(w, { wait: true }).result, "wave");
+  assert.equal(direct(w, { wait: true }).result, "board");
   const now = recordOf(folder);
   assert.deepEqual(Object.keys(now), Object.keys(old));
   assert.deepEqual(now.done, [1, 2, 9]);
@@ -419,8 +431,8 @@ test("--final with the run branch present reads it and saves as every call does"
   const { w, folder } = setup({ messages: [built(1, "kept"), built(2)], progressFile: savedText({ reported: [1] }) });
   finalOf(w);
   const record = recordOf(folder);
-  assert.deepEqual(Object.keys(record), ["launched", "reported", "at", "done", "notes"]);
-  assert.deepEqual([record.launched, record.reported, record.done, record.notes], [[1, 2, 3, 4, 5, 6], [1], [1, 2], [{ issue: 1, text: "kept" }]]);
+  assert.deepEqual(Object.keys(record), ["launched", "at", "done", "notes"]);
+  assert.deepEqual([record.launched, record.done, record.notes], [[1, 2, 3, 4, 5, 6], [1, 2], [{ issue: 1, text: "kept" }]]);
   const fresh = setup({ messages: [built(1, "kept")] });
   finalOf(fresh.w);
   assert.deepEqual(recordOf(fresh.folder).notes, [{ issue: 1, text: "kept" }]);

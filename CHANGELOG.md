@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Patch: device tests at the end, one diagnose build and 10-minute progress in driver 3.0.6 and feeder 3.0.2
+
+- Add a `--defer` flag to `destination.js` that records an issue's device tests without running them (#395)
+- Skip diagnose runs when the gate and a rerun look up the full test list of an issue (#396)
+- Make the implementer defer device tests to the gate when tests run at the end (#397)
+- Make the reviewer judge a deferred device test on its test and code (#398)
+- State the end-of-milestone device test rule in the driver docs, process contract and profile schema (#399)
+- Give an unproven bug one build for its red run, breadcrumbs and suspected fix (#400)
+- Report finished issues from the progress watcher every 10 minutes, with or without waves (#401)
+- Follow the watcher's `board` result in the progress reference and the driver README (#402)
+- Name a device in a bug's regression criterion only when the behavior depends on it (#403)
+- Release driver 3.0.6, feeder 3.0.2, bootstrapper 1.4.3, designer 1.0.8 and coherence reviewer 1.1.5 (#404)
+
 ## Patch: parallel fix groups, plan cost record and gh stub check in driver 3.0.5 and feeder 3.0.1
 
 - Split a long fix list into groups that run in parallel (#389)

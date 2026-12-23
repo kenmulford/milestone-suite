@@ -24,7 +24,8 @@ const open = (...numbers) => numbers.map((n) => row(n));
 const listing = (rows) => `${JSON.stringify(rows, null, 2)}\n`;
 const trailer = (n) => `feat(#${n}): build ${n}\n\nIssue: #${n}`;
 const stamp = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
-const record = (o = {}) => ({ launched: [1, 2, 3, 4, 5, 6], reported: [], at: "2026-12-20T09:00:00Z", done: [], notes: [], ...o });
+const record = (o = {}) => ({ launched: [1, 2, 3, 4, 5, 6], at: "2026-12-20T09:00:00Z", done: [], notes: [], ...o });
+const NO_WATCHER = "no watcher is needed: fewer than 2 launched issues are left";
 const recordText = (o) => `${JSON.stringify(record(o), null, 2)}\n`;
 
 const DESC = [
@@ -116,68 +117,94 @@ test("--wait takes no value, because wait is listed in BOOLEAN", T, () => {
   assert.deepEqual(progress.run({ _: [], repo: w.root, run: BASE, wait: "yes" }), { error: "--wait takes no value" });
 });
 
-test("--wait polls at once and ends with the wave and its board when a wave is finished, another has issues left and 10 minutes have passed", T, () => {
+test("--wait polls at once and ends with the board when a launched issue has finished, another is left and 10 minutes have passed", T, () => {
   const { w, folder } = setup({ messages: [1, 2] });
   const { out, polls, sleeps } = waiting(w);
-  assert.deepEqual(out, { result: "wave", lines: BOARD, watch: true });
+  assert.deepEqual(out, { result: "board", lines: BOARD, watch: true });
   assert.equal(polls.length, 1);
   assert.deepEqual(sleeps, []);
-  assert.deepEqual(recordOf(folder).reported, [1]);
+  assert.deepEqual(recordOf(folder).done, [1, 2]);
 });
 
-test("a call through engine.js prints one wave line with exit 0", T, () => {
+test("a call through engine.js prints one board line with exit 0", T, () => {
   const { w } = setup({ messages: [1, 2], progressFile: recordText({ at: LONG_AGO }) });
   const out = board(w, ["--run", BASE, "--wait"]);
-  assert.deepEqual(out, { result: "wave", lines: BOARD, watch: true });
+  assert.deepEqual(out, { result: "board", lines: BOARD, watch: true });
 });
 
-test("--wait polls every 30 seconds until a wave is finished, and the time it writes is the clock of that poll", T, () => {
+test("--wait polls every 30 seconds until an issue finishes, also when no wave does, and the time it writes is the clock of that poll", T, () => {
   const { w, folder } = setup();
   const start = Date.parse(NOW);
-  const { out, polls, sleeps } = waiting(w, { onSleep: (k) => k === 3 && fold(w, 1, 2) });
-  assert.equal(out.result, "wave");
+  const { out, polls, sleeps } = waiting(w, { onSleep: (k) => k === 3 && fold(w, 1) });
+  assert.deepEqual(out, {
+    result: "board",
+    lines: [
+      `${ARROW} Wave 1 (1 of 2 issues): helper classes`,
+      "   Wave 2 (2 issues): statement view models",
+      "   Wave 3 (1 issue): connect views",
+      "   Added after the plan (1 issue)",
+      "5 of 6 issues left",
+    ],
+    watch: true,
+  });
   assert.deepEqual(polls, [start, start + STEP, start + 2 * STEP, start + 3 * STEP]);
   assert.equal(sleeps.length, 3);
   assert.equal(recordOf(folder).at, stamp(start + 3 * STEP));
 });
 
-test("every unreported wave that is finished at the poll is in the same wave result, and a wave already reported stays reported", T, () => {
-  const desc = "- Wave 1: #1\n- Wave 2: #2\n- Wave 3: #3\n- Wave 4: #4\n";
-  const launched = recordText({ launched: [1, 2, 3, 4] });
-  const first = setup({ desc, messages: [1, 2], progressFile: launched });
-  const { out } = waiting(first.w);
-  assert.equal(out.result, "wave");
-  assert.deepEqual(out.lines.slice(0, 3), [`${DONE} Wave 1 (1 issue): #1`, `${DONE} Wave 2 (1 issue): #2`, `${ARROW} Wave 3 (0 of 1 issues): #3`]);
-  assert.deepEqual(recordOf(first.folder).reported, [1, 2]);
-  const later = setup({ desc, messages: [1, 2], progressFile: recordText({ launched: [1, 2, 3, 4], reported: [1] }) });
-  assert.equal(waiting(later.w).out.result, "wave");
-  assert.deepEqual(recordOf(later.folder).reported, [1, 2]);
+test("a milestone with no Wave line gets a watcher and a board that counts the done issues", T, () => {
+  const { w } = setup({ desc: "Goal: only a goal\n" });
+  const { out } = waiting(w, { onSleep: (k) => k === 1 && fold(w, 1) });
+  assert.deepEqual(out, { result: "board", lines: ["Issues (1 of 6 done)", "5 of 6 issues left"], watch: true });
 });
 
-test("a wave held back by a launched issue that never folds does not stop a later wave from being reported", T, () => {
-  const { w, folder } = setup({ messages: [1, 3, 4] });
-  const { out } = waiting(w);
-  assert.equal(out.result, "wave");
-  assert.equal(out.lines[0], `${ARROW} Wave 1 (1 of 2 issues): helper classes`);
-  assert.equal(out.lines[1], `${DONE} Wave 2 (2 issues): statement view models`);
-  assert.deepEqual(recordOf(folder).reported, [2]);
+test("an issue the saved done list holds, one finished before the launch included, is not newly finished", T, () => {
+  const { w, folder } = setup({ messages: [1, 2], progressFile: recordText({ done: [1, 2] }) });
+  const before = snapshot(folder);
+  const { out } = waiting(w, { advance: () => 11 * STEP });
+  assert.deepEqual(out, { result: "idle" });
+  assert.deepEqual(snapshot(folder), before);
+  const more = waiting(w, { onSleep: (k) => k === 1 && fold(w, 1, 2, 3) });
+  assert.equal(more.out.result, "board");
+  assert.equal(more.polls.length, 2);
+  assert.deepEqual(recordOf(folder).done, [1, 2, 3]);
+
+  const launch = setup({ messages: [1] });
+  board(launch.w, ["--run", BASE, "--launched", "1,2,3"]);
+  const saved = snapshot(launch.folder);
+  const later = waiting(launch.w, { start: stamp(Date.now() + 11 * MINUTE), advance: () => 11 * STEP });
+  assert.deepEqual(later.out, { result: "idle" });
+  assert.deepEqual(snapshot(launch.folder), saved);
 });
 
-test("a wave is finished when every launched issue is folded, whatever the issues outside the launch do", T, () => {
-  const { w, folder } = setup({ messages: [1], progressFile: recordText({ launched: [1, 3, 5] }) });
-  const { out } = waiting(w);
-  assert.equal(out.result, "wave");
-  assert.deepEqual(recordOf(folder).reported, [1]);
-  assert.equal(out.lines[0], `${ARROW} Wave 1 (1 of 2 issues, 1 not in this run): helper classes`);
+test("the next watcher does not report the same issues again", T, () => {
+  const { w, folder } = setup({ messages: [1, 2] });
+  assert.equal(waiting(w).out.result, "board");
+  const before = snapshot(folder);
+  const { out } = waiting(w, { start: "2026-12-20T10:30:00Z", advance: () => 11 * STEP });
+  assert.deepEqual(out, { result: "idle" });
+  assert.deepEqual(snapshot(folder), before);
 });
 
-test("before it ends with a wave, --wait writes the reported waves, the time, the done issues and the notes, and keeps every other key as read", T, () => {
+test("an issue outside the launch that finishes starts no board", T, () => {
+  const { w, folder } = setup({ messages: [2, 4], progressFile: recordText({ launched: [1, 3, 5] }) });
+  const before = snapshot(folder);
+  const { out } = waiting(w, { advance: () => 11 * STEP });
+  assert.deepEqual(out, { result: "idle" });
+  assert.deepEqual(snapshot(folder), before);
+  fold(w, 1, 2, 4);
+  const next = waiting(w).out;
+  assert.equal(next.result, "board");
+  assert.equal(next.lines.at(-1), "2 of 3 issues left");
+  assert.deepEqual(recordOf(folder).done, [1, 2, 4]);
+});
+
+test("before it ends with a board, --wait writes the time, the done issues and the notes, drops reported and keeps every other key as read", T, () => {
   const old = { launched: [1, 2, 3, 4, 5, 6], reported: [3], at: "2026-12-20T08:00:00Z", done: [9], notes: [{ issue: 4, text: "reuses a helper" }], extra: { kept: [1] } };
   const { w, folder } = setup({ messages: [1, 2], progressFile: `${JSON.stringify(old, null, 2)}\n` });
   waiting(w);
   const now = recordOf(folder);
-  assert.deepEqual(Object.keys(now), Object.keys(old));
-  assert.deepEqual(now.reported, [1, 3]);
+  assert.deepEqual(Object.keys(now), ["launched", "at", "done", "notes", "extra"]);
   assert.equal(now.at, NOW);
   // The done issues and the notes are saved as every call saves them, and keep what the file held.
   assert.deepEqual(now.done, [1, 2, 9]);
@@ -185,56 +212,70 @@ test("before it ends with a wave, --wait writes the reported waves, the time, th
   for (const key of ["launched", "extra"]) assert.deepEqual(now[key], old[key], key);
 });
 
-test("the wave result and progress without --wait carry watch, true when at least 2 waves have launched issues left", T, () => {
+test("a progress.json that holds reported, whatever its value, is read and the key is ignored and not written again", T, () => {
+  for (const reported of [[], [1, 2, 3], [1.5], "x", null, {}]) {
+    const waited = setup({ messages: [1, 2], progressFile: recordText({ reported }) });
+    assert.deepEqual(waiting(waited.w).out, { result: "board", lines: BOARD, watch: true }, JSON.stringify(reported));
+    assert.ok(!("reported" in recordOf(waited.folder)), JSON.stringify(reported));
+    for (const rest of [[], ["--final"], ["--launched", "1,2"]]) {
+      const { w, folder } = setup({ progressFile: recordText({ reported }) });
+      board(w, ["--run", BASE, ...rest]);
+      assert.ok(!("reported" in recordOf(folder)), `${JSON.stringify(reported)} ${rest}`);
+    }
+  }
+});
+
+test("--wait, --launched and a call without a flag carry watch, true when at least 2 launched issues are left", T, () => {
   const cases = [
     ["1,2,3,4,5,6", [], true],
+    ["1,2", [], true],
     ["1,3", [], true],
-    ["1,2", [], false],
     ["5", [], false],
-    ["6", [], false],
-    ["1,2,3,4,5,6", [1, 2, 3, 4], false],
-    ["1,2,3,4,5,6", [1, 2, 3], true],
+    ["1,2", [1], false],
+    ["1,2", [1, 2], false],
+    ["1,2,3,4,5,6", [1, 2, 3, 4], true],
+    ["1,2,3,4,5,6", [1, 2, 3, 4, 5], false],
   ];
   for (const [launched, messages, expected] of cases) {
     const { w } = setup({ messages });
-    const out = board(w, ["--run", BASE, "--launched", launched]);
-    assert.equal(out.watch, expected, `${launched} after ${messages}`);
+    assert.equal(board(w, ["--run", BASE, "--launched", launched]).watch, expected, `--launched ${launched} after ${messages}`);
+    assert.equal(board(w, ["--run", BASE]).watch, expected, `plain ${launched} after ${messages}`);
   }
-  const { w } = setup({ progressFile: recordText({ launched: [1, 2] }) });
-  assert.equal(board(w, ["--run", BASE]).watch, false);
-  // Wave 1 finishes at the second poll and leaves one wave, so the result says no watcher is needed.
-  const last = setup({ progressFile: recordText({ launched: [1, 2, 3, 4] }) });
+  // Two issues finish at the second poll and leave one, so the board says no watcher is needed.
+  const last = setup({ progressFile: recordText({ launched: [1, 2, 3] }) });
   const { out } = waiting(last.w, { onSleep: (k) => k === 1 && fold(last.w, 1, 2) });
-  assert.equal(out.result, "wave");
+  assert.equal(out.result, "board");
   assert.equal(out.watch, false);
+  // Two left in one wave keep the watcher.
+  const two = setup({ progressFile: recordText({ launched: [1, 3, 4] }) });
+  assert.equal(waiting(two.w, { onSleep: (k) => k === 1 && fold(two.w, 1) }).out.watch, true);
 });
 
-test("progress without --wait says watch is false with no Wave line and for an issue/ run branch", T, () => {
+test("watch needs no Wave line and no second wave, and is false for an issue/ run branch", T, () => {
   const none = setup({ desc: "Goal: only a goal\n" });
-  assert.equal(board(none.w, ["--run", BASE, "--launched", "1,2,3"]).watch, false);
-  const waves = "- Wave 1: #5\n- Wave 2: #6\n";
-  const solo = setup({ branch: ISSUE_BRANCH, desc: waves, rows: open(5, 6) });
-  const out = board(solo.w, ["--run", ISSUE_BRANCH, "--launched", "5,6"]);
-  assert.deepEqual(out, { lines: [], watch: false });
-  const same = setup({ branch: BASE, desc: waves, rows: open(5, 6) });
-  assert.equal(board(same.w, ["--run", BASE, "--launched", "5,6"]).watch, true);
+  assert.equal(board(none.w, ["--run", BASE, "--launched", "1,2,3"]).watch, true);
+  const one = setup({ desc: "- Wave 1: #5, #6\n", rows: open(5, 6) });
+  assert.equal(board(one.w, ["--run", BASE, "--launched", "5,6"]).watch, true);
+  const solo = setup({ branch: ISSUE_BRANCH, desc: "- Wave 1: #5\n- Wave 2: #6\n", rows: open(5, 6) });
+  assert.deepEqual(board(solo.w, ["--run", ISSUE_BRANCH, "--launched", "5,6"]), { lines: [], watch: false });
 });
 
-test("a wave finished before 10 minutes have passed since the last board is reported at the first poll after the 10 minutes", T, () => {
-  const early = setup({ messages: [1, 2], progressFile: recordText({ at: "2026-12-20T09:55:00Z" }) });
-  const { out, polls } = waiting(early.w);
-  assert.equal(out.result, "wave");
+test("an issue finished before 10 minutes have passed since the last board is reported at the first poll after them, with the issues that finished meanwhile", T, () => {
+  const early = setup({ messages: [1], progressFile: recordText({ at: "2026-12-20T09:55:00Z" }) });
+  const { out, polls } = waiting(early.w, { onSleep: (k) => k === 3 && fold(early.w, 1, 2) });
+  assert.deepEqual(out, { result: "board", lines: BOARD, watch: true });
   assert.equal(polls.length, 11);
   assert.equal(polls.at(-1), Date.parse(NOW) + 5 * MINUTE);
   assert.equal(recordOf(early.folder).at, "2026-12-20T10:05:00Z");
+  assert.deepEqual(recordOf(early.folder).done, [1, 2]);
 
-  const exact = setup({ messages: [1, 2], progressFile: recordText({ at: "2026-12-20T09:50:00Z" }) });
+  const exact = setup({ messages: [1], progressFile: recordText({ at: "2026-12-20T09:50:00Z" }) });
   assert.equal(waiting(exact.w).polls.length, 1);
-  const short = setup({ messages: [1, 2], progressFile: recordText({ at: "2026-12-20T09:50:01Z" }) });
+  const short = setup({ messages: [1], progressFile: recordText({ at: "2026-12-20T09:50:01Z" }) });
   assert.equal(waiting(short.w).polls.length, 2);
 });
 
-test("a wave is not reported while no other wave has launched issues left", T, () => {
+test("no board is printed while no launched issue is left", T, () => {
   const { w, folder } = setup({ progressFile: recordText({ launched: [1, 2, 3, 4] }) });
   const before = snapshot(folder);
   const { out, polls } = waiting(w, { advance: () => 11 * STEP, onSleep: (k) => k === 2 && fold(w, 1, 2, 3, 4) });
@@ -243,7 +284,7 @@ test("a wave is not reported while no other wave has launched issues left", T, (
   assert.deepEqual(snapshot(folder), before);
 });
 
-test("with no wave to report, --wait ends idle at the poll at 110 minutes, with no lines and no write", T, () => {
+test("with no issue finished since the last board, --wait ends idle at the poll at 110 minutes, with no lines and no write", T, () => {
   const { w, folder } = setup();
   const before = snapshot(folder);
   const refs = S.refs(w);
@@ -256,10 +297,10 @@ test("with no wave to report, --wait ends idle at the poll at 110 minutes, with 
   assert.equal(S.refs(w), refs);
 });
 
-test("the poll at 110 minutes reports a wave it finds instead of ending idle", T, () => {
+test("the poll at 110 minutes reports an issue it finds instead of ending idle", T, () => {
   const { w } = setup();
-  const { out, polls } = waiting(w, { advance: () => 11 * STEP, onSleep: (k) => k === 20 && fold(w, 1, 2) });
-  assert.equal(out.result, "wave");
+  const { out, polls } = waiting(w, { advance: () => 11 * STEP, onSleep: (k) => k === 20 && fold(w, 1) });
+  assert.equal(out.result, "board");
   assert.equal(polls.length, 21);
 });
 
@@ -273,7 +314,7 @@ test("with a clock that stands still, --wait ends idle after the 221st poll", T,
   assert.deepEqual(snapshot(folder), before);
 });
 
-test("--wait ends with ended when the run branch is checked out, even with a wave finished, and writes nothing", T, () => {
+test("--wait ends with ended when the run branch is checked out, even with an issue finished, and writes nothing", T, () => {
   const { w, folder } = setup({ messages: [1, 2] });
   w.git("switch", BASE);
   const before = snapshot(folder);
@@ -285,7 +326,7 @@ test("--wait ends with ended when the run branch is checked out, even with a wav
   assert.deepEqual(viaEngine, { result: "ended" });
 });
 
-test("ended is tested at each poll before the waves, and with watch false", T, () => {
+test("ended is tested at each poll before the issues, and with watch false", T, () => {
   const { w, folder } = setup({ messages: [1, 2], progressFile: recordText({ at: "2026-12-20T09:55:00Z" }) });
   const before = snapshot(folder);
   const { out, polls } = waiting(w, { onSleep: (k) => k === 10 && w.git("switch", BASE) });
@@ -300,7 +341,7 @@ test("ended is tested at each poll before the waves, and with watch false", T, (
 test("a checkout detached at the tip of the run branch is not a checkout of it", T, () => {
   const { w } = setup({ messages: [1, 2] });
   w.git("switch", "--detach", BASE);
-  assert.equal(waiting(w).out.result, "wave");
+  assert.equal(waiting(w).out.result, "board");
 });
 
 test("a run branch with no ref and a missing or damaged milestone.md, milestone-issues.json or progress.json each stop, naming it, with no file written", T, () => {
@@ -323,7 +364,7 @@ test("a run branch with no ref and a missing or damaged milestone.md, milestone-
   }
 
   const good = record();
-  const bad = ["not json", "[]", JSON.stringify({ ...good, launched: "1" }), JSON.stringify({ ...good, reported: [1.5] }), JSON.stringify({ ...good, at: "yesterday" }), JSON.stringify({ ...good, notes: {} }), JSON.stringify({ launched: [1] })];
+  const bad = ["not json", "[]", JSON.stringify({ ...good, launched: "1" }), JSON.stringify({ ...good, done: [1.5] }), JSON.stringify({ ...good, at: "yesterday" }), JSON.stringify({ ...good, notes: {} }), JSON.stringify({ launched: [1] })];
   for (const text of bad) {
     const { w, folder } = setup({ progressFile: text });
     const was = snapshot(folder);
@@ -385,20 +426,20 @@ test("a clock that goes backwards or is not a number is a stop naming the clock,
 
 test("a standing clock is no backwards clock", T, () => {
   const { w } = setup({ messages: [1, 2], progressFile: recordText({ at: "2026-12-20T09:55:00Z" }) });
-  assert.equal(waiting(w, { advance: (k) => (k < 5 ? 0 : 5 * MINUTE) }).out.result, "wave");
+  assert.equal(waiting(w, { advance: (k) => (k < 5 ? 0 : 5 * MINUTE) }).out.result, "board");
 });
 
-test("a call that starts with the run branch not checked out and with watch false is a stop and waits for nothing", T, () => {
+test("a first poll with fewer than 2 launched issues left, on an issue/ run branch or with a null launch is a stop and waits for nothing", T, () => {
   const cases = [
     setup({ messages: [1], progressFile: recordText({ launched: [1, 2] }) }),
-    setup({ desc: "Goal: only a goal\n" }),
+    setup({ desc: "Goal: only a goal\n", progressFile: recordText({ launched: [5] }) }),
     setup({ branch: ISSUE_BRANCH, desc: "- Wave 1: #5\n- Wave 2: #6\n", rows: open(5, 6), progressFile: recordText({ launched: [5, 6] }) }),
+    setup({ messages: [1], progressFile: recordText({ launched: null }) }),
   ];
   for (const [i, { w, folder }] of cases.entries()) {
     const before = snapshot(folder);
     const { out, polls, sleeps } = waiting(w, { run: i === 2 ? ISSUE_BRANCH : BASE });
-    assert.deepEqual(Object.keys(out), ["stop"], `case ${i}`);
-    assert.match(out.stop, /no watcher/);
+    assert.deepEqual(out, { stop: NO_WATCHER }, `case ${i}`);
     assert.equal(polls.length, 1);
     assert.deepEqual(sleeps, []);
     assert.deepEqual(snapshot(folder), before);
@@ -430,7 +471,7 @@ test("--wait reads local git alone: no gh call, no lock file, no ref change and 
   const counts = w.git("count-objects", "-v");
   const common = path.resolve(w.root, w.git("rev-parse", "--git-common-dir").trim());
   const { r, stub } = call(w, ["--run", BASE, "--wait"]);
-  assert.equal(S.parsed(r).result, "wave");
+  assert.equal(S.parsed(r).result, "board");
   assert.deepEqual(stub.calls(), []);
   assert.deepEqual(
     fs.readdirSync(common, { recursive: true }).filter((name) => /\.lock(?:\.|$)/.test(String(name)) || String(name).includes("milestone-driver.lock")),
@@ -449,26 +490,26 @@ test("--wait writes progress.json alone: every other file of the run folder keep
   S.writeFile(path.join(folder, "issue-1.md"), "# #1 One\n");
   S.writeFile(path.join(folder, "bodies.json"), "{}\n");
   const before = snapshot(folder);
-  assert.equal(waiting(w).out.result, "wave");
+  assert.equal(waiting(w).out.result, "board");
   const after = snapshot(folder);
   assert.deepEqual(Object.keys(after), Object.keys(before));
   for (const name of Object.keys(before)) if (name !== "progress.json") assert.equal(after[name], before[name], name);
   assert.notEqual(after["progress.json"], before["progress.json"]);
 });
 
-test("the lines of a wave result are the board of progress without --wait, from one function", T, () => {
+test("the lines of a board result are the board of progress without --wait, from one function", T, () => {
   const { w } = setup({ messages: [1, 2] });
-  const waved = waiting(w).out;
-  assert.deepEqual(board(w, ["--run", BASE]).lines, waved.lines);
+  const waited = waiting(w).out;
+  assert.deepEqual(board(w, ["--run", BASE]).lines, waited.lines);
   const text = fs.readFileSync(path.join(__dirname, "..", "..", "scripts", "engine", "progress.js"), "utf8");
   assert.equal(text.split("Added after the plan").length - 1, 1);
 });
 
-test("no line of a wave result starts with the red mark, and a label is one line", T, () => {
+test("no line of a board result starts with the red mark, and a label is one line", T, () => {
   const desc = [`Wave 1: ${RED} helper\u2028x`, `Wave 2: ${RED}${RED}`, `Wave 3: ${RED}${RED} keeps`, "", "- Wave 1: #1, #2", "- Wave 2: #3, #4", "- Wave 3: #5", ""].join("\n");
   const { w } = setup({ desc, messages: [1, 2] });
   const { out } = waiting(w);
-  assert.equal(out.result, "wave");
+  assert.equal(out.result, "board");
   assert.equal(out.lines[0], `${DONE} Wave 1 (2 issues): helper x`);
   assert.equal(out.lines[1], `${ARROW} Wave 2 (0 of 2 issues): #3, #4`);
   assert.equal(out.lines[2], "   Wave 3 (1 issue): keeps");

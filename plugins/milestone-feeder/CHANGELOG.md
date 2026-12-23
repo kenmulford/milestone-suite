@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.2
+
+- The regression criterion of a bug names a destination only when the behavior depends on it, because a wrong text seen on a tablet cost a tablet test run.
+- The `driver.schema.json` copy follows the contract, because the contract's `testsAtEnd` meaning changed.
+- Existing users: a bug report that names a device gets a device test only when the behavior depends on it.
+
 ## 3.0.1
 
 - A `plan` run that gets as far as its run folder writes its own cost record and prints a `Cost:` line in its last message, because a planning run costs money that no driver record holds.
