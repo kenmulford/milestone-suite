@@ -24,6 +24,7 @@ const NAMES = [
   "Implementer verify",
   "Integration and build cadence",
   "Test gates",
+  "Mid-build check",
   "Review cadence",
   "Park labels",
 ];
@@ -875,7 +876,7 @@ test("drop rules: rows are kept in order until the body would pass 60,000 charac
 
 // ---- the contract
 
-test("the contract table has the seven rows, three columns, and keys the profile knows", () => {
+test("the contract table has the eight rows, three columns, and keys the profile knows", () => {
   const text = fs.readFileSync(CONTRACT, "utf8");
   assert.ok(!text.includes("\r") && text.endsWith("\n") && !/[–—]/.test(text));
   const lines = text.split("\n").filter((l) => l.startsWith("|"));
@@ -922,6 +923,9 @@ test("each contract row states what the built scripts, workflows and agents do",
     ["Test gates", read("scripts", "gate.js"), "gates.json"],
     ["Test gates", read("scripts", "gate.js"), "destinations.json"],
     ["Test gates", read("scripts", "gate.js"), "testDestinations"],
+    ["Mid-build check", read("scripts", "gate.js"), "check.json"],
+    ["Mid-build check", read("scripts", "engine", "progress.js"), "check.json"],
+    ["Mid-build check", read("skills", "solve-milestone", "references", "progress.md"), "Mid-build check skipped:"],
     ["Review cadence", read("scripts", "engine", "fold.js"), "const FIX_CAP = 3;"],
     ["Review cadence", read("scripts", "engine", "fold.js"), "const REDESIGN_CAP = 1;"],
     ["Park labels", read("contracts", "comments.json"), '"parked": "\u{1f534} Parked - "'],
@@ -941,6 +945,8 @@ test("each contract row states what the built scripts, workflows and agents do",
   assert.ok(gatesRow.includes("has the `ui` label, and the recorded tests of each `testDestinations` entry,"));
   assert.ok(gatesRow.includes("With `quickIssueGate` `true`, `e2eTestCmd` is not run when every folded `ui` issue has a destination test of its own, and the key assumes the consumer runs its full suite after the merge, as a CI job on the integration branch, because a selective gate with no full run after it lets a break in a flow no issue touched go unseen."));
   assert.equal(gatesRow.slice(1, -1).split("|")[2].trim(), "`unitTestCmd`, `e2eTestCmd`, `preflightCmd`, `testDestinations`, `quickIssueGate`");
+  const checkRow = contract.split("\n").find((l) => l.startsWith("| Mid-build check |"));
+  assert.equal(checkRow.slice(1, -1).split("|")[2].trim(), "`testsAtEnd`, `unitTestCmd`, `preflightCmd`");
   assert.ok(contract.includes("`parallel` is unset, `testDestinations` is unset, `quickIssueGate` is `false`, and each command key is unset."));
   assert.ok(contract.includes("3 implementer dispatches and 1 planner dispatch"));
   assert.ok(contract.includes("`\u{1f534} Parked - `"));
