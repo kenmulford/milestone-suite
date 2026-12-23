@@ -96,22 +96,15 @@ test("a launch prints the board as one JSON line with the lines and watch, and m
   assert.deepEqual(stub.calls(), []);
 });
 
-test("--launched writes progress.json with the launched issues, the reported waves, the time, the done issues and no notes", T, () => {
+test("--launched writes progress.json with the launched issues, the time, the done issues and no notes", T, () => {
   const { w, folder } = setup({ messages: [trailer(1), trailer(2)] });
   board(w, ["--run", BASE, "--launched", "5,3,3"]);
   const record = recordOf(folder);
-  assert.deepEqual(Object.keys(record), ["launched", "reported", "at", "done", "notes"]);
+  assert.deepEqual(Object.keys(record), ["launched", "at", "done", "notes"]);
   assert.deepEqual(record.launched, [3, 5]);
-  assert.deepEqual(record.reported, [1]);
   assert.match(record.at, STAMP);
   assert.deepEqual(record.done, [1, 2]);
   assert.deepEqual(record.notes, []);
-});
-
-test("--launched marks every wave with no launched issue as reported", T, () => {
-  const { w, folder } = setup();
-  board(w, ["--run", BASE, "--launched", "3"]);
-  assert.deepEqual(recordOf(folder).reported, [1, 3]);
 });
 
 test("--launched replaces an old progress.json without reading it, so a damaged file does not stop the call", T, () => {
@@ -129,7 +122,7 @@ test("--launched replaces an old progress.json without reading it, so a damaged 
   assert.ok(fs.lstatSync(path.join(folder, "progress.json")).isFile());
 });
 
-test("a call without --launched prints the current board and keeps the launched issues, the reported waves and the notes it read", T, () => {
+test("a call without --launched prints the current board, keeps the launched issues and the notes it read, and drops an old reported key", T, () => {
   const old = { launched: [1, 2, 3, 4, 5, 6], reported: [2], at: "2026-12-20T08:00:00Z", done: [], notes: [{ issue: 4, text: "reuses a helper" }, { issue: null, text: "a fix" }] };
   const { w, folder } = setup({ messages: [trailer(1), trailer(2)], progressFile: `${JSON.stringify(old)}\n` });
   const out = board(w, ["--run", BASE]);
@@ -142,7 +135,7 @@ test("a call without --launched prints the current board and keeps the launched 
   ]);
   const record = recordOf(folder);
   assert.deepEqual(record.launched, old.launched);
-  assert.deepEqual(record.reported, old.reported);
+  assert.ok(!("reported" in record));
   assert.deepEqual(record.notes, old.notes);
   assert.deepEqual(record.done, [1, 2]);
   assert.notEqual(record.at, old.at);
@@ -342,7 +335,7 @@ test("a run branch issue/<n> prints no lines and still writes progress.json", T,
   assert.equal(path.basename(folder), "issue-5-add-export");
   assert.deepEqual(linesOf(w, ["--run", ISSUE_BRANCH, "--launched", "5"]), []);
   const record = recordOf(folder);
-  assert.deepEqual([record.launched, record.reported, record.done, record.notes], [[5], [], [5], []]);
+  assert.deepEqual([record.launched, record.done, record.notes], [[5], [5], []]);
   assert.deepEqual(linesOf(w, ["--run", ISSUE_BRANCH]), []);
   assert.equal(board(w, ["--run", ISSUE_BRANCH]).watch, false);
 });
@@ -400,13 +393,12 @@ test("a milestone-issues.json that is a link stops", POSIX, () => {
 });
 
 test("without --launched a progress.json that is missing, a link or not the expected shape stops with no file written", T, () => {
-  const good = { launched: [1], reported: [], at: NOW, done: [], notes: [] };
+  const good = { launched: [1], at: NOW, done: [], notes: [] };
   const bad = [
     "not json",
     "[]",
     JSON.stringify({ ...good, launched: "1" }),
     JSON.stringify({ ...good, launched: [0] }),
-    JSON.stringify({ ...good, reported: [1.5] }),
     JSON.stringify({ ...good, at: "yesterday" }),
     JSON.stringify({ ...good, at: "2026-02-30T10:00:00Z" }),
     JSON.stringify({ ...good, done: ["1"] }),
@@ -428,7 +420,7 @@ test("without --launched a progress.json that is missing, a link or not the expe
 
 test("a progress.json that is a link stops without --launched", POSIX, () => {
   const { w, folder } = setup();
-  fs.writeFileSync(path.join(w.root, "real.json"), JSON.stringify({ launched: [1], reported: [], at: NOW, done: [], notes: [] }));
+  fs.writeFileSync(path.join(w.root, "real.json"), JSON.stringify({ launched: [1], at: NOW, done: [], notes: [] }));
   fs.symlinkSync(path.join(w.root, "real.json"), path.join(folder, "progress.json"));
   S.stopped(call(w, ["--run", BASE]).r, /progress\.json is missing, a link or not the expected shape/);
 });

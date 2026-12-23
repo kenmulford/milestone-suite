@@ -3,7 +3,7 @@
 // engine.js progress --run <branch> [--launched <n>,<n>]: the board of how far a run is, built from the run folder and the Issue trailers of the run branch with no GitHub call.
 // A result prints {lines, watch} (exit 0), the lines ready to print and whether a watcher is needed. Anything else prints {stop} (exit 1) or {error} (exit 2). The only file written is progress.json of the run folder.
 //
-// engine.js progress --run <branch> --wait: the watcher. It reads local git every 30 seconds and ends with {result: "wave", lines, watch} when a wave is finished and not yet reported, with {result: "idle"} after 110 minutes of nothing, or with {result: "ended"} once the run branch is checked out.
+// engine.js progress --run <branch> --wait: the watcher. It reads local git every 30 seconds and ends with {result: "board", lines, watch} when a launched issue has finished since the last board, 10 minutes have passed since that board and another launched issue is left, with {result: "idle"} after 110 minutes of nothing, or with {result: "ended"} once the run branch is checked out. The issues of the last board are the done issues saved in progress.json.
 //
 // engine.js progress --run <branch> --final [--shipped <n>,<n>] [--filed <k>:<n>,<k>:<n>]: the completed summary that opens the final board, printed as {lines}. The run branch may be deleted by then, so the notes and the done issues saved in progress.json stand in for it, and the file is written only when the branch was read.
 // Every call but --launched reads the `Note:` lines of the run branch commits and saves them to progress.json beside the done issues, and --launched saves an empty list of notes.
@@ -22,7 +22,7 @@ const { sleep } = require("./ci.js");
 
 const BOOLEAN = ["wait", "final"];
 const INTERVAL_MS = 30000;
-// A wave is reported at the first poll that is 10 minutes after the last board, so waves that finish close together share one update.
+// A finished issue is reported at the first poll that is 10 minutes after the last board, so issues that finish close together share one update.
 const QUIET_MS = 10 * 60 * 1000;
 // An unattended session stops a background command at 2 hours, so the watcher ends before that and the session starts it again.
 const IDLE_MS = 110 * 60 * 1000;
@@ -73,7 +73,7 @@ const validListed = (v) =>
   new Set(v.map((i) => i.number)).size === v.length;
 
 // `launched` is null in a file that a --final call wrote when it knew no launch, because the final board then names no issue as outside the run.
-const validProgress = (v) => isObject(v) && (v.launched === null || isNumbers(v.launched)) && isNumbers(v.reported) && validStamp(v.at) && isNumbers(v.done) && Array.isArray(v.notes) && v.notes.every(validNote);
+const validProgress = (v) => isObject(v) && (v.launched === null || isNumbers(v.launched)) && validStamp(v.at) && isNumbers(v.done) && Array.isArray(v.notes) && v.notes.every(validNote);
 
 const validCoherence = (v) => isObject(v) && typeof v.title === "string";
 
@@ -204,9 +204,15 @@ function waveLines(run, launched) {
   return capWaves(entries);
 }
 
-// The lines of the board. The wave result of the watcher and the call without --wait print the same lines because both come from here. `noteLines` sit after the wave lines, and `checkedOut` is asked only when the issues left line is due, so a call with nothing left starts no git.
+// The launched issues that are counted, and those of them not done.
+function launchedIssues(run, launched) {
+  const mine = launched.filter((n) => run.counted.has(n));
+  return { mine, left: mine.filter((n) => !run.isDone(n)) };
+}
+
+// The lines of the board. The board result of the watcher and the call without --wait print the same lines because both come from here. `noteLines` sit before the issues left line, and `checkedOut` is asked only when that line is due, so a call with nothing left starts no git.
 function boardLines(run, launched, { repo, now, checkedOut, noteLines = [] }) {
-  const { counted, isDone, done, waves } = run;
+  const { counted, done, waves } = run;
   const lines = [];
   if (waves.length === 0) {
     lines.push(`Issues (${done.length} of ${counted.size} done)`);
@@ -217,11 +223,10 @@ function boardLines(run, launched, { repo, now, checkedOut, noteLines = [] }) {
     if (added > 0) lines.push(`   Added after the plan (${issueCount(added)})`);
   }
   lines.push(...noteLines);
-  const mine = launched.filter((n) => counted.has(n));
-  const left = mine.filter((n) => !isDone(n)).length;
-  if (left > 0 && !checkedOut()) {
-    const time = estimate(repo, left, now);
-    lines.push(`${ofCount(left, mine.length)} left${time === null ? "" : `, ${time}`}`);
+  const { mine, left } = launchedIssues(run, launched);
+  if (left.length > 0 && !checkedOut()) {
+    const time = estimate(repo, left.length, now);
+    lines.push(`${ofCount(left.length, mine.length)} left${time === null ? "" : `, ${time}`}`);
   }
   return lines;
 }
@@ -289,17 +294,8 @@ function finalLines(repo, run, runBranch, filed) {
   return lines;
 }
 
-// Per listed wave, its launched issues and the ones of them not done. A wave of no launched issue is never reported.
-function launchedOf(run, launched) {
-  const launchedSet = new Set(launched);
-  return run.members.map((w) => {
-    const mine = w.issues.filter((n) => launchedSet.has(n));
-    return { number: w.number, mine, left: mine.filter((n) => !run.isDone(n)) };
-  });
-}
-
-// A watcher is worth starting when 2 waves have launched issues left, because the end of `build` reports the last one. A solve-issue run has no waves to report.
-const watchOf = (runBranch, states) => !runBranch.startsWith("issue/") && states.filter((s) => s.left.length > 0).length >= 2;
+// A watcher is worth starting when 2 launched issues are left, because the end of `build` reports the last one. A solve-issue run has no watcher.
+const watchOf = (runBranch, left) => !runBranch.startsWith("issue/") && left.length >= 2;
 
 const numbersOfFlag = (value) => (value === undefined ? null : [...new Set(value.split(",").map(Number))].sort(byNumber));
 
@@ -320,15 +316,13 @@ function progress(repo, config, args, now) {
   } else {
     const lines = boardLines(run, launched, { repo, now, checkedOut: () => runBranchCheckedOut(repo, runBranch) });
     // A solve-issue run has no waves to print, though its progress.json holds the done issues the final board reads.
-    result = { lines: runBranch.startsWith("issue/") ? [] : lines, watch: watchOf(runBranch, launchedOf(run, launched)) };
+    result = { lines: runBranch.startsWith("issue/") ? [] : lines, watch: watchOf(runBranch, launchedIssues(run, launched).left) };
   }
 
   // A final board of a deleted run branch read only what an earlier call saved, so it writes nothing.
   if (ref !== null) {
-    const launchedSet = new Set(launched);
-    const reported = given === null ? run.prior?.reported ?? [] : [...new Set(run.members.filter((w) => !w.issues.some((n) => launchedSet.has(n))).map((w) => w.number))].sort(byNumber);
     // A launch saves no note, because the notes are read from the run branch again at each later call.
-    const record = { launched: known, reported, at: stampOf(now), done: run.saveDone, notes: given === null ? run.notes : [] };
+    const record = { launched: known, at: stampOf(now), done: run.saveDone, notes: given === null ? run.notes : [] };
     writeAtomic(path.join(run.folder, PROGRESS), `${JSON.stringify(record, null, 2)}\n`, StopError);
   }
   return result;
@@ -341,22 +335,19 @@ function pollWave(repo, config, runBranch, polls, now) {
   const run = readRun(repo, config, runBranch, ref);
   const { prior } = run;
   const launched = prior.launched ?? [];
-  const states = launchedOf(run, launched);
-  const watch = watchOf(runBranch, states);
-  if (polls === 1 && !watch) throw new StopError("no watcher is needed: fewer than 2 waves have launched issues left");
-  // A finished wave is reported only while another wave has launched issues left, because the end of `build` reports the last one. A wave held back by an issue that never folds is simply not finished, so a later wave still is.
-  const finished = states.filter((s) => s.mine.length > 0 && s.left.length === 0 && !prior.reported.includes(s.number));
-  const another = states.some((s) => s.left.length > 0);
-  if (finished.length === 0 || !another || now - Date.parse(prior.at) < QUIET_MS) return null;
+  const { left } = launchedIssues(run, launched);
+  const watch = watchOf(runBranch, left);
+  if (polls === 1 && !watch) throw new StopError("no watcher is needed: fewer than 2 launched issues are left");
+  // The saved done issues are those of the last board. A board needs a launched issue among the ones finished since then, and another one left, because the end of `build` reports the last one.
+  const saved = new Set(prior.done);
+  const finished = new Set(run.done.filter((n) => !saved.has(n)));
+  if (!launched.some((n) => finished.has(n)) || left.length === 0 || now - Date.parse(prior.at) < QUIET_MS) return null;
 
-  const reported = [...new Set([...prior.reported, ...finished.map((s) => s.number)])].sort(byNumber);
-  // The notes of the waves reported now: the notes of every issue of those waves, because a wave may hold an issue outside the launch.
-  const reportedNow = new Set(finished.map((s) => s.number));
-  const issues = new Set(run.members.filter((w) => reportedNow.has(w.number)).flatMap((w) => w.issues));
-  const lines = boardLines(run, launched, { repo, now, checkedOut: () => false, noteLines: updateNotes(run.notes, issues) });
-  // The write comes before the result is returned, so a failed write prints no lines and the next watcher does not report the same waves again. Every key but these is kept as read.
-  writeAtomic(path.join(run.folder, PROGRESS), `${JSON.stringify({ ...prior, reported, at: stampOf(now), done: run.saveDone, notes: run.notes }, null, 2)}\n`, StopError);
-  return { result: "wave", lines, watch };
+  const lines = boardLines(run, launched, { repo, now, checkedOut: () => false, noteLines: updateNotes(run.notes, finished) });
+  // The write comes before the result is returned, so a failed write prints no lines and the next watcher does not report the same issues again. `reported`, which an earlier version wrote, is dropped, and every other key is kept as read.
+  const { reported, ...kept } = prior;
+  writeAtomic(path.join(run.folder, PROGRESS), `${JSON.stringify({ ...kept, at: stampOf(now), done: run.saveDone, notes: run.notes }, null, 2)}\n`, StopError);
+  return { result: "board", lines, watch };
 }
 
 function wait(repo, config, args, deps) {
