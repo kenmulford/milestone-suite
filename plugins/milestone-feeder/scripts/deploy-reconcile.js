@@ -9,6 +9,7 @@ const {
   appliedLabels,
   closedWarning,
   createIssue,
+  crossRefs,
   ensureLabels,
   examiner,
   findTags,
@@ -23,6 +24,7 @@ const {
   readMilestones,
   resolveMilestone,
   rewriteTags,
+  withRepo,
   writeArgs,
   writeRecord,
 } = require("./lib/deploy-core.js");
@@ -96,41 +98,125 @@ function handChecksWarning(row, number) {
   return `reconcile: update posts no hand-check comment, so the hand checks of issue #${number} are not posted by this run: ${checks}\n`;
 }
 
+// `repo` is set for one repo of a plan with repo groups, and the line then names it.
+function milestoneOf(file, { plan, prior }, repo) {
+  const milestones = readMilestones();
+  // A null title matches no milestone, so only the recorded number and the plan's number can resolve: update never adopts by title.
+  const resolved = resolveMilestone({ ...plan, milestoneTitle: null }, prior, milestones, undefined);
+  if (resolved.milestone === null) {
+    const named = oneLine(fold(file));
+    const where = repo === undefined ? "" : ` in ${repo}`;
+    throw new DeployError(
+      3,
+      "",
+      `${RECONCILE_RED} No milestone resolves for ${named}${where}, and update never creates one. Run /milestone-feeder:create "${named}" first.\n`,
+    );
+  }
+  return resolved.milestone.number;
+}
+
+// An open issue of the milestone that no row holds is reported, except a filed bug.
+function straysOf(candidates, held, inspect) {
+  return candidates
+    .filter((c) => c.state === "open" && !held.has(c.number) && !labelNames(c).includes("bug"))
+    .map((c) => {
+      const seen = inspect(c);
+      return `${RECONCILE_RED} Issue #${c.number}${seen.outside ? "" : ` ${oneLine(seen.facts.title)}`}: open in the milestone, and the plan no longer holds it.`;
+    });
+}
+
+// A repo the record holds and the plan no longer lists has no rows, so each open issue of its recorded milestone is a stray. It is only read, and a failed read is one red line, because a removed repo may be gone or closed to this account and would otherwise end every later run. GitHub's names are case-insensitive, so a repo the record spells in another case is still listed.
+function removedRepoLines(record, repos) {
+  const listed = new Set(repos.map((u) => u.repo.toLowerCase()));
+  let out = "";
+  for (const [repo, entry] of Object.entries(record.repos)) {
+    if (listed.has(repo.toLowerCase()) || entry.milestone === null) continue;
+    let red;
+    try {
+      red = withRepo(repo, () => straysOf(readIssues(entry.milestone), new Set(), examiner(Object.create(null))));
+    } catch (err) {
+      if (!(err instanceof DeployError)) throw err;
+      red = [`${RECONCILE_RED} ${repo}: the plan no longer holds this repo, and its open issues cannot be read: ${oneLine(err.message)}`];
+    }
+    if (red.length > 0) out += `repo\t${repo}\n${red.map((l) => `${l}\n`).join("")}`;
+  }
+  return out;
+}
+
 function runReconcile(args) {
   const { positionals } = parseFlags(args, {});
   if (positionals.length !== 1 || positionals[0] === "") throw new DeployError(2, USAGE);
   const file = positionals[0];
-  const { plan, recordFile, prior, priorBody, parked, skipped, rows, planTags } = loadPlan(file);
+  const loaded = loadPlan(file, { repoGroups: true });
+  if (loaded.repos !== undefined) return reconcileRepos(file, loaded);
 
-  // Every read finishes before the first write.
-  const milestones = readMilestones();
-  // A null title matches no milestone, so only the recorded number and the plan's number can resolve: update never adopts by title.
-  const resolved = resolveMilestone({ ...plan, milestoneTitle: null }, prior, milestones, undefined);
-  if (resolved.milestone === null)
-    throw new DeployError(
-      3,
-      "",
-      `${RECONCILE_RED} No milestone resolves for ${oneLine(fold(file))}, and update never creates one. Run /milestone-feeder:create "${oneLine(fold(file))}" first.\n`,
-    );
-  const milestoneNumber = resolved.milestone.number;
+  const warnings = [];
+  const printed = reconcileUnit(loaded, {
+    milestoneNumber: milestoneOf(file, loaded),
+    bodies: bodyWriter(),
+    warnings,
+    save: (entry) => writeRecord(loaded.recordFile, entry),
+  });
+  process.stdout.write(printed);
+  process.stderr.write(warnings.join(""));
+  return 0;
+}
+
+// Each repo of a plan with repo groups is reconciled under its own scope, in `## Repos` order, and every milestone is resolved before the first write in any repo. A failure keeps what the earlier repos printed, because their writes already happened.
+function reconcileRepos(file, { plan, recordFile, record, repos }) {
+  const milestoneNumbers = repos.map((u) => withRepo(u.repo, () => milestoneOf(file, u, u.repo)));
+  const bodies = bodyWriter();
+  const warnings = [];
+  let out = "";
+  for (const [at, u] of repos.entries()) {
+    out += `repo\t${u.repo}\n`;
+    try {
+      out += withRepo(u.repo, () =>
+        reconcileUnit(u, {
+          milestoneNumber: milestoneNumbers[at],
+          bodies,
+          warnings,
+          cross: crossRefs(plan, repos.slice(0, at), record, u),
+          // Deploy keeps other keys of a repo's entry, so they are held here too, or an entry that holds one would read as changed.
+          kept: u.prior,
+          save: (entry) => {
+            record.repos[u.repo] = entry;
+            writeRecord(recordFile, record);
+          },
+        }),
+      );
+    } catch (err) {
+      if (err instanceof DeployError) {
+        err.out = `${out}${err.out}`;
+        err.warnings = warnings.join("");
+      }
+      throw err;
+    }
+  }
+  process.stdout.write(out + removedRepoLines(record, repos));
+  process.stderr.write(warnings.join(""));
+  return 0;
+}
+
+// One plan, or one repo of a plan, from its issue reads to its record entry. Answers the text to print and pushes its stderr lines onto `warnings`. `save` writes the record entry and `cross` holds the cross-repo references of a plan with repo groups.
+function reconcileUnit(unit, { milestoneNumber, bodies, warnings, save, kept = {}, cross = { keys: [], numbers: new Map() } }) {
+  const { plan, prior, priorBody, parked, skipped, rows, planTags } = unit;
+  const tags = new Set([...planTags, ...cross.keys]);
+
+  // Every read of this repo finishes before its first write.
   const candidates = readIssues(milestoneNumber);
   const inspect = examiner(Object.create(null));
   const matched = matchRows(rows, prior?.issues ?? {}, candidates, inspect);
   const toCreate = rows.filter((r) => !matched.has(r.tag));
   const missing = missingLabels(labelsOf(toCreate));
 
-  // A row the plan marks parked or dropped keeps its issue, so that number is held; an open issue no row holds is reported, except a filed bug.
+  // A row the plan marks parked or dropped keeps its issue, so that number is held.
   const held = new Set([...matched.values()].map((m) => m.candidate.number));
   for (const i of plan.issues) {
     const entry = priorEntryFor(i, prior?.issues ?? {});
     if ((parked.has(i.tag) || skipped.has(i.tag)) && entry !== undefined) held.add(entry.number);
   }
-  const strays = candidates
-    .filter((c) => c.state === "open" && !held.has(c.number) && !labelNames(c).includes("bug"))
-    .map((c) => {
-      const seen = inspect(c);
-      return `${RECONCILE_RED} Issue #${c.number}${seen.outside ? "" : ` ${oneLine(seen.facts.title)}`}: open in the milestone, and the plan no longer holds it.`;
-    });
+  const strays = straysOf(candidates, held, inspect);
 
   const entries = new Map(Object.entries(prior?.issues ?? {}).map(([tag, e]) => [tag, { number: e.number, body: e.body, title: e.title }]));
   const titleOf = new Map(rows.map((r) => [r.tag, r.title]));
@@ -147,9 +233,9 @@ function runReconcile(args) {
     return JSON.stringify({ ...next, issues }) === JSON.stringify(onDisk);
   };
   const persist = (clean) => {
-    const next = { milestone: milestoneNumber, clean, issues: Object.fromEntries(entries) };
+    const next = { ...kept, milestone: milestoneNumber, clean, issues: Object.fromEntries(entries) };
     if (unchanged(next)) return;
-    writeRecord(recordFile, next);
+    save(next);
     onDisk = next;
   };
   const midRun = () => persist(wrote ? false : (prior?.clean ?? false));
@@ -168,12 +254,10 @@ function runReconcile(args) {
     midRun();
   }
 
-  const numbers = new Map(rows.map((r) => [r.tag, entries.get(r.tag).number]));
-  const bodies = bodyWriter();
+  const numbers = new Map([...rows.map((r) => [r.tag, entries.get(r.tag).number]), ...cross.numbers]);
   const report = new Map();
   const holds = [];
   const conflicts = [];
-  const warnings = [];
   for (const row of rows) {
     const entry = entries.get(row.tag);
     const target = rewriteTags(row.body, numbers);
@@ -198,7 +282,7 @@ function runReconcile(args) {
     const live = facts.body;
     if (candidate.state === "closed") {
       report.set(row.tag, `${row.tag}\t${entry.number}\tclosed\n`);
-      warnings.push(closedWarning(entry.number, live, planTags));
+      warnings.push(closedWarning(entry.number, live, tags));
       continue;
     }
     warnings.push(handChecksWarning(row, entry.number));
@@ -242,16 +326,15 @@ function runReconcile(args) {
     }
   }
 
-  const remaining = holds.flatMap((h) => findTags(h.text, planTags).map((f) => `reconcile: plan tag ${f.tag} is left in ${h.where}, line ${f.line}\n`));
+  const remaining = holds.flatMap((h) => findTags(h.text, tags).map((f) => `reconcile: plan tag ${f.tag} is left in ${h.where}, line ${f.line}\n`));
   persist(remaining.length === 0);
   const listed = plan.issues.map((i) => {
     if (!parked.has(i.tag) && !skipped.has(i.tag)) return report.get(i.tag);
     const entry = priorEntryFor(i, prior?.issues ?? {});
     return `${i.tag}\t${entry === undefined ? "" : entry.number}\t${parked.has(i.tag) ? "parked" : "skipped"}\n`;
   });
-  process.stdout.write(listed.join("") + [...conflicts, ...strays].map((l) => `${l}\n`).join(""));
-  process.stderr.write(warnings.join("") + remaining.join(""));
-  return 0;
+  warnings.push(...remaining);
+  return listed.join("") + [...conflicts, ...strays].map((l) => `${l}\n`).join("");
 }
 
 module.exports = { runReconcile };

@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.5
+
+- Every `create` run on a cross-repo brief rewrites the parent card's description, because a repo card made on a later rerun never reached the repo table.
+- `update` reconciles each repo of a cross-repo plan and then runs `deploy.js parent`, because it refused a plan with repo groups and the parent issue must gain a sub-issue link for each new row.
+- `plan` no longer orders two issues because they edit the same file, because the driver resolves the conflict when an issue lands and the edge held an issue back when the other one parked or failed.
+- The architect folds small fixes that share a source file into one issue of at most six acceptance criteria, because one pull request that touches a file once is cheaper to build and review.
+- The architect and the issue author rate risk by the definition triage uses and no longer rate an unsure change `heavy`, because `heavy` had no definition in the feeder.
+
 ## 3.0.4
 
 - The `driver.schema.json` copy follows the contract, because the contract gained `unitTestRerunCmd`.

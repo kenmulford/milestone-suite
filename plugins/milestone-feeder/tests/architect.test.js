@@ -59,6 +59,44 @@ test("architect: keeps the nine carried rules, once each", () => {
   }
 });
 
+test("architect: the Fold rule joins small light fixes that share a source file, within six criteria, and Split allows it", () => {
+  const rules = sectionOf(agentText(), "Rules");
+  for (const clause of [
+    "small fixes whose `edits` share a source file become one candidate",
+    "A small fix is a `light` candidate that corrects what existing code does and adds no screen, type or file, so a `heavy` candidate, or one that adds any of those, is never folded this way.",
+    "Sharing only a test file, a string catalog or a doc folds nothing, because unrelated fixes meet in those files.",
+    "whose sketch lists each fix with its own acceptance criterion",
+    "The folded candidate holds at most six acceptance criteria, the bound of the Split rule, and fixes beyond it start another candidate.",
+    "except by the Fold rule, which lets one candidate hold several small fixes that share a source file",
+  ]) {
+    assert.ok(rules.includes(clause), `missing: ${clause}`);
+  }
+});
+
+test("architect: the Fold rule leaves a fix that a product gap blocks as its own candidate", () => {
+  const rule = agentText().split("\n").find((l) => l.startsWith("**Fold.**"));
+  const clause =
+    "A fix that a product gap blocks is not folded by this rule either and stays its own candidate, because a gap parks every candidate it blocks, so one undecided fix would hold back the decided ones.";
+  assert.ok(rule.includes(clause), rule);
+});
+
+test("architect: the Risk rule holds the triage reviewer's definition, the one-screen case and the unsure default", () => {
+  const rules = sectionOf(agentText(), "Rules");
+  for (const clause of [
+    "**Risk.** `risk` is `heavy` when the issue changes a shared contract, a guard or hook, or an irreversible state, or can lose data or expose private data, and `light` otherwise.",
+    "A candidate that changes only the text, color, spacing or layout of one screen is `light`.",
+    "When unsure whether a change meets the definition of `heavy`, return `light`, because the schema of the call requires a value.",
+  ]) {
+    assert.ok(rules.includes(clause), `missing: ${clause}`);
+  }
+});
+
+test("architect: the Edits rule ties the lists to the Fold rule and not to the build order", () => {
+  const rule = agentText().split("\n").find((l) => l.startsWith("**Edits.**"));
+  assert.ok(rule.includes("because the Fold rule reads these lists"), rule);
+  assert.ok(!/shared|build order/.test(rule), rule);
+});
+
 test("architect: the Hand checks rule holds once, with its carrier, its reasons and the explicit-request exception", () => {
   const text = agentText();
   assert.equal(text.split("**Hand checks.**").length - 1, 1, "**Hand checks.** appears once");

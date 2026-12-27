@@ -78,6 +78,13 @@ function factsRows(issue, { body = issue.body ?? "", author = issue.author ?? "k
   ];
 }
 
+// Single-repo stub rows, moved under one repo's path and GraphQL fields.
+function scoped(repo, rows) {
+  const [owner, name] = repo.split("/");
+  const swap = (a) => a.replace(API, `repos/${repo}/`).replace("owner={owner}", `owner=${owner}`).replace("repo={repo}", `repo=${name}`);
+  return rows.map((r) => ({ ...r, match: r.match.map(swap) }));
+}
+
 // One row per login, answering with that permission.
 const permissionRows = (perms) =>
   Object.entries(perms).map(([login, permission]) => ({
@@ -99,4 +106,5 @@ module.exports = {
   scratchConsumer,
   factsRows,
   permissionRows,
+  scoped,
 };

@@ -53,7 +53,7 @@ Return through the schema the caller passes and nothing else.
 
 - `blockers` holds entries of `type` (`contradiction`, `not-buildable`, `missing-criteria`, `undeclared-dependency` or `risky-design`), `description` (one line with its citation) and `toClear`. For a missing choice or behavior, `toClear` is the one question the record must answer, with no proposed answer. For any other entry, it is the one decision or artifact the record needs, written as an instruction, and two decisions are two entries. A clean issue returns `blockers` empty.
 - `dependsOn` holds issue numbers and is empty when none is found.
-- `risk` is `heavy` when the issue changes a shared contract, a guard or hook, or an irreversible state, and `light` otherwise.
+- `risk` is `heavy` when the issue changes a shared contract, a guard or hook, or an irreversible state, or can lose data or expose private data, and `light` otherwise.
 
 ## What you refuse
 

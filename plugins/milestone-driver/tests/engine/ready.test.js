@@ -714,6 +714,32 @@ test("a version commit that a hook refuses is a stop that leaves the files as th
   assert.equal(fs.existsSync(bodyPath(w)), false);
 });
 
+test("a version file that setTargets cannot put back is restored from HEAD, and one the restore leaves changed is named in the stop", async (t) => {
+  const rows = [
+    { name: "the restore works", hook: null, line: "version: Version.xcconfig: cannot be written", held: "1.3.0" },
+    { name: "the restore fails", hook: (command, args) => (command === "git" && args[0] === "restore" ? { status: 1, stdout: "", stderr: "" } : null), line: "version: Version.xcconfig: cannot be written; sample.json kept 1.3.1", held: "1.3.1" },
+  ];
+  for (const row of rows) {
+    await t.test(row.name, (s) => {
+      const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
+      settled(w);
+      writeRecord(w, recordOf("1.3.1"));
+      const before = sha(w);
+      const rename = fs.renameSync;
+      let onJson = 0;
+      // The second rename onto sample.json is its put-back.
+      s.mock.method(fs, "renameSync", (from, to) => {
+        if (path.basename(to) === "Version.xcconfig" || (path.basename(to) === "sample.json" && ++onJson > 1)) throw new Error("refused");
+        return rename(from, to);
+      });
+      assert.deepEqual(go(w, { rec: recorder(row.hook) }), stopOf(row.line));
+      assert.equal(sha(w), before);
+      assert.equal(filesOf(w, "sample.json"), sampleJson(row.held));
+      assert.equal(clean(w), row.hook === null);
+    });
+  }
+});
+
 test("a stamp that fails after the version commit leaves that commit, and the next call moves finish.json over it with no review asked for and no second commit", () => {
   const w = versioned({ json: "1.3.0", pattern: "1.3.0" });
   settled(w);

@@ -98,7 +98,7 @@ for (const w of [1, 4, 8]) {
   });
 }
 
-test("a free slot takes the lowest ready issue at once, and a fold that lands makes the next one ready", async () => {
+test("a free slot takes a ready issue at once, and a fold that lands makes the next one ready", async () => {
   let release;
   const slow = new Promise((resolve) => (release = resolve));
   const issues = [iss(1), iss(2), iss(3, [2]), iss(4)];
@@ -107,7 +107,7 @@ test("a free slot takes the lowest ready issue at once, and a fold that lands ma
     if (e.issue === 4) release();
     return ok(e.issue);
   });
-  assert.deepEqual(order(r), [1, 2, 3, 4]);
+  assert.deepEqual(order(r), [2, 1, 3, 4]);
   assert.deepEqual(r.seen[2].liveIssues, [1], "issue 3 starts while issue 1 is still live");
   assert.deepEqual(r.seen[3].liveIssues, [1], "issue 4 takes the next free slot while issue 1 is still live");
   assert.deepEqual(r.result.built, [1, 2, 3, 4]);
@@ -118,6 +118,28 @@ test("width 1 has exactly one call live and takes issues in ascending number", a
   assert.deepEqual(order(r), [1, 2, 3]);
   assert.equal(r.max(), 1);
 });
+
+test("a free slot takes the ready issue with the longest chain waiting on it, and a tie takes the lowest number", async () => {
+  const issues = [iss(1), iss(2), iss(3), iss(4, [3]), iss(5, [4]), iss(6, [2])];
+  const r = await go(base({ issues, config: width(1) }), (e) => ok(e.issue));
+  assert.deepEqual(order(r), [3, 2, 4, 1, 5, 6]);
+  assert.deepEqual(r.result.built, [1, 2, 3, 4, 5, 6]);
+});
+
+test("a chain adds nothing past an issue that an open issue outside the milestone holds", async () => {
+  const issues = [iss(1), iss(2), iss(3, [2, 9]), iss(4, [3]), iss(5), iss(6, [5])];
+  const r = await go(base({ issues, open: [9], config: width(1) }), (e) => ok(e.issue));
+  assert.deepEqual(order(r), [5, 1, 2, 6]);
+});
+
+for (const [end, result] of [["failed", refuse(1)], ["parked", ask(1, "Cause not found: x")]]) {
+  test(`a chain adds nothing past an issue behind a ${end} one`, async () => {
+    const issues = [iss(1), iss(2), iss(3), iss(4, [3]), iss(5, [1, 3]), iss(6, [5]), iss(7, [6]), iss(8, [2]), iss(9, [8])];
+    const r = await go(base({ issues, config: width(1) }), (e) => (e.issue === 1 ? result : ok(e.issue)));
+    assert.deepEqual(order(r), [1, 2, 3, 8, 4, 9]);
+    assert.deepEqual(r.result[end].map((row) => row.issue), [1]);
+  });
+}
 
 test("width: false is 1, true is the worker count from 1 to 8, else 4, and an absent parallel follows unitTestCmd", async () => {
   const cases = [
@@ -312,8 +334,8 @@ test("pending retries start lowest issue number first, whatever order their trie
 test("a first-pass issue that becomes ready takes a free slot before any pending retry, and no retry starts while 2 calls are live", async () => {
   const issues = [iss(1), iss(2), iss(3), iss(4, [2])];
   const r = await go(base({ issues, config: width(4) }), (e) => (e.issue === 1 && e.nth === 1 ? bad(1) : ok(e.issue)));
-  assert.deepEqual(order(r), [1, 2, 3, 4, 1]);
-  assert.deepEqual(r.seen.map((s) => s.liveAtStart), [1, 2, 3, 2, 2]);
+  assert.deepEqual(order(r), [2, 1, 3, 4, 1]);
+  assert.deepEqual(r.seen.map((s) => s.liveAtStart), [1, 2, 3, 3, 2]);
   assert.deepEqual(r.seen[4].liveIssues, [4], "the retry waits until issue 3 has returned");
   assert.deepEqual(r.result.built, [1, 2, 3, 4]);
 });
@@ -322,7 +344,7 @@ test("width 1 never has more than one call live, and its retries follow every re
   const issues = [iss(1), iss(2), iss(3, [2])];
   const r = await go(base({ issues, config: width(1) }), (e) => (e.issue === 1 && e.nth === 1 ? bad(1) : e.issue === 2 && e.nth === 1 ? bad(2) : ok(e.issue)));
   assert.equal(r.max(), 1);
-  assert.deepEqual(order(r), [1, 2, 1, 2, 3]);
+  assert.deepEqual(order(r), [2, 1, 1, 2, 3]);
   assert.deepEqual(r.result.built, [1, 2, 3]);
 });
 
@@ -602,7 +624,7 @@ test("an edge to a folded issue is satisfied even when it is open, and one to a 
   assert.equal(r.calls.filter((c) => c.fn === "log" && c.args[0] === "edge #2 to #9 cut: #9 is not open in this run").length, 1);
 });
 
-test("the inner edges of a cycle are cut once each and the cycle builds in ascending number, and an outside issue keeps its edge", async () => {
+test("the inner edges of a cycle are cut once each and the issues are ranked by the edges that remain, so an outside issue keeps its edge", async () => {
   const issues = [iss(1, [2]), iss(2, [3]), iss(3, [1, 5]), iss(4, [2]), iss(5)];
   const r = await go(base({ issues, config: width(1) }), (e) => ok(e.issue));
   assert.deepEqual(r.result.cuts, [
@@ -610,7 +632,7 @@ test("the inner edges of a cycle are cut once each and the cycle builds in ascen
     { issue: 2, dependsOn: 3, why: "cycle" },
     { issue: 3, dependsOn: 1, why: "cycle" },
   ]);
-  assert.deepEqual(order(r), [1, 2, 4, 5, 3]);
+  assert.deepEqual(order(r), [2, 5, 1, 3, 4]);
   assert.equal(r.calls.filter((c) => c.fn === "log" && String(c.args[0]).includes("cut")).length, 3);
 });
 

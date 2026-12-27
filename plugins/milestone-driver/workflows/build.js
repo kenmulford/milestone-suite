@@ -22,8 +22,10 @@
 //   cuts    [{ issue, dependsOn, why }], why is "closed" or "cycle"
 //   halted  null, or the red line of the null rule
 //
-// Calls: the width counts every live call, resolvers included, and a free slot takes the lowest ready issue at once.
-// Queues: the first pass takes every ready issue lowest number first, and a free slot goes to a ready first-pass issue before any pending retry.
+// Calls: the width counts every live call, resolvers included, and a free slot takes a ready issue at once.
+// Queues: a free slot goes to a ready first-pass issue before any pending retry. The first pass takes the ready issue with the longest chain of issues
+// waiting on it, so a long chain does not run alone at the end with slots empty, and a tie goes to the lowest number.
+// A chain counts only issues this run can still build.
 // A retry, which is a try 2 or 3, starts only when no first-pass issue is ready and fewer than 2 calls are live, which at width 1 means none.
 // Pending retries start lowest issue number first, so two retries can be live together.
 //
@@ -43,7 +45,7 @@ export const meta = {
   name: 'build',
   description: 'Build the issues of a run with one implementer each, at a fixed width, with three tries per issue',
   phases: [
-    { title: 'Build', detail: 'one implementer per issue, lowest ready number first' },
+    { title: 'Build', detail: 'one implementer per issue, longest waiting chain first' },
     { title: 'Resolve', detail: 'one blocker-resolver per issue that asks a question' },
   ],
 };
@@ -440,8 +442,33 @@ async function run() {
   }
 
   const ready = (s) => s.end === null && !s.running && [...s.deps].every((d) => byNumber.get(d).end === 'built');
+  // The issues that wait directly on each issue, by the edges the cuts left. Those hold no cycle, so a walk along them ends.
+  const waiters = new Map(states.map((s) => [s, []]));
+  for (const s of states) for (const d of s.deps) waiters.get(byNumber.get(d)).push(s);
+
+  // Ends change between picks, so each pick measures the chains again.
+  function chainLengths() {
+    const reachable = new Map();
+    // A held, parked or failed issue is never built, and neither is one that waits on it.
+    const canBuild = (s) => {
+      if (!reachable.has(s)) reachable.set(s, s.end === 'built' || (s.end === null && [...s.deps].every((d) => canBuild(byNumber.get(d)))));
+      return reachable.get(s);
+    };
+    const lengths = new Map();
+    const length = (s) => {
+      if (!lengths.has(s)) lengths.set(s, Math.max(0, ...waiters.get(s).filter(canBuild).map((w) => 1 + length(w))));
+      return lengths.get(s);
+    };
+    return length;
+  }
+
+  // states ascends by number and the sort is stable, so a tie goes to the lowest number.
+  function firstPick() {
+    const length = chainLengths();
+    return states.filter((s) => s.phase === 'first' && ready(s)).sort((x, y) => length(y) - length(x))[0];
+  }
   // The pump's own bound, live < width, is what keeps width 1 to one call.
-  const pick = () => states.find((s) => s.phase === 'first' && ready(s)) ?? (live < RETRY_LIVE ? states.find((s) => s.phase === 'retry' && ready(s)) : undefined);
+  const pick = () => firstPick() ?? (live < RETRY_LIVE ? states.find((s) => s.phase === 'retry' && ready(s)) : undefined);
 
   phase('Build');
   await new Promise((done, fail) => {
