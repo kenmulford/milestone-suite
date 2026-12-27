@@ -7,7 +7,7 @@ const path = require("node:path");
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { stubPool, skip } = require("../../../tests/helpers/gh.js");
 const { skillLines, readText, assertSkillFile, sectionOf, ascending } = require("../../../tests/helpers/skill-lines.js");
-const { API, TITLE, pages, write, isWrite, writesOf, scratchConsumer, factsRows, permissionRows } = require("./helpers/deploy-world.js");
+const { API, TITLE, pages, write, isWrite, writesOf, scratchConsumer, factsRows, permissionRows, scoped } = require("./helpers/deploy-world.js");
 
 const PLUGIN = path.join(__dirname, "..");
 const SCRIPT = path.join(PLUGIN, "scripts", "deploy.js");
@@ -29,18 +29,19 @@ const recordOf = (repo) => JSON.parse(fs.readFileSync(repo.recordFile, "utf8"));
 const record = (issues, over = {}) => ({ milestone: 7, clean: true, issues, ...over });
 const milestone = (number = 7, extra = {}) => ({ number, title: TITLE, state: "open", description: "", ...extra });
 
-// One gh stub table for a described world: milestone 7 holds `issues`, and every read the script makes is a row, so an unexpected call fails with exit 99.
+// One gh stub table for a described world: one milestone, 7 unless `number` names another, holds `issues`, and every read the script makes is a row, so an unexpected call fails with exit 99.
 function table(w = {}) {
   const rows = [];
   const issues = w.issues ?? [];
+  const number = w.number ?? 7;
   const created = (w.creates ?? []).filter(Number.isInteger);
   const perms = { ken: "write", stranger: "none" };
   rows.push({
     match: ["api", `${API}milestones?state=all&per_page=100`, "--paginate", "--slurp"],
-    stdout: pages(w.milestones ?? [milestone()]),
+    stdout: pages(w.milestones ?? [milestone(number)]),
   });
   rows.push({
-    match: ["api", `${API}issues?milestone=7&state=all&per_page=100`, "--paginate", "--slurp"],
+    match: ["api", `${API}issues?milestone=${number}&state=all&per_page=100`, "--paginate", "--slurp"],
     stdout: pages(
       issues.map((i) => ({
         number: i.number,
@@ -52,7 +53,7 @@ function table(w = {}) {
       })),
     ),
   });
-  rows.push({ match: ["api", `${API}milestones/7`], stdout: JSON.stringify({ number: 7, open_issues: issues.length, closed_issues: 0 }) });
+  rows.push({ match: ["api", `${API}milestones/${number}`], stdout: JSON.stringify({ number, open_issues: issues.length, closed_issues: 0 }) });
   for (const i of issues) rows.push(...factsRows(i));
   rows.push(...permissionRows(perms));
   rows.push({ match: ["api", `${API}labels?per_page=100`, "--paginate", "--slurp"], stdout: pages([]) });
@@ -527,6 +528,169 @@ test("reconcile sets the variable that stops Windows from running a git.exe or g
   const spawn = fs.readFileSync(path.join(path.dirname(SCRIPT), "lib", "spawn.js"), "utf8");
   assert.ok(spawn.includes('const NO_CWD_EXE = "NoDefaultCurrentDirectoryInExePath"'));
   assert.ok(spawn.includes('process.env[NO_CWD_EXE] = "1"'));
+});
+
+// ---- repo groups
+
+const RA = "o/a";
+const RB = "o/b";
+const PARENT = 900;
+const GROUP_ROWS = [
+  { tag: "#A", title: "First thing", repo: RA, body: "New one.\n" },
+  { tag: "#C", title: "Third thing", repo: RB, body: "New three.\n" },
+  { tag: "#D", title: "Fourth thing", repo: RB, labels: ["ui"], body: "After #C.\n\n## Dependencies\n\n- Depends on o/a#A - needs it.\n" },
+];
+const D_BODY = "After #21.\n\n## Dependencies\n\n- Depends on o/a#11 - needs it.\n";
+const GROUP_RECORD = {
+  repos: {
+    [RA]: { milestone: 7, clean: true, issues: { "#A": { number: 11, body: "Old one.\n", title: "First thing" } }, note: "kept" },
+    [RB]: { milestone: 3, clean: true, issues: { "#C": { number: 21, body: "Old three.\n", title: "Third thing" } } },
+  },
+  parent: PARENT,
+};
+const groupScratch = (groupRecord = GROUP_RECORD, rows = GROUP_ROWS) =>
+  scratchConsumer(rows, {
+    temp,
+    prefix: "reconcile-",
+    record: groupRecord,
+    pretty: true,
+    over: {
+      waves: "",
+      home: RA,
+      repos: [
+        { repo: RA, role: "app", waves: "- Wave 1: #A\n" },
+        { repo: RB, role: "service", waves: "- Wave 1: #C, #D\n" },
+      ],
+    },
+  });
+const groupTable = (a = {}, b = {}) => [...scoped(RA, table(a)), ...scoped(RB, table({ number: 3, ...b }))];
+const OLD_A = { issues: [{ number: 11, title: "First thing", body: "Old one.\n" }] };
+const OLD_B = { issues: [{ number: 21, title: "Third thing", body: "Old three.\n" }], creates: [31] };
+const NEW_A = { issues: [{ number: 11, title: "First thing", body: "New one.\n" }] };
+const NEW_B = { issues: [{ number: 21, title: "Third thing", body: "New three.\n" }, { number: 31, title: "Fourth thing", body: D_BODY }] };
+const writtenTo = (stub) => writesOf(stub).map((a) => (a[0] === "label" ? `label ${a.at(-1)}` : `${a[3]} ${a[1]}`));
+const reposOf = (text) => lines(text).filter((l) => l.startsWith("repo\t") || l.startsWith("#"));
+
+test("a two-repo plan is reconciled repo by repo, each gh call names its repo and a new row refers to the earlier repo's issue", { skip }, () => {
+  const repo = groupScratch();
+  const stub = newStub(groupTable(OLD_A, OLD_B));
+  const out = reconcile(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(reposOf(out.stdout), [`repo\t${RA}`, "#A\t11\tpatched", `repo\t${RB}`, "#C\t21\tpatched", "#D\t31\tcreated"]);
+  assert.ok(out.stdout.startsWith(`repo\t${RA}\n#A\t11\tpatched\n`), out.stdout);
+  assert.ok(out.stdout.includes("-Old three.\n+New three.\n"), out.stdout);
+  assert.equal(out.stderr, "");
+  assert.deepEqual(writtenTo(stub), [
+    `PATCH repos/${RA}/issues/11`,
+    `label ${RB}`,
+    `POST repos/${RB}/issues`,
+    `PATCH repos/${RB}/issues/21`,
+    `PATCH repos/${RB}/issues/31`,
+  ]);
+  for (const argv of stub.argv()) {
+    const named =
+      argv[0] !== "api"
+        ? argv.at(-2) === "--repo" && [RA, RB].includes(argv.at(-1))
+        : argv[1] === "graphql"
+          ? argv.includes("owner=o") && (argv.includes("repo=a") || argv.includes("repo=b"))
+          : argv[1].startsWith(`repos/${RA}/`) || argv[1].startsWith(`repos/${RB}/`);
+    assert.ok(named, JSON.stringify(argv));
+  }
+  const created = stub.calls().find((c) => c.argv[1] === `repos/${RB}/issues` && c.argv[3] === "POST");
+  assert.equal(JSON.parse(created.stdin).milestone, 3);
+  const patched = stub.calls().find((c) => c.argv[1] === `repos/${RB}/issues/31` && c.argv[3] === "PATCH");
+  // `#C` is a row of the same repo, so it takes the number that repo's record holds for it.
+  assert.deepEqual(JSON.parse(patched.stdin), { body: D_BODY });
+  assert.deepEqual(recordOf(repo), {
+    repos: {
+      [RA]: { milestone: 7, clean: true, issues: { "#A": { number: 11, body: "New one.\n", title: "First thing" } }, note: "kept" },
+      [RB]: {
+        milestone: 3,
+        clean: true,
+        issues: {
+          "#C": { number: 21, body: "New three.\n", title: "Third thing" },
+          "#D": { number: 31, body: D_BODY, title: "Fourth thing" },
+        },
+      },
+    },
+    parent: PARENT,
+  });
+});
+
+test("a rerun of a two-repo plan with nothing changed makes zero writes in every repo and on the parent issue", { skip }, () => {
+  const repo = groupScratch();
+  assert.equal(reconcile(newStub(groupTable(OLD_A, OLD_B)), repo).status, 0);
+  const before = fs.readFileSync(repo.recordFile, "utf8");
+  const stub = newStub(groupTable(NEW_A, NEW_B));
+  const out = reconcile(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, `repo\t${RA}\n#A\t11\tmatched\nrepo\t${RB}\n#C\t21\tmatched\n#D\t31\tmatched\n`);
+  assert.deepEqual(writesOf(stub), []);
+  assert.equal(fs.readFileSync(repo.recordFile, "utf8"), before);
+
+  const issue = { number: PARENT, state: "open", title: TITLE, user: { login: "ken" }, created_at: "2026-01-01T00:00:00Z" };
+  const subs = [`https://github.com/${RA}/issues/11`, `https://github.com/${RB}/issues/21`, `https://github.com/${RB}/issues/31`];
+  const parent = newStub(
+    scoped(RA, [
+      { match: ["api", `${API}issues?labels=md-cross-repo&state=all&per_page=100`, "--paginate", "--slurp"], stdout: pages([issue]) },
+      ...factsRows(issue, { body: `Test goal\n\n## Repos\n\n- ${RA}\n- ${RB}` }),
+      { match: ["api", `${API}issues/${PARENT}/sub_issues?per_page=100`, "--paginate", "--slurp"], stdout: pages(subs.map((html_url) => ({ html_url }))) },
+      ...permissionRows({ ken: "write" }),
+    ]),
+  );
+  const linked = parent.run(process.execPath, [SCRIPT, "parent", repo.planPath], { cwd: repo.dir });
+  assert.equal(linked.status, 0, linked.stdout + linked.stderr);
+  assert.deepEqual(parent.argv().filter((a) => isWrite(a) || a[0] === "issue"), []);
+  assert.equal(fs.readFileSync(repo.recordFile, "utf8"), before);
+});
+
+test("a repo with no milestone ends the run with exit 3 and the red line naming it, before any write in any repo", { skip }, () => {
+  for (const entry of [{ ...GROUP_RECORD.repos[RB], milestone: 9 }, undefined]) {
+    const repo = groupScratch({ repos: { [RA]: GROUP_RECORD.repos[RA], ...(entry && { [RB]: entry }) } });
+    const before = fs.readFileSync(repo.recordFile, "utf8");
+    const stub = newStub(groupTable(OLD_A, OLD_B));
+    const out = reconcile(stub, repo);
+    assert.equal(out.status, 3, out.stdout + out.stderr);
+    assert.equal(
+      out.stdout,
+      `${RED} No milestone resolves for ${repo.planPath} in ${RB}, and update never creates one. Run /milestone-feeder:create "${repo.planPath}" first.\n`,
+    );
+    assert.equal(out.stderr, "");
+    assert.deepEqual(writesOf(stub), []);
+    assert.equal(fs.readFileSync(repo.recordFile, "utf8"), before);
+  }
+});
+
+test("a failed write in the second repo exits 4 with the first repo's rows and warnings kept, and its record entry written", { skip }, () => {
+  const [first, ...others] = GROUP_ROWS;
+  const repo = groupScratch(GROUP_RECORD, [{ ...first, body: "New one.\n\n## Hand checks\n\n- Open it on a phone\n" }, ...others]);
+  const stub = newStub(groupTable(OLD_A, { ...OLD_B, patchFail: [21] }));
+  const out = reconcile(stub, repo);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+  assert.ok(out.stdout.startsWith(`repo\t${RA}\n#A\t11\tpatched\n`), out.stdout);
+  assert.ok(out.stdout.endsWith(`repo\t${RB}\n`), out.stdout);
+  assert.match(out.stderr, /hand checks of issue #11 are not posted/);
+  assert.match(out.stderr, /HTTP 500: refused/);
+  assert.equal(recordOf(repo).repos[RA].issues["#A"].body, "New one.\n");
+  assert.equal(recordOf(repo).repos[RB].issues["#C"].body, "Old three.\n");
+  assert.equal(recordOf(repo).parent, PARENT);
+});
+
+test("update runs deploy.js parent after reconcile for a plan with repo groups only, and the skill and README say so", () => {
+  const skill = skillLines(SKILL_FILE);
+  const step = skill.stepText("Reconcile");
+  ascending(step, ['deploy.js" reconcile "<plan file>"', 'deploy.js" parent "<plan file>"']);
+  assert.ok(step.includes("reconciles each repo of a plan with repo groups on its own, in `## Repos` order"));
+  assert.ok(step.includes("A plan without repo groups never runs it"));
+  const stops = sectionOf(readText(SKILL_FILE), "Stop rules");
+  assert.ok(stops.includes("The skill writes to GitHub only through `deploy.js reconcile` and `deploy.js parent`"));
+  assert.ok(stops.includes(`\`${RED} deploy parent exited <code>; fix what it printed and run /milestone-feeder:update "<plan file>" again\``));
+  const readme = sectionOf(readText(path.join(PLUGIN, "README.md")), "update");
+  assert.ok(readme.includes("reconciles each repo of a cross-repo plan on its own"), readme);
+  assert.ok(readme.includes("`deploy.js parent`"), readme);
+  const line = skill.stepLine((s) => s.includes('deploy.js" parent'), "the parent line", "Reconcile");
+  const out = skill.runLine(line, { "plan file": ".milestone-feeder/plan-none.md" }, { cwd: temp("update-parent-"), pluginRoot: PLUGIN });
+  assert.equal(out.status, 2, out.stdout + out.stderr);
 });
 
 test("the update SKILL.md is under 500 lines, has no disable-model-invocation key and puts the stop rules and the loop first", () => {

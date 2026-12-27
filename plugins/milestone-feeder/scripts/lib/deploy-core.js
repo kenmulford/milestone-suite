@@ -617,7 +617,7 @@ function planUnit(plan, sorted, prior, owns = () => true) {
   return { plan, prior, priorBody, parked, skipped, rows, planTags };
 }
 
-// A plan with repo groups is refused unless `context.repoGroups` is set, because only deploy writes each repo's own record entry; the repo values are checked before the first gh call, because they enter an API path and a command line.
+// A plan with repo groups is refused unless `context.repoGroups` is set, because only a caller that walks the repos and writes each one's own record entry can take it; the repo values are checked before the first gh call, because they enter an API path and a command line.
 function checkRepoGroups(file, plan, context) {
   if (context.repoGroups !== true) throw new DeployError(2, `deploy: ${fold(file)} has repo groups, and this command reads one repo's record`);
   const values = [...plan.repos.map((r) => r.repo), ...plan.issues.map((i) => i.repo)];
@@ -659,6 +659,19 @@ function loadPlan(file, context = {}) {
     return { repo: r.repo, ...planUnit(own, sorted, Object.hasOwn(stored.repos, r.repo) ? stored.repos[r.repo] : null, (row) => row.repo === r.repo) };
   });
   return { slug, plan, recordFile, record: stored, repos };
+}
+
+// The cross-repo references of one repo's rows: `keys` holds `<owner>/<name>#<tag>` and the bare tag for every built row of another repo, so a reference left in a text is found, and `numbers` the number the record of each earlier repo holds for its row, so a reference to a later repo or to a row with no number is left as written. The bare tag is only found, never rewritten, because `sortRows` already counts it as a dependency while the driver reads `#A` as no issue number. Read after the earlier repos are saved, because the record is that repo's own entry.
+function crossRefs(plan, earlier, record, unit) {
+  const keys = plan.issues
+    .filter((i) => i.repo !== unit.repo && !unit.parked.has(i.tag) && !unit.skipped.has(i.tag))
+    .flatMap((i) => [`${i.repo}${i.tag}`, i.tag]);
+  const numbers = new Map();
+  for (const e of earlier) {
+    const issues = Object.hasOwn(record.repos, e.repo) ? record.repos[e.repo].issues : {};
+    for (const row of e.rows) if (Object.hasOwn(issues, row.tag)) numbers.set(`${e.repo}${row.tag}`, issues[row.tag].number);
+  }
+  return { keys, numbers };
 }
 
 // The recorded number, then the number the plan reports, then the exact title over every milestone in every state; a number that names no milestone falls through.
@@ -779,6 +792,7 @@ module.exports = {
   checkConfig,
   checkRepoGroups,
   loadPlan,
+  crossRefs,
   resolveMilestone,
   isUndeployed,
 };

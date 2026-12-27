@@ -90,6 +90,8 @@ A brief that ends in a `## Repos` section also deploys the other repos, the pare
 
 `update` runs `deploy.js reconcile` with the body recorded at deploy time as the merge base. Only the live body changed: it keeps it. Only the plan changed: it prints the diff and patches. Both changed: a three-way merge, patched when clean, and on a conflict it keeps the live body and prints one 🔴 line with the diff. A changed brief is planned again in full first. It never closes, deletes, moves or reopens an issue, and an open issue the plan no longer holds gets one 🔴 line. A second run makes zero writes.
 
+`update` reconciles each repo of a cross-repo plan on its own, in `## Repos` order, against that repo's entry in the deploy record, and then runs `deploy.js parent`, so the parent issue's sub-issue links gain each new row and lose none. A repo with no milestone ends the run before any write. A plan without repo groups never runs `deploy.js parent`.
+
 ## remediate
 
 `remediate` reads the newest Triage comment and the Resolved comments after it, from accounts with write access only, and runs the `remediator` agent once. `check-remediation.js` checks the corrected body, and `deploy.js apply-body` writes it only when the live body is still the one the agent read. It adds no label and posts no comment, because the driver owns both. The last line is `remediate <n>: corrected`, `remediate <n>: needs-human <reason>` or `remediate <n>: refused <check>`. The deploy record keeps its base, so `update` keeps the fix.
