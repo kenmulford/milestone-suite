@@ -70,6 +70,12 @@ test("architect: the Risk rule holds the triage reviewer's definition, the one-s
   }
 });
 
+test("architect: the Edits rule ties the lists to the Fold rule and not to the build order", () => {
+  const rule = agentText().split("\n").find((l) => l.startsWith("**Edits.**"));
+  assert.ok(rule.includes("because the Fold rule reads these lists"), rule);
+  assert.ok(!/shared|build order/.test(rule), rule);
+});
+
 test("architect: the Hand checks rule holds once, with its carrier, its reasons and the explicit-request exception", () => {
   const text = agentText();
   assert.equal(text.split("**Hand checks.**").length - 1, 1, "**Hand checks.** appears once");
