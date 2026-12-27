@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.2.1
+
+- A free build slot goes to the ready issue with the longest chain of issues waiting on it, and a tie goes to the lowest number, because a long chain ran alone at the end of a build with slots empty.
+- Triage also rates an issue `heavy` when it can lose data or expose private data, because a `light` issue skips the failing-test-first step.
+- A version step that cannot put a version file back names each file that kept the new version, because the stop named only the write that failed first.
+- The Trello call table has a row for the `<p>trelloWriteCard` `update` call, because the driver and feeder copies of the table stay byte-equal.
+
 ## 3.2.0
 
 - With the new `driver.json` key `unitTestRerunCmd`, a fix of a red unit gate that changed documents alone reruns only the failed test files, because a one-line README fix reran the whole suite.

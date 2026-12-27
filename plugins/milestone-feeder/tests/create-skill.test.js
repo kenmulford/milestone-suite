@@ -784,6 +784,7 @@ test("parent-card.md takes <p> as trello.md does, calls only the tools of the ca
     "1. **Probe and find the list.**",
     "2. **Find the card.**",
     "`<p>trelloReadCard` `get`",
+    "`<p>trelloWriteCard` `update`",
     "3. **Resolve the marks.**",
     "`<p>trelloReadBoard` `list_labels`",
     "`<p>trelloWriteBoard` `create_label`",
@@ -819,11 +820,11 @@ test("every list action of parent-card.md pages to its end, and a card that star
   assert.ok(!/\b50\b/.test(text), "no page size of 50");
 });
 
-test("any failing step of parent-card.md prints one Trello line and ends the rest, except the attach_label call and the color refusal, and the deploy result and handoff stay as they were", () => {
+test("any failing step of parent-card.md prints one Trello line and ends the rest, except the attach_label call, the color refusal and the description rewrite, and the deploy result and handoff stay as they were", () => {
   const failure = sectionOf(parentCard(), "Failure");
   has(failure, "Any step that fails prints one line, `Trello: <step> skipped: <error>`, and the remaining steps do not run, because a Trello failure never changes the deploy result or the handoff, which stay as they were.");
   has(failure, "Trello stays optional and never a gate: every failure prints one line and the run goes on.");
-  has(failure, "Two failures do not end the remaining steps: the failed `attach_label` call of step 4, because the back-link is what stops a second card, and the color refusal of step 3, because the card is made without that label.");
+  has(failure, "Three failures do not end the remaining steps: the failed `attach_label` call of step 4, because the back-link is what stops a second card, the color refusal of step 3, because the card is made without that label, and the `Trello: description skipped: <error>` line of step 2, because step 6 needs only the URL of the card.");
   ascending(parentCard(), ["## Failure", "## Steps"]);
 });
 
@@ -858,6 +859,29 @@ test("step 2 compares the board.id of the back-linked card with the board ARI of
   const s2 = parentStep(2);
   has(s2, "The card counts only when its `board.id` equals the board ARI of step 1, and one that differs prints `Trello: card skipped: the back-linked card is not on board <boardId>` and the later steps do not run, because the card stays on the old board after `boardId` changes.");
   ascending(s2, ["`<p>trelloReadCard` `get`", "its `board.id` equals the board ARI of step 1", "A final line that is not a back-link"]);
+});
+
+test("step 2 rewrites the description of a card it found with the parent-card output through update, and a card step 4 made gets no update call", () => {
+  const s2 = parentStep(2);
+  const line = skill.spansOf(s2).find((s) => s.includes("parent-card \""));
+  assert.equal(line, 'node "<plugin root>/scripts/deploy.js" parent-card "<plan file>"');
+  has(s2, "A card that counts gets its description rewritten on every run");
+  has(s2, "on exit 0 call `<p>trelloWriteCard` `update` with the card's `id` as `cardId` and the stdout as `desc`, and no other field, because the name, list and labels are the board owner's after the card is made.");
+  has(s2, "A non-zero exit of the line, or a failed `update` call, prints `Trello: description skipped: <error>` and step 6 still runs.");
+  has(s2, "A card made in step 4 gets no `update` call, because `create` already set its description in the same run.");
+  ascending(s2, ["its `board.id` equals the board ARI of step 1", "`<p>trelloWriteCard` `update`", "Trello: description skipped: <error>", 'parent-card "<plan file>"']);
+  assert.equal(parentCard().split("`<p>trelloWriteCard` `update`").length - 1, 1, "one update call");
+
+  const row = readText(TOOLS_FILE).split("\n").find((l) => l.includes("`<p>trelloWriteCard` `update` |"));
+  assert.ok(row, "the update row");
+  assert.ok(row.includes("| `cardId`, `desc` |"), row);
+
+  const dir = temp("create-parent-update-line-");
+  plan(dir, "plan-a.md");
+  const out = skill.runLine(line, { "plugin root": PLUGIN, "plan file": ".milestone-feeder/plan-a.md" }, { cwd: dir });
+  assert.equal(out.status, 2, out.stdout + out.stderr);
+  assert.equal(out.stderr.split("\n").filter(Boolean).length, 1, out.stderr);
+  assert.equal(out.stdout, "");
 });
 
 test("step 3 reads the labels with list_labels, takes the one label of each repo name and stops on a name of more than one label", () => {
