@@ -59,6 +59,20 @@ test("architect: keeps the nine carried rules, once each", () => {
   }
 });
 
+test("architect: the Fold rule joins small light fixes that share a source file, within six criteria, and Split allows it", () => {
+  const rules = sectionOf(agentText(), "Rules");
+  for (const clause of [
+    "small fixes whose `edits` share a source file become one candidate",
+    "A small fix is a `light` candidate that corrects what existing code does and adds no screen, type or file, so a `heavy` candidate, or one that adds any of those, is never folded this way.",
+    "Sharing only a test file, a string catalog or a doc folds nothing, because unrelated fixes meet in those files.",
+    "whose sketch lists each fix with its own acceptance criterion",
+    "The folded candidate holds at most six acceptance criteria, the bound of the Split rule, and fixes beyond it start another candidate.",
+    "except by the Fold rule, which lets one candidate hold several small fixes that share a source file",
+  ]) {
+    assert.ok(rules.includes(clause), `missing: ${clause}`);
+  }
+});
+
 test("architect: the Risk rule holds the triage reviewer's definition, the one-screen case and the unsure default", () => {
   const rules = sectionOf(agentText(), "Rules");
   for (const clause of [
