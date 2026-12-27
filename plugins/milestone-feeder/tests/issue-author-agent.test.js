@@ -64,6 +64,17 @@ test("issue-author: keeps the five triage criteria, once each", () => {
   }
 });
 
+test("issue-author: risk has the triage reviewer's definition, and an unsure level gets no label", () => {
+  const text = agentText();
+  for (const clause of [
+    "`risk` is `heavy` when the issue changes a shared contract, a guard or hook, or an irreversible state, or can lose data or expose private data, and `light` otherwise.",
+    "When unsure whether a change meets the definition of `heavy`, return no risk label, so triage rates the issue.",
+  ]) {
+    assert.ok(text.includes(clause), `missing: ${clause}`);
+  }
+  assert.ok(!text.includes("defaults to heavy"));
+});
+
 test("issue-author: a ui body carries Platform source and Controls lines, with the passing forms", () => {
   const text = agentText();
   assert.ok(text.includes("`Platform source:`"));

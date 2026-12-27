@@ -235,7 +235,7 @@ test("both workflows are named as the allow rules name them, and each launch lis
     assert.ok(!author.includes(stale), `step 8 has no per-row ${stale}`);
   }
   assert.ok(author.includes("`candidates` holds every candidate once, parked ones included and the candidates that steps 6 and 10 add included"));
-  assert.ok(author.includes("`edges` holds every edge string once (the `depends_on` strings of `breakdown`, step 6 and step 7)"));
+  assert.ok(author.includes("`edges` holds every edge string once (the `depends_on` strings of `breakdown` and step 6)"));
   assert.ok(author.includes("`invariants` holds the `breakdown` list once"));
   assert.ok(author.includes("`tags` holds the candidates that are not parked"));
   const retry = skill.stepText("Retry the failures");
@@ -500,13 +500,14 @@ test("the render input sets slugSource to the milestone title, so a re-plan unde
   assert.ok(step.includes("`versionProvenance`, `slugSource`, `sourceBrief`"));
 });
 
-test("a row that reaches a parked row through a depends_on edge or a shared-file after edge is dropped", () => {
+test("a row that reaches a parked row through a depends_on edge is dropped", () => {
   const park = skill.stepText("Park");
   assert.ok(
     park.includes(
-      "The edges are the `depends_on` strings of `breakdown` and of step 6 and the shared-file `after` lines of step 7, walked nearest first in the order listed, because `deploy.js` skips every row whose `## Dependencies` lines reach a parked row",
+      "The edges are the `depends_on` strings of `breakdown` and of step 6, walked nearest first in the order listed, because `deploy.js` skips every row whose `## Dependencies` lines reach a parked row.",
     ),
   );
+  assert.ok(!park.includes("`after`"));
 });
 
 test("the run folder line prints the feeder folder of the repo", () => {
@@ -543,10 +544,11 @@ test("build-order.js runs on the candidates and edges, and the waves are its Wav
   assert.equal(out.status, 0, out.stderr);
   assert.equal(out.stdout, readText(path.join(fixture, "expected.stdout")));
   const step = skill.stepText("Order the build");
-  assert.ok(step.includes("`<first tag> depends_on <second tag> - <text after the dash>`"));
+  assert.ok(step.includes("Exit 0 prints `- Wave` lines, kept for `waves`."));
+  assert.ok(!step.includes("`after`"));
   assert.ok(step.includes("Write `<outDir>/order-input.json` with every candidate and every edge"));
   const waves = out.stdout.split("\n").filter((l) => l.startsWith("- Wave"));
-  assert.equal(waves.length, 4);
+  assert.equal(waves.length, 3);
 });
 
 test("the author step names the rows, the baseline status and the parks of its first run", () => {
@@ -577,7 +579,7 @@ test("the checker line, its edges file, its root and its exit codes", () => {
   for (const needle of [
     "`<root>` is `<repo root>` for a `ui` body that cites a design set inside the repo, because a dirty checkout's `<readRoot>` is an export that lacks the set, and `<readRoot>` otherwise",
     "`<tag>` has no leading `#`",
-    "the edges file holds one `#<tag>` per line for the second tag of each edge string of step 8 (the `depends_on` strings of `breakdown`, step 6 and step 7) whose first tag is the row's tag, and is empty when it has none",
+    "the edges file holds one `#<tag>` per line for the second tag of each edge string of step 8 (the `depends_on` strings of `breakdown` and step 6) whose first tag is the row's tag, and is empty when it has none",
     "`author` receives the same strings as the row's `edges`",
     '`--invariants "<outDir>/invariants-<tag>.json"` when the row has invariants',
     "`--surface ui` when its labels hold `ui`",
@@ -1086,7 +1088,7 @@ const BREAKDOWN_REPOS =
 const ALIGN_REPO =
   "- With `repos` kept, the new candidate has the `repo` of the first candidate, in tag order, whose `edits` hold the departure's `path`, or the home repo when none does, the `Grep` runs under that repo's `readRoot`, and its `depends_on` edges go only to candidates of that repo, because a departure `path` belongs to one repo's `readRoot`.";
 const ORDER_PER_REPO =
-  "With `repos` kept, run that line once per repo of `## Repos` in order, over that repo's candidates and the edge strings whose two tags are both that repo's, with `<outDir>/order-input-<name>.json` in place of `<outDir>/order-input.json`, because `build-order.js` exits 2 for an edge that names a tag absent from its candidates and two repos' `edits` paths would otherwise read as one shared file. Keep each `after` line as an edge string and each repo's `- Wave` lines for that repo's `waves`, and treat an exit other than 0 for any repo as the stop rule for an unhandled exit. A repo with no candidate gets no run.";
+  "With `repos` kept, run that line once per repo of `## Repos` in order, over that repo's candidates and the edge strings whose two tags are both that repo's, with `<outDir>/order-input-<name>.json` in place of `<outDir>/order-input.json`, because `build-order.js` exits 2 for an edge that names a tag absent from its candidates and one input would put two repos' rows in one Wave order. Keep each repo's `- Wave` lines for that repo's `waves`, and treat an exit other than 0 for any repo as the stop rule for an unhandled exit. A repo with no candidate gets no run.";
 const ORDER_LATER_REPO = `With \`repos\` kept, the run ends before any \`author\` call and writes no plan file when an edge string's first tag sits in an earlier repo of \`## Repos\` than its second tag, printing the one line \`${RED} <first tag> in <owner>/<name> depends on <second tag> in <owner>/<name>, which builds later in ## Repos.\`, because the repos build in \`## Repos\` order and the driver order cannot satisfy that edge.`;
 const AUTHOR_PER_REPO =
   "- With `repos` kept, run the workflow once per repo of `## Repos` that holds a candidate that is not parked, one run after the other in `## Repos` order, with that repo's `readRoot`, `nonNegotiables` and expanded `domainSkills` and `tags` limited to that repo's candidates that are not parked, while `candidates`, `edges`, `invariants`, `outDir`, `findings` and `answers` keep their single-repo meaning with every repo's candidates and edge strings in each call, because the workflow gives every other candidate as a sibling and an author reads a cross-repo target's `repo` there. A repo with no such candidate gets no `author` run.";
@@ -1160,7 +1162,7 @@ test("step 7 runs build-order.js once per repo on that repo's rows, and a later-
   const edges = ["#C depends_on #A - needs the endpoint"];
   const joined = run(mk(), { candidates: [...apiRows, ...appRows], edges });
   assert.equal(joined.status, 0, joined.stderr);
-  assert.ok(joined.stdout.includes("after"), "one input reads the two repos' paths as one shared file");
+  assert.ok(joined.stdout.startsWith("- Wave 1 (parallel): #A, #B\n"), "one input puts two repos' rows in one Wave order");
   const crossEdge = run(mk(), { candidates: appRows, edges });
   assert.equal(crossEdge.status, 2, "an edge that names a tag of another repo exits 2");
   assert.match(crossEdge.stderr, /absent from candidates: #A/);
@@ -1168,7 +1170,6 @@ test("step 7 runs build-order.js once per repo on that repo's rows, and a later-
   const app = run(mk(), { candidates: appRows, edges: [] });
   for (const out of [api, app]) {
     assert.equal(out.status, 0, out.stderr);
-    assert.ok(!out.stdout.includes("after"), "a repo's own input has no shared-file line across repos");
     assert.ok(out.stdout.split("\n").some((l) => l.startsWith("- Wave 1")));
   }
 });

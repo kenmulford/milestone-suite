@@ -274,12 +274,13 @@ function setTargets(repo, config, to) {
       written.push(t);
     }
   } catch (err) {
-    // A target that cannot be put back keeps its new value, and the stop that follows still names the write that failed first.
+    // A target that cannot be put back keeps its new value. The stop still names the write that failed first, and `kept` tells the caller which files it has to restore, because a call that throws returns no paths.
+    err.kept = [];
     for (const t of written.reverse()) {
       try {
         writeAtomic(t.file, t.bytes, t.mode, t.name);
       } catch {
-        // kept as written, see above
+        err.kept.push(t.name);
       }
     }
     throw err;

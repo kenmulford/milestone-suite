@@ -199,7 +199,7 @@ function checkBug(a) {
   return check({ ...a, candidates: [], tags: [], edges: [], invariants: [], findings: undefined });
 }
 
-// At most one risk label survives. When both come back the agent was not sure, and the driver defaults an unsure change to heavy.
+// At most one risk label survives, and heavy wins because light skips the driver's failing-test-first step.
 function labelsOf(given) {
   const out = given.includes('ui') ? ['ui'] : [];
   if (given.includes('risk:heavy')) out.push('risk:heavy');

@@ -12,7 +12,7 @@ const { parsePlan } = require("../scripts/plan-file.js");
 const { rewriteTags, findTags } = require("../scripts/deploy.js");
 const { renderManifest, normalize } = require("../scripts/roadmap.js");
 const {
-  API, TITLE, pages, write, isWrite, writesOf, bodyOf, callsTo, planText, scratchConsumer, factsRows, permissionRows,
+  API, TITLE, pages, write, isWrite, writesOf, bodyOf, callsTo, planText, scratchConsumer, factsRows, permissionRows, scoped,
 } = require("./helpers/deploy-world.js");
 
 const SCRIPT = path.join(__dirname, "..", "scripts", "deploy.js");
@@ -1406,12 +1406,6 @@ const groupOver = (over = {}) => ({
 });
 const groupScratch = (rows = GROUP_ROWS, { over, ...opts } = {}) => scratch(rows, { ...opts, over: groupOver(over) });
 
-// The single-repo stub rows of `table`, moved under one repo's path and GraphQL fields.
-function scoped(repo, rows) {
-  const [owner, name] = repo.split("/");
-  const swap = (a) => a.replace(API, `repos/${repo}/`).replace("owner={owner}", `owner=${owner}`).replace("repo={repo}", `repo=${name}`);
-  return rows.map((r) => ({ ...r, match: r.match.map(swap) }));
-}
 const groupTable = (a = {}, b = {}) => [...scoped(RA, table(a)), ...scoped(RB, table(b))];
 const wr = (repo, p, method) => ["api", `repos/${repo}/${p}`, "--method", method, "--input", "-"];
 const callsIn = (stub, repo, p, method) => stub.calls().filter((c) => JSON.stringify(c.argv) === JSON.stringify(wr(repo, p, method)));
@@ -1696,14 +1690,9 @@ test("a plan whose repo is outside <owner>/<name> exits 2 with one stderr line n
   assert.deepEqual(stub.calls(), []);
 });
 
-test("reconcile and a roadmap manifest that name a plan with repo groups exit 2 with one stderr line naming the plan file and no gh call", { skip }, () => {
+test("a roadmap manifest that names a plan with repo groups exits 2 with one stderr line naming the plan file and no gh call", { skip }, () => {
   const repo = groupScratch();
   const stub = newStub(groupTable());
-  const reconcile = stub.run(process.execPath, [SCRIPT, "reconcile", repo.planPath], { cwd: repo.dir });
-  assert.equal(reconcile.status, 2, reconcile.stdout + reconcile.stderr);
-  assert.equal(stderrLines(reconcile).length, 1, reconcile.stderr);
-  assert.ok(reconcile.stderr.includes("plan-test.md"), reconcile.stderr);
-
   const manifest = renderManifest(
     normalize({
       slug: "test",

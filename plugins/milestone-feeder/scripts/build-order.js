@@ -80,14 +80,13 @@ function buildOrder(data) {
   const { candidates, pairs } = validate(data);
   const tags = candidates.map((c) => c.tag).sort(byTag);
   const rank = new Map(tags.map((t, i) => [t, i]));
-  const edits = new Map(
-    candidates.map((c) => [c.tag, unique(c.edits ?? [])]),
-  );
   const deps = unique(pairs.map(([l, r]) => `${l}\n${r}`)).map((s) => s.split("\n"));
 
-  const first = layers(tags, predsOf(deps));
-  if (first.rem.length > 0) {
-    let cyc = first.rem;
+  // A shared `edits` path is no edge: the driver resolves the conflict when an issue lands, and an edge would hold this issue back whenever the other one parks or fails.
+  const preds = predsOf(deps);
+  const { rem, lvl } = layers(tags, preds);
+  if (rem.length > 0) {
+    let cyc = rem;
     for (;;) {
       const kept = cyc.filter((y) => deps.some(([l, r]) => r === y && cyc.includes(l)));
       if (kept.length === cyc.length) break;
@@ -96,28 +95,7 @@ function buildOrder(data) {
     throw new BuildOrderError(`build-order: cycle: ${cyc.join(", ")}`, 1);
   }
 
-  const direct = (a, b) =>
-    deps.some(([l, r]) => (l === a && r === b) || (l === b && r === a));
-  const shared = [];
-  for (let i = 0; i < tags.length; i++) {
-    for (let j = i + 1; j < tags.length; j++) {
-      const [a, b] = [tags[i], tags[j]];
-      const both = edits.get(a).filter((p) => edits.get(b).includes(p));
-      if (both.length === 0 || direct(a, b)) continue;
-      let aFirst = true;
-      if (first.lvl.get(a) !== first.lvl.get(b))
-        aFirst = first.lvl.get(a) < first.lvl.get(b);
-      else if (edits.get(a).length !== edits.get(b).length)
-        aFirst = edits.get(a).length < edits.get(b).length;
-      const [f, l] = aFirst ? [a, b] : [b, a];
-      shared.push({ f, l, p: edits.get(f).filter((p) => edits.get(l).includes(p)) });
-    }
-  }
-  shared.sort((x, y) => rank.get(x.l) - rank.get(y.l) || rank.get(x.f) - rank.get(y.f));
-
-  const preds = predsOf([...deps, ...shared.map(({ l, f }) => [l, f])]);
-  const { lvl } = layers(tags, preds);
-  const lines = shared.map(({ l, f, p }) => `${l} after ${f} - edits: ${p.join(", ")}`);
+  const lines = [];
   const maxLevel = Math.max(0, ...lvl.values());
   for (let k = 1; k <= maxLevel; k++) {
     const wave = tags.filter((t) => lvl.get(t) === k);

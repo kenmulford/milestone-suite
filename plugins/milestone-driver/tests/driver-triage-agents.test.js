@@ -17,7 +17,7 @@ const read = (file) => fs.readFileSync(file, "utf8");
 // A sentence-by-sentence test leaves most single-sentence edits green, so each file is pinned whole.
 // A change to one of these files fails its test until the new digest is recorded here.
 const DIGESTS = new Map([
-  [TRIAGE, "3d44040d9b8fc0a892072a5b398af483fdd7234601451db8c1060b95fc9a98ee"],
+  [TRIAGE, "e4c1a6b7600fe359d342ccd41ff0a3f6cca6d4c05fcbed6a936ad0591314b09b"],
   [RESOLVER, "d1cb40729a566725316a671f8ec54d7509f0221735cf978264aa96f666b9326b"],
 ]);
 
@@ -147,7 +147,7 @@ test("triage-reviewer returns blockers, dependencies and a risk, with finding ty
   for (const clause of [
     "`blockers`",
     "`dependsOn`",
-    "`risk`",
+    "`risk` is `heavy` when the issue changes a shared contract, a guard or hook, or an irreversible state, or can lose data or expose private data, and `light` otherwise.",
     "`toClear`",
     "`type` (`contradiction`, `not-buildable`, `missing-criteria`, `undeclared-dependency` or `risky-design`)",
     "A clean issue returns `blockers` empty.",

@@ -58,6 +58,7 @@ const {
   planSlug,
   checkRepoGroups,
   loadPlan,
+  crossRefs,
   resolveMilestone,
   isUndeployed,
 } = require("./lib/deploy-core.js");
@@ -217,19 +218,6 @@ function deployRepos(loaded, adopt, warnings) {
     if (done.remaining.length > 0) return { code: 4, out, err: warnings.join("") + done.remaining.join(""), adoptable: [], ids: new Map() };
   }
   return { code: 0, out: `${out}clean\n`, err: warnings.join(""), adoptable: [], ids: new Map() };
-}
-
-// The cross-repo references of one repo's rows: `keys` holds `<owner>/<name>#<tag>` and the bare tag for every built row of another repo, so a reference left in a text is found, and `numbers` the number the record of each earlier repo holds for its row, so a reference to a later repo or to a row with no number is left as written. The bare tag is only found, never rewritten, because `sortRows` already counts it as a dependency while the driver reads `#A` as no issue number. Read after the earlier repos are saved, because the record is that repo's own entry.
-function crossRefs(plan, earlier, record, unit) {
-  const keys = plan.issues
-    .filter((i) => i.repo !== unit.repo && !unit.parked.has(i.tag) && !unit.skipped.has(i.tag))
-    .flatMap((i) => [`${i.repo}${i.tag}`, i.tag]);
-  const numbers = new Map();
-  for (const e of earlier) {
-    const issues = Object.hasOwn(record.repos, e.repo) ? record.repos[e.repo].issues : {};
-    for (const row of e.rows) if (Object.hasOwn(issues, row.tag)) numbers.set(`${e.repo}${row.tag}`, issues[row.tag].number);
-  }
-  return { keys, numbers };
 }
 
 // One plan, or one repo of a plan, from its reads to its record entry. `save` writes the entry `{ milestone, clean, issues }`, `comment` answers the epic comment to post and `cache` holds the milestone list of the repo. `cross` holds the cross-repo references of a plan with repo groups.
@@ -518,9 +506,13 @@ function addSubIssue(parent, url, home) {
   if (!r.ok) throw new DeployError(4, `deploy: link ${url} to parent #${parent}: ${oneLine(r.problem)}`);
 }
 
-// Every read finishes before the first write. The record keeps `parent` as soon as the issue exists, so a failed link leaves a rerun that adds only the links it lacks, and a closed parent is never reopened or written.
+// Every read finishes before the first write. The record keeps `parent` as soon as the issue exists, so a failed link leaves a rerun that adds only the links it lacks, and a closed parent is never reopened or written. `--links-only` leaves the body of an existing parent unwritten, because `update` keeps what a person added on GitHub and the record holds no parent body to merge from.
 function runParent(args) {
-  const { positionals } = parseFlags(args, {});
+  const linksOnly = args.includes("--links-only");
+  const { positionals } = parseFlags(
+    args.filter((a) => a !== "--links-only"),
+    {},
+  );
   if (positionals.length < 1 || positionals.length > 2 || positionals[0] === "") throw new DeployError(2, USAGE);
   const [file, card] = positionals;
   if (card !== undefined && !CARD_URL.test(card)) throw new DeployError(2, `deploy: not a Trello card URL: ${oneLine(card)}`);
@@ -554,7 +546,7 @@ function runParent(args) {
       parent = found.number;
       status = "matched";
       const target = parentTarget(body, found.body, card);
-      if (norm(found.body) !== norm(target)) ghWrite(writeArgs(`issues/${parent}`, "PATCH"), { body: target }, `parent body (issue #${parent})`);
+      if (!linksOnly && norm(found.body) !== norm(target)) ghWrite(writeArgs(`issues/${parent}`, "PATCH"), { body: target }, `parent body (issue #${parent})`);
     }
     if (record.parent !== parent) {
       record.parent = parent;

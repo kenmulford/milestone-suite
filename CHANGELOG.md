@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Patch: build order, risk rating and cross-repo updates in driver 3.2.1 and feeder 3.0.5
+
+- version.js: name the target a failed put-back leaves changed (#297)
+- Rewrite the parent card description on every create run (#328)
+- Let update reconcile cross-repo plans (#329)
+- Stop making a shared file a build dependency in build-order.js (#439)
+- Give a free build slot to the issue with the longest chain waiting on it (#440)
+- Define risk in the feeder as the driver's triage does (#441)
+- Fold small fixes to the same source file into one issue (#442)
+
 ## Docs-only test reruns and Windows lock waits in driver 3.2.0
 
 - Rerun only the failed tests after a docs-only fix (#432)

@@ -76,24 +76,28 @@ test("an absent or null edits and edges read as empty lists", () => {
   assert.equal(res.status, 0);
 });
 
-test("a shared edit makes the later tag wait and lists the paths in edit order", () => {
+test("candidates that share a file and have no edge land in one wave with no after line", () => {
   const res = runInput({
     candidates: [
       { tag: "#A", edits: ["x.js", "y.js", "x.js"] },
       { tag: "#B", edits: ["y.js", "x.js"] },
+      { tag: "#C", edits: ["x.js"] },
     ],
     edges: [],
   });
   assert.equal(res.status, 0, res.stderr);
-  assert.equal(
-    res.stdout,
-    [
-      "#B after #A - edits: x.js, y.js",
-      "- Wave 1: #A",
-      "- Wave 2: #B (depends on #A)",
-      "",
-    ].join("\n"),
-  );
+  assert.equal(res.stdout, "- Wave 1 (parallel): #A, #B, #C\n");
+});
+
+test("an edge orders the build whether or not its two candidates share a file", () => {
+  for (const edits of [["x.js"], ["y.js"]]) {
+    const res = runInput({
+      candidates: [{ tag: "#A", edits: ["x.js"] }, { tag: "#B", edits }],
+      edges: ["#A depends_on #B - helper"],
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout, "- Wave 1: #B\n- Wave 2: #A (depends on #B)\n");
+  }
 });
 
 test("an edge reason is optional", () => {
