@@ -69,8 +69,8 @@ argument-hint: "[plan file]"
 
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" reconcile "<plan file>"`
 
-   When that output starts with a `repo` line, the plan has repo groups, so after exit 0 run the line below and print what it printed, because the parent issue must gain a sub-issue link for each new row. The script loses no link and keeps a Trello back-link that ends the parent body. A plan without repo groups never runs it, because it has no parent issue.
+   When that output starts with a `repo` line, the plan has repo groups, so after exit 0 run the line below and print what it printed, because the parent issue must gain a sub-issue link for each new row. The script loses no link, and `--links-only` leaves the body of an existing parent unwritten, so text a person added to it lives on. A plan without repo groups never runs it, because it has no parent issue.
 
-   `node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" parent "<plan file>"`
+   `node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" parent "<plan file>" --links-only`
 
    The last message holds the printed rows and `🔴` lines, then one `🔴` line per departure question the `plan` run left unanswered.

@@ -90,7 +90,7 @@ A brief that ends in a `## Repos` section also deploys the other repos, the pare
 
 `update` runs `deploy.js reconcile` with the body recorded at deploy time as the merge base. Only the live body changed: it keeps it. Only the plan changed: it prints the diff and patches. Both changed: a three-way merge, patched when clean, and on a conflict it keeps the live body and prints one 🔴 line with the diff. A changed brief is planned again in full first. It never closes, deletes, moves or reopens an issue, and an open issue the plan no longer holds gets one 🔴 line. A second run makes zero writes.
 
-`update` reconciles each repo of a cross-repo plan on its own, in `## Repos` order, against that repo's entry in the deploy record, and then runs `deploy.js parent`, so the parent issue's sub-issue links gain each new row and lose none. A repo with no milestone ends the run before any write. A plan without repo groups never runs `deploy.js parent`.
+`update` reconciles each repo of a cross-repo plan on its own, in `## Repos` order, against that repo's entry in the deploy record, and then runs `deploy.js parent` with `--links-only`, so the parent issue's sub-issue links gain each new row and lose none, and the body of an existing parent stays as it is. A repo with no milestone ends the run before any write. A plan without repo groups never runs `deploy.js parent`.
 
 ## remediate
 
@@ -145,7 +145,7 @@ An absent `feeder.json` or `designer.json` means defaults. An absent `driver.jso
 
 - Agents: `architect` and `roadmap-splitter` (opus), `issue-author` and `remediator` (sonnet).
 - Workflows: `breakdown` and `author`. Four agents run at once, a null result is retried once, and a failure is a returned row and never a throw.
-- `deploy.js`, the only writer to GitHub, with the subcommands `deploy` (and the flag `--adopt-milestone`), `pending`, `backlink` (and the flag `--repo`), `parent`, `parent-card`, `read-body`, `reconcile`, `file` and `apply-body`.
+- `deploy.js`, the only writer to GitHub, with the subcommands `deploy` (and the flag `--adopt-milestone`), `pending`, `backlink` (and the flag `--repo`), `parent` (and the flag `--links-only`), `parent-card`, `read-body`, `reconcile`, `file` and `apply-body`.
 - `plan-file.js` and `roadmap.js`, the only writers and readers of plan files and manifests.
 - `config.js`, `repos.js`, `build-order.js`, `check-issue-body.js`, `check-remediation.js` and `find-design-set.js`, which read, order and check.
 - `cost.js`, which stamps the start of a `plan` run and writes its cost record.

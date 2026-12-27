@@ -73,6 +73,13 @@ test("architect: the Fold rule joins small light fixes that share a source file,
   }
 });
 
+test("architect: the Fold rule leaves a fix that a product gap blocks as its own candidate", () => {
+  const rule = agentText().split("\n").find((l) => l.startsWith("**Fold.**"));
+  const clause =
+    "A fix that a product gap blocks is not folded by this rule either and stays its own candidate, because a gap parks every candidate it blocks, so one undecided fix would hold back the decided ones.";
+  assert.ok(rule.includes(clause), rule);
+});
+
 test("architect: the Risk rule holds the triage reviewer's definition, the one-screen case and the unsure default", () => {
   const rules = sectionOf(agentText(), "Rules");
   for (const clause of [

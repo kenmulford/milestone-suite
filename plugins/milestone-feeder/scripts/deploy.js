@@ -506,9 +506,13 @@ function addSubIssue(parent, url, home) {
   if (!r.ok) throw new DeployError(4, `deploy: link ${url} to parent #${parent}: ${oneLine(r.problem)}`);
 }
 
-// Every read finishes before the first write. The record keeps `parent` as soon as the issue exists, so a failed link leaves a rerun that adds only the links it lacks, and a closed parent is never reopened or written.
+// Every read finishes before the first write. The record keeps `parent` as soon as the issue exists, so a failed link leaves a rerun that adds only the links it lacks, and a closed parent is never reopened or written. `--links-only` leaves the body of an existing parent unwritten, because `update` keeps what a person added on GitHub and the record holds no parent body to merge from.
 function runParent(args) {
-  const { positionals } = parseFlags(args, {});
+  const linksOnly = args.includes("--links-only");
+  const { positionals } = parseFlags(
+    args.filter((a) => a !== "--links-only"),
+    {},
+  );
   if (positionals.length < 1 || positionals.length > 2 || positionals[0] === "") throw new DeployError(2, USAGE);
   const [file, card] = positionals;
   if (card !== undefined && !CARD_URL.test(card)) throw new DeployError(2, `deploy: not a Trello card URL: ${oneLine(card)}`);
@@ -542,7 +546,7 @@ function runParent(args) {
       parent = found.number;
       status = "matched";
       const target = parentTarget(body, found.body, card);
-      if (norm(found.body) !== norm(target)) ghWrite(writeArgs(`issues/${parent}`, "PATCH"), { body: target }, `parent body (issue #${parent})`);
+      if (!linksOnly && norm(found.body) !== norm(target)) ghWrite(writeArgs(`issues/${parent}`, "PATCH"), { body: target }, `parent body (issue #${parent})`);
     }
     if (record.parent !== parent) {
       record.parent = parent;

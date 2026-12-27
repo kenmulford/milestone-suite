@@ -548,20 +548,17 @@ const GROUP_RECORD = {
   },
   parent: PARENT,
 };
-const groupScratch = (groupRecord = GROUP_RECORD, rows = GROUP_ROWS) =>
+const GROUPS = [
+  { repo: RA, role: "app", waves: "- Wave 1: #A\n" },
+  { repo: RB, role: "service", waves: "- Wave 1: #C, #D\n" },
+];
+const groupScratch = (groupRecord = GROUP_RECORD, rows = GROUP_ROWS, repos = GROUPS) =>
   scratchConsumer(rows, {
     temp,
     prefix: "reconcile-",
     record: groupRecord,
     pretty: true,
-    over: {
-      waves: "",
-      home: RA,
-      repos: [
-        { repo: RA, role: "app", waves: "- Wave 1: #A\n" },
-        { repo: RB, role: "service", waves: "- Wave 1: #C, #D\n" },
-      ],
-    },
+    over: { waves: "", home: RA, repos },
   });
 const groupTable = (a = {}, b = {}) => [...scoped(RA, table(a)), ...scoped(RB, table({ number: 3, ...b }))];
 const OLD_A = { issues: [{ number: 11, title: "First thing", body: "Old one.\n" }] };
@@ -642,6 +639,52 @@ test("a rerun of a two-repo plan with nothing changed makes zero writes in every
   assert.equal(linked.status, 0, linked.stdout + linked.stderr);
   assert.deepEqual(parent.argv().filter((a) => isWrite(a) || a[0] === "issue"), []);
   assert.equal(fs.readFileSync(repo.recordFile, "utf8"), before);
+});
+
+test("each open issue of a repo the plan no longer lists gets one red line under that repo, with no write there", { skip }, () => {
+  const repo = groupScratch(GROUP_RECORD, [GROUP_ROWS[0]], [GROUPS[0]]);
+  const left = [...NEW_B.issues, { number: 40, title: "Closed thing", state: "closed" }, { number: 41, title: "Bug thing", labels: ["bug"] }];
+  const stub = newStub(groupTable(NEW_A, { issues: left }));
+  const out = reconcile(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  const stray = (n, title) => `${RED} Issue #${n} ${title}: open in the milestone, and the plan no longer holds it.\n`;
+  assert.equal(out.stdout, `repo\t${RA}\n#A\t11\tmatched\nrepo\t${RB}\n${stray(21, "Third thing")}${stray(31, "Fourth thing")}`);
+  assert.deepEqual(writesOf(stub), []);
+  assert.deepEqual(recordOf(repo).repos[RB], GROUP_RECORD.repos[RB]);
+
+  // A removed repo this account can no longer read must not end every later update.
+  const gone = reconcile(newStub(scoped(RA, table(NEW_A))), repo);
+  assert.equal(gone.status, 0, gone.stdout + gone.stderr);
+  const red = redLines(gone.stdout);
+  assert.equal(red.length, 1, gone.stdout);
+  assert.ok(red[0].startsWith(`${RED} ${RB}: the plan no longer holds this repo, and its open issues cannot be read: `), red[0]);
+
+  // GitHub's names are case-insensitive, so a repo the record spells in another case is still listed.
+  const cased = groupScratch({ repos: { [RA]: GROUP_RECORD.repos[RA], "O/A": GROUP_RECORD.repos[RA] } }, [GROUP_ROWS[0]], [GROUPS[0]]);
+  assert.equal(reconcile(newStub(scoped(RA, table(NEW_A))), cased).stdout, `repo\t${RA}\n#A\t11\tmatched\n`);
+});
+
+test("the parent line of update leaves a parent body a person edited and adds only the missing link", { skip }, () => {
+  const issues = (entries) => ({ milestone: 7, clean: true, issues: Object.fromEntries(entries.map(([tag, number]) => [tag, { number, body: "x\n" }])) });
+  const repo = groupScratch({ repos: { [RA]: issues([["#A", 11]]), [RB]: issues([["#C", 21], ["#D", 31]]) }, parent: PARENT });
+  const issue = { number: PARENT, state: "open", title: TITLE, user: { login: "ken" }, created_at: "2026-01-01T00:00:00Z" };
+  const urls = [`https://github.com/${RA}/issues/11`, `https://github.com/${RB}/issues/21`, `https://github.com/${RB}/issues/31`];
+  const stub = newStub(
+    scoped(RA, [
+      { match: ["api", `${API}issues?labels=md-cross-repo&state=all&per_page=100`, "--paginate", "--slurp"], stdout: pages([issue]) },
+      ...factsRows(issue, { body: `Test goal\n\n## Repos\n\n- ${RA}\n- ${RB}\n\nRollout: the service ships first.` }),
+      { match: ["api", `${API}issues/${PARENT}/sub_issues?per_page=100`, "--paginate", "--slurp"], stdout: pages(urls.slice(0, 2).map((html_url) => ({ html_url }))) },
+      { match: write(`issues/${PARENT}`, "PATCH"), stdout: "{}" },
+      { match: ["issue", "edit", String(PARENT), "--repo", RA, "--add-sub-issue", urls[2]], stdout: "" },
+      ...permissionRows({ ken: "write" }),
+    ]),
+  );
+  const line = skillLines(SKILL_FILE).stepLine((s) => s.includes('deploy.js" parent'), "the parent line", "Reconcile");
+  const flags = line.split('"<plan file>"')[1].trim().split(/\s+/).filter(Boolean);
+  const out = stub.run(process.execPath, [SCRIPT, "parent", repo.planPath, ...flags], { cwd: repo.dir });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(patchesOf(stub), []);
+  assert.deepEqual(stub.argv().filter((a) => a[0] === "issue"), [["issue", "edit", String(PARENT), "--repo", RA, "--add-sub-issue", urls[2]]]);
 });
 
 test("a repo with no milestone ends the run with exit 3 and the red line naming it, before any write in any repo", { skip }, () => {

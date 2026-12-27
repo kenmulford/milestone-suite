@@ -115,6 +115,34 @@ function milestoneOf(file, { plan, prior }, repo) {
   return resolved.milestone.number;
 }
 
+// An open issue of the milestone that no row holds is reported, except a filed bug.
+function straysOf(candidates, held, inspect) {
+  return candidates
+    .filter((c) => c.state === "open" && !held.has(c.number) && !labelNames(c).includes("bug"))
+    .map((c) => {
+      const seen = inspect(c);
+      return `${RECONCILE_RED} Issue #${c.number}${seen.outside ? "" : ` ${oneLine(seen.facts.title)}`}: open in the milestone, and the plan no longer holds it.`;
+    });
+}
+
+// A repo the record holds and the plan no longer lists has no rows, so each open issue of its recorded milestone is a stray. It is only read, and a failed read is one red line, because a removed repo may be gone or closed to this account and would otherwise end every later run. GitHub's names are case-insensitive, so a repo the record spells in another case is still listed.
+function removedRepoLines(record, repos) {
+  const listed = new Set(repos.map((u) => u.repo.toLowerCase()));
+  let out = "";
+  for (const [repo, entry] of Object.entries(record.repos)) {
+    if (listed.has(repo.toLowerCase()) || entry.milestone === null) continue;
+    let red;
+    try {
+      red = withRepo(repo, () => straysOf(readIssues(entry.milestone), new Set(), examiner(Object.create(null))));
+    } catch (err) {
+      if (!(err instanceof DeployError)) throw err;
+      red = [`${RECONCILE_RED} ${repo}: the plan no longer holds this repo, and its open issues cannot be read: ${oneLine(err.message)}`];
+    }
+    if (red.length > 0) out += `repo\t${repo}\n${red.map((l) => `${l}\n`).join("")}`;
+  }
+  return out;
+}
+
 function runReconcile(args) {
   const { positionals } = parseFlags(args, {});
   if (positionals.length !== 1 || positionals[0] === "") throw new DeployError(2, USAGE);
@@ -165,7 +193,7 @@ function reconcileRepos(file, { plan, recordFile, record, repos }) {
       throw err;
     }
   }
-  process.stdout.write(out);
+  process.stdout.write(out + removedRepoLines(record, repos));
   process.stderr.write(warnings.join(""));
   return 0;
 }
@@ -182,18 +210,13 @@ function reconcileUnit(unit, { milestoneNumber, bodies, warnings, save, kept = {
   const toCreate = rows.filter((r) => !matched.has(r.tag));
   const missing = missingLabels(labelsOf(toCreate));
 
-  // A row the plan marks parked or dropped keeps its issue, so that number is held; an open issue no row holds is reported, except a filed bug.
+  // A row the plan marks parked or dropped keeps its issue, so that number is held.
   const held = new Set([...matched.values()].map((m) => m.candidate.number));
   for (const i of plan.issues) {
     const entry = priorEntryFor(i, prior?.issues ?? {});
     if ((parked.has(i.tag) || skipped.has(i.tag)) && entry !== undefined) held.add(entry.number);
   }
-  const strays = candidates
-    .filter((c) => c.state === "open" && !held.has(c.number) && !labelNames(c).includes("bug"))
-    .map((c) => {
-      const seen = inspect(c);
-      return `${RECONCILE_RED} Issue #${c.number}${seen.outside ? "" : ` ${oneLine(seen.facts.title)}`}: open in the milestone, and the plan no longer holds it.`;
-    });
+  const strays = straysOf(candidates, held, inspect);
 
   const entries = new Map(Object.entries(prior?.issues ?? {}).map(([tag, e]) => [tag, { number: e.number, body: e.body, title: e.title }]));
   const titleOf = new Map(rows.map((r) => [r.tag, r.title]));
