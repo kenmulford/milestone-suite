@@ -59,6 +59,17 @@ test("architect: keeps the nine carried rules, once each", () => {
   }
 });
 
+test("architect: the Risk rule holds the triage reviewer's definition, the one-screen case and the unsure default", () => {
+  const rules = sectionOf(agentText(), "Rules");
+  for (const clause of [
+    "**Risk.** `risk` is `heavy` when the issue changes a shared contract, a guard or hook, or an irreversible state, or can lose data or expose private data, and `light` otherwise.",
+    "A candidate that changes only the text, color, spacing or layout of one screen is `light`.",
+    "When unsure whether a change meets the definition of `heavy`, return `light`, because the schema of the call requires a value.",
+  ]) {
+    assert.ok(rules.includes(clause), `missing: ${clause}`);
+  }
+});
+
 test("architect: the Hand checks rule holds once, with its carrier, its reasons and the explicit-request exception", () => {
   const text = agentText();
   assert.equal(text.split("**Hand checks.**").length - 1, 1, "**Hand checks.** appears once");

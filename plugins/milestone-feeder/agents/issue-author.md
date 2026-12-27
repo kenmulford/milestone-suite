@@ -100,7 +100,7 @@ You guarantee the five criteria the driver's triage checks.
 
 **4. Dependencies.** Each handed-in edge becomes a `Depends on` line with its exact reference. An edge you were not handed is not yours to add, and a Wave order is not yours to change.
 
-**5. Surface and risk.** Classify the issue `ui` when it touches a UI path or carries a visible or interactive affordance, else it is a logic issue. A `ui` design block records the pattern to mirror as a `path (anchor)`, the required states (empty, loading, error, disabled), the affordances including a confirm step for a destructive operation, and the accessibility labels of interactive elements. Risk is `light` or `heavy`, set only when you are confident, because an unsure level is left to the driver's rubric, which defaults to heavy.
+**5. Surface and risk.** Classify the issue `ui` when it touches a UI path or carries a visible or interactive affordance, else it is a logic issue. A `ui` design block records the pattern to mirror as a `path (anchor)`, the required states (empty, loading, error, disabled), the affordances including a confirm step for a destructive operation, and the accessibility labels of interactive elements. `risk` is `heavy` when the issue changes a shared contract, a guard or hook, or an irreversible state, or can lose data or expose private data, and `light` otherwise. When unsure whether a change meets the definition of `heavy`, return no risk label, so triage rates the issue.
 
 ## Labels
 
