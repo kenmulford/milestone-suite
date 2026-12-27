@@ -312,8 +312,15 @@ function setVersion(ctx, branch, folder, config) {
     if (typeof record.title === "string" && plan.title !== record.title && renameHeading(ctx.repo, record.title, plan.title)) paths.push("CHANGELOG.md");
   } catch (err) {
     if (!(err instanceof StopError)) throw err;
-    if (paths.length > 0) restore(ctx, paths);
-    return stop(`version: ${err.message}`);
+    const changed = [...paths, ...(err.kept ?? [])];
+    let left = [];
+    if (changed.length > 0) {
+      restore(ctx, changed);
+      // git prints a path normalized, and a key of versionFiles may be written as ./name.
+      const dirty = new Set(trackedChanges(ctx.repo));
+      left = changed.filter((f) => dirty.has(path.posix.normalize(f)));
+    }
+    return stop([`version: ${err.message}`, ...left.map((f) => `${f} kept ${plan.to}`)].join("; "));
   }
   if (paths.length > 0) {
     const refused = commitVersion(ctx, branch, paths, plan.to);

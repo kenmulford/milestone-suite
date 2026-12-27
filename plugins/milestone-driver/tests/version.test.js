@@ -618,9 +618,33 @@ test("a write that fails puts back the targets already written", () => {
   fs.mkdirSync(`${path.join(w.root, "b.json")}.${process.pid}.tmp`);
   assert.throws(
     () => set(w, "1.3.0"),
-    (err) => err instanceof StopError && err.message === "b.json: cannot be written",
+    (err) => err instanceof StopError && err.message === "b.json: cannot be written" && err.kept.length === 0,
   );
   assert.equal(read(w, "a.json").toString(), '{"version":"1.2.0"}\n');
+  assert.equal(read(w, "b.json").toString(), '{"version":"1.2.0"}\n');
+});
+
+test("a put-back that fails too leaves the error naming the first failed write and carrying the path that kept its new value", (t) => {
+  const w = world({ manifest: null, versionFiles: { "a.json": { json: ["/version"] }, "b.json": { json: ["/version"] } } });
+  put(w, "a.json", '{"version":"1.2.0"}\n');
+  put(w, "b.json", '{"version":"1.2.0"}\n');
+  const rename = fs.renameSync;
+  let onA = 0;
+  // The second rename onto a.json is its put-back.
+  t.mock.method(fs, "renameSync", (from, to) => {
+    if (path.basename(to) === "b.json" || (path.basename(to) === "a.json" && ++onA > 1)) throw new Error("refused");
+    return rename(from, to);
+  });
+  assert.throws(
+    () => set(w, "1.3.0"),
+    (err) => {
+      assert.ok(err instanceof StopError);
+      assert.equal(err.message, "b.json: cannot be written");
+      assert.deepEqual(err.kept, ["a.json"]);
+      return true;
+    },
+  );
+  assert.equal(read(w, "a.json").toString(), '{"version":"1.3.0"}\n');
   assert.equal(read(w, "b.json").toString(), '{"version":"1.2.0"}\n');
 });
 
