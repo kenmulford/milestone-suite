@@ -17,6 +17,7 @@ No hook and no setup skill. Setup is the bootstrapper's: `/milestone-bootstrappe
 | `/milestone-feeder:update [plan file]` | Reconciles a changed plan onto the issues `create` wrote, keeping every fix made on GitHub. |
 | `/milestone-feeder:remediate <n>` | Corrects one issue body against the driver's triage findings. The driver calls it. |
 | `/milestone-feeder:file <bug report> [--milestone <title>]` | Files one verified bug as one ready-to-build issue in an open milestone. |
+| `/milestone-feeder:adopt <milestone number or exact title>` | Plans the issues of a milestone made outside the suite, and writes the changes to those issues after you approve the plan file. |
 
 ## plan
 
@@ -92,6 +93,24 @@ A brief that ends in a `## Repos` section also deploys the other repos, the pare
 
 `update` reconciles each repo of a cross-repo plan on its own, in `## Repos` order, against that repo's entry in the deploy record, and then runs `deploy.js parent` with `--links-only`, so the parent issue's sub-issue links gain each new row and lose none, and the body of an existing parent stays as it is. A repo with no milestone ends the run before any write. A plan without repo groups never runs `deploy.js parent`.
 
+For a plan that adopts existing issues, `reconcile` refuses an unfinished adoption with one 🔴 line that names `/milestone-feeder:adopt <milestone number>`, because it would create duplicate issues. After a finished one it never creates an issue for a row that keeps a number, and a row that was parked at adoption gets its original body in one comment before its first write.
+
+## adopt
+
+`adopt` takes a milestone made outside the suite, by its number or exact title.
+
+**Read.** `deploy.js read-milestone` reads the milestone and its issues into one file in the run folder. An open issue that holds text from an account without write access is named on one 🔴 line and is not read. No matching milestone, more than one, or no open issue that can be planned ends the run with one line. A milestone with a clean deploy record ends with one line that names `/milestone-feeder:update`, so a second `adopt` of an adopted milestone stops there. An unfinished adoption is finished from its plan file with no new planning or review, because that plan was approved before the first write, and an unfinished record that `create` left ends with one line that names `/milestone-feeder:create`.
+
+**Review.** The open issues, with the closed ones as context, become the brief, and `adopt` plans them by the steps of `plan` under the milestone's own title. `adoption.js` gives each plan row an issue number and `keep`, `rewrite`, `split` or `new`, and a `keep` row holds the original title and body. The turn ends at one plan file with the summary lines, a `keep <k>, rewrite <r>, split <s>, new <n>` line and one 🔴 line per question. A run that reaches `breakdown` prints the cost line of the `## Cost record` section.
+
+**Split.** When the open issues span several releases, by the same test `plan` applies, `adopt` plans them through the roadmap split of `plan`. It shows the split and asks one question, Confirm or Decline, which a last line `Split answer: Confirm` of the argument answers ahead. A Decline writes nothing under `.milestone-feeder/`, and a split of one milestone plans and ends as above. The first milestone in build order keeps the existing milestone's title, and each later one gets its own. A milestone that fails ends the run. The turn ends at a review that holds `Roadmap file: <manifest>`, one `Plan file: <path>` line per milestone, the `keep`, `rewrite`, `split` and `new` counts, one line per issue, `#<n> stays in <title>` or `#<n> moves to <title>`, and one 🔴 line per question.
+
+**Approval.** Nothing is written on GitHub until you approve that plan file in a later answer, in an unattended run and with `autoHandoff` `auto` too. Changes you name are applied to the plan file and shown again, and a rejected plan writes nothing. Your approval covers the manifest and every plan file it names when the adoption is split.
+
+**Write.** `deploy.js adopt` writes the approved changes to the existing issues, creates the new ones and adds the Wave order to the milestone description. It never closes, deletes or reopens an issue. An outside issue and a closed issue are never written. A failed write prints what the script printed and asks you to run `adopt` again.
+
+**Hand-over.** After a write that succeeds, `adopt` names `/milestone-driver:solve-milestone "<title>"` with the exact milestone title and does not start it. A split write also creates the later milestones, moves their issues and makes the `md-epic` parent, and `adopt` then names `/milestone-driver:solve-issue <epic number>` in its place. It makes no Trello call, starts no `create` and runs no cross-repo step.
+
 ## remediate
 
 `remediate` reads the newest Triage comment and the Resolved comments after it, from accounts with write access only, and runs the `remediator` agent once. `check-remediation.js` checks the corrected body, and `deploy.js apply-body` writes it only when the live body is still the one the agent read. It adds no label and posts no comment, because the driver owns both. The last line is `remediate <n>: corrected`, `remediate <n>: needs-human <reason>` or `remediate <n>: refused <check>`. The deploy record keeps its base, so `update` keeps the fix.
@@ -139,15 +158,15 @@ The parent card's URL is the final line of the parent issue's body, which a reru
 | `testDestinations` | `driver.json` | Named places a test runs. `file` hands the author the names, and the driver reads the commands. |
 | `integrations.trello` | `driver.json` | `boardId`, `lists.queue` and `labels` of the Trello mirror. |
 
-An absent `feeder.json` or `designer.json` means defaults. An absent `driver.json` stops `plan`, `create`, `update` and `file` with one line naming `/milestone-bootstrapper:plan`.
+An absent `feeder.json` or `designer.json` means defaults. An absent `driver.json` stops `plan`, `create`, `update`, `file` and `adopt` with one line naming `/milestone-bootstrapper:plan`.
 
 ## What is in the plugin
 
 - Agents: `architect` and `roadmap-splitter` (opus), `issue-author` and `remediator` (sonnet).
 - Workflows: `breakdown` and `author`. Four agents run at once, a null result is retried once, and a failure is a returned row and never a throw.
-- `deploy.js`, the only writer to GitHub, with the subcommands `deploy` (and the flag `--adopt-milestone`), `pending`, `backlink` (and the flag `--repo`), `parent` (and the flag `--links-only`), `parent-card`, `read-body`, `reconcile`, `file` and `apply-body`.
+- `deploy.js`, the only writer to GitHub, with the subcommands `deploy` (and the flag `--adopt-milestone`), `pending`, `backlink` (and the flag `--repo`), `parent` (and the flag `--links-only`), `parent-card`, `read-body`, `reconcile`, `file`, `apply-body`, `read-milestone` and `adopt`.
 - `plan-file.js` and `roadmap.js`, the only writers and readers of plan files and manifests.
-- `config.js`, `repos.js`, `build-order.js`, `check-issue-body.js`, `check-remediation.js` and `find-design-set.js`, which read, order and check.
+- `config.js`, `repos.js`, `build-order.js`, `adoption.js`, `check-issue-body.js`, `check-remediation.js` and `find-design-set.js`, which read, order and check.
 - `cost.js`, which stamps the start of a `plan` run and writes its cost record.
 
 Plan files, manifests and deploy records stay in `.milestone-feeder/`. Scratch is `.milestone-config/.runtime/feeder/<run>/`.

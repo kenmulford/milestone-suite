@@ -3,9 +3,14 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
+const { labelsHold, listedBy, matchAdopted, matchesDigests, tooLong, firstWriteSpecs, awaitsFirstWrite, holdsTarget, patchIssue, writeIssue } = require("./deploy-adopt.js");
+const { readManifest } = require("./deploy-roadmap.js");
 const {
   DeployError,
   USAGE,
+  APPLIED,
+  RED,
+  stop,
   appliedLabels,
   closedWarning,
   createIssue,
@@ -14,12 +19,13 @@ const {
   examiner,
   findTags,
   ghWrite,
-  labelsOf,
+  labelNames,
   loadPlan,
   matchRows,
   missingLabels,
   parseFlags,
   priorEntryFor,
+  readablePlan,
   readIssues,
   readMilestones,
   resolveMilestone,
@@ -31,11 +37,10 @@ const {
 const { spawnTool } = require("./lib/spawn.js");
 const { normBody: norm, oneLine, foldPath: fold, isObject } = require("./lib/text.js");
 
-const RECONCILE_RED = "🔴";
 const withNewline = (text) => (text === "" || text.endsWith("\n") ? text : `${text}\n`);
 const sameBody = (a, b) => norm(a) === norm(b);
-const labelNames = (issue) =>
-  (Array.isArray(issue.labels) ? issue.labels : []).map((l) => (typeof l === "string" ? l : isObject(l) ? l.name : undefined));
+// A stray is only listed, so a label list of another shape reads as holding no `bug`, where `labelNames` would end the run.
+const isBug = (issue) => Array.isArray(issue.labels) && issue.labels.some((l) => (isObject(l) ? l.name : l) === "bug");
 
 // The one place reconcile starts git. The merge and the diff read files of the run folder only.
 const startGit = (args, cwd) => spawnTool("git", args, { cwd });
@@ -106,11 +111,7 @@ function milestoneOf(file, { plan, prior }, repo) {
   if (resolved.milestone === null) {
     const named = oneLine(fold(file));
     const where = repo === undefined ? "" : ` in ${repo}`;
-    throw new DeployError(
-      3,
-      "",
-      `${RECONCILE_RED} No milestone resolves for ${named}${where}, and update never creates one. Run /milestone-feeder:create "${named}" first.\n`,
-    );
+    throw stop(`No milestone resolves for ${named}${where}, and update never creates one. Run /milestone-feeder:create "${named}" first.`);
   }
   return resolved.milestone.number;
 }
@@ -118,10 +119,10 @@ function milestoneOf(file, { plan, prior }, repo) {
 // An open issue of the milestone that no row holds is reported, except a filed bug.
 function straysOf(candidates, held, inspect) {
   return candidates
-    .filter((c) => c.state === "open" && !held.has(c.number) && !labelNames(c).includes("bug"))
+    .filter((c) => c.state === "open" && !held.has(c.number) && !isBug(c))
     .map((c) => {
       const seen = inspect(c);
-      return `${RECONCILE_RED} Issue #${c.number}${seen.outside ? "" : ` ${oneLine(seen.facts.title)}`}: open in the milestone, and the plan no longer holds it.`;
+      return `${RED} Issue #${c.number}${seen.outside ? "" : ` ${oneLine(seen.facts.title)}`}: open in the milestone, and the plan no longer holds it.`;
     });
 }
 
@@ -136,7 +137,7 @@ function removedRepoLines(record, repos) {
       red = withRepo(repo, () => straysOf(readIssues(entry.milestone), new Set(), examiner(Object.create(null))));
     } catch (err) {
       if (!(err instanceof DeployError)) throw err;
-      red = [`${RECONCILE_RED} ${repo}: the plan no longer holds this repo, and its open issues cannot be read: ${oneLine(err.message)}`];
+      red = [`${RED} ${repo}: the plan no longer holds this repo, and its open issues cannot be read: ${oneLine(err.message)}`];
     }
     if (red.length > 0) out += `repo\t${repo}\n${red.map((l) => `${l}\n`).join("")}`;
   }
@@ -149,12 +150,19 @@ function runReconcile(args) {
   const file = positionals[0];
   const loaded = loadPlan(file, { repoGroups: true });
   if (loaded.repos !== undefined) return reconcileRepos(file, loaded);
+  // `adopted` and not `clean`, because an update saves `clean` false while it runs.
+  const { adoption } = loaded.plan;
+  if (adoption !== undefined && loaded.prior?.adopted !== true)
+    throw stop(
+      `The adoption of ${oneLine(fold(file))} is not finished, so update would create duplicate issues. Run /milestone-feeder:adopt ${adoption.milestoneNumber} first.`,
+    );
 
   const warnings = [];
   const printed = reconcileUnit(loaded, {
     milestoneNumber: milestoneOf(file, loaded),
     bodies: bodyWriter(),
     warnings,
+    kept: loaded.prior,
     save: (entry) => writeRecord(loaded.recordFile, entry),
   });
   process.stdout.write(printed);
@@ -198,6 +206,28 @@ function reconcileRepos(file, { plan, recordFile, record, repos }) {
   return 0;
 }
 
+// The issue numbers the adopted milestone's plans list on purpose with no row of this plan: its outside and unheld issues, and for the adopted milestone of a split everything the other plans list, because a row of theirs can still sit in it. Only that milestone's record names the manifest.
+function listedElsewhere(adoption, manifest, warnings) {
+  if (adoption === undefined) return [];
+  const own = [...adoption.outside, ...adoption.unheld.map((u) => u.number)];
+  if (typeof manifest !== "string") return own;
+  let milestones;
+  try {
+    ({ milestones } = readManifest(manifest));
+  } catch (err) {
+    if (!(err instanceof DeployError)) throw err;
+    warnings.push(`reconcile: ${oneLine(err.message)}, so an issue of another milestone of the split can be listed as one the plan no longer holds\n`);
+    return own;
+  }
+  const others = milestones.flatMap((m) => {
+    const section = readablePlan(m.planFile)?.adoption;
+    return section?.milestoneNumber === adoption.milestoneNumber ? listedBy(section) : [];
+  });
+  // This plan is one of the manifest's, and a row removed from it is still a stray.
+  const rowsHere = new Set(adoption.rows.map((r) => r.number));
+  return [...own, ...others.filter((n) => !rowsHere.has(n))];
+}
+
 // One plan, or one repo of a plan, from its issue reads to its record entry. Answers the text to print and pushes its stderr lines onto `warnings`. `save` writes the record entry and `cross` holds the cross-repo references of a plan with repo groups.
 function reconcileUnit(unit, { milestoneNumber, bodies, warnings, save, kept = {}, cross = { keys: [], numbers: new Map() } }) {
   const { plan, prior, priorBody, parked, skipped, rows, planTags } = unit;
@@ -205,23 +235,81 @@ function reconcileUnit(unit, { milestoneNumber, bodies, warnings, save, kept = {
 
   // Every read of this repo finishes before its first write.
   const candidates = readIssues(milestoneNumber);
-  const inspect = examiner(Object.create(null));
-  const matched = matchRows(rows, prior?.issues ?? {}, candidates, inspect);
-  const toCreate = rows.filter((r) => !matched.has(r.tag));
-  const missing = missingLabels(labelsOf(toCreate));
+  const permissions = Object.create(null);
+  const inspect = examiner(permissions);
+  const { adoption } = plan;
+  const specs = new Map((adoption?.rows ?? []).map((r) => [r.tag, r]));
+  // A row of a split adoption that was parked at adopt time is still in the adopted milestone. Only an issue nobody has touched is moved, so no other one is added.
+  const unmoved = new Set(Object.values(prior?.issues ?? {}).flatMap((e) => (e.unmoved === true ? [e.number] : [])));
+  const away = rows.filter((r) => {
+    const number = specs.get(r.tag)?.number ?? null;
+    return unmoved.has(number) && !candidates.some((c) => c.number === number);
+  });
+  const movers = new Set();
+  if (away.length > 0) {
+    const there = readIssues(adoption.milestoneNumber);
+    for (const row of away) {
+      const spec = specs.get(row.tag);
+      const candidate = there.find((c) => c.number === spec.number);
+      if (candidate === undefined || candidate.state !== "open") continue;
+      const seen = inspect(candidate);
+      if (seen.outside || !matchesDigests(spec, seen.facts, candidate)) continue;
+      candidates.push(candidate);
+      movers.add(row.tag);
+    }
+  }
+  const matched =
+    adoption === undefined
+      ? matchRows(rows, prior?.issues ?? {}, candidates, inspect)
+      : matchAdopted(rows, adoption, prior?.issues ?? {}, candidates, inspect);
+  // An adopted issue is the team's own, so a row that holds its number is never created again, whatever became of the issue.
+  const absent = new Map(
+    rows.flatMap((r) => {
+      const number = specs.get(r.tag)?.number ?? null;
+      return matched.has(r.tag) || number === null ? [] : [[r.tag, number]];
+    }),
+  );
+  const toCreate = rows.filter((r) => !matched.has(r.tag) && !absent.has(r.tag));
+  // The numbers of the kept rows that had no write at adopt time.
+  const due = new Set(Object.values(prior?.issues ?? {}).flatMap((e) => (e.due === true ? [e.number] : [])));
+  const writeSpecs = firstWriteSpecs(rows, specs, matched);
+  const firstWrites = new Set(
+    rows
+      .filter((r) => {
+        const found = matched.get(r.tag);
+        if (found === undefined || found.candidate.state !== "open") return false;
+        if (movers.has(r.tag)) return true;
+        const { number } = found.candidate;
+        return awaitsFirstWrite(writeSpecs.get(r.tag), due.has(number), priorBody(r.tag, number), found.facts, found.candidate);
+      })
+      .map((r) => r.tag),
+  );
+  const missing = missingLabels(
+    APPLIED.filter(
+      (name) => toCreate.some((r) => appliedLabels(r).includes(name)) || [...firstWrites].some((tag) => writeSpecs.get(tag).add.includes(name)),
+    ),
+  );
 
   // A row the plan marks parked or dropped keeps its issue, so that number is held.
-  const held = new Set([...matched.values()].map((m) => m.candidate.number));
+  const held = new Set([
+    ...[...matched.values()].map((m) => m.candidate.number),
+    ...absent.values(),
+    ...listedElsewhere(adoption, prior?.manifest, warnings),
+  ]);
   for (const i of plan.issues) {
     const entry = priorEntryFor(i, prior?.issues ?? {});
     if ((parked.has(i.tag) || skipped.has(i.tag)) && entry !== undefined) held.add(entry.number);
   }
   const strays = straysOf(candidates, held, inspect);
 
-  const entries = new Map(Object.entries(prior?.issues ?? {}).map(([tag, e]) => [tag, { number: e.number, body: e.body, title: e.title }]));
+  // The mark of an issue still to be moved or labelled stays until its write, or a run that stops first would lose it.
+  const mark = (moveDue, labelsDue) => ({ ...(moveDue ? { unmoved: true } : {}), ...(labelsDue ? { due: true } : {}) });
+  const entries = new Map(
+    Object.entries(prior?.issues ?? {}).map(([tag, e]) => [tag, { number: e.number, body: e.body, title: e.title, ...mark(e.unmoved === true, e.due === true) }]),
+  );
   const titleOf = new Map(rows.map((r) => [r.tag, r.title]));
   for (const [tag, { candidate }] of matched) {
-    entries.set(tag, { number: candidate.number, body: priorBody(tag, candidate.number), title: titleOf.get(tag) });
+    entries.set(tag, { number: candidate.number, body: priorBody(tag, candidate.number), title: titleOf.get(tag), ...mark(movers.has(tag), due.has(candidate.number)) });
   }
   // The record file is written only when its content changes, so a run with nothing to do leaves it as it was. A title added to an entry that had none is no change by itself, because that entry matched without one; a changed title is.
   let wrote = false;
@@ -254,11 +342,18 @@ function reconcileUnit(unit, { milestoneNumber, bodies, warnings, save, kept = {
     midRun();
   }
 
-  const numbers = new Map([...rows.map((r) => [r.tag, entries.get(r.tag).number]), ...cross.numbers]);
+  const numbers = new Map([...rows.map((r) => [r.tag, absent.get(r.tag) ?? entries.get(r.tag).number]), ...cross.numbers]);
   const report = new Map();
   const holds = [];
   const conflicts = [];
   for (const row of rows) {
+    const gone = absent.get(row.tag);
+    if (gone !== undefined) {
+      const why = candidates.some((c) => c.number === gone) ? "holds text from an account without write access" : "is no longer in the milestone";
+      report.set(row.tag, `${row.tag}\t${gone}\tkept\n`);
+      conflicts.push(`${RED} ${row.tag} (issue #${gone}): the adopted issue ${why}, so update neither writes it nor creates another.`);
+      continue;
+    }
     const entry = entries.get(row.tag);
     const target = rewriteTags(row.body, numbers);
     const where = `issue #${entry.number}`;
@@ -294,7 +389,28 @@ function reconcileUnit(unit, { milestoneNumber, bodies, warnings, save, kept = {
       done("patched", target, diff);
     };
     const base = entry.body;
-    if (sameBody(live, target)) {
+    const spec = writeSpecs.get(row.tag);
+    const moves = movers.has(row.tag);
+    const held = firstWrites.has(row.tag) && holdsTarget(spec, row, facts, candidate, target);
+    // Labels that already hold leave nothing due.
+    if (spec !== undefined && labelsHold(labelNames(candidate), spec)) delete entry.due;
+    if (firstWrites.has(row.tag) && !held && tooLong(spec, facts)) {
+      report.set(row.tag, `${row.tag}\t${entry.number}\tkept\n`);
+      conflicts.push(`${RED} ${row.tag} (${where}): its original body is too long for one comment, so update does not write it. Make the change on GitHub.`);
+    } else if (firstWrites.has(row.tag) && (moves || !held)) {
+      // A kept row's body is never written, so it has no diff and a tag in it is not the run's to clear.
+      const keeps = spec.action === "keep";
+      const diff = keeps || sameBody(live, target) ? "" : diffOf(bodies({ "live.md": live, "plan.md": target }));
+      const milestone = moves ? milestoneNumber : undefined;
+      if (held) patchIssue(entry.number, {}, milestone, row.tag);
+      else writeIssue({ spec, row, facts, candidate, target, permissions, milestone });
+      wrote = true;
+      entry.body = target;
+      delete entry.unmoved;
+      delete entry.due;
+      midRun();
+      done("patched", keeps ? "" : target, diff);
+    } else if (sameBody(live, target)) {
       entry.body = target;
       midRun();
       done("matched", target);
@@ -315,7 +431,7 @@ function reconcileUnit(unit, { milestoneNumber, bodies, warnings, save, kept = {
       const dir = bodies({ "live.md": live, "base.md": base, "plan.md": target });
       const merged = mergeOf(dir);
       if (merged === null) {
-        conflicts.push(`${RECONCILE_RED} ${row.tag} (${where}): the same line changed on GitHub and in the plan, so the live body is unchanged. Make the two agree.`);
+        conflicts.push(`${RED} ${row.tag} (${where}): the same line changed on GitHub and in the plan, so the live body is unchanged. Make the two agree.`);
         done("conflict", live, diffOf(dir));
       } else {
         if (!sameBody(merged, live)) patch(merged);

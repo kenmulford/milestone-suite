@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { tempPool } = require("../../../tests/helpers/temp.js");
+const { tempPool, withTmp } = require("../../../tests/helpers/temp.js");
 
 const SCRIPTS = path.join(__dirname, "..", "scripts");
 const temp = tempPool();
@@ -209,6 +209,36 @@ test("deploy.js starts gh with no repo-locating GIT_ variable, and keeps GIT_CON
   const left = JSON.parse(fs.readFileSync(seen, "utf8"));
   assert.deepEqual(left.filter((k) => ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"].includes(k)), []);
   assert.ok(left.includes("GIT_CONFIG_COUNT") && left.includes("GIT_SSH_COMMAND"), left.join());
+});
+
+test("spawnTool gives an input over 65536 bytes to the child as a file, byte for byte, and leaves no temporary folder", () => {
+  const { spawnTool } = require(path.join(SCRIPTS, "lib", "spawn.js"));
+  const child = "const fs = require('node:fs'); process.stderr.write(String(fs.fstatSync(0).isFile())); process.stdout.write(fs.readFileSync(0)); process.exitCode = 3;";
+  const holder = temp("spawn-input-");
+  // Fewer than 65536 characters, and more than 65536 bytes.
+  const long = "é".repeat(32769);
+  for (const [input, isFile] of [[long, true], ["x".repeat(65536), false]]) {
+    const r = withTmp(holder, () => spawnTool(process.execPath, ["-e", child], { input }));
+    assert.equal(r.stdout, input);
+    assert.deepEqual([r.ok, r.status, r.stderr], [false, 3, String(isFile)]);
+    assert.deepEqual(fs.readdirSync(holder), []);
+  }
+
+  const absent = withTmp(holder, () => spawnTool(path.join(holder, "no-such-command"), [], { input: long }));
+  assert.deepEqual([absent.ok, absent.status, absent.stdout, absent.stderr], [false, null, "", ""]);
+  assert.match(absent.problem, /ENOENT/);
+  assert.deepEqual(fs.readdirSync(holder), []);
+});
+
+test("spawnTool starts no child when the file for a long input cannot be made", () => {
+  const { spawnTool } = require(path.join(SCRIPTS, "lib", "spawn.js"));
+  const dir = temp("spawn-input-");
+  const marker = path.join(dir, "started");
+  const child = `require('node:fs').writeFileSync(${JSON.stringify(marker)}, '')`;
+  const r = withTmp(path.join(dir, "missing"), () => spawnTool(process.execPath, ["-e", child], { input: "x".repeat(65537) }));
+  assert.deepEqual([r.ok, r.status, r.stdout, r.stderr], [false, null, "", ""]);
+  assert.match(r.problem, /ENOENT/);
+  assert.equal(fs.existsSync(marker), false);
 });
 
 test("spawnTool returns stdout raw, so a lone CR survives", () => {

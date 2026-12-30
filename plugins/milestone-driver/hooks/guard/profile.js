@@ -1,10 +1,13 @@
 "use strict";
 
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const EXIT_PROFILE = 3;
+// Node's spawnSync can hang on macOS when `input` is above this many bytes (measured on Node 26.15.0), so a longer input reaches the child as a file.
+const INPUT_LIMIT = 65536;
 
 // Release branches and the like are listed as globs, and a `*` spans `/` as it does in a git refspec.
 const DENYLIST = [
@@ -58,17 +61,44 @@ function gitEnv({ hook = false } = {}, base = process.env, platform = process.pl
   return env;
 }
 
+// `input` is a string, a Buffer or undefined. `call` gets the spawn options that feed the child and starts it. When the file cannot be made, no child starts and the answer has the shape of a failed spawn.
+function withInput(input, call) {
+  if (input === undefined) return call({});
+  if (Buffer.byteLength(input) <= INPUT_LIMIT) return call({ input });
+  let dir;
+  let fd;
+  try {
+    try {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), "driver-input-"));
+      const file = path.join(dir, "input");
+      fs.writeFileSync(file, input, { mode: 0o600 });
+      fd = fs.openSync(file, "r");
+    } catch (error) {
+      return { error, status: null, stdout: "", stderr: "" };
+    }
+    return call({ stdio: [fd, "pipe", "pipe"] });
+  } finally {
+    // A failed removal must not replace the result of a child that has already run.
+    try {
+      if (fd !== undefined) fs.closeSync(fd);
+      if (dir !== undefined) fs.rmSync(dir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
 // The one place the plugin starts git. Windows would otherwise run a git.exe that the checkout holds.
 function runGit(dir, args, { hook = false, input } = {}) {
   process.env.NoDefaultCurrentDirectoryInExePath = "1";
-  return spawnSync("git", args, {
-    cwd: dir,
-    env: gitEnv({ hook }),
-    encoding: "utf8",
-    input,
-    maxBuffer: Infinity,
-    windowsHide: true,
-  });
+  return withInput(input, (feed) =>
+    spawnSync("git", args, {
+      cwd: dir,
+      env: gitEnv({ hook }),
+      encoding: "utf8",
+      ...feed,
+      maxBuffer: Infinity,
+      windowsHide: true,
+    }),
+  );
 }
 
 const succeeded = (r) => !r.error && r.status === 0;
@@ -176,4 +206,4 @@ function unjudgedText(subject, profile) {
   return `milestone-driver: ${subject} could not be judged.${profile ? ` ${boundaryText(profile)}` : ""}`;
 }
 
-module.exports = { readProfile, isDenied, denyText, boundaryText, unjudgedText, runGit, showBranch, gitEnv, trimEol };
+module.exports = { readProfile, isDenied, denyText, boundaryText, unjudgedText, runGit, showBranch, gitEnv, trimEol, withInput };

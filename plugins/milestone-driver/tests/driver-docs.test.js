@@ -202,17 +202,22 @@ test("README states auto mode with its reason, resume, epics and the process che
   has(text, "The process check is `due` or `current` and never gates a run.");
 });
 
-test("README names the six hooks", () => {
+test("README names the seven hooks", () => {
   const text = readme();
   for (const hook of [
     "git pre-push hook",
     "`gh` shim",
     "GitHub MCP guard",
     "source-edit guard",
+    "device-test guard",
     "PermissionRequest guard",
     "SessionStart hook",
   ])
     has(text, hook);
+  has(
+    sectionOf(text, "Known limits"),
+    "## Known limits\n\nThe guards read argv and resolved refs, except the device-test guard, which reads the text of a Bash command, so some forms are out of their reach.\n",
+  );
 });
 
 test("README lists the first known limits whole", () => {

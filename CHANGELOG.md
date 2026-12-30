@@ -5,6 +5,22 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Adopt an outside milestone in feeder 3.1.0 and driver 3.2.2
+
+- Read an existing milestone and its issues into the run folder with deploy.js (#446)
+- Teach the feeder's agents to keep an adopted issue's number and intent (#447)
+- Carry adopted issues through the breakdown and author workflows (#448)
+- Map every adopted issue to a plan row and stop when one is missing (#449)
+- Show each adopted issue's change in the plan file and keep create away from it (#450)
+- Write an approved adoption to its issues with deploy.js adopt (#451)
+- Add the adopt skill for an existing milestone (#452)
+- Write an adopted milestone that was split into an epic (#453)
+- Send an oversized adopted milestone through the feeder's own split (#454)
+- Refuse hand-run device and end-to-end tests by the implementer (#455)
+- Tell the implementer how to go on after a refused device test (#456)
+- Name the whole skill chain in the edit denial and the session text (#457)
+- Release feeder 3.1.0 and driver 3.2.2 (#458)
+
 ## Patch: build order, risk rating and cross-repo updates in driver 3.2.1 and feeder 3.0.5
 
 - version.js: name the target a failed put-back leaves changed (#297)

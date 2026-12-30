@@ -17,7 +17,7 @@ const { PLUGIN } = support;
 const ROWS = path.join(PLUGIN, "tests", "data", "force-subagent.cases.tsv");
 const POSIX = { skip: process.platform === "win32" && "needs a POSIX shell, a mode bit, a link or a directory descriptor" };
 const REASON =
-  "milestone-driver: edits to source are blocked outside the implementer. Dispatch the milestone-driver:implementer agent to make this change.";
+  "milestone-driver: edits to source are blocked outside the implementer. Run /milestone-driver:solve-issue for an issue and /milestone-driver:solve-milestone for a milestone. Outside a running skill, launch the milestone-driver:implementer agent directly only for a small fix the user asked for in chat.";
 const IMPLEMENTER = "milestone-driver:implementer";
 
 const PROFILE = { integrationBranch: "develop", protectedBranch: "main", sourceGlobs: ["plugins/**", "tests/**", "*.md"] };

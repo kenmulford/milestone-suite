@@ -3,8 +3,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { hasWriteAccess } = require("../contracts/outside.js");
-const { runRoadmapDeploy, deployEntry: deployRoadmapEntry, pendingRoadmaps } = require("./deploy-roadmap.js");
+const { runRoadmapDeploy, runRoadmapAdopt, deployEntry: deployRoadmapEntry, pendingRoadmaps } = require("./deploy-roadmap.js");
 const { runReconcile } = require("./deploy-reconcile.js");
+const { runAdopt, adoptionSteps } = require("./deploy-adopt.js");
+const { runReadMilestone } = require("./deploy-read-milestone.js");
 const {
   DeployError,
   USAGE,
@@ -13,13 +15,22 @@ const {
   PLAN_NAME,
   APPLIED,
   POSITIVE_INT,
+  HEX64,
+  NO_QUESTION,
   LINK_CAP,
   QUERY,
   BUG_LABEL,
   CROSS_REPO_LABEL,
   sha256,
+  RED,
+  readFeederDir,
+  planNames,
+  settleRow,
   parseFlags,
   nonEmpty,
+  readTextFile,
+  readTitle,
+  writerComments,
   withRepo,
   gh,
   ghWrite,
@@ -60,12 +71,11 @@ const {
   loadPlan,
   crossRefs,
   resolveMilestone,
+  refuseAdoption,
   isUndeployed,
 } = require("./lib/deploy-core.js");
 const { spawnTool } = require("./lib/spawn.js");
-const { stripBom, normBody: norm, CARD_URL, CONTROL, oneLine, foldPath: fold, isObject, isRepoName, readText } = require("./lib/text.js");
-
-const NO_QUESTION = "no question recorded";
+const { normBody: norm, CARD_URL, oneLine, foldPath: fold, isObject, isRepoName } = require("./lib/text.js");
 
 // ---- parked and skipped rows
 
@@ -149,10 +159,11 @@ function deployPlan(file, adopt, context = {}) {
 const deployEntry = (entry, context) => deployRoadmapEntry(entry, context, deployPlan);
 
 const redLinesOf = (plan, parked, slug) =>
-  plan.issues.filter((i) => parked.has(i.tag)).map((i) => `🔴 ${i.tag} ${oneLine(i.title)}: ${questionFor(i.tag, slug)}`);
+  plan.issues.filter((i) => parked.has(i.tag)).map((i) => `${RED} ${i.tag} ${oneLine(i.title)}: ${questionFor(i.tag, slug)}`);
 
 function deployRun(file, adopt, context, warnings) {
   const loaded = loadPlan(file, context);
+  refuseAdoption(file, loaded.plan);
   if (loaded.repos !== undefined) return deployRepos(loaded, adopt, warnings);
   const { slug, plan, recordFile, parked } = loaded;
   const redLines = redLinesOf(plan, parked, slug);
@@ -281,27 +292,13 @@ function deployUnit(unit, { adopt, warnings, permissions, redLines, cache, comme
   const holds = [];
   for (const row of rows) {
     const entry = entries.get(row.tag);
-    const target = rewriteTags(row.body, numbers);
     const made = createdTags.has(row.tag);
     const live = made ? row.body : matched.get(row.tag).facts.body;
-    const where = `issue #${entry.number}`;
-    if (!made && matched.get(row.tag).candidate.state === "closed") {
-      status.set(row.tag, "closed");
-      warnings.push(closedWarning(entry.number, live, tags));
-    } else if (norm(live) === norm(target)) {
-      entry.body = target;
-      status.set(row.tag, made ? "created" : "matched");
-      holds.push({ where, text: target });
-    } else if ((entry.body !== null && norm(live) === norm(entry.body)) || norm(live) === norm(row.body)) {
-      ghWrite(writeArgs(`issues/${entry.number}`, "PATCH"), { body: target }, row.tag);
-      entry.body = target;
-      persist();
-      status.set(row.tag, made ? "created" : "matched");
-      holds.push({ where, text: target });
-    } else {
-      status.set(row.tag, "kept");
-      holds.push({ where, text: live });
-    }
+    const closed = !made && matched.get(row.tag).candidate.state === "closed";
+    const settled = settleRow({ row, entry, live, closed, made, numbers, persist });
+    status.set(row.tag, settled.status);
+    if (closed) warnings.push(closedWarning(entry.number, live, tags));
+    else holds.push(settled.hold);
   }
 
   const description = targetDescription(plan.waves, numbers, liveDescription);
@@ -345,11 +342,7 @@ function runReadBody(args) {
     throw new DeployError(2, `deploy: cannot write ${fold(positionals[1])}`);
   }
   if (commentsFile !== undefined) {
-    // The same read that judged the issue: `permissions` holds one answer for every comment author, and a deleted account has no login.
-    const kept = facts.comments
-      .filter((c) => c.author !== null && hasWriteAccess(permissions[c.author]))
-      .map((c) => ({ login: c.author, createdAt: c.createdAt, body: c.body }))
-      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    const kept = writerComments(facts.comments, permissions);
     try {
       fs.writeFileSync(commentsFile, `${JSON.stringify(kept, null, 2)}\n`, "utf8");
     } catch {
@@ -369,8 +362,6 @@ function runReadBody(args) {
 }
 
 // ---- apply-body
-
-const HEX64 = /^[0-9a-fA-F]{64}$/;
 
 function parseApplyArgs(args) {
   const { flags, positionals } = parseFlags(args, { "--expect": { test: (v) => HEX64.test(v) } });
@@ -412,16 +403,9 @@ function runPending(args) {
   const { positionals } = parseFlags(args, {});
   if (positionals.length !== 0) throw new DeployError(2, USAGE);
   const dir = path.join(process.cwd(), FEEDER_DIR);
-  let entries;
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch (err) {
-    if (err.code === "ENOENT") return 0;
-    throw new DeployError(2, `deploy: cannot read ${FEEDER_DIR}`);
-  }
-  const names = entries.filter((e) => e.isFile() && PLAN_NAME.test(e.name)).map((e) => e.name).sort();
+  const entries = readFeederDir();
   const roadmaps = pendingRoadmaps(dir, entries);
-  const open = names.filter((name) => !roadmaps.named.has(name) && isUndeployed(dir, name, PLAN_NAME.exec(name)[1]));
+  const open = planNames(entries).filter((name) => !roadmaps.named.has(name) && isUndeployed(dir, name, PLAN_NAME.exec(name)[1]));
   process.stdout.write([...open, ...roadmaps.open].sort().map((name) => `${FEEDER_DIR}/${name}\n`).join(""));
   return 0;
 }
@@ -637,22 +621,6 @@ function parseFileArgs(args) {
   };
 }
 
-function readTextFile(file) {
-  try {
-    return stripBom(readText(file));
-  } catch {
-    throw new DeployError(2, `deploy: cannot read ${fold(file)}`);
-  }
-}
-
-// A text editor adds one final line end, so one LF or CRLF is the file's own; anything else that breaks the line is not a title.
-function readTitle(file) {
-  const title = readTextFile(file).replace(/\r?\n$/, "");
-  if (title.trim() === "") throw new DeployError(2, `deploy: the title file ${fold(file)} is empty`);
-  if (title.search(CONTROL) !== -1) throw new DeployError(2, `deploy: the title file ${fold(file)} holds more than one line or a control character`);
-  return title;
-}
-
 // Every read finishes before the first write, and a match writes nothing: `closed` is listed and never reopened.
 function runFile(args) {
   const { body, titleFile, milestone, labels } = parseFileArgs(args);
@@ -678,9 +646,12 @@ function runFile(args) {
   return 0;
 }
 
+const runAdoptCommand = (args) => runAdopt(args, (manifest) => runRoadmapAdopt(manifest, adoptionSteps));
+
 // One line per subcommand; later subcommands add theirs here.
 const SUBCOMMANDS = {
   deploy: runDeploy,
+  adopt: runAdoptCommand,
   pending: runPending,
   backlink: runBacklink,
   parent: runParent,
@@ -689,6 +660,7 @@ const SUBCOMMANDS = {
   "apply-body": runApplyBody,
   file: runFile,
   reconcile: runReconcile,
+  "read-milestone": runReadMilestone,
 };
 
 function main(argv) {
