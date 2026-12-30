@@ -32,7 +32,7 @@ function sectionOf(text, heading) {
   return next < 0 ? body : body.slice(0, next);
 }
 
-const SKILLS = ["plan", "create", "update", "remediate", "file"];
+const SKILLS = ["plan", "create", "update", "remediate", "file", "adopt"];
 
 const KEYS = [
   "versioning",
@@ -81,7 +81,7 @@ const REMOVED = [
   "feeder `sourceGlobs`",
 ];
 
-test("the README names the five skills", () => {
+test("the README names the six skills", () => {
   const text = readme();
   for (const skill of SKILLS) has(text, `/${NAME}:${skill}`);
 });
@@ -103,7 +103,7 @@ test("the README states what an absent profile file means", () => {
   has(text, "An absent `feeder.json` or `designer.json` means defaults.");
   has(
     text,
-    "An absent `driver.json` stops `plan`, `create`, `update` and `file` with one line naming `/milestone-bootstrapper:plan`.",
+    "An absent `driver.json` stops `plan`, `create`, `update`, `file` and `adopt` with one line naming `/milestone-bootstrapper:plan`.",
   );
 });
 

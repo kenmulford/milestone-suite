@@ -33,7 +33,7 @@ function moved(clause, name) {
 // Each file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to a file fails its test until the new digest is recorded here.
 const DIGESTS = {
-  "implementer.md": "3ed88c10ea1eb438fe7770551c13bc457f304b9499fb0060c75b35e43c3a5e38",
+  "implementer.md": "6c2a77bed1019e30ca851ab3bf690aa957448ca223a228559605bbb1241fb80c",
   "destination.md": "936f0a69b42a246f5ab8c175da306c47dd625fb2784de86c2ad84590a3a4eaf2",
   "diagnose.md": "17db8ab33a1faac5e6d738545c84e51b36f54139bd0b8598284e6416537df713",
   "fix.md": "51f4f5eebf91fb7dbeb16e0e95550adfe157c267ca92ecd747ec43d083eaaef1",
@@ -397,8 +397,8 @@ test("a refusal of the device-tests guard does not end the try and fills no refu
   const clauses = [
     "A denial by the `device-tests` guard, which refuses a device or end-to-end test run by hand, does not end the try: write the test, finish the build and return, because the gate runs the tests.",
     "Such a denial fills neither `refused` nor `failure` of the return, because the build workflow ends an issue whose `refused` is not blank and that holds no folded commit.",
-    "`scripts/destination.js` stays the one way to run a device test.",
-    "This rule does not cover a run that `## Diagnose` requires for an issue with an unproven cause: that run goes through `scripts/destination.js` when the issue is tied to a destination, and otherwise change no source and return the `Cause not found:` question, or in a fix round write the `Not diagnosed:` line, naming the refused run, because a fix with no proven cause is a guess.",
+    "`<runner>` stays the one way to run a device test.",
+    "This rule does not cover a run that `## Diagnose` requires for an issue with an unproven cause: that run goes through `<runner>` when the issue is tied to a destination, and otherwise change no source and return the `Cause not found:` question, or in a fix round write the `Not diagnosed:` line, naming the refused run, because a fix with no proven cause is a guess.",
   ];
   for (const clause of clauses) once(text, clause);
   const build = text.slice(text.indexOf("## The build"), text.indexOf("## The git sequence"));
