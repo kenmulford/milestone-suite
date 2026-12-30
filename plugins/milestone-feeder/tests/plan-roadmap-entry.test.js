@@ -374,3 +374,148 @@ test("a roadmap run writes one cost record for the whole run and ends with its l
   assert.ok(stops.includes("`<run>` stays the stamp of the run folder and never an `m<position>` folder"));
   ascending(step("End"), [`one ${RED} line per departure question left unanswered`, "the lines that the cost line of `plan` prints"]);
 });
+
+const ADOPT_FILE = path.join(PLUGIN, "skills", "adopt", "SKILL.md");
+const adopt = skillLines(ADOPT_FILE);
+const has = (text, needle) => assert.ok(text.includes(needle), `missing: ${needle}`);
+
+test("the adopt SKILL.md line reads roadmap.md for a brief that spans several releases and states the plugin root", () => {
+  const prepare = adopt.stepText("Prepare the plan");
+  const line = prepare.split("\n").find((l) => l.includes("skills/plan/roadmap.md"));
+  assert.ok(line, "the adopt skill names roadmap.md");
+  for (const needle of [
+    "A brief that spans several releases, by the test by which `plan` sends a brief to that file",
+    "`${CLAUDE_PLUGIN_ROOT}/skills/plan/roadmap.md`",
+    "in place of steps 6 to 9",
+    "put `${CLAUDE_PLUGIN_ROOT}` in place of `<plugin root>` in its paths",
+    "plan the split by that file",
+    "Any other brief reads no `roadmap.md`.",
+  ])
+    has(line, needle);
+});
+
+test("roadmap.md says what an adoption takes from the adopt skill", () => {
+  const head = roadmapText().slice(0, roadmapText().indexOf("## Stop rules"));
+  has(head, "`adopt` reads this file too, for the brief it composes from the issues of a milestone.");
+  has(head, "every stop rule and step of `adopt` holds for each milestone unless a rule here replaces it");
+  has(head, "A rule that opens with `For an adoption` holds for that run alone.");
+});
+
+test("for an adoption a decline names adopt and writes nothing, and a failed milestone ends the run before the review", () => {
+  const stops = section(roadmapText(), "Stop rules");
+  has(
+    stops,
+    `For an adoption a no ends the run with the one line \`${RED} Split declined. Edit the issues and run /milestone-feeder:adopt again.\` in place of that line, and writes nothing under \`.milestone-feeder/\``,
+  );
+  has(
+    stops,
+    `For an adoption a failed milestone ends the run with its \`${RED} <name> failed: <error>\` line, one for each milestone that failed in the same step`,
+  );
+  has(stops, "no later step runs, so no review is shown, no approval is asked and nothing is written on GitHub");
+  has(stops, "because the issues of that milestone would be missing from the plan");
+});
+
+test("for an adoption the split and slices calls carry the adopted list and every author call the original texts", () => {
+  const adopted = "For an adoption `args` also holds `adopted`, as the `Break down and order` step of `adopt` writes it.";
+  has(step("Split"), adopted);
+  has(step("Break down the slices"), adopted);
+  has(step("Author each milestone"), "For an adoption each milestone also takes the changes of the `Author, check and park` and `Render` steps of `adopt`");
+  has(adopt.stepText("Author, check and park"), "`adopted` in every `author` call");
+});
+
+test("for an adoption the manifest has a fixed goal line, and a rerun keeps the titles and plans every milestone again", () => {
+  const find = step("Find the manifest");
+  has(find, "For an adoption it is `adopt milestone <number>`, with the milestone number");
+  has(
+    find,
+    "For an adoption a rerun that finds the manifest keeps the resolved titles and plans every milestone again, not only the `pending` ones, because `adoption.js` needs the rows of every milestone in one call.",
+  );
+  has(step("Break down the slices"), "For an adoption `slices` holds every milestone, whatever its `Plan file:` says.");
+  const line = spansOf(roadmapText()).find((l) => l.includes(" path ") && l.includes("<goal words>"));
+  const [, ...args] = argvOf(line, { "plugin root": PLUGIN, "goal words": "adopt milestone 7" });
+  const made = spawnSync(process.execPath, args, { encoding: "utf8" });
+  assert.equal(made.stdout, ".milestone-feeder/roadmap-adopt-milestone-7.md\n", made.stderr);
+});
+
+test("for an adoption one split entry goes back to adopt, the answer line comes from adopt and the first title is the existing one", () => {
+  has(
+    step("Split"),
+    "For an adoption continue instead with the `Break down and order` step of `adopt` and every step after it, under the milestone's own title.",
+  );
+  has(step("Ask"), "For an adoption the `Read the milestone` step of `adopt` takes that line off in place of `plan` step 2.");
+  has(
+    step("Resolve the titles"),
+    "For an adoption the first milestone in build order takes the milestone's own title word for word with provenance `explicit`, on every run and before any other title is resolved, so it counts as existing for the milestones after it, whose titles resolve by the rules above.",
+  );
+});
+
+test("for an adoption adoption.js runs once over every milestone before the first author call, and again with each new order", () => {
+  const order = step("Order each milestone");
+  for (const needle of [
+    "after the last of these runs and before the first `author` call",
+    "run the `adoption.js` line of the `Match the rows` step of `adopt` once for all milestones",
+    "one entry of `milestones` per milestone in build order",
+    "A printed row names its milestone by `milestone`, its position",
+    "no `author` call runs and no review is shown",
+  ])
+    has(order, needle);
+  has(
+    step("Author each milestone"),
+    "For an adoption each later `build-order.js` run is followed by the `adoption.js` line of step 9 over the rows of every milestone, so a row that an authors' Align answer adds has an adoption entry before its plan file is rendered, and each later `author` call and render uses the newest print.",
+  );
+});
+
+test("the adoption line of adopt takes one entry per milestone, and each row names its milestone by position", () => {
+  const dir = temp("roadmap-adoption-");
+  const issue = (number) => ({ number, title: `Issue ${number}`, body: "Text.\n", labels: [], comments: [] });
+  const milestoneFile = path.join(dir, "milestone.json");
+  fs.writeFileSync(milestoneFile, JSON.stringify({ milestone: { number: 7 }, issues: [issue(4), issue(5)], closed: [], outside: [] }));
+  const entry = (number) => ({ candidates: [{ tag: "#A", title: "Do it", surface: "logic", risk: "light", sketch: "S.", sources: [number] }], edges: [], invariants: [], productGaps: [] });
+  fs.writeFileSync(path.join(dir, "adoption-input.json"), JSON.stringify({ milestones: [entry(4), entry(5)] }));
+  const line = spansOf(adopt.stepText("Match the rows")).find((l) => l.includes("scripts/adoption.js"));
+  const out = adopt.runLine(line, { "milestone file": milestoneFile, outDir: dir, readRoot: dir });
+  assert.equal(out.status, 0, out.stdout);
+  assert.deepEqual(JSON.parse(out.stdout).rows.map((r) => [r.milestone, r.tag, r.number]), [[1, "#A", 4], [2, "#A", 5]]);
+});
+
+test("for an adoption each plan file holds its own rows, and the first one the outside issues", () => {
+  const author = step("Author each milestone");
+  for (const needle of [
+    "For an adoption the `adoption` value of a milestone holds its own rows alone.",
+    "`outside` holds the outside numbers in the first milestone in build order and `[]` in each other, because an outside issue is never moved",
+    "`unheld` holds the issues that a product gap of that milestone names, no row of any milestone holds and no earlier milestone lists",
+  ])
+    has(author, needle);
+});
+
+test("for an adoption the run ends at a review with the manifest, every plan file, the counts and where each issue goes", () => {
+  const end = step("End");
+  ascending(end, [
+    "For an adoption the turn ends at a review",
+    "`Review` step of `adopt`",
+    "`<title>: <goal>` lines",
+    "`Roadmap file: <manifest>`",
+    "one `Plan file: <path>` line per milestone in build order",
+    "counts are over the rows of every milestone",
+    "`#<n> stays in <title>` or `#<n> moves to <title>`",
+    "question lines cover every milestone",
+  ]);
+  has(end, "An issue moves when a row of a later milestone holds its number and that row is neither parked nor dropped");
+  has(end, "a parked or dropped row's issue included, because such a row gets no write");
+});
+
+test("the README states when adopt splits, the question, the first title, the review, the approval and the closing line", () => {
+  const readme = readText(path.join(PLUGIN, "README.md"));
+  const adoptSection = section(readme, "adopt");
+  for (const statement of [
+    "When the open issues span several releases, by the same test `plan` applies",
+    "asks one question, Confirm or Decline",
+    "The first milestone in build order keeps the existing milestone's title",
+    "`Roadmap file: <manifest>`",
+    "`#<n> stays in <title>` or `#<n> moves to <title>`",
+    "Your approval covers the manifest and every plan file it names",
+    "`/milestone-driver:solve-issue <epic number>`",
+  ])
+    has(adoptSection, statement);
+  assert.ok(!adoptSection.includes("plans no roadmap"));
+});

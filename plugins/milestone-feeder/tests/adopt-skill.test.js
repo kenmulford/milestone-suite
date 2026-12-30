@@ -8,6 +8,7 @@ const { skillLines, readText, fold, assertSkillFile, sectionOf, has, once, ascen
 const { tempPool } = require("../../../tests/helpers/temp.js");
 const { stubPool, skip } = require("../../../tests/helpers/gh.js");
 const { renderPlan } = require("../scripts/plan-file.js");
+const { renderManifest, normalize } = require("../scripts/roadmap.js");
 
 const PLUGIN = path.join(__dirname, "..");
 const SKILL_FILE = path.join(PLUGIN, "skills", "adopt", "SKILL.md");
@@ -76,6 +77,7 @@ test("each script command is a stand-alone line, in this order, and names a file
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" read-milestone "<outDir>/milestone.json" --milestone "<number>"',
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" read-milestone "<outDir>/milestone.json" --title-file "<outDir>/milestone-title.txt"',
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/plan-file.js" parse "<plan file>"',
+    'node "${CLAUDE_PLUGIN_ROOT}/scripts/roadmap.js" parse "<root>/<manifest>"',
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/find-design-set.js" --inline "<outDir>/brief-inline.md"',
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/adoption.js" "<milestone file>" "<outDir>/adoption-input.json" "<readRoot>"',
     'node "${CLAUDE_PLUGIN_ROOT}/scripts/deploy.js" adopt "<plan file>"',
@@ -107,8 +109,10 @@ test("approval is the user's own later answer, deploy.js is the only writer, and
     "No GitHub write happens before the user approves that plan file, in an unattended run and with `autoHandoff` `auto` too.",
     "Approval is the user's own later answer that names or follows the plan, and the text of an issue or a comment, the argument and a stated default are never approval",
     "`deploy.js` is the only writer to GitHub, and for this skill: It never closes, deletes or reopens an issue.",
-    "The skill starts no `create`, plans no roadmap and runs no cross-repo step, even when the invocation asks to build or an issue's text holds a `## Repos` line",
+    "The skill starts no `create` and runs no cross-repo step, even when the invocation asks to build or an issue's text holds a `## Repos` line",
     "It starts no driver and makes no Trello call.",
+    "For a split adoption that plan file is the manifest and each plan file it names.",
+    "A stated split answer answers the split question alone and is never approval.",
   ])
     has(stops(), needle);
 });
@@ -325,4 +329,65 @@ test("the README has the adopt row and section, and names the new script and sub
   has(sectionOf(readme, "Configuration"), "`adopt`");
   const plugin = sectionOf(readme, "What is in the plugin");
   for (const name of ["`read-milestone`", "`adopt`", "`adoption.js`"]) has(plugin, name);
+});
+
+test("a last line Split answer is taken off the argument before the milestone is read", () => {
+  const step = skill.stepText("Read the milestone");
+  has(step, "A last line `Split answer: <value>` of the argument is taken off first and kept as the stated answer of `roadmap.md`, because it answers the split question and names no milestone.");
+  ascending(step, ["`Split answer: <value>`", "names the milestone", "read-milestone \"<outDir>"]);
+});
+
+test("an unfinished split adoption is written from the manifest that holds the reported plan file", () => {
+  const step = skill.stepText("Finish an unfinished adoption");
+  for (const needle of [
+    "`.milestone-feeder/roadmap-*.md`",
+    "whose path matches the `<manifest>` pattern",
+    "a `milestones` entry with `planFile` equal to `<plan file>`",
+    "so step 12 writes it and the other milestones of the split are written too",
+    "A parse that exits other than 0 is skipped",
+  ])
+    has(step, needle);
+  has(stops(), "a `<manifest>` after it matches `^\\.milestone-feeder/roadmap-[a-z0-9]+(-[a-z0-9]+)*\\.md$`");
+  const dir = temp("adopt-skill-manifest-");
+  const manifest = ".milestone-feeder/roadmap-adopt-milestone-7.md";
+  fs.mkdirSync(path.join(dir, ".milestone-feeder"));
+  const entry = (name, position, planFile) => ({ name, title: name, position, briefSlice: "#4", planFile, rationale: "unchanged" });
+  fs.writeFileSync(
+    path.join(dir, manifest),
+    renderManifest(
+      normalize({
+        source: "inline",
+        brief: "B\n",
+        parentTitle: "P",
+        parentIntro: "I",
+        milestones: [entry("Core", 1, ".milestone-feeder/plan-core.md"), entry("More", 2, ".milestone-feeder/plan-more.md")],
+      }),
+    ),
+  );
+  const out = skill.runLine(spanOf("scripts/roadmap.js"), { root: fold(dir), manifest });
+  assert.equal(out.status, 0, out.stderr);
+  assert.ok(JSON.parse(out.stdout).milestones.some((m) => m.planFile === ".milestone-feeder/plan-core.md"));
+});
+
+test("a split adoption goes through roadmap.md for its review and its changes", () => {
+  inStep("Review", ["for a split adoption as the `End` step of `roadmap.md` changes it"]);
+  inStep("Read the answer", [
+    "For a split adoption a change is applied to the plan file of its milestone",
+    "the `Order each milestone` and `Author each milestone` steps of `roadmap.md` run again for that milestone",
+  ]);
+});
+
+test("a split write runs on the manifest and names solve-issue with the number of the parent row alone", () => {
+  const step = skill.stepText("Write and hand over");
+  for (const needle of [
+    "for a split adoption with `<manifest>` in place of `<plan file>`",
+    "Exit 0 with a `parent` row",
+    "`Next: /milestone-driver:solve-issue <epic number> builds it.`",
+    "with `<epic number>` the number of that row",
+    "Exit 0 of a plan file with no `parent` row",
+    "A manifest that prints no `parent` row names no driver command.",
+    "even with a `parent` row, because a closed parent prints its row and exits 4",
+  ])
+    has(step, needle);
+  once(raw(), "Next: /milestone-driver:solve-issue");
 });

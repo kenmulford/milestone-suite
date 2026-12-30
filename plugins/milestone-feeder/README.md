@@ -103,11 +103,13 @@ For a plan that adopts existing issues, `reconcile` refuses an unfinished adopti
 
 **Review.** The open issues, with the closed ones as context, become the brief, and `adopt` plans them by the steps of `plan` under the milestone's own title. `adoption.js` gives each plan row an issue number and `keep`, `rewrite`, `split` or `new`, and a `keep` row holds the original title and body. The turn ends at one plan file with the summary lines, a `keep <k>, rewrite <r>, split <s>, new <n>` line and one 🔴 line per question. A run that reaches `breakdown` prints the cost line of the `## Cost record` section.
 
-**Approval.** Nothing is written on GitHub until you approve that plan file in a later answer, in an unattended run and with `autoHandoff` `auto` too. Changes you name are applied to the plan file and shown again, and a rejected plan writes nothing.
+**Split.** When the open issues span several releases, by the same test `plan` applies, `adopt` plans them through the roadmap split of `plan`. It shows the split and asks one question, Confirm or Decline, which a last line `Split answer: Confirm` of the argument answers ahead. A Decline writes nothing under `.milestone-feeder/`, and a split of one milestone plans and ends as above. The first milestone in build order keeps the existing milestone's title, and each later one gets its own. A milestone that fails ends the run. The turn ends at a review that holds `Roadmap file: <manifest>`, one `Plan file: <path>` line per milestone, the `keep`, `rewrite`, `split` and `new` counts, one line per issue, `#<n> stays in <title>` or `#<n> moves to <title>`, and one 🔴 line per question.
+
+**Approval.** Nothing is written on GitHub until you approve that plan file in a later answer, in an unattended run and with `autoHandoff` `auto` too. Changes you name are applied to the plan file and shown again, and a rejected plan writes nothing. Your approval covers the manifest and every plan file it names when the adoption is split.
 
 **Write.** `deploy.js adopt` writes the approved changes to the existing issues, creates the new ones and adds the Wave order to the milestone description. It never closes, deletes or reopens an issue. An outside issue and a closed issue are never written. A failed write prints what the script printed and asks you to run `adopt` again.
 
-**Hand-over.** After a write that succeeds, `adopt` names `/milestone-driver:solve-milestone "<title>"` with the exact milestone title and does not start it. It makes no Trello call, starts no `create`, plans no roadmap and runs no cross-repo step.
+**Hand-over.** After a write that succeeds, `adopt` names `/milestone-driver:solve-milestone "<title>"` with the exact milestone title and does not start it. A split write also creates the later milestones, moves their issues and makes the `md-epic` parent, and `adopt` then names `/milestone-driver:solve-issue <epic number>` in its place. It makes no Trello call, starts no `create` and runs no cross-repo step.
 
 ## remediate
 
