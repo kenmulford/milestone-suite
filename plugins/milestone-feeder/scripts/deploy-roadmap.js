@@ -24,9 +24,11 @@ const {
   missingLabels,
   parsePlanFile,
   readablePlan,
+  readMilestones,
   readRecord,
   recordPath,
   refuseAdoption,
+  resolveMilestone,
   sortRows,
   writeArgs,
   writeText,
@@ -150,8 +152,8 @@ function writeReceipt(file, parent) {
   writeText(file, text);
 }
 
-function runRoadmapDeploy(file, adopt, deployPlan) {
-  if (adopt !== undefined) throw new DeployError(2, "deploy: --adopt-milestone names one milestone, so it cannot be used with a manifest");
+// The checks of a manifest that both forms make before their first gh call.
+function openManifest(file) {
   const manifest = readManifest(file);
   for (const [key, label] of [["parentTitle", "Parent title:"], ["parentIntro", "Parent intro:"]])
     if (manifest[key] === undefined) throw new DeployError(2, `deploy: the manifest has no ${label} value`);
@@ -165,7 +167,42 @@ function runRoadmapDeploy(file, adopt, deployPlan) {
   if (probe === null || probe.length !== 1 || probe[0] !== 1)
     throw new DeployError(2, "deploy: Parent intro: hides the md-epic-order block, which the driver cannot read");
   checkConfig();
-  const entries = roadmapEntries(manifest);
+  return { manifest, entries: roadmapEntries(manifest) };
+}
+
+// The parent with its block, then its links and last the receipt. `closed` makes the error for a parent that is closed.
+function writeParent(file, manifest, { numbers, lists, ids }, closed) {
+  let block;
+  try {
+    block = epicOrder.render(numbers);
+  } catch (err) {
+    throw new DeployError(4, `deploy: cannot render the md-epic-order block: ${oneLine(err.message)}`);
+  }
+  const body = `${manifest.parentIntro}\n\n${block}`;
+  const found = findLabeledParent("md-epic", manifest.parentIssue, manifest.parentTitle);
+  if (found !== null && found.state === "closed") {
+    process.stdout.write(`parent\t${found.number}\tclosed\n`);
+    throw closed(found.number);
+  }
+  let parent;
+  let status;
+  if (found === null) {
+    ensureLabels(missingLabels(["md-epic"]));
+    parent = createIssue({ title: manifest.parentTitle, body, labels: ["md-epic"] }, "parent create").number;
+    status = "created";
+  } else {
+    parent = found.number;
+    status = "matched";
+    if (norm(found.body) !== norm(body)) ghWrite(writeArgs(`issues/${parent}`, "PATCH"), { body }, `parent body (issue #${parent})`);
+  }
+  const left = linkChildren(parent, orderChildren(lists), found !== null, ids);
+  writeReceipt(file, parent);
+  return `${left > 0 ? `${left} left out\n` : ""}parent\t${parent}\t${status}\nclean\n`;
+}
+
+function runRoadmapDeploy(file, adopt, deployPlan) {
+  if (adopt !== undefined) throw new DeployError(2, "deploy: --adopt-milestone names one milestone, so it cannot be used with a manifest");
+  const { manifest, entries } = openManifest(file);
   for (const entry of entries) {
     const plan = readablePlan(entry.planFile);
     if (plan !== null) refuseAdoption(entry.planFile, plan);
@@ -185,33 +222,103 @@ function runRoadmapDeploy(file, adopt, deployPlan) {
     lists.push(recorded.issues);
   }
 
-  let block;
+  const closed = (n) => new DeployError(4, `deploy: parent #${n} is closed; it is not reopened and gets no write`);
+  process.stdout.write(writeParent(file, manifest, { numbers, lists, ids }, closed));
+  return 0;
+}
+
+// ---- the split adoption
+
+// A failure keeps its exit code and each line of its message, prefixed with the position. A 🔴 line is printed from `out`, so it keeps its start.
+function atPosition(entry, fn) {
+  const where = `deploy: build-order position ${entry.position}`;
   try {
-    block = epicOrder.render(numbers);
+    return fn();
   } catch (err) {
-    throw new DeployError(4, `deploy: cannot render the md-epic-order block: ${oneLine(err.message)}`);
+    if (!(err instanceof DeployError)) throw new DeployError(4, `${where}: ${oneLine(err.message)}`);
+    if (err.message === "") throw err;
+    const lines = err.message.split("\n").filter((l) => l.trim() !== "");
+    throw new DeployError(err.code, lines.map((l) => `${where}: ${oneLine(l.replace(/^deploy: /, ""))}`).join("\n"));
   }
-  const body = `${manifest.parentIntro}\n\n${block}`;
-  const found = findLabeledParent("md-epic", manifest.parentIssue, manifest.parentTitle);
-  if (found !== null && found.state === "closed") {
-    process.stdout.write(`parent\t${found.number}\tclosed\n`);
-    throw new DeployError(4, `deploy: parent #${found.number} is closed; it is not reopened and gets no write`);
+}
+
+// The milestone a later plan's record names, or the empty one a killed create left, or null for one to create. The number the plan file reports is left out, because it can be the adopted milestone's.
+function laterMilestone(entry, { plan, prior }, milestones) {
+  try {
+    return resolveMilestone({ ...plan, milestoneNumber: undefined }, prior, milestones, undefined).milestone;
+  } catch (err) {
+    if (!(err instanceof DeployError) || err.code !== 3) throw err;
+    const named = err.adoptable.map((m) => `#${m.number} (${m.state})`).join(", ");
+    throw new DeployError(
+      3,
+      "",
+      `🔴 Build-order position ${entry.position}: milestone ${named} has the exact title of ${entry.planFile}, and its deploy record does not name it, so adopt writes nothing. Rename it and run again.\n`,
+    );
   }
-  let parent;
-  let status;
-  if (found === null) {
-    ensureLabels(missingLabels(["md-epic"]));
-    parent = createIssue({ title: manifest.parentTitle, body, labels: ["md-epic"] }, "parent create").number;
-    status = "created";
-  } else {
-    parent = found.number;
-    status = "matched";
-    if (norm(found.body) !== norm(body)) ghWrite(writeArgs(`issues/${parent}`, "PATCH"), { body }, `parent body (issue #${parent})`);
+}
+
+// An adopted milestone that was split: the first in build order is the existing one, and the others are created. Every plan file is read, then every milestone resolved and every issue read, before the first write. The steps of one plan are deploy-adopt.js's, passed in as `deployPlan` is.
+function runRoadmapAdopt(file, { openAdoption, checkRecorded, noMilestone, prepareAdoption }) {
+  const { manifest, entries } = openManifest(file);
+  const context = { checked: true };
+  const opened = entries.map((entry) => openAdoption(entry.planFile, context));
+  const named = [...new Set(opened.map((o) => o.plan.adoption.milestoneNumber))];
+  if (named.length > 1)
+    throw new DeployError(2, `deploy: the adoption sections name different milestone numbers: ${named.map((n) => `#${n}`).join(", ")}`);
+  checkRecorded(opened[0]);
+
+  const milestones = atPosition(entries[0], readMilestones);
+  const existing = milestones.find((m) => m.number === named[0]);
+  if (existing === undefined) throw noMilestone(named[0]);
+  const resolved = entries.map((entry, at) => (at === 0 ? existing : atPosition(entry, () => laterMilestone(entry, opened[at], milestones))));
+  const taken = new Set();
+  for (const [at, milestone] of resolved.entries()) {
+    if (milestone === null) continue;
+    if (taken.has(milestone.number))
+      throw new DeployError(
+        2,
+        `deploy: build-order position ${entries[at].position}: the deploy record of ${entries[at].planFile} names milestone #${milestone.number}, which an earlier position holds`,
+      );
+    taken.add(milestone.number);
   }
-  const left = linkChildren(parent, orderChildren(lists), found !== null, ids);
-  writeReceipt(file, parent);
-  if (left > 0) process.stdout.write(`${left} left out\n`);
-  process.stdout.write(`parent\t${parent}\t${status}\nclean\n`);
+
+  const sections = opened.map((o) => o.plan.adoption);
+  const permissions = Object.create(null);
+  const manifestPath = fold(path.relative(process.cwd(), path.resolve(file)));
+  const writes = entries.map((entry, at) =>
+    atPosition(entry, () =>
+      prepareAdoption(opened[at], {
+        milestone: resolved[at],
+        split: { sections, permissions, later: at > 0, manifest: at === 0 ? manifestPath : undefined },
+      }),
+    ),
+  );
+
+  const lists = [];
+  const numbers = [];
+  const ids = new Map();
+  let finishFirst;
+  for (const [at, entry] of entries.entries()) {
+    const done = atPosition(entry, writes[at]);
+    process.stdout.write(`milestone\t${entry.position}\t${entry.planFile}\n${done.red}${done.rows}`);
+    process.stderr.write(done.warnings);
+    // The record of the adopted milestone is saved clean only after the parent, so a run stopped before then reads as unfinished.
+    atPosition(entry, () => done.save(at > 0));
+    if (done.remaining.length > 0)
+      atPosition(entry, () => {
+        throw new DeployError(4, done.remaining.join(""));
+      });
+    if (at === 0) finishFirst = () => done.save(true);
+    for (const [number, id] of done.ids) ids.set(number, id);
+    const recorded = recordedMilestone(entry);
+    numbers.push(recorded.number);
+    lists.push(recorded.issues);
+  }
+
+  const closed = (n) => new DeployError(4, "", `🔴 Parent #${n} is closed, so adopt does not write it. Reopen it and run again.\n`);
+  const report = writeParent(file, manifest, { numbers, lists, ids }, closed);
+  finishFirst();
+  process.stdout.write(report);
   return 0;
 }
 
@@ -245,4 +352,4 @@ function pendingRoadmaps(dir, entries) {
   return { open, named };
 }
 
-module.exports = { runRoadmapDeploy, deployEntry, pendingRoadmaps };
+module.exports = { runRoadmapDeploy, runRoadmapAdopt, deployEntry, pendingRoadmaps };

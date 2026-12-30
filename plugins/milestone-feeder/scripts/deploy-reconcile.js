@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
-const { matchAdopted, awaitsFirstWrite, holdsTarget, writeIssue } = require("./deploy-adopt.js");
+const { matchAdopted, matchesDigests, awaitsFirstWrite, holdsTarget, patchIssue, writeIssue } = require("./deploy-adopt.js");
 const {
   DeployError,
   USAGE,
@@ -219,6 +219,25 @@ function reconcileUnit(unit, { milestoneNumber, bodies, warnings, save, kept = {
   const inspect = examiner(permissions);
   const { adoption } = plan;
   const specs = new Map((adoption?.rows ?? []).map((r) => [r.tag, r]));
+  // A row of a split adoption that was parked at adopt time is still in the adopted milestone. Only an issue nobody has touched is moved, so no other one is added.
+  const unmoved = new Set(Object.values(prior?.issues ?? {}).flatMap((e) => (e.unmoved === true ? [e.number] : [])));
+  const away = rows.filter((r) => {
+    const number = specs.get(r.tag)?.number ?? null;
+    return unmoved.has(number) && !candidates.some((c) => c.number === number);
+  });
+  const movers = new Set();
+  if (away.length > 0) {
+    const there = readIssues(adoption.milestoneNumber);
+    for (const row of away) {
+      const spec = specs.get(row.tag);
+      const candidate = there.find((c) => c.number === spec.number);
+      if (candidate === undefined || candidate.state !== "open") continue;
+      const seen = inspect(candidate);
+      if (seen.outside || !matchesDigests(spec, seen.facts, candidate)) continue;
+      candidates.push(candidate);
+      movers.add(row.tag);
+    }
+  }
   const matched =
     adoption === undefined
       ? matchRows(rows, prior?.issues ?? {}, candidates, inspect)
@@ -236,6 +255,7 @@ function reconcileUnit(unit, { milestoneNumber, bodies, warnings, save, kept = {
       .filter((r) => {
         const found = matched.get(r.tag);
         if (found === undefined || found.candidate.state !== "open") return false;
+        if (movers.has(r.tag)) return true;
         return awaitsFirstWrite(specs.get(r.tag), priorBody(r.tag, found.candidate.number), found.facts, found.candidate);
       })
       .map((r) => r.tag),
@@ -254,10 +274,14 @@ function reconcileUnit(unit, { milestoneNumber, bodies, warnings, save, kept = {
   }
   const strays = straysOf(candidates, held, inspect);
 
-  const entries = new Map(Object.entries(prior?.issues ?? {}).map(([tag, e]) => [tag, { number: e.number, body: e.body, title: e.title }]));
+  // The mark of an issue still to be moved stays until its write, or a run that stops first would lose it.
+  const mark = (waits) => (waits ? { unmoved: true } : {});
+  const entries = new Map(
+    Object.entries(prior?.issues ?? {}).map(([tag, e]) => [tag, { number: e.number, body: e.body, title: e.title, ...mark(e.unmoved === true) }]),
+  );
   const titleOf = new Map(rows.map((r) => [r.tag, r.title]));
   for (const [tag, { candidate }] of matched) {
-    entries.set(tag, { number: candidate.number, body: priorBody(tag, candidate.number), title: titleOf.get(tag) });
+    entries.set(tag, { number: candidate.number, body: priorBody(tag, candidate.number), title: titleOf.get(tag), ...mark(movers.has(tag)) });
   }
   // The record file is written only when its content changes, so a run with nothing to do leaves it as it was. A title added to an entry that had none is no change by itself, because that entry matched without one; a changed title is.
   let wrote = false;
@@ -338,13 +362,20 @@ function reconcileUnit(unit, { milestoneNumber, bodies, warnings, save, kept = {
     };
     const base = entry.body;
     const spec = specs.get(row.tag);
-    if (firstWrites.has(row.tag) && !holdsTarget(spec, row, facts, candidate, target)) {
-      const diff = sameBody(live, target) ? "" : diffOf(bodies({ "live.md": live, "plan.md": target }));
-      writeIssue({ spec, row, facts, candidate, target, permissions });
+    const moves = movers.has(row.tag);
+    const held = firstWrites.has(row.tag) && holdsTarget(spec, row, facts, candidate, target);
+    if (firstWrites.has(row.tag) && (moves || !held)) {
+      // A kept row's body is never written, so it has no diff and a tag in it is not the run's to clear.
+      const keeps = spec.action === "keep";
+      const diff = keeps || sameBody(live, target) ? "" : diffOf(bodies({ "live.md": live, "plan.md": target }));
+      const milestone = moves ? milestoneNumber : undefined;
+      if (held) patchIssue(entry.number, {}, milestone, row.tag);
+      else writeIssue({ spec, row, facts, candidate, target, permissions, milestone });
       wrote = true;
       entry.body = target;
+      delete entry.unmoved;
       midRun();
-      done("patched", target, diff);
+      done("patched", keeps ? "" : target, diff);
     } else if (sameBody(live, target)) {
       entry.body = target;
       midRun();
