@@ -5,6 +5,7 @@ const path = require("node:path");
 const { hasWriteAccess } = require("../contracts/outside.js");
 const { runRoadmapDeploy, deployEntry: deployRoadmapEntry, pendingRoadmaps } = require("./deploy-roadmap.js");
 const { runReconcile } = require("./deploy-reconcile.js");
+const { runReadMilestone } = require("./deploy-read-milestone.js");
 const {
   DeployError,
   USAGE,
@@ -20,6 +21,9 @@ const {
   sha256,
   parseFlags,
   nonEmpty,
+  readTextFile,
+  readTitle,
+  writerComments,
   withRepo,
   gh,
   ghWrite,
@@ -63,7 +67,7 @@ const {
   isUndeployed,
 } = require("./lib/deploy-core.js");
 const { spawnTool } = require("./lib/spawn.js");
-const { stripBom, normBody: norm, CARD_URL, CONTROL, oneLine, foldPath: fold, isObject, isRepoName, readText } = require("./lib/text.js");
+const { normBody: norm, CARD_URL, oneLine, foldPath: fold, isObject, isRepoName } = require("./lib/text.js");
 
 const NO_QUESTION = "no question recorded";
 
@@ -345,11 +349,7 @@ function runReadBody(args) {
     throw new DeployError(2, `deploy: cannot write ${fold(positionals[1])}`);
   }
   if (commentsFile !== undefined) {
-    // The same read that judged the issue: `permissions` holds one answer for every comment author, and a deleted account has no login.
-    const kept = facts.comments
-      .filter((c) => c.author !== null && hasWriteAccess(permissions[c.author]))
-      .map((c) => ({ login: c.author, createdAt: c.createdAt, body: c.body }))
-      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    const kept = writerComments(facts.comments, permissions);
     try {
       fs.writeFileSync(commentsFile, `${JSON.stringify(kept, null, 2)}\n`, "utf8");
     } catch {
@@ -637,22 +637,6 @@ function parseFileArgs(args) {
   };
 }
 
-function readTextFile(file) {
-  try {
-    return stripBom(readText(file));
-  } catch {
-    throw new DeployError(2, `deploy: cannot read ${fold(file)}`);
-  }
-}
-
-// A text editor adds one final line end, so one LF or CRLF is the file's own; anything else that breaks the line is not a title.
-function readTitle(file) {
-  const title = readTextFile(file).replace(/\r?\n$/, "");
-  if (title.trim() === "") throw new DeployError(2, `deploy: the title file ${fold(file)} is empty`);
-  if (title.search(CONTROL) !== -1) throw new DeployError(2, `deploy: the title file ${fold(file)} holds more than one line or a control character`);
-  return title;
-}
-
 // Every read finishes before the first write, and a match writes nothing: `closed` is listed and never reopened.
 function runFile(args) {
   const { body, titleFile, milestone, labels } = parseFileArgs(args);
@@ -689,6 +673,7 @@ const SUBCOMMANDS = {
   "apply-body": runApplyBody,
   file: runFile,
   reconcile: runReconcile,
+  "read-milestone": runReadMilestone,
 };
 
 function main(argv) {

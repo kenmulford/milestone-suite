@@ -20,6 +20,7 @@ const SOURCE = [
   SCRIPT,
   path.join(__dirname, "..", "scripts", "deploy-roadmap.js"),
   path.join(__dirname, "..", "scripts", "deploy-reconcile.js"),
+  path.join(__dirname, "..", "scripts", "deploy-read-milestone.js"),
   path.join(__dirname, "..", "scripts", "lib", "deploy-core.js"),
 ]
   .map((file) => fs.readFileSync(file, "utf8"))

@@ -1,6 +1,6 @@
 "use strict";
 
-// Everything `deploy.js`, `deploy-roadmap.js` and `deploy-reconcile.js` share lives here, so the two modules deploy.js requires never require deploy.js back.
+// Everything `deploy.js`, `deploy-roadmap.js`, `deploy-reconcile.js` and `deploy-read-milestone.js` share lives here, so the three modules deploy.js requires never require deploy.js back.
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -17,13 +17,14 @@ const {
   foldPath: fold,
   isObject,
   isRepoName,
+  CONTROL,
   readText,
   contract,
   writeAtomic,
 } = require("./text.js");
 
 const USAGE =
-  "usage: deploy.js deploy <plan file | roadmap manifest> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [--repo <owner>/<name>] [<card url>] | deploy.js read-body <n> <file> [--comments <file>] | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file> | deploy.js parent <plan file> [<card url>] [--links-only] | deploy.js parent-card <plan file> | deploy.js file --body <path> --title-file <path> --milestone <number> [--label <name>]...";
+  "usage: deploy.js deploy <plan file | roadmap manifest> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [--repo <owner>/<name>] [<card url>] | deploy.js read-body <n> <file> [--comments <file>] | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file> | deploy.js parent <plan file> [<card url>] [--links-only] | deploy.js parent-card <plan file> | deploy.js file --body <path> --title-file <path> --milestone <number> [--label <name>]... | deploy.js read-milestone <file> --milestone <number> | --title-file <path>";
 const FEEDER_DIR = ".milestone-feeder";
 const API = "repos/{owner}/{repo}/";
 // A login enters an API path only in GitHub's own form: letters, digits and hyphens, with the `[bot]` ending of an app.
@@ -75,6 +76,22 @@ function parseFlags(args, spec) {
 }
 
 const nonEmpty = (value) => value !== "";
+
+function readTextFile(file) {
+  try {
+    return stripBom(readText(file));
+  } catch {
+    throw new DeployError(2, `deploy: cannot read ${fold(file)}`);
+  }
+}
+
+// A text editor adds one final line end, so one LF or CRLF is the file's own; anything else that breaks the line is not a title.
+function readTitle(file) {
+  const title = readTextFile(file).replace(/\r?\n$/, "");
+  if (title.trim() === "") throw new DeployError(2, `deploy: the title file ${fold(file)} is empty`);
+  if (title.search(CONTROL) !== -1) throw new DeployError(2, `deploy: the title file ${fold(file)} holds more than one line or a control character`);
+  return title;
+}
 
 // ---- gh
 
@@ -271,6 +288,14 @@ function examine(item, permissions = Object.create(null)) {
     comments: facts.comments,
   };
   return { facts, outside: isOutside(asked, permissions) };
+}
+
+// The comments of accounts with write access, oldest first. `permissions` is the one of the `examine` that read them, so it answers for every author, and a deleted account has no login.
+function writerComments(comments, permissions) {
+  return comments
+    .filter((c) => c.author !== null && hasWriteAccess(permissions[c.author]))
+    .map((c) => ({ login: c.author, createdAt: c.createdAt, body: c.body }))
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
 }
 
 // The memoized `examine` of one run: a candidate is examined once, with one `permissions` for every login.
@@ -749,6 +774,9 @@ module.exports = {
   sha256,
   parseFlags,
   nonEmpty,
+  readTextFile,
+  readTitle,
+  writerComments,
   withRepo,
   gh,
   ghWrite,
