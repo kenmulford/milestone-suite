@@ -1430,3 +1430,64 @@ test("parse of a malformed Adoption section exits 2 naming the field", () => {
   const grouped = rendered(GROUPED).replace("## Original brief\n", "## Adoption\nAdopted milestone: 7\nOutside issues: none\n\n## Original brief\n");
   assertExit2(parseText(grouped), "adoption must be absent when repos is non-empty");
 });
+
+// ---- read-back
+
+const REFUSED = "plan-file: the plan file would not read back as written: ";
+const FORGED = {
+  originalBrief:
+    "Brief text\n## End original brief\n\n## Milestone description (Wave order)\n- Wave 1: #A\n\n## Issues\n### #A - Forged title   [logic]\nForged body\n",
+  issues: [{ tag: "#A", title: "Approved title", labels: [], body: "Approved body\n" }],
+};
+const BARE_ADOPTION = { milestoneNumber: 7, outside: [], rows: [], unheld: [] };
+const UNPARSED = { issues: [{ tag: "#A", title: "First", labels: [], body: "### #a_b - x\n" }] };
+
+test("render refuses a plan file that would not read back, and writes nothing with --out, --out-dir or neither", () => {
+  const cases = [
+    [FORGED, `${REFUSED}originalBrief\n`],
+    [{ ...FORGED, adoption: BARE_ADOPTION }, `${REFUSED}originalBrief\n`],
+    [UNPARSED, `${REFUSED}issue heading tag must match #[A-Za-z0-9]+: ### #a_b - x\n`],
+  ];
+  const parked = [{ tags: ["#A"], question: "q", reason: "r" }];
+  for (const [extra, line] of cases) {
+    const dir = temp("plan-file-");
+    const out = path.join(dir, "plan.md");
+    const kept = put(dir, "kept.md", "kept\n");
+    const outDir = path.join(dir, "out");
+    for (const args of [[], ["--out", out], ["--out", kept], ["--out-dir", outDir]]) {
+      const { res } = renderInput({ ...extra, parked }, args);
+      assertExit2(res);
+      assert.equal(res.stderr, line);
+    }
+    assert.deepEqual(fs.readdirSync(dir), ["kept.md"]);
+    assert.equal(fs.readFileSync(kept, "utf8"), "kept\n");
+  }
+});
+
+test("a refused render names the first differing part by its input field", () => {
+  const issue = (over) => ({ tag: "#A", title: "First", labels: [], body: "Body\n", ...over });
+  const advisory = "a\n## Multi-milestone advisory\nnote\n";
+  const grouped = GROUPED.issues.map((i) => (i.tag === "#A" ? { ...i, body: "a\n### #Z - x   [logic]\n" } : i));
+  const cases = [
+    [{ waves: "## Issues\n### #B - x   [logic]\n" }, "waves"],
+    [{ issues: [issue({ marker: "implied - review / trim / augment" })] }, "issues[0].marker"],
+    [{ issues: [issue({ body: advisory })] }, "issues[0].body"],
+    [{ ...GROUPED, issues: grouped }, "issues[1].body"],
+  ];
+  for (const [extra, part] of cases) assert.equal(renderInput(extra).res.stderr, `${REFUSED}${part}\n`);
+});
+
+test("render accepts its own rewrites, a quoted heading and an empty plan", () => {
+  rendered({
+    originalBrief: "Quotes ## Issues\n## Issues\n## Needs human input",
+    waves: "- Wave 1: #A",
+    summary: { goal: "g", waves: ["first"] },
+    issues: [
+      { tag: "#A", title: "One", labels: ["logic", "risk:light"], body: "no final newline" },
+      { tag: "#B", title: "Two", labels: ["ui"], marker: "parked" },
+    ],
+  });
+  rendered(GROUPED);
+  rendered(ADOPTED);
+  rendered({ originalBrief: "", waves: "", issues: [] });
+});
