@@ -196,6 +196,7 @@ The hooks do nothing in a repo with no `.milestone-config/driver.json`. They are
 | `gh` shim | `hooks/shim/gh`, first on `PATH` through `CLAUDE_ENV_FILE` | Refuses a pull request that is not into `integrationBranch`, and a `gh api` write to a protected branch. |
 | GitHub MCP guard | PreToolUse on the GitHub MCP write tools | The same rules on the tool input, with `gh pr view` to find the base of a merge. It blocks when it cannot judge. |
 | source-edit guard | PreToolUse on `Write`, `Edit` and `NotebookEdit` | Refuses an edit of a `sourceGlobs` path from the main session or from a suite agent other than `milestone-driver:implementer`. `docs/`, `.claude/` and `.milestone-config/` are not source. |
+| device-test guard | PreToolUse on `Bash` | With `testsAtEnd` `true`, refuses a device or end-to-end test that `milestone-driver:implementer` runs by hand: `simctl`, the `xcodebuild` actions `test` and `test-without-building`, `e2eTestCmd`, the `cmd` of a `testDestinations` entry and a script file that such a command names. `scripts/destination.js` passes. |
 | PermissionRequest guard | PermissionRequest | In auto mode only, denies the request of a `milestone-driver:` agent, so that a prompt never holds an unattended run. |
 | SessionStart hook | SessionStart, every source | Installs the git hook and the shim, prints the source rule and the branch rule, and tells a session that holds the run lock to go on at the first open task item. |
 
@@ -213,7 +214,7 @@ Deny, PowerShell: `PowerShell(git push *--no-veri*)`, `PowerShell(git -C * push 
 
 ## Known limits
 
-The guards read argv and resolved refs, never shell text, so some forms are out of their reach.
+The guards read argv and resolved refs, except the device-test guard, which reads the text of a Bash command, so some forms are out of their reach.
 
 A guard cannot see these forms:
 

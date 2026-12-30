@@ -155,4 +155,4 @@ function main(args, env = process.env) {
   return 0;
 }
 
-module.exports = { main };
+module.exports = { main, startDir, topLevel, IMPLEMENTER };
