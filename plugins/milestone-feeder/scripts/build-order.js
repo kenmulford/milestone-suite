@@ -137,6 +137,6 @@ function main(argv) {
   }
 }
 
-module.exports = { buildOrder, byTag };
+module.exports = { buildOrder, byTag, isStrings };
 
 if (require.main === module) main(process.argv.slice(2));

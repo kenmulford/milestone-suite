@@ -55,6 +55,26 @@ class DeployError extends Error {
 
 const sha256 = (text) => crypto.createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
 
+// A line that needs a human starts with this mark and no other line does.
+const RED = "🔴";
+// One such line on stdout and no other word, by default with the exit of a run that stopped before any write.
+const stop = (line, code = 3) => new DeployError(code, "", `${RED} ${line}\n`);
+const numbered = (numbers) => numbers.map((n) => `#${n}`).join(", ");
+
+// ---- the feeder folder
+
+// The entries of the feeder folder, none when there is no folder.
+function readFeederDir() {
+  try {
+    return fs.readdirSync(path.join(process.cwd(), FEEDER_DIR), { withFileTypes: true });
+  } catch (err) {
+    if (err.code === "ENOENT") return [];
+    throw new DeployError(2, `deploy: cannot read ${FEEDER_DIR}`);
+  }
+}
+
+const planNames = (entries) => entries.filter((e) => e.isFile() && PLAN_NAME.test(e.name)).map((e) => e.name).sort();
+
 // ---- arguments
 
 // A flag takes the next argument whatever it starts with, and `spec` gives each flag its `test` of that value. A flag given twice, a value that fails its test and any other `--` argument are refused with the usage line; a `many` flag collects every value.
@@ -127,11 +147,11 @@ function inScope(args) {
   });
 }
 
-// One gh call. It counts only on exit 0 and when its output parses to the shape `check` accepts. A write gives `input`, and its output is read only for what `check` asks of it, so output that does not parse is a failed check. With `notFound`, a 404 answers null.
+// One gh call. It counts only on exit 0 and when its output parses to the shape `check` accepts. A write gives `input`, and its output is read only for what `check` asks of it, so output that does not parse is a failed check. With `notFound`, a 404 answers null, as does the 410 GitHub gives for a deleted issue (https://docs.github.com/en/rest/issues/issues#get-an-issue).
 function gh(args, { input, check = () => true, what = probeName(args), notFound = false } = {}) {
   const r = spawnTool("gh", inScope(args), { input: input ?? "" });
   if (!r.ok) {
-    if (notFound && /\bHTTP 404\b/.test(r.problem)) return null;
+    if (notFound && /\bHTTP (404|410)\b/.test(r.problem)) return null;
     throw new DeployError(4, `deploy: ${what}: ${oneLine(r.problem)}`);
   }
   let value;
@@ -317,9 +337,10 @@ function examiner(permissions) {
   };
 }
 
-// The issue read, its one pull-request refusal, and its facts.
-function readExamined(n, permissions) {
-  const item = readIssue(n);
+// The issue read, its one pull-request refusal, and its facts. With `notFound`, an issue GitHub no longer has answers null.
+function readExamined(n, permissions, { notFound = false } = {}) {
+  const item = readIssue(n, notFound);
+  if (item === null) return null;
   if (item.pull_request !== undefined) throw new DeployError(4, `deploy: #${n} is a pull request`);
   return { item, ...examine(item, permissions) };
 }
@@ -454,6 +475,25 @@ function backLinkPattern() {
   const [head, tail] = backLinkTemplate().split("<card-url>");
   const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`^${escape(head)}(\\S+)${escape(tail)}$`);
+}
+
+// The state of one row's issue that the run may hold by title or create: a closed one is never written, one that holds the rewritten body is recorded, one still holding the body the plan or the record gave it is patched, and any other is kept. `hold` is the text the run checks for a plan tag left over.
+function settleRow({ row, entry, live, closed, made, numbers, persist }) {
+  const target = rewriteTags(row.body, numbers);
+  const where = `issue #${entry.number}`;
+  const done = made ? "created" : "matched";
+  if (closed) return { status: "closed" };
+  if (norm(live) === norm(target)) {
+    entry.body = target;
+    return { status: done, hold: { where, text: target } };
+  }
+  if ((entry.body !== null && norm(live) === norm(entry.body)) || norm(live) === norm(row.body)) {
+    ghWrite(writeArgs(`issues/${entry.number}`, "PATCH"), { body: target }, row.tag);
+    entry.body = target;
+    persist();
+    return { status: done, hold: { where, text: target } };
+  }
+  return { status: "kept", hold: { where, text: live } };
 }
 
 // ---- parked and skipped rows
@@ -799,6 +839,12 @@ module.exports = {
   CROSS_REPO_LABEL,
   DeployError,
   sha256,
+  RED,
+  stop,
+  numbered,
+  readFeederDir,
+  planNames,
+  settleRow,
   parseFlags,
   nonEmpty,
   readTextFile,

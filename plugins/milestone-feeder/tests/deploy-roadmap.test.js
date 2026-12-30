@@ -1086,3 +1086,27 @@ test("the empty milestone a killed create leaves is reused", { skip }, () => {
   assert.equal(sent(stub, "milestones/12", "PATCH").length, 1);
   assert.equal(recordOf(repo, "b").milestone, 12);
 });
+
+test("update on the first plan reports no issue of a later milestone as a stray", { skip }, () => {
+  const { repo, plans, world } = adopted();
+  const out = reconcile(repo, newStub(splitTable(world)), plans[0]);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(redLines(out.stdout), []);
+});
+
+test("a deleted issue of a split adoption gets one red line and the rest is written and linked", { skip }, () => {
+  for (const stderr of ["gh: This issue was deleted (HTTP 410)", "gh: Not Found (HTTP 404)"]) {
+    const before = splitWorld();
+    before.issues = before.issues.filter((i) => i.number !== 201);
+    const repo = scratch(splitPlans());
+    const stub = newStub([...splitTable(before), { match: ["api", `${API}issues/201`], status: 1, stderr: `${stderr}\n` }]);
+    const out = adopt(repo, stub);
+    assert.equal(out.status, 0, out.stdout + out.stderr);
+    const red = redLines(out.stdout);
+    assert.equal(red.length, 1, out.stdout);
+    assert.ok(red[0].includes("#201"), red[0]);
+    assert.ok(out.stdout.includes("#B1\t201\tkept\n"), out.stdout);
+    assert.ok(out.stdout.endsWith("parent\t900\tcreated\nclean\n"), out.stdout);
+    assert.deepEqual(linksOf(stub), [SUB(900, 101), SUB(900, 202), SUB(900, 102), SUB(900, 301)]);
+  }
+});

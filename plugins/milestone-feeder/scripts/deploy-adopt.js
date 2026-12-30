@@ -7,6 +7,9 @@ const {
   USAGE,
   APPLIED,
   NO_QUESTION,
+  RED,
+  stop,
+  settleRow,
   sha256,
   parseFlags,
   ghWrite,
@@ -34,14 +37,16 @@ const {
   ensureLabels,
   loadPlan,
 } = require("./lib/deploy-core.js");
+const { WAVE_LINE } = require("./plan-file.js");
 const { normBody: norm, oneLine, foldPath: fold } = require("./lib/text.js");
 
-const RED = "🔴";
 // No suite comment opens so, and the driver's triage reads from it that the body replaces the comment's text.
 const ORIGINAL = "Original text of this issue. The issue body replaces it.";
-const WAVE_LINE = "- Wave ";
-
-const stop = (line) => new DeployError(3, "", `${RED} ${line}\n`);
+// GitHub refuses a longer comment.
+const COMMENT_LIMIT = 65536;
+const originalComment = (body) => `${ORIGINAL}\n\n${body}`;
+// The original is one comment, so an issue whose original does not fit is left unwritten rather than replaced with no copy of its text.
+const tooLong = (spec, facts) => spec.action !== "keep" && [...originalComment(facts.body)].length > COMMENT_LIMIT;
 
 // ---- one existing issue
 
@@ -70,11 +75,24 @@ function holdsTarget(spec, row, facts, candidate, target) {
   return facts.title === row.title && norm(facts.body) === norm(target);
 }
 
-// A row whose record still holds the original body of an untouched issue was parked or skipped at adopt time, so it has had no write.
-const awaitsFirstWrite = (spec, base, facts, candidate) =>
+// The heading of a row that was parked or dropped holds its labels once it is answered, while its adoption entry was written with none, so an entry that changes no label takes them from the heading. With no risk label there the live one stays, as for an authored row.
+function firstWriteSpec(spec, row, names) {
+  if (spec.add.length > 0 || spec.remove.length > 0) return spec;
+  const wanted = appliedLabels(row);
+  const has = names.map((n) => n.toLowerCase());
+  const rated = wanted.some((n) => n.startsWith("risk:"));
+  return {
+    ...spec,
+    add: wanted.filter((n) => !has.includes(n)),
+    remove: APPLIED.filter((n) => has.includes(n) && !wanted.includes(n) && (n === "ui" || rated)),
+  };
+}
+
+// A row whose record still holds the original body of an untouched issue was parked or skipped at adopt time, so it has had no write. A kept row's record holds that body after its write too, so only one whose entry is still marked `due` counts, or a label a person removed since would come back.
+const awaitsFirstWrite = (spec, due, base, facts, candidate) =>
   spec !== undefined &&
   spec.number !== null &&
-  spec.action !== "keep" &&
+  (spec.action !== "keep" || (due && !labelsHold(labelNames(candidate), spec))) &&
   base !== null &&
   sha256(base) === spec.digests.body &&
   matchesDigests(spec, facts, candidate);
@@ -91,7 +109,7 @@ function writeIssue({ spec, row, facts, candidate, target, permissions, mileston
   const { number } = candidate;
   const labels = relabel(labelNames(candidate), spec);
   if (spec.action !== "keep" && facts.body.trim() !== "")
-    postOnce(number, `${ORIGINAL}\n\n${facts.body}`, facts.comments, permissions, `original body comment on #${number}`);
+    postOnce(number, originalComment(facts.body), facts.comments, permissions, `original body comment on #${number}`);
   const fields = spec.action === "keep" ? { labels } : { title: row.title, body: target, labels };
   patchIssue(number, fields, milestone, row.tag);
 }
@@ -173,9 +191,10 @@ function checkRecorded({ plan, prior, recordFile }) {
 
 const noMilestone = (number) => stop(`No milestone has the number ${number}, and adopt never creates one.`);
 
-// The issue of a row of a split adoption is read by its number, because it can sit in the adopted milestone, in the row's own or anywhere else.
+// The issue of a row of a split adoption is read by its number, because it can sit in the adopted milestone, in the row's own or anywhere else. One GitHub no longer has answers null.
 function readPlaced(number, permissions) {
-  const seen = atIssue(number, () => readExamined(number, permissions));
+  const seen = atIssue(number, () => readExamined(number, permissions, { notFound: true }));
+  if (seen === null) return null;
   if (seen.item.milestone !== null && !hasNumber(seen.item.milestone))
     throw new DeployError(4, `deploy: gh api issues/${number}: the milestone of issue #${number} is not the expected shape`);
   return seen;
@@ -194,8 +213,14 @@ function prepareAdoption(opened, { milestone, split }) {
   const permissions = split?.permissions ?? Object.create(null);
   const examineOnce = examiner(permissions);
   const placed = new Map();
+  const gone = new Set();
   if (split !== undefined) {
-    for (const { number } of adoption.rows) if (number !== null) placed.set(number, readPlaced(number, permissions));
+    for (const { number } of adoption.rows) {
+      if (number === null) continue;
+      const seen = readPlaced(number, permissions);
+      if (seen === null) gone.add(number);
+      else placed.set(number, seen);
+    }
     const listed = new Set(split.sections.flatMap(listedBy));
     candidates = [...candidates.filter((c) => !listed.has(c.number)), ...[...placed.values()].map((p) => p.item)];
   }
@@ -210,8 +235,8 @@ function prepareAdoption(opened, { milestone, split }) {
     const at = item.milestone?.number;
     return split === undefined || (at !== undefined && (at === from || at === milestoneNumber));
   };
-  // A row that was parked when adopt first ran has had no write and no move, whatever body its record holds.
-  const unwritten = (number) => Object.values(recorded).some((e) => e.number === number && e.unmoved === true);
+  // A row that was parked when adopt first ran and is marked for its move or its labels has had no write, whatever body its record holds.
+  const unwritten = (number) => Object.values(recorded).some((e) => e.number === number && (e.unmoved === true || e.due === true));
   const entries = new Map();
   const ids = new Map([...placed].map(([number, p]) => [number, p.item.id]));
   for (const row of rows) {
@@ -231,8 +256,9 @@ function prepareAdoption(opened, { milestone, split }) {
           : null;
       const body = priorBody(row.tag, number) ?? original;
       // The mark tells `reconcile` to move the issue with its first write, once the row is no longer parked.
-      const unmoved = split?.later === true && body !== null && placed.get(number).item.milestone?.number === from;
-      entries.set(row.tag, { number, body, title: row.title, ...(unmoved ? { unmoved: true } : {}) });
+      const unmoved = split?.later === true && body !== null && placed.get(number)?.item.milestone?.number === from;
+      const due = body !== null && specs.get(row.tag).action === "keep";
+      entries.set(row.tag, { number, body, title: row.title, ...(unmoved ? { unmoved: true } : {}), ...(due ? { due: true } : {}) });
       continue;
     }
     // A new row that an earlier run created keeps its issue, as a parked row of `deploy` does.
@@ -249,7 +275,8 @@ function prepareAdoption(opened, { milestone, split }) {
       found.candidate.state === "open" &&
       inPlace(found.candidate) &&
       entries.get(row.tag).body === null &&
-      matchesDigests(specs.get(row.tag), found.facts, found.candidate)
+      matchesDigests(specs.get(row.tag), found.facts, found.candidate) &&
+      !tooLong(specs.get(row.tag), found.facts)
     );
   });
   const missing = missingLabels(
@@ -306,7 +333,7 @@ function prepareAdoption(opened, { milestone, split }) {
       const candidate = candidates.find((c) => c.number === entry.number);
       const found = matched.get(row.tag);
       const at = candidate?.milestone?.number;
-      const moves = split !== undefined && at !== milestoneNumber;
+      const moves = split !== undefined && candidate !== undefined && at !== milestoneNumber;
       const leave = (state, why) => {
         const join = moves && milestoneNumber !== from ? ` or move it to milestone #${milestoneNumber} (${oneLine(plan.milestoneTitle)})` : "";
         status.set(row.tag, state);
@@ -326,7 +353,10 @@ function prepareAdoption(opened, { milestone, split }) {
         } else if (matchesDigests(spec, found.facts, candidate)) {
           // An issue that already holds the text and labels of its row has only its move left.
           if (holdsTarget(spec, row, found.facts, candidate, target)) patchIssue(entry.number, {}, milestone, row.tag);
-          else writeIssue({ spec, row, facts: found.facts, candidate, target, permissions, milestone });
+          else if (tooLong(spec, found.facts)) {
+            leave("kept", "its original body is too long for one comment");
+            continue;
+          } else writeIssue({ spec, row, facts: found.facts, candidate, target, permissions, milestone });
           entry.body = target;
           persist();
           status.set(row.tag, "written");
@@ -341,27 +371,15 @@ function prepareAdoption(opened, { milestone, split }) {
 
     for (const row of rows.filter((r) => numberOf(r) === null)) {
       const entry = entries.get(row.tag);
-      const target = rewriteTags(row.body, numbers);
       const made = createdTags.has(row.tag);
-      const text = made ? row.body : matched.get(row.tag).facts.body;
-      const where = `issue #${entry.number}`;
-      if (!made && matched.get(row.tag).candidate.state === "closed") {
-        status.set(row.tag, "closed");
+      const live = made ? row.body : matched.get(row.tag).facts.body;
+      const closed = !made && matched.get(row.tag).candidate.state === "closed";
+      const settled = settleRow({ row, entry, live, closed, made, numbers, persist });
+      status.set(row.tag, settled.status);
+      if (!closed) holds.push(settled.hold);
+      else {
         reds.set(row.tag, `${RED} Issue #${entry.number}: it is closed, so adopt does not write it.`);
-        warnings.push(closedWarning(entry.number, text, planTags));
-      } else if (norm(text) === norm(target)) {
-        entry.body = target;
-        status.set(row.tag, made ? "created" : "matched");
-        holds.push({ where, text: target });
-      } else if ((entry.body !== null && norm(text) === norm(entry.body)) || norm(text) === norm(row.body)) {
-        ghWrite(writeArgs(`issues/${entry.number}`, "PATCH"), { body: target }, row.tag);
-        entry.body = target;
-        persist();
-        status.set(row.tag, made ? "created" : "matched");
-        holds.push({ where, text: target });
-      } else {
-        status.set(row.tag, "kept");
-        holds.push({ where, text });
+        warnings.push(closedWarning(entry.number, live, planTags));
       }
     }
 
@@ -400,6 +418,7 @@ function prepareAdoption(opened, { milestone, split }) {
       warnings: warnings.join(""),
       remaining,
       ids,
+      gone,
       // The record is saved clean only when `clean` is asked for and no plan tag is left.
       save: (clean) => persist(clean && remaining.length === 0),
     };
@@ -429,8 +448,12 @@ function runAdopt(args, runManifest) {
 module.exports = {
   runAdopt,
   adoptionSteps: { openAdoption, checkRecorded, noMilestone, prepareAdoption },
+  labelsHold,
+  listedBy,
   matchAdopted,
   matchesDigests,
+  tooLong,
+  firstWriteSpec,
   awaitsFirstWrite,
   holdsTarget,
   patchIssue,

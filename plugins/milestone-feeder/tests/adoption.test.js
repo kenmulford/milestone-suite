@@ -240,3 +240,16 @@ test("a failed write exits 2 naming the file", () => {
   assert.equal(res.status, 2);
   assert.match(JSON.parse(res.stdout).error, /^cannot write .*original-4\.md$/);
 });
+
+test("a passing body that the plan file cannot hold is rewrite", () => {
+  const held = body({ design: ["```", "### #12 - notes", "```"] });
+  for (const [text, action] of [
+    [held, "keep"],
+    [body({ design: ["### #12 - notes"] }), "rewrite"],
+    [`${body()}\`\`\`\n`, "rewrite"],
+    [body({ design: ["### Repo: o/a"] }), "rewrite"],
+  ]) {
+    const res = adopt([issue(4, { body: text })], [slice([row("#A", { sources: [4] })])]);
+    assert.equal(res.out.rows[0].action, action, text);
+  }
+});

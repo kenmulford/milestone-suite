@@ -807,6 +807,6 @@ function main(argv) {
   }
 }
 
-module.exports = { parsePlan, renderPlan, PlanFileError };
+module.exports = { parsePlan, renderPlan, PlanFileError, WAVE_LINE };
 
 if (require.main === module) main(process.argv.slice(2));

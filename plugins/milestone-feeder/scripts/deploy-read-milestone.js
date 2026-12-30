@@ -1,13 +1,16 @@
 "use strict";
 
-const fs = require("node:fs");
-const path = require("node:path");
 const {
   DeployError,
   USAGE,
   FEEDER_DIR,
   PLAN_NAME,
   POSITIVE_INT,
+  RED,
+  stop,
+  numbered,
+  readFeederDir,
+  planNames,
   parseFlags,
   nonEmpty,
   readTitle,
@@ -22,9 +25,6 @@ const {
   parsePlanFile,
   writeText,
 } = require("./lib/deploy-core.js");
-
-const stop = (line) => new DeployError(3, "", `🔴 ${line}\n`);
-const numbered = (numbers) => numbers.map((n) => `#${n}`).join(", ");
 
 function parseReadArgs(args) {
   const { flags, positionals } = parseFlags(args, {
@@ -49,15 +49,8 @@ function pickMilestone(milestones, number, title) {
 
 // The deploy record that holds the number, as { planFile, finished }, or null. Every record is read before one is chosen, so a bad record stops the read wherever its name sorts, and a finished record wins over an unfinished one.
 function recordHolding(number) {
-  let entries;
-  try {
-    entries = fs.readdirSync(path.join(process.cwd(), FEEDER_DIR), { withFileTypes: true });
-  } catch (err) {
-    if (err.code === "ENOENT") return null;
-    throw new DeployError(2, `deploy: cannot read ${FEEDER_DIR}`);
-  }
   const holding = [];
-  for (const name of entries.filter((e) => e.isFile() && PLAN_NAME.test(e.name)).map((e) => e.name).sort()) {
+  for (const name of planNames(readFeederDir())) {
     const record = readRecord(recordPath(PLAN_NAME.exec(name)[1]));
     if (record === null) continue;
     const planFile = `${FEEDER_DIR}/${name}`;
@@ -121,7 +114,7 @@ function runReadMilestone(args) {
     outside,
   };
   writeText(file, `${JSON.stringify(read, null, 2)}\n`, { mkdir: true });
-  const red = unread.map((n) => `🔴 Issue #${n}: holds text from an account without write access, so it is not read.\n`);
+  const red = unread.map((n) => `${RED} Issue #${n}: holds text from an account without write access, so it is not read.\n`);
   process.stdout.write(`${red.join("")}read\t${milestone.number}\t${issues.length}\n`);
   return 0;
 }

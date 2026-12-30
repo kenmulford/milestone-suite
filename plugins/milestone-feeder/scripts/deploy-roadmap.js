@@ -30,6 +30,7 @@ const {
   refuseAdoption,
   resolveMilestone,
   sortRows,
+  stop,
   writeArgs,
   writeText,
 } = require("./lib/deploy-core.js");
@@ -54,12 +55,25 @@ function readManifest(file) {
   }
 }
 
+const positionOf = (entry) => `deploy: build-order position ${entry.position}`;
+
+// A throw that is no DeployError ends the run with exit 4 under its milestone's position.
+function requireDeployError(entry, err) {
+  if (!(err instanceof DeployError)) throw new DeployError(4, `${positionOf(entry)}: ${oneLine(err.message)}`);
+}
+
+const atLines = (entry, text) =>
+  text
+    .split("\n")
+    .filter((l) => l.trim() !== "")
+    .map((line) => `${positionOf(entry)}: ${oneLine(line.replace(/^deploy: /, ""))}`);
+
 // One entry per milestone in build order, each with its plan file path checked before the first deploy.
 function roadmapEntries(manifest) {
   return [...manifest.milestones]
     .sort((a, b) => a.position - b.position)
     .map((m) => {
-      const where = `deploy: build-order position ${m.position}`;
+      const where = positionOf(m);
       if (m.planFile === "pending") throw new DeployError(4, `${where} has no plan file`);
       const found = PLAN_PATH.exec(m.planFile);
       if (found === null)
@@ -71,12 +85,12 @@ function roadmapEntries(manifest) {
 
 // Each milestone is deployed by the single-plan deploy, so its rows and exit code come back whole and a complete record writes nothing. A failure keeps its exit code and each of its lines, prefixed with the position.
 function deployEntry(entry, context, deployPlan) {
-  const where = `deploy: build-order position ${entry.position}`;
+  const where = positionOf(entry);
   let r;
   try {
     r = deployPlan(entry.planFile, undefined, context);
   } catch (err) {
-    if (!(err instanceof DeployError)) throw new DeployError(4, `${where}: ${oneLine(err.message)}`);
+    requireDeployError(entry, err);
     r = { code: err.code, out: err.out, err: `${err.warnings}${err.message === "" ? "" : `${err.message}\n`}`, adoptable: err.adoptable };
   }
   if (r.code === 0) return { rows: r.out.split("\n").filter((l) => l !== "" && l !== "clean"), ids: r.ids, warnings: r.err };
@@ -85,10 +99,7 @@ function deployEntry(entry, context, deployPlan) {
       ? r.adoptable.map(
           (m) => `${where}: milestone #${m.number} (${m.state}) has the plan's exact title. Run first: deploy.js deploy ${entry.planFile} --adopt-milestone ${m.number}`,
         )
-      : `${r.out}${r.err}`
-          .split("\n")
-          .filter((l) => l.trim() !== "")
-          .map((line) => `${where}: ${oneLine(line.replace(/^deploy: /, ""))}`);
+      : atLines(entry, `${r.out}${r.err}`);
   throw new DeployError(r.code, lines.length > 0 ? lines.join("\n") : `${where}: the deploy failed`);
 }
 
@@ -96,7 +107,7 @@ function deployEntry(entry, context, deployPlan) {
 function recordedMilestone(entry) {
   const record = readRecord(recordPath(entry.slug));
   if (record === null || record.milestone === null)
-    throw new DeployError(4, `deploy: build-order position ${entry.position}: the deploy record of ${entry.planFile} holds no milestone number`);
+    throw new DeployError(4, `${positionOf(entry)}: the deploy record of ${entry.planFile} holds no milestone number`);
   const built = new Set(sortRows(parsePlanFile(entry.planFile)).rows.map((r) => r.tag));
   return { number: record.milestone, issues: Object.entries(record.issues).filter(([tag]) => built.has(tag)).map(([, e]) => e.number) };
 }
@@ -231,14 +242,12 @@ function runRoadmapDeploy(file, adopt, deployPlan) {
 
 // A failure keeps its exit code and each line of its message, prefixed with the position. A 🔴 line is printed from `out`, so it keeps its start.
 function atPosition(entry, fn) {
-  const where = `deploy: build-order position ${entry.position}`;
   try {
     return fn();
   } catch (err) {
-    if (!(err instanceof DeployError)) throw new DeployError(4, `${where}: ${oneLine(err.message)}`);
+    requireDeployError(entry, err);
     if (err.message === "") throw err;
-    const lines = err.message.split("\n").filter((l) => l.trim() !== "");
-    throw new DeployError(err.code, lines.map((l) => `${where}: ${oneLine(l.replace(/^deploy: /, ""))}`).join("\n"));
+    throw new DeployError(err.code, atLines(entry, err.message).join("\n"));
   }
 }
 
@@ -249,10 +258,8 @@ function laterMilestone(entry, { plan, prior }, milestones) {
   } catch (err) {
     if (!(err instanceof DeployError) || err.code !== 3) throw err;
     const named = err.adoptable.map((m) => `#${m.number} (${m.state})`).join(", ");
-    throw new DeployError(
-      3,
-      "",
-      `🔴 Build-order position ${entry.position}: milestone ${named} has the exact title of ${entry.planFile}, and its deploy record does not name it, so adopt writes nothing. Rename it and run again.\n`,
+    throw stop(
+      `Build-order position ${entry.position}: milestone ${named} has the exact title of ${entry.planFile}, and its deploy record does not name it, so adopt writes nothing. Rename it and run again.`,
     );
   }
 }
@@ -277,7 +284,7 @@ function runRoadmapAdopt(file, { openAdoption, checkRecorded, noMilestone, prepa
     if (taken.has(milestone.number))
       throw new DeployError(
         2,
-        `deploy: build-order position ${entries[at].position}: the deploy record of ${entries[at].planFile} names milestone #${milestone.number}, which an earlier position holds`,
+        `${positionOf(entries[at])}: the deploy record of ${entries[at].planFile} names milestone #${milestone.number}, which an earlier position holds`,
       );
     taken.add(milestone.number);
   }
@@ -312,10 +319,11 @@ function runRoadmapAdopt(file, { openAdoption, checkRecorded, noMilestone, prepa
     for (const [number, id] of done.ids) ids.set(number, id);
     const recorded = recordedMilestone(entry);
     numbers.push(recorded.number);
-    lists.push(recorded.issues);
+    // A deleted issue stays in its record, and GitHub has nothing of it to link.
+    lists.push(recorded.issues.filter((n) => !done.gone.has(n)));
   }
 
-  const closed = (n) => new DeployError(4, "", `🔴 Parent #${n} is closed, so adopt does not write it. Reopen it and run again.\n`);
+  const closed = (n) => stop(`Parent #${n} is closed, so adopt does not write it. Reopen it and run again.`, 4);
   const report = writeParent(file, manifest, { numbers, lists, ids }, closed);
   finishFirst();
   process.stdout.write(report);
@@ -352,4 +360,4 @@ function pendingRoadmaps(dir, entries) {
   return { open, named };
 }
 
-module.exports = { runRoadmapDeploy, runRoadmapAdopt, deployEntry, pendingRoadmaps };
+module.exports = { readManifest, runRoadmapDeploy, runRoadmapAdopt, deployEntry, pendingRoadmaps };

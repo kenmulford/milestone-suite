@@ -4,18 +4,17 @@
 // Gives each plan row of an adopted milestone an issue number and an action. Exit 0 prints the rows, 1 a stop, 2 an error, each as one JSON line.
 
 const path = require("node:path");
-const { byTag } = require("./build-order.js");
+const { byTag, isStrings } = require("./build-order.js");
 const { check } = require("./check-issue-body.js");
-const { APPLIED, sha256 } = require("./lib/deploy-core.js");
-const { readJson, writeAtomic, oneLine, foldPath, isObject } = require("./lib/text.js");
+const { APPLIED, sha256, numbered } = require("./lib/deploy-core.js");
+const { parsePlan, renderPlan, PlanFileError } = require("./plan-file.js");
+const { normBody, lf, stripBom, readJson, writeAtomic, oneLine, foldPath, isObject } = require("./lib/text.js");
 
 const USAGE = "usage: adoption <milestone file> <rows file> <repo root>";
 const TAG = /^#[A-Za-z0-9]+$/;
 const EDGE = /^(#[A-Za-z0-9]+) depends_on (#[A-Za-z0-9]+) - [^\r\n]*\S[^\r\n]*$/;
 
-const isStrings = (v) => Array.isArray(v) && v.every((s) => typeof s === "string");
 const isIntegers = (v) => Array.isArray(v) && v.every(Number.isInteger);
-const numbered = (numbers) => numbers.map((n) => `#${n}`).join(", ");
 const ascending = (numbers) => numbers.sort((a, b) => a - b);
 
 // GitHub returns the labels of an issue in no fixed order, so the digest sorts them.
@@ -116,8 +115,22 @@ function checkMapping(rows, open, questioned) {
   return found.length > 0 ? found.join(" ") : null;
 }
 
-// Whether the original body can stand for the row: `check-issue-body.js` as the plan skill runs it, with the row's edges written as issue numbers.
+// `render` writes a kept body under `## Issues` as it is, so a heading of an issue, a repo or a section in it, or a fence it never closes, would make the approved plan file unreadable. The row after it shows a fence that runs on.
+function fitsPlanFile(body) {
+  const issues = [body, ""].map((text, i) => ({ tag: `#${i}`, title: "t", labels: [], marker: "", body: text }));
+  const header = { goal: "g", milestoneTitle: "t", versionProvenance: "explicit", sourceBrief: "inline" };
+  try {
+    const read = parsePlan(renderPlan({ ...header, originalBrief: "", waves: "", issues, grounding: "", needsHumanInput: "none" })).issues;
+    return read.length === issues.length && normBody(read[0].body) === normBody(stripBom(lf(body)));
+  } catch (err) {
+    if (err instanceof PlanFileError) return false;
+    throw err;
+  }
+}
+
+// Whether the original body can stand for the row: the plan file can hold it, and it passes `check-issue-body.js` as the plan skill runs it, with the row's edges written as issue numbers.
 function bodyAction({ plan, candidate, number }, issue, dir, repoRoot) {
+  if (!fitsPlanFile(issue.body)) return "rewrite";
   const targets = plan.pairs.filter(([from]) => from === candidate.tag).map(([, to]) => plan.numbers.get(to));
   if (targets.includes(null)) return "rewrite";
   const input = (name, text) => {

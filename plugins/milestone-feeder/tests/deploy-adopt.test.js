@@ -557,3 +557,108 @@ test("the update skill and the README say reconcile refuses an unfinished adopti
   const readme = sectionOf(readText(path.join(PLUGIN, "README.md")), "update");
   assert.ok(readme.includes("unfinished adoption") && readme.includes("/milestone-feeder:adopt"), readme);
 });
+
+// Adopts `rows`, then puts `answered` in place of the plan and runs update on the world adopt left.
+function answeredUpdate(originals, rows, entries, answered, answeredEntries, change = (w) => w) {
+  const repo = scratch(rows, entries);
+  const before = world(originals);
+  const first = newStub(table(before));
+  const out = run(first, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  fs.writeFileSync(path.join(repo.dir, repo.planPath), fs.readFileSync(path.join(scratch(answered, answeredEntries).dir, repo.planPath)));
+  const done = change(after(before, first));
+  const update = newStub(table(done));
+  const second = run(update, repo, "reconcile");
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  return { repo, done, update, out: second };
+}
+
+const parkedRow = (tag, title) => ({ tag, title, marker: "parked", body: "" });
+const rerun = (repo, w) => {
+  const stub = newStub(table(w));
+  const out = run(stub, repo, "reconcile");
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  return writesOf(stub);
+};
+
+test("a keep row dropped at adopt time gets its labels from update once, and a label a person removes later stays removed", { skip }, () => {
+  const originals = [
+    issue(11, "Title 11", "Old 11.\n"),
+    issue(12, "Title 12", body("Two."), { labels: ["team"] }),
+    issue(13, "Title 13", body("Three.")),
+  ];
+  const written = { tag: "#C", title: "Title 13", body: body("Three.") };
+  const rows = [parkedRow("#A", "Title 11"), { tag: "#B", title: "Title 12", marker: "dropped - depends on parked #A", body: "" }, written];
+  const answered = [{ tag: "#A", title: "Title 11", body: body("One.") }, { tag: "#B", title: "Title 12", body: body("Two.") }, written];
+  const entries = (add) => [entry("#A", "rewrite", originals[0]), entry("#B", "keep", originals[1], { add }), entry("#C", "keep", originals[2], { add: ["ui"] })];
+  const removed = (w, number, labels) => {
+    w.issues.find((i) => i.number === number).labels = labels;
+    return w;
+  };
+  const { repo, done, update } = answeredUpdate(originals, rows, entries([]), answered, entries(["ui", "risk:light"]), (w) => removed(w, 13, []));
+  assert.deepEqual(sentTo(update, "issues/12", "PATCH"), [{ labels: ["team", "ui", "risk:light"] }]);
+  assert.equal(sentTo(update, "issues/13", "PATCH").length, 0);
+
+  const written12 = after(done, update);
+  assert.deepEqual(rerun(repo, written12), []);
+  assert.deepEqual(rerun(repo, removed(written12, 12, ["team"])), []);
+});
+
+test("an answered row whose adoption entry changes no label takes its labels from its heading", { skip }, () => {
+  const originals = [
+    issue(11, "Title 11", "Old 11.\n", { labels: ["team", "risk:light", "ui"] }),
+    issue(12, "Title 12", "Old 12.\n", { labels: ["risk:heavy"] }),
+  ];
+  const rows = [parkedRow("#A", "Title 11"), parkedRow("#B", "Title 12")];
+  const answered = [
+    { tag: "#A", title: "Title 11", body: body("One."), labels: ["risk:heavy"] },
+    { tag: "#B", title: "Title 12", body: body("Two."), labels: ["ui"] },
+  ];
+  const entries = [entry("#A", "rewrite", originals[0]), entry("#B", "rewrite", originals[1])];
+  const { update } = answeredUpdate(originals, rows, entries, answered, entries);
+  assert.deepEqual(sentTo(update, "issues/11", "PATCH")[0].labels, ["team", "risk:heavy"]);
+  assert.deepEqual(sentTo(update, "issues/12", "PATCH")[0].labels, ["risk:heavy", "ui"]);
+});
+
+test("an original body too long for one comment leaves its issue unwritten with a red line, in adopt and in update", { skip }, () => {
+  const room = 65536 - comment("").length;
+  const originals = [issue(11, "Long", "x".repeat(room + 1)), issue(12, "Full", "y".repeat(room)), issue(13, "Waiting", "z".repeat(room + 1))];
+  const rows = [
+    { tag: "#A", title: "Long", body: body("One.") },
+    { tag: "#B", title: "Full", body: body("Two.") },
+    parkedRow("#C", "Waiting"),
+  ];
+  const entries = ["#A", "#B", "#C"].map((tag, at) => entry(tag, "rewrite", originals[at]));
+  const repo = scratch(rows, entries);
+  const before = world(originals);
+  const stub = newStub(table(before));
+  const out = run(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.ok(redLines(out.stdout).some((l) => l.includes("#11")), out.stdout);
+  assert.ok(out.stdout.includes("#A\t11\tkept\n#B\t12\twritten\n"), out.stdout);
+  assert.deepEqual(wrote(stub), ["POST issues/12/comments", "PATCH issues/12", "PATCH milestones/7"]);
+
+  const answered = [rows[0], rows[1], { tag: "#C", title: "Waiting", body: body("Three.") }];
+  fs.writeFileSync(path.join(repo.dir, repo.planPath), fs.readFileSync(path.join(scratch(answered, entries).dir, repo.planPath)));
+  const update = newStub(table(after(before, stub)));
+  const second = run(update, repo, "reconcile");
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.deepEqual(writesOf(update), [], second.stdout);
+  assert.ok(second.stdout.includes("#C\t13\tkept\n"), second.stdout);
+  assert.ok(redLines(second.stdout).some((l) => l.includes("#13")), second.stdout);
+});
+
+test("update reports no outside or unheld issue of an adoption as a stray", { skip }, () => {
+  const originals = [issue(11, "One", body("One.")), issue(15, "Planted", "x\n", { author: "stranger" }), issue(16, "Asked", "y\n")];
+  const repo = scratchConsumer([{ tag: "#A", title: "One", body: body("One.") }], {
+    temp,
+    over: { milestoneNumber: 7, adoption: { milestoneNumber: 7, outside: [15], rows: [entry("#A", "keep", originals[0])], unheld: [{ number: 16, question: "Which?" }] } },
+  });
+  const before = world(originals);
+  const stub = newStub(table(before));
+  const out = run(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  const second = run(newStub(table(after(before, stub))), repo, "reconcile");
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.deepEqual(redLines(second.stdout), []);
+});
