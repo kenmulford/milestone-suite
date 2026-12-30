@@ -1,6 +1,6 @@
 "use strict";
 
-// Everything `deploy.js`, `deploy-roadmap.js`, `deploy-reconcile.js` and `deploy-read-milestone.js` share lives here, so the three modules deploy.js requires never require deploy.js back.
+// Everything `deploy.js`, `deploy-roadmap.js`, `deploy-reconcile.js`, `deploy-adopt.js` and `deploy-read-milestone.js` share lives here, so the modules deploy.js requires never require deploy.js back.
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -24,7 +24,7 @@ const {
 } = require("./text.js");
 
 const USAGE =
-  "usage: deploy.js deploy <plan file | roadmap manifest> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [--repo <owner>/<name>] [<card url>] | deploy.js read-body <n> <file> [--comments <file>] | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file> | deploy.js parent <plan file> [<card url>] [--links-only] | deploy.js parent-card <plan file> | deploy.js file --body <path> --title-file <path> --milestone <number> [--label <name>]... | deploy.js read-milestone <file> --milestone <number> | --title-file <path>";
+  "usage: deploy.js deploy <plan file | roadmap manifest> [--adopt-milestone <number>] | deploy.js adopt <plan file> | deploy.js pending | deploy.js backlink <plan file> [--repo <owner>/<name>] [<card url>] | deploy.js read-body <n> <file> [--comments <file>] | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file> | deploy.js parent <plan file> [<card url>] [--links-only] | deploy.js parent-card <plan file> | deploy.js file --body <path> --title-file <path> --milestone <number> [--label <name>]... | deploy.js read-milestone <file> --milestone <number> | --title-file <path>";
 const FEEDER_DIR = ".milestone-feeder";
 const API = "repos/{owner}/{repo}/";
 // A login enters an API path only in GitHub's own form: letters, digits and hyphens, with the `[bot]` ending of an app.
@@ -204,6 +204,14 @@ const readMilestones = () => ghPages("milestones?state=all", validMilestone, "gh
 
 const isTally = (v) => Number.isSafeInteger(v) && v >= 0;
 const validCounts = (m) => isObject(m) && isTally(m.open_issues) && isTally(m.closed_issues);
+
+// `validIssue` does not check labels, and a label list read wrong would be written back wrong.
+function labelNames(issue) {
+  const names = Array.isArray(issue.labels) ? issue.labels.map((l) => (typeof l === "string" ? l : l?.name)) : null;
+  if (names === null || !names.every((n) => typeof n === "string"))
+    throw new DeployError(4, `deploy: gh api issues: the labels of issue #${issue.number} are not the expected shape`);
+  return names;
+}
 
 // Every page in every state, with pull requests dropped, so no page limit hides a match. The milestone's count holds its pull requests, so it is compared with the list before they are dropped: a list GitHub cut short would file a duplicate of the issue it left out. A shorter list is read against the count once more, because an item can leave the milestone between the two reads; a longer one holds an item added after the count was read.
 function readIssues(milestone) {
@@ -463,12 +471,15 @@ function cutHandChecks(body) {
 }
 
 // The comment goes on an open issue and is skipped when a comment of an account with write access already holds the text, so a rerun writes nothing. `permissions` holds an answer for every commenter, because the issue was examined first; a comment of an account without write access can be anyone's text and never counts.
-function postHandChecks(number, text, comments, permissions) {
+function postOnce(number, text, comments, permissions, what) {
   const posted = comments.some(
     (c) => c.author !== null && hasWriteAccess(permissions[c.author]) && norm(c.body) === norm(text),
   );
-  if (!posted) ghWrite(writeArgs(`issues/${number}/comments`, "POST"), { body: text }, `hand checks comment on #${number}`);
+  if (!posted) ghWrite(writeArgs(`issues/${number}/comments`, "POST"), { body: text }, what);
 }
+
+const postHandChecks = (number, text, comments, permissions) =>
+  postOnce(number, text, comments, permissions, `hand checks comment on #${number}`);
 
 // Parked rows, then every row dropped in the plan or whose dependency lines reach a parked or skipped row, to a fixed point. `rows` are the ones to create.
 function sortRows(plan) {
@@ -819,6 +830,8 @@ module.exports = {
   backLinkPattern,
   dependencyText,
   cutHandChecks,
+  labelNames,
+  postOnce,
   postHandChecks,
   readRecord,
   writeText,

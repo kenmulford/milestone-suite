@@ -92,6 +92,8 @@ A brief that ends in a `## Repos` section also deploys the other repos, the pare
 
 `update` reconciles each repo of a cross-repo plan on its own, in `## Repos` order, against that repo's entry in the deploy record, and then runs `deploy.js parent` with `--links-only`, so the parent issue's sub-issue links gain each new row and lose none, and the body of an existing parent stays as it is. A repo with no milestone ends the run before any write. A plan without repo groups never runs `deploy.js parent`.
 
+For a plan that adopts existing issues, `reconcile` refuses an unfinished adoption with one 🔴 line that names `/milestone-feeder:adopt <milestone number>`, because it would create duplicate issues. After a finished one it never creates an issue for a row that keeps a number, and a row that was parked at adoption gets its original body in one comment before its first write.
+
 ## remediate
 
 `remediate` reads the newest Triage comment and the Resolved comments after it, from accounts with write access only, and runs the `remediator` agent once. `check-remediation.js` checks the corrected body, and `deploy.js apply-body` writes it only when the live body is still the one the agent read. It adds no label and posts no comment, because the driver owns both. The last line is `remediate <n>: corrected`, `remediate <n>: needs-human <reason>` or `remediate <n>: refused <check>`. The deploy record keeps its base, so `update` keeps the fix.

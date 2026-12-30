@@ -530,6 +530,92 @@ test("reconcile sets the variable that stops Windows from running a git.exe or g
   assert.ok(spawn.includes('process.env[NO_CWD_EXE] = "1"'));
 });
 
+// ---- adopted milestones
+
+const DIGEST = "0".repeat(64);
+const adoptedEntry = (tag, number, action = "rewrite") => ({
+  tag,
+  number,
+  action,
+  of: null,
+  title: `Old ${tag}`,
+  add: [],
+  remove: [],
+  digests: { title: DIGEST, body: DIGEST, labels: DIGEST },
+  questions: [],
+});
+const newEntry = (tag, of) => ({ tag, number: null, action: "new", of, title: null, add: [], remove: [], digests: null, questions: [] });
+const adopted = (rows, entries, given) =>
+  scratch(rows, { record: given, over: { adoption: { milestoneNumber: 7, outside: [], rows: entries, unheld: [] } } });
+
+test("a plan that adopts issues is refused before any gh call until its record holds adopted", { skip }, () => {
+  for (const given of [undefined, record({ "#A": { number: 11, body: "One.\n" } }), record({}, { clean: false, adopted: false })]) {
+    const repo = adopted([{ tag: "#A", title: "First", body: "One.\n" }], [adoptedEntry("#A", 11)], given);
+    const stub = newStub(table());
+    const out = reconcile(stub, repo);
+    assert.equal(out.status, 3, out.stdout + out.stderr);
+    assert.equal(lines(out.stdout).length, 1, out.stdout);
+    assert.ok(out.stdout.startsWith(RED) && out.stdout.includes("/milestone-feeder:adopt 7"), out.stdout);
+    assert.equal(out.stderr, "");
+    assert.deepEqual(stub.calls(), []);
+  }
+});
+
+test("a finished adoption reconciles after a stopped update, and every save keeps adopted and any other extra key", { skip }, () => {
+  const given = record({ "#A": { number: 11, body: "Old.\n", title: "First" } }, { clean: false, adopted: true, note: "kept" });
+  const repo = adopted([{ tag: "#A", title: "First", body: "Plan.\n" }], [adoptedEntry("#A", 11)], given);
+  const stub = newStub(table({ issues: [{ number: 11, title: "First", body: "Old.\n" }] }));
+  const out = reconcile(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.ok(out.stdout.startsWith("#A\t11\tpatched\n"), out.stdout);
+  assert.deepEqual(recordOf(repo), record({ "#A": { number: 11, body: "Plan.\n", title: "First" } }, { adopted: true, note: "kept" }));
+});
+
+test("an unmatched keep, rewrite or split row of an adoption is never created, and its number is no stray", { skip }, () => {
+  const tags = ["#A", "#B", "#C"];
+  const rows = tags.map((tag) => ({ tag, title: `Title ${tag}`, body: "Plan.\n" }));
+  const entries = [adoptedEntry("#A", 11, "keep"), adoptedEntry("#B", 12), adoptedEntry("#C", 13, "split")];
+  const given = record(
+    { "#A": { number: 11, body: "Plan.\n", title: "Title #A" }, "#B": { number: 12, body: null, title: "Title #B" } },
+    { adopted: true },
+  );
+  const repo = adopted(rows, entries, given);
+  const stub = newStub(table({ issues: [{ number: 12, title: "Secret words", author: "stranger", body: "x" }] }));
+  const out = reconcile(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(writesOf(stub), []);
+  assert.ok(out.stdout.startsWith("#A\t11\tkept\n#B\t12\tkept\n#C\t13\tkept\n"), out.stdout);
+  const red = redLines(out.stdout);
+  assert.equal(red.length, 3, out.stdout);
+  assert.ok(!out.stdout.includes("Secret"), out.stdout);
+  assert.deepEqual(recordOf(repo).issues, given.issues);
+});
+
+test("a new row that was parked at adopt time is created once, and its source issue gets no write and no record entry", { skip }, () => {
+  const rows = [
+    { tag: "#A", title: "First", body: "One.\n" },
+    { tag: "#D", title: "Shared title", body: "Four.\n" },
+  ];
+  const given = record({ "#A": { number: 11, body: "One.\n", title: "First" } }, { adopted: true });
+  const repo = adopted(rows, [adoptedEntry("#A", 11, "keep"), newEntry("#D", 12)], given);
+  const issues = [
+    { number: 11, title: "First", body: "One.\n" },
+    { number: 12, title: "Shared title", body: "Source.\n" },
+  ];
+  const stub = newStub(table({ issues, creates: [30] }));
+  const out = reconcile(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.ok(out.stdout.startsWith("#A\t11\tmatched\n#D\t30\tcreated\n"), out.stdout);
+  assert.deepEqual(writesOf(stub).map((a) => `${a[3]} ${a[1].replace(API, "")}`), ["POST issues"]);
+  assert.deepEqual(recordOf(repo).issues["#D"], { number: 30, body: "Four.\n", title: "Shared title" });
+  assert.ok(!Object.values(recordOf(repo).issues).some((e) => e.number === 12));
+
+  const again = newStub(table({ issues: [...issues, { number: 30, title: "Shared title", body: "Four.\n" }] }));
+  const second = reconcile(again, repo);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.deepEqual(writesOf(again), []);
+});
+
 // ---- repo groups
 
 const RA = "o/a";

@@ -5,6 +5,7 @@ const path = require("node:path");
 const { hasWriteAccess } = require("../contracts/outside.js");
 const { runRoadmapDeploy, deployEntry: deployRoadmapEntry, pendingRoadmaps } = require("./deploy-roadmap.js");
 const { runReconcile } = require("./deploy-reconcile.js");
+const { runAdopt } = require("./deploy-adopt.js");
 const { runReadMilestone } = require("./deploy-read-milestone.js");
 const {
   DeployError,
@@ -665,6 +666,7 @@ function runFile(args) {
 // One line per subcommand; later subcommands add theirs here.
 const SUBCOMMANDS = {
   deploy: runDeploy,
+  adopt: runAdopt,
   pending: runPending,
   backlink: runBacklink,
   parent: runParent,

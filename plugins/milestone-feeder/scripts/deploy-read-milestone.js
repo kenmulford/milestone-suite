@@ -15,6 +15,7 @@ const {
   readMilestones,
   readIssues,
   examiner,
+  labelNames,
   writerComments,
   readRecord,
   recordPath,
@@ -71,14 +72,6 @@ function recordHolding(number) {
     if (entry?.milestone === number) holding.push({ planFile, finished: entry.clean || entry.adopted === true });
   }
   return holding.find((h) => h.finished) ?? holding[0] ?? null;
-}
-
-// `validIssue` does not check labels.
-function labelNames(issue) {
-  const names = Array.isArray(issue.labels) ? issue.labels.map((l) => (typeof l === "string" ? l : l?.name)) : null;
-  if (names === null || !names.every((n) => typeof n === "string"))
-    throw new DeployError(4, `deploy: gh api issues: the labels of issue #${issue.number} are not the expected shape`);
-  return names;
 }
 
 // Writes nothing to GitHub. The one file is written after every read, so a failed read leaves none, and it holds no text of an outside issue.
