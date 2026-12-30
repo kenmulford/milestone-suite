@@ -297,6 +297,13 @@ test("a change edits the plan file with each changed body checked again, and a r
   ]);
 });
 
+test("a rejected split adoption names the manifest to delete, because a rerun keeps its split", () => {
+  inStep("Read the answer", [
+    "for a split adoption a second line, `The next adopt run keeps this split. To split the milestone again, delete <manifest>.`",
+    "because that run reads the manifest in place of splitting",
+  ]);
+});
+
 test("the write step prints the script's lines, names the driver only on exit 0 and starts nothing", () => {
   const step = skill.stepText("Write and hand over");
   for (const needle of [

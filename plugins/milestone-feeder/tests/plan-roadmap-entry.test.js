@@ -415,6 +415,16 @@ test("for an adoption a decline names adopt and writes nothing, and a failed mil
   has(stops, "because the issues of that milestone would be missing from the plan");
 });
 
+test("for an adoption a stop of adoption.js names the manifest to delete, because a rerun keeps its slices", () => {
+  const stops = section(roadmapText(), "Stop rules");
+  has(
+    stops,
+    `For an adoption a \`stop\` of \`adoption.js\` ends the run with the one line \`${RED} <stop> To split the milestone again, delete <manifest> and run /milestone-feeder:adopt <number> again.\``,
+  );
+  has(stops, "because the manifest is written before this script runs and a rerun keeps its slices");
+  has(step("Order each milestone"), "A `stop` ends the run by the stop rule for it, so no `author` call runs and no review is shown.");
+});
+
 test("for an adoption the split and slices calls carry the adopted list and every author call the original texts", () => {
   const adopted = "For an adoption `args` also holds `adopted`, as the `Break down and order` step of `adopt` writes it.";
   has(step("Split"), adopted);
