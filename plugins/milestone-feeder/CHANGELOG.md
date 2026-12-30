@@ -5,6 +5,7 @@
 - `/milestone-feeder:adopt` plans an existing milestone and writes it to its issues after approval, because a milestone made outside the suite had no way to get the issue bodies and Wave order that `create` writes for a planned one.
 - An adopted milestone that holds work for more than one milestone is split into an epic, because `plan` already splits a brief that spans several releases and an existing milestone can hold as much.
 - `create` refuses a plan file with an adoption section, because it would create a second copy of the issues that the plan adopts.
+- `plan-file.js render` refuses, and writes no file, when its plan file would not read back as written, because a brief that copied the plan file's headings could make `create` write text the user never approved.
 
 ## 3.0.5
 

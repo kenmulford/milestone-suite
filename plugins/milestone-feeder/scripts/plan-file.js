@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { isDeepStrictEqual } = require("node:util");
 const { slug } = require("../contracts/slug.js");
 const { parseWaves, capWaves, issueCount } = require("../contracts/wave-summary.js");
 const { fenceMask } = require("./lib/markdown.js");
@@ -664,6 +665,46 @@ function renderPlan(model) {
   return `${out.join("\n")}\n`;
 }
 
+// The expected side holds what renderPlan rewrites on purpose, so only a real loss counts as a difference.
+function firstDifference(read, model) {
+  const textOf = (text) => fromLines(toLines(text));
+  const wavesOf = (scope) => fromLines(summaryLines(scope.summary, scope.waves));
+  const keyOf = (got, expected) => Object.keys(expected).find((key) => !isDeepStrictEqual(got[key], expected[key]));
+  if (read.originalBrief !== textOf(model.originalBrief)) return "originalBrief";
+  if (read.waves !== wavesOf(model)) return "waves";
+  const repos = model.repos ?? [];
+  const written = repos.length === 0 ? model.issues : repos.flatMap((r) => model.issues.filter((e) => e.repo === r.repo));
+  for (const [k, e] of written.slice(0, read.issues.length).entries()) {
+    const labels = isMarkOnly(e.marker) ? [] : e.labels.filter((l) => l !== "logic");
+    const key = keyOf(read.issues[k], { ...e, labels, body: textOf(e.body) });
+    if (key !== undefined) return `issues[${model.issues.indexOf(e)}].${key}`;
+  }
+  if (read.issues.length !== written.length) return "issues";
+  const readRepos = read.repos ?? [];
+  for (const [i, r] of repos.slice(0, readRepos.length).entries()) {
+    const key = keyOf(readRepos[i], { repo: r.repo, role: r.role, waves: wavesOf(r) });
+    if (key !== undefined) return `repos[${i}].${key}`;
+  }
+  if (readRepos.length !== repos.length) return "repos";
+  return isDeepStrictEqual(read.adoption, model.adoption) ? null : "adoption";
+}
+
+// parsePlan finds the sections by their heading lines, so text that copies one reads back as another plan.
+function checkedPlan(model) {
+  const text = renderPlan(model);
+  const refused = (part) => fail(`the plan file would not read back as written: ${part}`);
+  let read;
+  try {
+    read = parsePlan(text);
+  } catch (err) {
+    if (!(err instanceof PlanFileError)) throw err;
+    throw refused(err.message);
+  }
+  const part = firstDifference(read, model);
+  if (part !== null) throw refused(part);
+  return text;
+}
+
 function renderNeeds(goal, parked) {
   const cell = (s) => s.replace(/\r\n|[\r\n|]/g, " ");
   const rows = parked.map(
@@ -768,7 +809,7 @@ function run(argv) {
   }
   const model = validateInput(data, (p) => readText(p, "bodyFile"));
   if (outDir === undefined) {
-    const text = renderPlan(model);
+    const text = checkedPlan(model);
     if (out === undefined) process.stdout.write(text);
     else writeAtomic(out, text);
     return;
@@ -782,7 +823,7 @@ function run(argv) {
   if (model.parked.length > 0)
     model.needsHumanInput = `see ${NEEDS_DIR_NAME}/needs-product-input-${name}.md`;
   const plan = path.join(outDir, `plan-${name}.md`);
-  const planText = renderPlan(model);
+  const planText = checkedPlan(model);
   try {
     fs.mkdirSync(outDir, { recursive: true });
   } catch {
