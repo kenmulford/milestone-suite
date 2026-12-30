@@ -14,10 +14,15 @@ const support = require("./support.js");
 
 const { PLUGIN, HOOKS, PROFILE, slashed, PATH_LINE, writeProfile } = support;
 const PREFIX = "milestone-driver: ";
-const RULES = [
+const ROUTES = [
   `${PREFIX}Source files are written only by the milestone-driver:implementer agent.`,
-  `${PREFIX}Agents stop at the integration branch 'develop'; anything past it is a human step.`,
+  `${PREFIX}Run /milestone-driver:solve-issue for an issue and /milestone-driver:solve-milestone for a milestone.`,
+  `${PREFIX}Give a whole plan or brief to /milestone-feeder:plan and then /milestone-feeder:create, and a milestone made outside the suite to /milestone-feeder:adopt.`,
+  `${PREFIX}The feeder decides between one milestone and an epic, and an epic is built with /milestone-driver:solve-issue <epic number>.`,
+  `${PREFIX}Run each skill whole, never by calling its workflows, scripts or agents one at a time.`,
+  `${PREFIX}Outside a running skill, launch the milestone-driver:implementer agent directly only for a small fix the user asked for in chat.`,
 ];
+const RULES = [...ROUTES, `${PREFIX}Agents stop at the integration branch 'develop'; anything past it is a human step.`];
 const POSIX = { skip: process.platform === "win32" && "needs a POSIX shell or a mode bit" };
 
 const temp = tempPool();
@@ -92,7 +97,7 @@ test("with no profile or a rejected one, session exits 0 and prints nothing, and
   }
 });
 
-test("with a profile, session copies hooks/ and installs the git entry, and prints the two rules", () => {
+test("with a profile, session copies hooks/ and installs the git entry, and prints the routes and the branch rule", () => {
   const repo = newRepo();
   writeProfile(repo.root, JSON.stringify(PROFILE));
   const data = path.join(temp("guard-session-data-"), "data");
@@ -124,7 +129,7 @@ test("session prints the integration branch with unsafe characters replaced and 
     const r = session(repo, { env: envOf(repo, { CLAUDE_PLUGIN_DATA: data, CLAUDE_PID: undefined }) });
     assert.equal(
       r.stdout,
-      `${RULES[0]}\n${PREFIX}Agents stop at the integration branch '${shown}'; anything past it is a human step.\n`,
+      `${ROUTES.join("\n")}\n${PREFIX}Agents stop at the integration branch '${shown}'; anything past it is a human step.\n`,
       name.slice(0, 20),
     );
   }
