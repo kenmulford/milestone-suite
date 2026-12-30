@@ -1,6 +1,6 @@
 "use strict";
 
-// Everything `deploy.js`, `deploy-roadmap.js` and `deploy-reconcile.js` share lives here, so the two modules deploy.js requires never require deploy.js back.
+// Everything `deploy.js`, `deploy-roadmap.js`, `deploy-reconcile.js`, `deploy-adopt.js` and `deploy-read-milestone.js` share lives here, so the modules deploy.js requires never require deploy.js back.
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -17,13 +17,14 @@ const {
   foldPath: fold,
   isObject,
   isRepoName,
+  CONTROL,
   readText,
   contract,
   writeAtomic,
 } = require("./text.js");
 
 const USAGE =
-  "usage: deploy.js deploy <plan file | roadmap manifest> [--adopt-milestone <number>] | deploy.js pending | deploy.js backlink <plan file> [--repo <owner>/<name>] [<card url>] | deploy.js read-body <n> <file> [--comments <file>] | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file> | deploy.js parent <plan file> [<card url>] [--links-only] | deploy.js parent-card <plan file> | deploy.js file --body <path> --title-file <path> --milestone <number> [--label <name>]...";
+  "usage: deploy.js deploy <plan file | roadmap manifest> [--adopt-milestone <number>] | deploy.js adopt <plan file | roadmap manifest> | deploy.js pending | deploy.js backlink <plan file> [--repo <owner>/<name>] [<card url>] | deploy.js read-body <n> <file> [--comments <file>] | deploy.js apply-body <n> <file> --expect <sha256> | deploy.js reconcile <plan file> | deploy.js parent <plan file> [<card url>] [--links-only] | deploy.js parent-card <plan file> | deploy.js file --body <path> --title-file <path> --milestone <number> [--label <name>]... | deploy.js read-milestone <file> --milestone <number> | --title-file <path>";
 const FEEDER_DIR = ".milestone-feeder";
 const API = "repos/{owner}/{repo}/";
 // A login enters an API path only in GitHub's own form: letters, digits and hyphens, with the `[bot]` ending of an app.
@@ -34,6 +35,8 @@ const DEPLOY_TAG = /^#[A-Za-z0-9]+$/;
 const LINK_CAP = 100;
 const APPLIED = ["ui", "risk:light", "risk:heavy"];
 const POSITIVE_INT = /^[1-9]\d*$/;
+const HEX64 = /^[0-9a-fA-F]{64}$/;
+const NO_QUESTION = "no question recorded";
 // The same query the driver's `loadFacts` reads, so one issue has one set of facts.
 const QUERY =
   "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){issue(number:$number){title body lastEditedAt editor{__typename login}}}}";
@@ -51,6 +54,26 @@ class DeployError extends Error {
 }
 
 const sha256 = (text) => crypto.createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
+
+// A line that needs a human starts with this mark and no other line does.
+const RED = "🔴";
+// One such line on stdout and no other word, by default with the exit of a run that stopped before any write.
+const stop = (line, code = 3) => new DeployError(code, "", `${RED} ${line}\n`);
+const numbered = (numbers) => numbers.map((n) => `#${n}`).join(", ");
+
+// ---- the feeder folder
+
+// The entries of the feeder folder, none when there is no folder.
+function readFeederDir() {
+  try {
+    return fs.readdirSync(path.join(process.cwd(), FEEDER_DIR), { withFileTypes: true });
+  } catch (err) {
+    if (err.code === "ENOENT") return [];
+    throw new DeployError(2, `deploy: cannot read ${FEEDER_DIR}`);
+  }
+}
+
+const planNames = (entries) => entries.filter((e) => e.isFile() && PLAN_NAME.test(e.name)).map((e) => e.name).sort();
 
 // ---- arguments
 
@@ -75,6 +98,22 @@ function parseFlags(args, spec) {
 }
 
 const nonEmpty = (value) => value !== "";
+
+function readTextFile(file) {
+  try {
+    return stripBom(readText(file));
+  } catch {
+    throw new DeployError(2, `deploy: cannot read ${fold(file)}`);
+  }
+}
+
+// A text editor adds one final line end, so one LF or CRLF is the file's own; anything else that breaks the line is not a title.
+function readTitle(file) {
+  const title = readTextFile(file).replace(/\r?\n$/, "");
+  if (title.trim() === "") throw new DeployError(2, `deploy: the title file ${fold(file)} is empty`);
+  if (title.search(CONTROL) !== -1) throw new DeployError(2, `deploy: the title file ${fold(file)} holds more than one line or a control character`);
+  return title;
+}
 
 // ---- gh
 
@@ -108,11 +147,11 @@ function inScope(args) {
   });
 }
 
-// One gh call. It counts only on exit 0 and when its output parses to the shape `check` accepts. A write gives `input`, and its output is read only for what `check` asks of it, so output that does not parse is a failed check. With `notFound`, a 404 answers null.
+// One gh call. It counts only on exit 0 and when its output parses to the shape `check` accepts. A write gives `input`, and its output is read only for what `check` asks of it, so output that does not parse is a failed check. With `notFound`, a 404 answers null, as does the 410 GitHub gives for a deleted issue (https://docs.github.com/en/rest/issues/issues#get-an-issue).
 function gh(args, { input, check = () => true, what = probeName(args), notFound = false } = {}) {
   const r = spawnTool("gh", inScope(args), { input: input ?? "" });
   if (!r.ok) {
-    if (notFound && /\bHTTP 404\b/.test(r.problem)) return null;
+    if (notFound && /\bHTTP (404|410)\b/.test(r.problem)) return null;
     throw new DeployError(4, `deploy: ${what}: ${oneLine(r.problem)}`);
   }
   let value;
@@ -185,6 +224,14 @@ const readMilestones = () => ghPages("milestones?state=all", validMilestone, "gh
 
 const isTally = (v) => Number.isSafeInteger(v) && v >= 0;
 const validCounts = (m) => isObject(m) && isTally(m.open_issues) && isTally(m.closed_issues);
+
+// `validIssue` does not check labels, and a label list read wrong would be written back wrong.
+function labelNames(issue) {
+  const names = Array.isArray(issue.labels) ? issue.labels.map((l) => (typeof l === "string" ? l : l?.name)) : null;
+  if (names === null || !names.every((n) => typeof n === "string"))
+    throw new DeployError(4, `deploy: gh api issues: the labels of issue #${issue.number} are not the expected shape`);
+  return names;
+}
 
 // Every page in every state, with pull requests dropped, so no page limit hides a match. The milestone's count holds its pull requests, so it is compared with the list before they are dropped: a list GitHub cut short would file a duplicate of the issue it left out. A shorter list is read against the count once more, because an item can leave the milestone between the two reads; a longer one holds an item added after the count was read.
 function readIssues(milestone) {
@@ -273,6 +320,14 @@ function examine(item, permissions = Object.create(null)) {
   return { facts, outside: isOutside(asked, permissions) };
 }
 
+// The comments of accounts with write access, oldest first. `permissions` is the one of the `examine` that read them, so it answers for every author, and a deleted account has no login.
+function writerComments(comments, permissions) {
+  return comments
+    .filter((c) => c.author !== null && hasWriteAccess(permissions[c.author]))
+    .map((c) => ({ login: c.author, createdAt: c.createdAt, body: c.body }))
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+}
+
 // The memoized `examine` of one run: a candidate is examined once, with one `permissions` for every login.
 function examiner(permissions) {
   const seen = new Map();
@@ -282,9 +337,10 @@ function examiner(permissions) {
   };
 }
 
-// The issue read, its one pull-request refusal, and its facts.
-function readExamined(n, permissions) {
-  const item = readIssue(n);
+// The issue read, its one pull-request refusal, and its facts. With `notFound`, an issue GitHub no longer has answers null.
+function readExamined(n, permissions, { notFound = false } = {}) {
+  const item = readIssue(n, notFound);
+  if (item === null) return null;
   if (item.pull_request !== undefined) throw new DeployError(4, `deploy: #${n} is a pull request`);
   return { item, ...examine(item, permissions) };
 }
@@ -421,6 +477,25 @@ function backLinkPattern() {
   return new RegExp(`^${escape(head)}(\\S+)${escape(tail)}$`);
 }
 
+// The state of one row's issue that the run may hold by title or create: a closed one is never written, one that holds the rewritten body is recorded, one still holding the body the plan or the record gave it is patched, and any other is kept. `hold` is the text the run checks for a plan tag left over.
+function settleRow({ row, entry, live, closed, made, numbers, persist }) {
+  const target = rewriteTags(row.body, numbers);
+  const where = `issue #${entry.number}`;
+  const done = made ? "created" : "matched";
+  if (closed) return { status: "closed" };
+  if (norm(live) === norm(target)) {
+    entry.body = target;
+    return { status: done, hold: { where, text: target } };
+  }
+  if ((entry.body !== null && norm(live) === norm(entry.body)) || norm(live) === norm(row.body)) {
+    ghWrite(writeArgs(`issues/${entry.number}`, "PATCH"), { body: target }, row.tag);
+    entry.body = target;
+    persist();
+    return { status: done, hold: { where, text: target } };
+  }
+  return { status: "kept", hold: { where, text: live } };
+}
+
 // ---- parked and skipped rows
 
 // The text under the `## Dependencies` heading, up to the next level-two heading; the tag scan skips code in it.
@@ -436,12 +511,15 @@ function cutHandChecks(body) {
 }
 
 // The comment goes on an open issue and is skipped when a comment of an account with write access already holds the text, so a rerun writes nothing. `permissions` holds an answer for every commenter, because the issue was examined first; a comment of an account without write access can be anyone's text and never counts.
-function postHandChecks(number, text, comments, permissions) {
+function postOnce(number, text, comments, permissions, what) {
   const posted = comments.some(
     (c) => c.author !== null && hasWriteAccess(permissions[c.author]) && norm(c.body) === norm(text),
   );
-  if (!posted) ghWrite(writeArgs(`issues/${number}/comments`, "POST"), { body: text }, `hand checks comment on #${number}`);
+  if (!posted) ghWrite(writeArgs(`issues/${number}/comments`, "POST"), { body: text }, what);
 }
+
+const postHandChecks = (number, text, comments, permissions) =>
+  postOnce(number, text, comments, permissions, `hand checks comment on #${number}`);
 
 // Parked rows, then every row dropped in the plan or whose dependency lines reach a parked or skipped row, to a fixed point. `rows` are the ones to create.
 function sortRows(plan) {
@@ -710,15 +788,27 @@ function resolveMilestone(plan, record, milestones, adopt) {
   );
 }
 
-// A plan file is undeployed when parse rejects it, its record is absent or unreadable or not clean, or a row that is neither parked, dropped nor dependent on one has no issue number.
-function isUndeployed(dir, name, slug) {
-  let plan;
+// A plan that adopts issues is written by the adopt skill only, because `create` would write it without the original-body comment or the check for later edits.
+function refuseAdoption(file, plan) {
+  if (plan.adoption !== undefined)
+    throw new DeployError(2, `deploy: ${fold(file)} adopts existing issues, so run /milestone-feeder:adopt`);
+}
+
+// The plan of a file, or null when parse rejects it, which the deploy of that file reports.
+function readablePlan(file) {
   try {
-    plan = parsePlanFile(path.join(dir, name));
+    return parsePlanFile(file);
   } catch (err) {
-    if (err instanceof DeployError) return true;
+    if (err instanceof DeployError) return null;
     throw err;
   }
+}
+
+// A plan file is undeployed when parse rejects it, its record is absent or unreadable or not clean, or a row that is neither parked, dropped nor dependent on one has no issue number. A plan that adopts issues is never listed, because `pending` feeds `create`.
+function isUndeployed(dir, name, slug) {
+  const plan = readablePlan(path.join(dir, name));
+  if (plan === null) return true;
+  if (plan.adoption !== undefined) return false;
   let record;
   try {
     record = readRecord(recordPath(slug));
@@ -741,14 +831,25 @@ module.exports = {
   PLAN_NAME,
   APPLIED,
   POSITIVE_INT,
+  HEX64,
+  NO_QUESTION,
   LINK_CAP,
   QUERY,
   BUG_LABEL,
   CROSS_REPO_LABEL,
   DeployError,
   sha256,
+  RED,
+  stop,
+  numbered,
+  readFeederDir,
+  planNames,
+  settleRow,
   parseFlags,
   nonEmpty,
+  readTextFile,
+  readTitle,
+  writerComments,
   withRepo,
   gh,
   ghWrite,
@@ -775,6 +876,8 @@ module.exports = {
   backLinkPattern,
   dependencyText,
   cutHandChecks,
+  labelNames,
+  postOnce,
   postHandChecks,
   readRecord,
   writeText,
@@ -794,5 +897,7 @@ module.exports = {
   loadPlan,
   crossRefs,
   resolveMilestone,
+  refuseAdoption,
+  readablePlan,
   isUndeployed,
 };

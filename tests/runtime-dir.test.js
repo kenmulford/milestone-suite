@@ -756,14 +756,24 @@ test("a listing over 1 MiB that holds a tracked runtime entry still stops the ru
       `100644 ${blob} 0\t.milestone-config/.a-bulk/${"f".repeat(60)}${i}`,
     );
   }
-  const put = spawnSync("git", ["update-index", "--add", "--index-info"], {
-    cwd: repo.root,
-    env: cleanEnv(),
-    input: `${lines.join("\n")}\n`,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
+  // The list is read from a file, because Node's spawnSync can hang on macOS with a long `input`.
+  withRoot((dir) => {
+    const list = path.join(dir, "index-info");
+    fs.writeFileSync(list, `${lines.join("\n")}\n`);
+    const fd = fs.openSync(list, "r");
+    try {
+      const put = spawnSync("git", ["update-index", "--add", "--index-info"], {
+        cwd: repo.root,
+        env: cleanEnv(),
+        stdio: [fd, "pipe", "pipe"],
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      assert.equal(put.status, 0, put.stderr);
+    } finally {
+      fs.closeSync(fd);
+    }
   });
-  assert.equal(put.status, 0, put.stderr);
   assert.throws(
     () => runtimeDir("driver", repo.root),
     /\.milestone-config\/\.runtime\/driver\/x is tracked by git/,

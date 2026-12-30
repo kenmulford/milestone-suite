@@ -4,7 +4,7 @@
 
 const path = require("node:path");
 
-const { gitEnv } = require("../../hooks/guard/profile.js");
+const { gitEnv, withInput } = require("../../hooks/guard/profile.js");
 const { ProbeError } = require("../engine/state.js");
 const { firstLine } = require("./text.js");
 const { lstatOrNull } = require("./files.js");
@@ -31,8 +31,7 @@ function engineEnv(extra) {
 function start(ctx, args, { input, env } = {}) {
   process.env.NoDefaultCurrentDirectoryInExePath = "1";
   const opts = { cwd: ctx.repo, env: engineEnv(env), maxBuffer: Infinity, windowsHide: true };
-  if (input !== undefined) opts.input = input;
-  const r = ctx.spawn("git", args, opts);
+  const r = withInput(input, (feed) => ctx.spawn("git", args, { ...opts, ...feed }));
   if (r.error) throw new ProbeError(`git ${args.find((a) => !a.startsWith("-") && !a.includes("=")) ?? ""}`.trim(), r.error.message);
   return { status: r.status, bytes: r.stdout, out: text(r.stdout), err: text(r.stderr) };
 }

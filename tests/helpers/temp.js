@@ -26,4 +26,18 @@ function tempPool() {
   };
 }
 
-module.exports = { makeTemp, tempPool };
+// Runs `fn` with `dir` as the temporary folder of this process, so what a call leaves there can be read.
+function withTmp(dir, fn) {
+  const saved = ["TMPDIR", "TEMP", "TMP"].map((key) => [key, process.env[key]]);
+  for (const [key] of saved) process.env[key] = dir;
+  try {
+    return fn();
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+module.exports = { makeTemp, tempPool, withTmp };

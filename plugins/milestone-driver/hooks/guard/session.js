@@ -53,6 +53,11 @@ function run(env, lines) {
   });
   lines.push(
     `${PREFIX}Source files are written only by the milestone-driver:implementer agent.`,
+    `${PREFIX}Run /milestone-driver:solve-issue for an issue and /milestone-driver:solve-milestone for a milestone.`,
+    `${PREFIX}Give a whole plan or brief to /milestone-feeder:plan and then /milestone-feeder:create, and a milestone made outside the suite to /milestone-feeder:adopt.`,
+    `${PREFIX}The feeder decides between one milestone and an epic, and an epic is built with /milestone-driver:solve-issue <epic number>.`,
+    `${PREFIX}Run each skill whole, never by calling its workflows, scripts or agents one at a time.`,
+    `${PREFIX}Outside a running skill, launch the milestone-driver:implementer agent directly only for a small fix the user asked for in chat.`,
     `${PREFIX}${boundaryText(profile)}`,
   );
   const branch = heldBranch(dir, env);

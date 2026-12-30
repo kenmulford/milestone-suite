@@ -33,10 +33,10 @@ function moved(clause, name) {
 // Each file is pinned whole, because a test of single sentences leaves most one-sentence edits green.
 // A change to a file fails its test until the new digest is recorded here.
 const DIGESTS = {
-  "implementer.md": "ac5f9269240644ceec0595c8132e44c0ffc263719d378155021c5dd824c84e4a",
+  "implementer.md": "6c2a77bed1019e30ca851ab3bf690aa957448ca223a228559605bbb1241fb80c",
   "destination.md": "936f0a69b42a246f5ab8c175da306c47dd625fb2784de86c2ad84590a3a4eaf2",
   "diagnose.md": "17db8ab33a1faac5e6d738545c84e51b36f54139bd0b8598284e6416537df713",
-  "fix.md": "dd3138300e13b31c7b1695ccdc93dfe97c62d02e835e39d04ed899e618f434cb",
+  "fix.md": "51f4f5eebf91fb7dbeb16e0e95550adfe157c267ca92ecd747ec43d083eaaef1",
 };
 
 for (const [name, digest] of Object.entries(DIGESTS)) {
@@ -390,6 +390,34 @@ test("Mode: fix changes no source for a mid-build check that failed only for wan
   ];
   for (const clause of clauses) moved(clause, "fix.md");
   once(readCase("fix.md"), `\n- ${clauses.join(" ")}\n`);
+});
+
+test("a refusal of the device-tests guard does not end the try and fills no refused or failure field, bar the run an unproven cause needs", () => {
+  const text = read();
+  const clauses = [
+    "A denial by the `device-tests` guard, which refuses a device or end-to-end test run by hand, does not end the try: write the test, finish the build and return, because the gate runs the tests.",
+    "Such a denial fills neither `refused` nor `failure` of the return, because the build workflow ends an issue whose `refused` is not blank and that holds no folded commit.",
+    "`<runner>` stays the one way to run a device test.",
+    "This rule does not cover a run that `## Diagnose` requires for an issue with an unproven cause: that run goes through `<runner>` when the issue is tied to a destination, and otherwise change no source and return the `Cause not found:` question, or in a fix round write the `Not diagnosed:` line, naming the refused run, because a fix with no proven cause is a guess.",
+  ];
+  for (const clause of clauses) once(text, clause);
+  const build = text.slice(text.indexOf("## The build"), text.indexOf("## The git sequence"));
+  assert.ok(build.includes(`\n- With \`Tests at end: true\` write the tests and run none. A UI test the issue touches is written and not run, because the finish runs it. A destination test follows the destination rules of \`destination.md\`.\n- ${clauses.join(" ")}\n`));
+});
+
+test("Mode: fix writes a refused review test without running it, leaves a refused unit test to the gate and keeps the runner for device tests", () => {
+  const text = readCase("fix.md");
+  const review = [
+    "When the `device-tests` guard refuses the test of such an entry, write the test, do not run it and still change the source when the entry names the faulty step, because the gate after the round runs the test.",
+    "Such an entry gets no `Not reproduced:` line, because that line is for a test that passed before the source changed.",
+  ];
+  const round = [
+    "An iOS unit test that needs `xcodebuild test` and that the `device-tests` guard refuses waits for the gate after the round, because the guard holds in a fix round too.",
+    "In a fix round `scripts/destination.js` stays the one way to run a device test, so a destination run of this round goes by the runner line.",
+  ];
+  for (const clause of [...review, ...round]) moved(clause, "fix.md");
+  once(text, `because a finding that no test shows is a guess. ${review.join(" ")}\n`);
+  once(text, `because the fix round is the milestone end. ${round.join(" ")}\n`);
 });
 
 test("Mode: fix runs a destination test of an issue with the list of its newest full run, so no earlier test drops out of the gate", () => {

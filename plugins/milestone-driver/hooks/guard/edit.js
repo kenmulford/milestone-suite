@@ -8,7 +8,7 @@ const { isObject, readInput, denyPreTool } = require("./input.js");
 const { matchesGlob } = require("./glob.js");
 
 const REASON =
-  "milestone-driver: edits to source are blocked outside the implementer. Dispatch the milestone-driver:implementer agent to make this change.";
+  "milestone-driver: edits to source are blocked outside the implementer. Run /milestone-driver:solve-issue for an issue and /milestone-driver:solve-milestone for a milestone. Outside a running skill, launch the milestone-driver:implementer agent directly only for a small fix the user asked for in chat.";
 const IMPLEMENTER = "milestone-driver:implementer";
 const SUITE_PREFIX = "milestone-";
 const EXEMPT = new Set(["docs", ".claude", ".milestone-config"]);
@@ -155,4 +155,4 @@ function main(args, env = process.env) {
   return 0;
 }
 
-module.exports = { main };
+module.exports = { main, startDir, topLevel, IMPLEMENTER };

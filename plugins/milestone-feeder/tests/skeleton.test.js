@@ -20,7 +20,7 @@ const DROPPED_FIXTURES = [
   "run.sh",
   "run.ps1",
 ];
-const SKILLS = ["plan", "file", "update", "remediate"];
+const SKILLS = ["plan", "file", "update", "remediate", "adopt"];
 
 const read = (...parts) => readText(path.join(PLUGIN, ...parts));
 

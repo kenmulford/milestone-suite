@@ -24,6 +24,7 @@ const FOOTER =
 const NEEDS_DIR_NAME = ".milestone-feeder";
 
 const H = {
+  adoption: "## Adoption",
   brief: "## Original brief",
   endBrief: "## End original brief",
   waves: "## Milestone description (Wave order)",
@@ -40,6 +41,26 @@ const L = {
   home: "Home repo:",
   card: "Planning card:",
 };
+// The lines of the Adoption section. None starts like a header label of `L`, because the header read covers the section, and every value follows its label, so no title or question is read as a heading.
+const A = {
+  milestone: "Adopted milestone: ",
+  outside: "Outside issues: ",
+  row: "### Adopted row ",
+  action: "- Action: ",
+  issue: "- Issue: ",
+  source: "- Source issue: ",
+  oldTitle: "- Old title: ",
+  newTitle: "- New title: ",
+  add: "- Labels added: ",
+  remove: "- Labels removed: ",
+  titleDigest: "- Title digest: ",
+  bodyDigest: "- Body digest: ",
+  labelsDigest: "- Labels digest: ",
+  question: "- Question: ",
+  noQuestions: "- Questions: none",
+};
+const UNHELD = /^- Question on #([1-9]\d*): ([\s\S]*)$/;
+const ACTIONS = ["keep", "rewrite", "split", "new"];
 // A `- Wave ` line is the form build-order.js reads, so the count of these lines is the count of waves.
 const WAVE_LINE = "- Wave ";
 // The limits keep the description short, and `#` is refused because deploy.js rewrites `#<tag>` text in it.
@@ -114,6 +135,159 @@ function repoGroups(lines, from, to, inside) {
   return groups;
 }
 
+const flat = (text) => text.replace(/\r\n|[\r\n]/g, " ");
+
+// The one check of an adoption value, for a render input and for a parsed section, so both name a bad field the same way. It returns only what the section holds.
+function checkAdoption(value) {
+  // deploy-core requires this file, so it is read here, as `outlinePlan` does.
+  const { APPLIED, HEX64 } = require("./lib/deploy-core.js");
+  const need = (ok, field, must) => {
+    if (!ok) throw fail(`${field} must ${must}`);
+  };
+  const positive = (v, field) => {
+    need(Number.isInteger(v) && v > 0, field, "be a positive integer");
+    return v;
+  };
+  const object = (v, field) => {
+    need(isObject(v), field, "be an object");
+    return v;
+  };
+  const each = (v, field, read) => {
+    need(Array.isArray(v), field, "be an array");
+    return v.map((item, i) => read(item, `${field}[${i}]`));
+  };
+  const question = (v, field) => {
+    need(typeof v === "string", field, "be a string");
+    return flat(v);
+  };
+  const label = (v, field) => {
+    need(APPLIED.includes(v), field, `be one of ${APPLIED.join(", ")}`);
+    return v;
+  };
+  const digest = (v, field) => {
+    need(typeof v === "string" && HEX64.test(v), field, "be 64 hex characters");
+    return v;
+  };
+  const tags = new Set();
+  const numbers = new Set();
+  const entry = (item, at) => {
+    const { tag, action, number, of, title, digests, add, remove, questions } = object(item, at);
+    need(typeof tag === "string" && TAG.test(tag), `${at}.tag`, "match #[A-Za-z0-9]+");
+    need(!tags.has(tag), `${at}.tag`, `not repeat ${tag}`);
+    tags.add(tag);
+    need(ACTIONS.includes(action), `${at}.action`, `be one of ${ACTIONS.join(", ")}`);
+    const row = { tag, number: null, action, of: null, title: null };
+    if (action === "new") {
+      if (of !== undefined && of !== null) row.of = positive(of, `${at}.of`);
+    } else {
+      row.number = positive(number, `${at}.number`);
+      need(!numbers.has(number), `${at}.number`, `not repeat ${number}`);
+      numbers.add(number);
+      need(typeof title === "string" && title !== "" && !/[\r\n]/.test(title), `${at}.title`, "be a non-empty string on one line");
+      row.title = title;
+    }
+    row.add = each(add, `${at}.add`, label);
+    row.remove = each(remove, `${at}.remove`, label);
+    row.digests = null;
+    if (action !== "new") {
+      const given = object(digests, `${at}.digests`);
+      row.digests = Object.fromEntries(["title", "body", "labels"].map((key) => [key, digest(given[key], `${at}.digests.${key}`)]));
+    }
+    row.questions = each(questions, `${at}.questions`, question);
+    return row;
+  };
+  object(value, "adoption");
+  return {
+    milestoneNumber: positive(value.milestoneNumber, "adoption.milestoneNumber"),
+    outside: each(value.outside, "adoption.outside", positive),
+    rows: each(value.rows, "adoption.rows", entry),
+    unheld: each(value.unheld, "adoption.unheld", (item, at) => ({
+      number: positive(object(item, at).number, `${at}.number`),
+      question: question(item.question, `${at}.question`),
+    })),
+  };
+}
+
+// A parked row says what it waits on, from its entry and from each parked item that names it.
+function parkedQuestions(adoption, issues, parked) {
+  const { NO_QUESTION } = require("./lib/deploy-core.js");
+  const waiting = new Set(issues.filter((i) => i.marker === "parked").map((i) => i.tag));
+  for (const row of adoption.rows) {
+    if (!waiting.has(row.tag)) continue;
+    const asked = parked.filter((p) => p.tags.includes(row.tag)).map((p) => flat(p.question));
+    const all = [...new Set([...row.questions, ...asked])].filter((q) => q.trim() !== "");
+    row.questions = all.length > 0 ? all : [NO_QUESTION];
+  }
+  return adoption;
+}
+
+// The new-title line is the row's own title, so the plan has one source for it, and an entry whose tag names no row has none.
+function adoptionLines({ milestoneNumber, outside, rows, unheld }, issues) {
+  const list = (items) => (items.length === 0 ? "none" : items.join(", "));
+  const titles = new Map(issues.map((i) => [i.tag, i.title]));
+  const out = [H.adoption, `${A.milestone}${milestoneNumber}`, `${A.outside}${list(outside.map((n) => `#${n}`))}`];
+  for (const u of unheld) out.push(`- Question on #${u.number}: ${u.question}`);
+  for (const row of rows) {
+    out.push("", `${A.row}${row.tag}`, `${A.action}${row.action}`);
+    if (row.number !== null) out.push(`${A.issue}#${row.number}`);
+    if (row.of !== null) out.push(`${A.source}#${row.of}`);
+    if (row.title !== null) out.push(`${A.oldTitle}${row.title}`);
+    if (titles.has(row.tag)) out.push(`${A.newTitle}${titles.get(row.tag)}`);
+    out.push(`${A.add}${list(row.add)}`, `${A.remove}${list(row.remove)}`);
+    if (row.digests !== null)
+      out.push(
+        `${A.titleDigest}${row.digests.title}`,
+        `${A.bodyDigest}${row.digests.body}`,
+        `${A.labelsDigest}${row.digests.labels}`,
+      );
+    if (row.questions.length === 0) out.push(A.noQuestions);
+    else out.push(...row.questions.map((q) => `${A.question}${q}`));
+  }
+  return out;
+}
+
+// A value that is absent or not in its form is passed on as it is, so `checkAdoption` names its field.
+function parseAdoption(lines) {
+  let at = 0;
+  const take = (label) => (lines[at]?.startsWith(label) ? lines[at++].slice(label.length) : undefined);
+  const numberOf = (form) => (text) => {
+    const found = text === undefined ? null : form.exec(text);
+    return found === null ? text : Number(found[1]);
+  };
+  const plain = numberOf(/^([1-9]\d*)$/);
+  const issue = numberOf(/^#([1-9]\d*)$/);
+  const list = (text, read = (item) => item) => {
+    if (text === undefined) return undefined;
+    return text === "none" ? [] : text.split(", ").map(read);
+  };
+  const value = { milestoneNumber: plain(take(A.milestone)), outside: list(take(A.outside), issue), rows: [], unheld: [] };
+  for (let found; (found = UNHELD.exec(lines[at] ?? "")) !== null; at++)
+    value.unheld.push({ number: Number(found[1]), question: found[2] });
+  while (at < lines.length) {
+    if (lines[at] !== "" || !lines[at + 1]?.startsWith(A.row)) throw fail(`adoption: unexpected line ${lines[at]}`);
+    at++;
+    const tag = take(A.row);
+    const action = take(A.action);
+    const isNew = action === "new";
+    const number = isNew ? null : issue(take(A.issue));
+    const of = isNew ? issue(take(A.source)) : null;
+    const title = isNew ? null : take(A.oldTitle);
+    take(A.newTitle);
+    const add = list(take(A.add));
+    const remove = list(take(A.remove));
+    const digests = isNew ? null : { title: take(A.titleDigest), body: take(A.bodyDigest), labels: take(A.labelsDigest) };
+    let questions;
+    if (lines[at] === A.noQuestions) {
+      questions = [];
+      at++;
+    } else {
+      for (let q; (q = take(A.question)) !== undefined; ) (questions ??= []).push(q);
+    }
+    value.rows.push({ tag, number, action, of, title, add, remove, digests, questions });
+  }
+  return checkAdoption(value);
+}
+
 function parsePlan(source) {
   const lines = lf(stripBom(source)).split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
@@ -145,7 +319,15 @@ function parsePlan(source) {
     return at;
   };
   if (brief === -1) throw fail(`missing heading ${H.brief}`);
-  const endBrief = need(H.endBrief, brief + 1);
+  // The section is looked for above the brief only, so a brief or a body that quotes the heading changes nothing.
+  const adopted = lines.slice(0, brief).indexOf(H.adoption);
+  let endBrief;
+  if (adopted === -1) endBrief = need(H.endBrief, brief + 1);
+  else {
+    // A brief made of issue texts can quote its own end line, so a plan with the section ends it only where the Wave section follows.
+    endBrief = lines.findIndex((l, i) => i > brief && l === H.endBrief && lines[i + 1] === "" && lines[i + 2] === H.waves);
+    if (endBrief === -1) throw fail(`missing heading ${H.endBrief}`);
+  }
   const waves = need(H.waves, endBrief + 1);
   const issues = need(H.issues, waves + 1);
   const grounding = lines.lastIndexOf(H.grounding);
@@ -184,7 +366,15 @@ function parsePlan(source) {
       throw fail(`header line ${L.home} ${home} names no repo group`);
   }
 
-  const preambleEnd = grouped ? issueGroups[0].at : starts.length > 0 ? starts[0] : issuesEnd;
+  let adoption;
+  if (adopted !== -1) {
+    if (grouped) throw fail("adoption must be absent when repos is non-empty");
+    const section = lines.slice(adopted + 1, brief);
+    if (section[section.length - 1] === "") section.pop();
+    adoption = parseAdoption(section);
+  }
+
+  const preambleEnd = grouped ?issueGroups[0].at : starts.length > 0 ? starts[0] : issuesEnd;
   if (lines.slice(issues + 1, preambleEnd).some((l) => l !== ""))
     throw fail(`text before the first ${grouped ? "repo" : "issue"} heading under ${H.issues}`);
   if (grouped && lines.slice(waves + 1, waveGroups[0].at).some((l) => l !== ""))
@@ -237,6 +427,7 @@ function parsePlan(source) {
   if (receipt !== undefined) out.milestoneNumber = Number(receipt);
   if (grouped) out.home = home;
   if (planningCard !== undefined) out.planningCard = planningCard;
+  if (adoption !== undefined) out.adoption = adoption;
   out.originalBrief = fromLines(lines.slice(brief + 1, endBrief));
   // Each repo's Wave lines sit under its own heading, so the top-level text is empty.
   out.waves = grouped ? "" : section(waves + 1, issues);
@@ -405,6 +596,10 @@ function validateInput(data, readBody) {
       throw fail(`parked[${i}] must hold tags, question and reason`);
     return { tags: p.tags, question: p.question, reason: p.reason };
   });
+  if (given(data.adoption)) {
+    if (grouped) throw fail("adoption must be absent when repos is non-empty");
+    model.adoption = parkedQuestions(checkAdoption(data.adoption), model.issues, model.parked);
+  }
   return model;
 }
 
@@ -445,7 +640,9 @@ function renderPlan(model) {
     out.push(`${L.number} ${model.milestoneNumber}`);
   if (model.home !== undefined) out.push(`${L.home} ${model.home}`);
   if (model.planningCard !== undefined) out.push(`${L.card} ${model.planningCard}`);
-  out.push("", H.brief, ...toLines(model.originalBrief), H.endBrief, "");
+  out.push("");
+  if (model.adoption !== undefined) out.push(...adoptionLines(model.adoption, model.issues), "");
+  out.push(H.brief, ...toLines(model.originalBrief), H.endBrief, "");
   const repos = model.repos ?? [];
   out.push(H.waves);
   if (repos.length === 0) out.push(...summaryLines(model.summary, model.waves), "");
@@ -610,6 +807,6 @@ function main(argv) {
   }
 }
 
-module.exports = { parsePlan, renderPlan, PlanFileError };
+module.exports = { parsePlan, renderPlan, PlanFileError, WAVE_LINE };
 
 if (require.main === module) main(process.argv.slice(2));

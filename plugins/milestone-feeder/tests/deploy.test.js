@@ -20,6 +20,8 @@ const SOURCE = [
   SCRIPT,
   path.join(__dirname, "..", "scripts", "deploy-roadmap.js"),
   path.join(__dirname, "..", "scripts", "deploy-reconcile.js"),
+  path.join(__dirname, "..", "scripts", "deploy-read-milestone.js"),
+  path.join(__dirname, "..", "scripts", "deploy-adopt.js"),
   path.join(__dirname, "..", "scripts", "lib", "deploy-core.js"),
 ]
   .map((file) => fs.readFileSync(file, "utf8"))
@@ -951,6 +953,34 @@ test("pending lists a plan file that plan-file.js parse rejects, sorts by name a
   assert.deepEqual(listed(out), [".milestone-feeder/plan-a.md"]);
   fs.writeFileSync(path.join(dir, "deploy-b.json"), "not json");
   assert.deepEqual(listed(pending(repo)), [".milestone-feeder/plan-a.md", ".milestone-feeder/plan-b.md"]);
+});
+
+const ADOPTION = { milestoneNumber: 7, outside: [], rows: [], unheld: [] };
+
+test("a plan file with an adoption section exits 2 before any gh call, naming the file and the adopt skill, with or without --adopt-milestone", { skip }, () => {
+  for (const args of [[], ["--adopt-milestone", "7"]]) {
+    const repo = scratch(AB, { over: { adoption: ADOPTION } });
+    const stub = newStub(table());
+    const out = deploy(stub, repo, args);
+    assert.equal(out.status, 2, out.stdout + out.stderr);
+    assert.equal(out.stdout, "");
+    assert.equal(out.stderr, "deploy: .milestone-feeder/plan-test.md adopts existing issues, so run /milestone-feeder:adopt\n");
+    assert.deepEqual(stub.calls(), []);
+    assert.equal(hasRecord(repo), false);
+  }
+});
+
+test("pending lists no plan file with an adoption section, and still lists one whose section parse rejects", () => {
+  for (const record of [undefined, doneRecord([], { clean: false })]) {
+    const repo = scratch(AB, { over: { adoption: ADOPTION }, record });
+    const out = pending(repo);
+    assert.equal(out.status, 0, out.stdout + out.stderr);
+    assert.equal(out.stdout, "");
+  }
+  const damaged = scratch(AB, { over: { adoption: ADOPTION } });
+  const file = path.join(damaged.dir, damaged.planPath);
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("Adopted milestone: 7", "Adopted milestone: x"));
+  assert.deepEqual(listed(pending(damaged)), [".milestone-feeder/plan-test.md"]);
 });
 
 test("pending prints nothing and exits 0 with no .milestone-feeder folder, and exits 2 with an argument", () => {
