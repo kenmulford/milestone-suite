@@ -926,6 +926,29 @@ test("a parked row of a later milestone that is answered is written and moved on
   assert.deepEqual(writesOf(again), [], second.stdout);
 });
 
+test("an adopt rerun writes an answered parked row of a later milestone once, with the labels of its heading", { skip }, () => {
+  const repo = scratch(splitPlans());
+  const before = splitWorld({ patchFail: [202] });
+  const first = newStub(splitTable(before));
+  const out = adopt(repo, first);
+  assert.equal(out.status, 4, out.stdout + out.stderr);
+
+  const answered = planB({ answered: true });
+  answered.rows.find((r) => r.tag === "#B4").labels = ["ui", "risk:light"];
+  rewritePlan(repo, answered);
+  const world = { ...afterRun(before, first, { failed: true }), patchFail: [] };
+  const stub = newStub(splitTable(world));
+  const resumed = adopt(repo, stub);
+  assert.equal(resumed.status, 0, resumed.stdout + resumed.stderr);
+  assert.ok(wrote(stub).indexOf("label risk:light") >= 0 && wrote(stub).indexOf("label risk:light") < wrote(stub).indexOf("PATCH issues/202"), wrote(stub).join());
+  assert.deepEqual(sent(stub, "issues/203", "PATCH"), [{ title: "Title 203", body: "Four.\n", labels: ["ui", "risk:light"], milestone: 12 }]);
+
+  const again = newStub(splitTable(afterRun(world, stub)));
+  const second = reconcile(repo, again, answered);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.deepEqual(writesOf(again), [], second.stdout);
+});
+
 test("an issue that was to move and is edited, closed, outside or elsewhere gets one red line naming its milestone, no write, and the run ends clean", { skip }, () => {
   for (const [change, number] of [
     [{ body: "Edited since.\n" }, 201],

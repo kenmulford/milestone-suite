@@ -620,6 +620,55 @@ test("an answered row whose adoption entry changes no label takes its labels fro
   assert.deepEqual(sentTo(update, "issues/12", "PATCH")[0].labels, ["risk:heavy", "ui"]);
 });
 
+test("an answered row with no suite label on its heading keeps the labels of its issue", { skip }, () => {
+  const originals = [
+    issue(11, "Title 11", "Old 11.\n", { labels: ["team", "ui", "risk:heavy"] }),
+    issue(12, "Title 12", body("Two."), { labels: ["ui"] }),
+  ];
+  const rows = [parkedRow("#A", "Title 11"), parkedRow("#B", "Title 12")];
+  const answered = [
+    { tag: "#A", title: "Title 11", body: body("One.") },
+    { tag: "#B", title: "Title 12", body: body("Two.") },
+  ];
+  const entries = [entry("#A", "rewrite", originals[0]), entry("#B", "keep", originals[1])];
+  const { update } = answeredUpdate(originals, rows, entries, answered, entries);
+  assert.deepEqual(sentTo(update, "issues/11", "PATCH").map((p) => p.labels), [["team", "ui", "risk:heavy"]]);
+  assert.deepEqual(sentTo(update, "issues/12", "PATCH"), []);
+});
+
+test("an adopt rerun writes an answered row with the labels of its heading, and keeps its mark until that write", { skip }, () => {
+  const originals = [issue(11, "Title 11", body("One.")), issue(12, "Title 12", "Old 12.\n")];
+  const written = { tag: "#B", title: "Title 12", body: body("Two.") };
+  const rows = [parkedRow("#A", "Title 11"), written];
+  const entries = [entry("#A", "keep", originals[0]), entry("#B", "rewrite", originals[1])];
+  const repo = scratch(rows, entries);
+  const before = world(originals);
+  // The world holds the writes that succeeded, so the failed call is left out of it.
+  const stopped = (w, failing) => {
+    const stub = newStub(table({ ...w, patchFail: [failing] }));
+    const out = run(stub, repo);
+    assert.equal(out.status, 4, out.stdout + out.stderr);
+    return after(w, { calls: () => stub.calls().slice(0, -1) });
+  };
+  const saved = stopped(before, 12);
+  const marked = { number: 11, body: body("One."), title: "Title 11", due: true };
+  assert.deepEqual(recordOf(repo).issues["#A"], marked);
+
+  const answered = [{ tag: "#A", title: "Title 11", body: body("One."), labels: ["ui", "risk:light"] }, written];
+  fs.writeFileSync(path.join(repo.dir, repo.planPath), fs.readFileSync(path.join(scratch(answered, entries).dir, repo.planPath)));
+  const again = stopped(saved, 11);
+  assert.deepEqual(recordOf(repo).issues["#A"], marked);
+
+  const stub = newStub(table(again));
+  const out = run(stub, repo);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.equal(out.stdout, "#A\t11\twritten\n#B\t12\twritten\nclean\n");
+  assert.deepEqual(wrote(stub), ["PATCH issues/11", "PATCH issues/12", "PATCH milestones/7"]);
+  assert.deepEqual(sentTo(stub, "issues/11", "PATCH"), [{ labels: ["ui", "risk:light"] }]);
+  assert.deepEqual(recordOf(repo).issues["#A"], { number: 11, body: body("One."), title: "Title 11" });
+  assert.deepEqual(rerun(repo, after(again, stub)), []);
+});
+
 test("an original body too long for one comment leaves its issue unwritten with a red line, in adopt and in update", { skip }, () => {
   const room = 65536 - comment("").length;
   const originals = [issue(11, "Long", "x".repeat(room + 1)), issue(12, "Full", "y".repeat(room)), issue(13, "Waiting", "z".repeat(room + 1))];

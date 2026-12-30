@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { runtimeDir } = require("../contracts/runtime-dir.js");
-const { labelsHold, listedBy, matchAdopted, matchesDigests, tooLong, firstWriteSpec, awaitsFirstWrite, holdsTarget, patchIssue, writeIssue } = require("./deploy-adopt.js");
+const { labelsHold, listedBy, matchAdopted, matchesDigests, tooLong, firstWriteSpecs, awaitsFirstWrite, holdsTarget, patchIssue, writeIssue } = require("./deploy-adopt.js");
 const { readManifest } = require("./deploy-roadmap.js");
 const {
   DeployError,
@@ -272,14 +272,7 @@ function reconcileUnit(unit, { milestoneNumber, bodies, warnings, save, kept = {
   const toCreate = rows.filter((r) => !matched.has(r.tag) && !absent.has(r.tag));
   // The numbers of the kept rows that had no write at adopt time.
   const due = new Set(Object.values(prior?.issues ?? {}).flatMap((e) => (e.due === true ? [e.number] : [])));
-  // The adoption entry of each row, with the label change its first write would make.
-  const writeSpecs = new Map(
-    rows.flatMap((r) => {
-      const spec = specs.get(r.tag);
-      const found = matched.get(r.tag);
-      return spec === undefined || found === undefined ? [] : [[r.tag, firstWriteSpec(spec, r, labelNames(found.candidate))]];
-    }),
-  );
+  const writeSpecs = firstWriteSpecs(rows, specs, matched);
   const firstWrites = new Set(
     rows
       .filter((r) => {

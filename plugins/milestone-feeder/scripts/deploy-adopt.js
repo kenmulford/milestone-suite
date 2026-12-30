@@ -75,10 +75,11 @@ function holdsTarget(spec, row, facts, candidate, target) {
   return facts.title === row.title && norm(facts.body) === norm(target);
 }
 
-// The heading of a row that was parked or dropped holds its labels once it is answered, while its adoption entry was written with none, so an entry that changes no label takes them from the heading. With no risk label there the live one stays, as for an authored row.
+// The heading of a row that was parked or dropped holds its labels once it is answered, while its adoption entry was written with none. An entry that names a label change is what the approved plan shows, so only one that names none takes it from the heading. A heading with no suite label changes none, and with no risk label there the live one stays, as for an authored row.
 function firstWriteSpec(spec, row, names) {
   if (spec.add.length > 0 || spec.remove.length > 0) return spec;
   const wanted = appliedLabels(row);
+  if (wanted.length === 0) return spec;
   const has = names.map((n) => n.toLowerCase());
   const rated = wanted.some((n) => n.startsWith("risk:"));
   return {
@@ -86,6 +87,19 @@ function firstWriteSpec(spec, row, names) {
     add: wanted.filter((n) => !has.includes(n)),
     remove: APPLIED.filter((n) => has.includes(n) && !wanted.includes(n) && (n === "ui" || rated)),
   };
+}
+
+// The entry each row is written by, in `adopt` and `update` alike, so one plan gives the same labels in both.
+function firstWriteSpecs(rows, specs, matched) {
+  return new Map(
+    rows.flatMap((row) => {
+      const spec = specs.get(row.tag);
+      if (spec === undefined) return [];
+      const found = matched.get(row.tag);
+      const asIs = spec.number === null || found === undefined;
+      return [[row.tag, asIs ? spec : firstWriteSpec(spec, row, labelNames(found.candidate))]];
+    }),
+  );
 }
 
 // A row whose record still holds the original body of an untouched issue was parked or skipped at adopt time, so it has had no write. A kept row's record holds that body after its write too, so only one whose entry is still marked `due` counts, or a label a person removed since would come back.
@@ -228,6 +242,7 @@ function prepareAdoption(opened, { milestone, split }) {
   const recorded = prior?.issues ?? {};
   const waiting = plan.issues.filter((i) => parked.has(i.tag) || skipped.has(i.tag));
   const matched = matchAdopted([...rows, ...waiting.filter((r) => numberOf(r) !== null)], adoption, recorded, candidates, inspect);
+  const writeSpecs = firstWriteSpecs(rows, specs, matched);
   const toCreate = rows.filter((r) => numberOf(r) === null && !matched.has(r.tag));
 
   // Whether a split issue sits where the plan has it before or after its move.
@@ -236,12 +251,17 @@ function prepareAdoption(opened, { milestone, split }) {
     return split === undefined || (at !== undefined && (at === from || at === milestoneNumber));
   };
   // A row that was parked when adopt first ran and is marked for its move or its labels has had no write, whatever body its record holds.
-  const unwritten = (number) => Object.values(recorded).some((e) => e.number === number && (e.unmoved === true || e.due === true));
+  const markOf = (number) => Object.values(recorded).find((e) => e.number === number && (e.unmoved === true || e.due === true));
+  const toWrite = (entry) => entry.body === null || markOf(entry.number) !== undefined;
   const entries = new Map();
   const ids = new Map([...placed].map(([number, p]) => [number, p.item.id]));
   for (const row of rows) {
     const number = numberOf(row) ?? matched.get(row.tag)?.candidate.number;
-    if (number !== undefined) entries.set(row.tag, { number, body: unwritten(number) ? null : priorBody(row.tag, number), title: row.title });
+    if (number !== undefined) {
+      // The mark and the original body stay in the record until the row is settled, so a run that stops first leaves the row for a later `adopt` or `update`.
+      const { unmoved, due } = markOf(number) ?? {};
+      entries.set(row.tag, { number, body: priorBody(row.tag, number), title: row.title, ...(unmoved ? { unmoved } : {}), ...(due ? { due } : {}) });
+    }
     if (numberOf(row) === null && number !== undefined) ids.set(number, matched.get(row.tag).candidate.id);
   }
   const taken = new Set([...entries.values()].map((e) => e.number));
@@ -274,13 +294,13 @@ function prepareAdoption(opened, { milestone, split }) {
       found !== undefined &&
       found.candidate.state === "open" &&
       inPlace(found.candidate) &&
-      entries.get(row.tag).body === null &&
-      matchesDigests(specs.get(row.tag), found.facts, found.candidate) &&
-      !tooLong(specs.get(row.tag), found.facts)
+      toWrite(entries.get(row.tag)) &&
+      matchesDigests(writeSpecs.get(row.tag), found.facts, found.candidate) &&
+      !tooLong(writeSpecs.get(row.tag), found.facts)
     );
   });
   const missing = missingLabels(
-    APPLIED.filter((name) => toCreate.some((r) => appliedLabels(r).includes(name)) || writable.some((r) => specs.get(r.tag).add.includes(name))),
+    APPLIED.filter((name) => toCreate.some((r) => appliedLabels(r).includes(name)) || writable.some((r) => writeSpecs.get(r.tag).add.includes(name))),
   );
 
   const numbers = new Map(rows.flatMap((r) => (entries.has(r.tag) ? [[r.tag, entries.get(r.tag).number]] : [])));
@@ -328,13 +348,20 @@ function prepareAdoption(opened, { milestone, split }) {
     const holds = [];
     const warnings = [];
     for (const row of rows.filter((r) => numberOf(r) !== null)) {
-      const spec = specs.get(row.tag);
+      const spec = writeSpecs.get(row.tag);
       const entry = entries.get(row.tag);
+      const settle = (body) => {
+        entry.body = body;
+        delete entry.unmoved;
+        delete entry.due;
+      };
       const candidate = candidates.find((c) => c.number === entry.number);
       const found = matched.get(row.tag);
       const at = candidate?.milestone?.number;
       const moves = split !== undefined && candidate !== undefined && at !== milestoneNumber;
       const leave = (state, why) => {
+        // An issue that is left alone holds no original body for `update` to write from, as for a row that was never parked.
+        if (toWrite(entry)) settle(null);
         const join = moves && milestoneNumber !== from ? ` or move it to milestone #${milestoneNumber} (${oneLine(plan.milestoneTitle)})` : "";
         status.set(row.tag, state);
         reds.set(row.tag, `${RED} Issue #${entry.number}: ${why}, so adopt does not write it${join}.`);
@@ -346,9 +373,9 @@ function prepareAdoption(opened, { milestone, split }) {
       else {
         const target = rewriteTags(row.body, numbers);
         const milestone = moves ? milestoneNumber : undefined;
-        if (entry.body !== null) status.set(row.tag, "matched");
+        if (!toWrite(entry)) status.set(row.tag, "matched");
         else if (!moves && holdsTarget(spec, row, found.facts, candidate, target)) {
-          entry.body = target;
+          settle(target);
           status.set(row.tag, "matched");
         } else if (matchesDigests(spec, found.facts, candidate)) {
           // An issue that already holds the text and labels of its row has only its move left.
@@ -357,7 +384,7 @@ function prepareAdoption(opened, { milestone, split }) {
             leave("kept", "its original body is too long for one comment");
             continue;
           } else writeIssue({ spec, row, facts: found.facts, candidate, target, permissions, milestone });
-          entry.body = target;
+          settle(target);
           persist();
           status.set(row.tag, "written");
         } else {
@@ -389,7 +416,7 @@ function prepareAdoption(opened, { milestone, split }) {
     holds.push({ where: "the milestone description", text: block });
 
     for (const row of rows) {
-      const spec = specs.get(row.tag);
+      const spec = writeSpecs.get(row.tag);
       const state = status.get(row.tag);
       // A `keep` row's issue keeps its own text, and an existing issue that was left alone takes no comment either.
       if (row.handChecks === "" || spec.action === "keep" || state === "closed" || (spec.number !== null && state === "kept")) continue;
@@ -453,7 +480,7 @@ module.exports = {
   matchAdopted,
   matchesDigests,
   tooLong,
-  firstWriteSpec,
+  firstWriteSpecs,
   awaitsFirstWrite,
   holdsTarget,
   patchIssue,

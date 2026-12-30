@@ -4,12 +4,14 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { createHash } = require("node:crypto");
 const test = require("node:test");
 
 const { repoPool, commitFile, cleanEnv, git, isolateGit } = require("../../../../tests/helpers/repo.js");
-const { tempPool } = require("../../../../tests/helpers/temp.js");
+const { tempPool, withTmp } = require("../../../../tests/helpers/temp.js");
 const { install, supportsConfigHooks } = require("../../hooks/guard/install.js");
 const { readProfile, isDenied, denyText, runGit, showBranch } = require("../../hooks/guard/profile.js");
+const { start } = require("../../scripts/shared/git.js");
 
 isolateGit();
 
@@ -137,6 +139,62 @@ test("runGit: the child sees NoDefaultCurrentDirectoryInExePath, and drops GIT_D
   } finally {
     if (saved === undefined) delete process.env.GIT_DIR;
     else process.env.GIT_DIR = saved;
+  }
+});
+
+test("runGit and the engine's start give git an input over 65536 bytes, byte for byte, and leave no temporary folder", () => {
+  const dir = temp("guard-input-");
+  git(dir, ["init", "--initial-branch=main"]);
+  const holder = temp("guard-input-tmp-");
+  // Fewer than 65536 characters, and more than 65536 bytes.
+  const input = "é".repeat(32769);
+  const id = createHash("sha1").update(`blob ${Buffer.byteLength(input)}\0${input}`).digest("hex");
+  const seen = [];
+  const spawn = (cmd, args, options) => {
+    seen.push(options);
+    return spawnSync(cmd, args, options);
+  };
+  withTmp(holder, () => {
+    for (const given of [input, Buffer.from(input)]) {
+      assert.equal(runGit(dir, ["hash-object", "--stdin"], { input: given }).stdout.trim(), id);
+      assert.equal(start({ repo: dir, spawn }, ["hash-object", "--stdin"], { input: given }).out.trim(), id);
+    }
+  });
+  assert.deepEqual(seen.map((o) => [Object.hasOwn(o, "input"), typeof o.stdio?.[0]]), [[false, "number"], [false, "number"]]);
+  assert.deepEqual(fs.readdirSync(holder), []);
+});
+
+test("runGit gives a long input to the child as a file, keeps its output and status, and starts no child when the file cannot be made", POSIX, () => {
+  const bin = temp("guard-input-bin-");
+  const marker = path.join(bin, "started");
+  fs.writeFileSync(
+    path.join(bin, "git"),
+    `#!${process.execPath}\nconst fs = require("node:fs");\nfs.writeFileSync(${JSON.stringify(marker)}, "");\nprocess.stderr.write(String(fs.fstatSync(0).isFile()));\nprocess.stdout.write(fs.readFileSync(0));\nprocess.exitCode = 3;\n`,
+    { mode: 0o755 },
+  );
+  const holder = temp("guard-input-tmp-");
+  const long = "é".repeat(32769);
+  const saved = process.env.PATH;
+  try {
+    process.env.PATH = bin;
+    for (const [input, isFile] of [[long, true], ["x".repeat(65536), false]]) {
+      const r = withTmp(holder, () => runGit(bin, [], { input }));
+      assert.equal(r.stdout, input);
+      assert.deepEqual([r.status, r.stderr], [3, String(isFile)]);
+      assert.deepEqual(fs.readdirSync(holder), []);
+    }
+
+    fs.rmSync(marker);
+    const unmade = withTmp(path.join(holder, "missing"), () => runGit(bin, [], { input: long }));
+    assert.deepEqual([unmade.status, unmade.stdout, unmade.stderr, unmade.error?.code], [null, "", "", "ENOENT"]);
+    assert.equal(fs.existsSync(marker), false);
+
+    process.env.PATH = holder;
+    const absent = withTmp(holder, () => runGit(bin, [], { input: long }));
+    assert.equal(absent.error?.code, "ENOENT");
+    assert.deepEqual(fs.readdirSync(holder), []);
+  } finally {
+    process.env.PATH = saved;
   }
 });
 
