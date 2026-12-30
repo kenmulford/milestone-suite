@@ -102,13 +102,15 @@ function firstWriteSpecs(rows, specs, matched) {
   );
 }
 
+// A write replaces the recorded body of a row that rewrites it, so a record that still holds the original body is that of a row with no write.
+const holdsOriginal = (spec, base) => spec.action !== "keep" && base !== null && sha256(base) === spec.digests.body;
+
 // A row whose record still holds the original body of an untouched issue was parked or skipped at adopt time, so it has had no write. A kept row's record holds that body after its write too, so only one whose entry is still marked `due` counts, or a label a person removed since would come back.
 const awaitsFirstWrite = (spec, due, base, facts, candidate) =>
   spec !== undefined &&
   spec.number !== null &&
-  (spec.action !== "keep" || (due && !labelsHold(labelNames(candidate), spec))) &&
-  base !== null &&
-  sha256(base) === spec.digests.body &&
+  (holdsOriginal(spec, base) ||
+    (spec.action === "keep" && due && !labelsHold(labelNames(candidate), spec) && base !== null && sha256(base) === spec.digests.body)) &&
   matchesDigests(spec, facts, candidate);
 
 // A write that names `milestone` moves the issue, and its reply must hold that milestone, because GitHub silently drops a milestone change from a caller without push access.
@@ -250,9 +252,9 @@ function prepareAdoption(opened, { milestone, split }) {
     const at = item.milestone?.number;
     return split === undefined || (at !== undefined && (at === from || at === milestoneNumber));
   };
-  // A row that was parked when adopt first ran and is marked for its move or its labels has had no write, whatever body its record holds.
+  // A row that was parked when adopt first ran has had no write when its record still holds the original body or marks it for its move or its labels.
   const markOf = (number) => Object.values(recorded).find((e) => e.number === number && (e.unmoved === true || e.due === true));
-  const toWrite = (entry) => entry.body === null || markOf(entry.number) !== undefined;
+  const toWrite = (row, entry) => entry.body === null || markOf(entry.number) !== undefined || holdsOriginal(specs.get(row.tag), entry.body);
   const entries = new Map();
   const ids = new Map([...placed].map(([number, p]) => [number, p.item.id]));
   for (const row of rows) {
@@ -294,7 +296,7 @@ function prepareAdoption(opened, { milestone, split }) {
       found !== undefined &&
       found.candidate.state === "open" &&
       inPlace(found.candidate) &&
-      toWrite(entries.get(row.tag)) &&
+      toWrite(row, entries.get(row.tag)) &&
       matchesDigests(writeSpecs.get(row.tag), found.facts, found.candidate) &&
       !tooLong(writeSpecs.get(row.tag), found.facts)
     );
@@ -361,7 +363,7 @@ function prepareAdoption(opened, { milestone, split }) {
       const moves = split !== undefined && candidate !== undefined && at !== milestoneNumber;
       const leave = (state, why) => {
         // An issue that is left alone holds no original body for `update` to write from, as for a row that was never parked.
-        if (toWrite(entry)) settle(null);
+        if (toWrite(row, entry)) settle(null);
         const join = moves && milestoneNumber !== from ? ` or move it to milestone #${milestoneNumber} (${oneLine(plan.milestoneTitle)})` : "";
         status.set(row.tag, state);
         reds.set(row.tag, `${RED} Issue #${entry.number}: ${why}, so adopt does not write it${join}.`);
@@ -373,7 +375,7 @@ function prepareAdoption(opened, { milestone, split }) {
       else {
         const target = rewriteTags(row.body, numbers);
         const milestone = moves ? milestoneNumber : undefined;
-        if (!toWrite(entry)) status.set(row.tag, "matched");
+        if (!toWrite(row, entry)) status.set(row.tag, "matched");
         else if (!moves && holdsTarget(spec, row, found.facts, candidate, target)) {
           settle(target);
           status.set(row.tag, "matched");
