@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.2.2
+
+- With `testsAtEnd` `true`, a guard refuses a device or end-to-end test that the implementer runs by hand, because the gate runs these tests.
+- The implementer's rule says that this denial does not end the try, so it writes the test, finishes the build and returns, because a return that names a refusal and holds no folded commit ends the issue.
+- The source-edit denial and the session text name the whole skill chain, because the denial sent a session straight to the implementer agent, which skips the triage and review that the skills run.
+
 ## 3.2.1
 
 - A free build slot goes to the ready issue with the longest chain of issues waiting on it, and a tie goes to the lowest number, because a long chain ran alone at the end of a build with slots empty.

@@ -27,8 +27,8 @@ const PLUGINS = Object.keys(DESCRIPTIONS);
 const VERSIONS = {
   "milestone-bootstrapper": "1.4.5",
   "milestone-designer": "1.0.10",
-  "milestone-feeder": "3.0.5",
-  "milestone-driver": "3.2.1",
+  "milestone-feeder": "3.1.0",
+  "milestone-driver": "3.2.2",
   "milestone-coherence-reviewer": "1.1.7",
 };
 
