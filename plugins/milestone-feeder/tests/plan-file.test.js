@@ -1109,3 +1109,324 @@ test("outline writes no file and parse and render print what they printed before
 test("plan-file.js starts no process, so no printed value reaches a command", () => {
   assert.doesNotMatch(fs.readFileSync(SCRIPT, "utf8"), /child_process/);
 });
+
+// ---- adoption
+
+const DIGESTS = { title: "a".repeat(64), body: "b".repeat(64), labels: "C".repeat(64) };
+const digestLines = [`- Title digest: ${DIGESTS.title}`, `- Body digest: ${DIGESTS.body}`, `- Labels digest: ${DIGESTS.labels}`];
+const held = (tag, number, over = {}) => ({
+  tag,
+  number,
+  action: "keep",
+  of: null,
+  title: `Old ${number}`,
+  add: [],
+  remove: [],
+  digests: DIGESTS,
+  questions: [],
+  ...over,
+});
+const fresh = (tag, over = {}) => ({
+  tag,
+  number: null,
+  action: "new",
+  of: null,
+  title: null,
+  add: [],
+  remove: [],
+  digests: null,
+  questions: [],
+  ...over,
+});
+const ENTRIES = [
+  held("#A", 11, { add: ["ui"] }),
+  held("#B", 12, { action: "rewrite", remove: ["ui", "risk:light"], questions: ["Which format?", "Two\r\nlines?"] }),
+  held("#C", 13, { action: "split", add: ["risk:light", "risk:heavy"] }),
+  fresh("#D", { of: 13 }),
+  held("#E", 14, { questions: ["Who owns it?"] }),
+];
+const ADOPTION = {
+  milestoneNumber: 7,
+  outside: [3, 4],
+  rows: ENTRIES,
+  unheld: [{ number: 15, question: "Is this still\nwanted?" }],
+};
+const ADOPTED = {
+  waves: "- Wave 1: #A, #B, #C, #D, #E\n",
+  issues: [
+    { tag: "#A", title: "First", labels: ["ui"], body: "Body A\n" },
+    { tag: "#B", title: "Second", labels: [], body: "Body B\n" },
+    { tag: "#C", title: "Third", labels: [], body: "Body C\n" },
+    { tag: "#D", title: "## Original brief", labels: [], body: "Body D\n" },
+    { tag: "#E", title: "Parked", marker: "parked" },
+  ],
+  adoption: ADOPTION,
+  parked: [
+    { tags: ["#E"], question: "Who owns it?", reason: "r" },
+    { tags: ["#E", "#A"], question: "Which\nprovider?", reason: "r" },
+  ],
+};
+const sectionText = (text) => text.slice(text.indexOf("## Adoption\n"), text.indexOf("## Original brief\nBrief text\n"));
+
+test("render writes one Adoption section between the header lines and the original brief, one labelled line per value", () => {
+  const text = rendered(ADOPTED);
+  assert.ok(text.includes("Source brief: inline\n\n## Adoption\n"), text);
+  assert.equal(text.split("\n").filter((l) => l === "## Adoption").length, 1);
+  assert.equal(
+    sectionText(text),
+    [
+      "## Adoption",
+      "Adopted milestone: 7",
+      "Outside issues: #3, #4",
+      "- Question on #15: Is this still wanted?",
+      "",
+      "### Adopted row #A",
+      "- Action: keep",
+      "- Issue: #11",
+      "- Old title: Old 11",
+      "- New title: First",
+      "- Labels added: ui",
+      "- Labels removed: none",
+      ...digestLines,
+      "- Questions: none",
+      "",
+      "### Adopted row #B",
+      "- Action: rewrite",
+      "- Issue: #12",
+      "- Old title: Old 12",
+      "- New title: Second",
+      "- Labels added: none",
+      "- Labels removed: ui, risk:light",
+      ...digestLines,
+      "- Question: Which format?",
+      "- Question: Two lines?",
+      "",
+      "### Adopted row #C",
+      "- Action: split",
+      "- Issue: #13",
+      "- Old title: Old 13",
+      "- New title: Third",
+      "- Labels added: risk:light, risk:heavy",
+      "- Labels removed: none",
+      ...digestLines,
+      "- Questions: none",
+      "",
+      "### Adopted row #D",
+      "- Action: new",
+      "- Source issue: #13",
+      "- New title: ## Original brief",
+      "- Labels added: none",
+      "- Labels removed: none",
+      "- Questions: none",
+      "",
+      "### Adopted row #E",
+      "- Action: keep",
+      "- Issue: #14",
+      "- Old title: Old 14",
+      "- New title: Parked",
+      "- Labels added: none",
+      "- Labels removed: none",
+      ...digestLines,
+      "- Question: Who owns it?",
+      "- Question: Which provider?",
+      "",
+      "",
+    ].join("\n"),
+  );
+});
+
+test("parse returns the adoption section and render of the parse output gives the file back", () => {
+  const parsed = planRoundTrip(rendered(ADOPTED));
+  assert.deepEqual(parsed.adoption, {
+    milestoneNumber: 7,
+    outside: [3, 4],
+    rows: [
+      ENTRIES[0],
+      { ...ENTRIES[1], questions: ["Which format?", "Two lines?"] },
+      ENTRIES[2],
+      ENTRIES[3],
+      { ...ENTRIES[4], questions: ["Who owns it?", "Which provider?"] },
+    ],
+    unheld: [{ number: 15, question: "Is this still wanted?" }],
+  });
+  assert.equal("milestoneNumber" in parsed, false);
+  assert.equal(parsed.originalBrief, "Brief text\n");
+});
+
+test("a key the section does not hold is ignored, and a new entry shows no old title, digests or unnamed source", () => {
+  const entry = { ...fresh("#A"), milestone: 1, number: 99, title: "Stale", digests: DIGESTS };
+  const text = rendered({ adoption: { milestoneNumber: 7, outside: [], rows: [entry], unheld: [], extra: true } });
+  assert.equal(
+    sectionText(text),
+    [
+      "## Adoption",
+      "Adopted milestone: 7",
+      "Outside issues: none",
+      "",
+      "### Adopted row #A",
+      "- Action: new",
+      "- New title: First",
+      "- Labels added: none",
+      "- Labels removed: none",
+      "- Questions: none",
+      "",
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual(planRoundTrip(text).adoption, { milestoneNumber: 7, outside: [], rows: [fresh("#A")], unheld: [] });
+});
+
+test("a parked row shows its issue number when it has one and no question recorded when it has no question", () => {
+  const extra = {
+    waves: "- Wave 1: #A, #B\n",
+    issues: [
+      { tag: "#A", title: "Held", marker: "parked" },
+      { tag: "#B", title: "New", marker: "parked" },
+    ],
+    adoption: { milestoneNumber: 7, outside: [], rows: [held("#A", 11), fresh("#B")], unheld: [] },
+    parked: [{ tags: ["#Z"], question: "Another row's?", reason: "r" }],
+  };
+  const text = rendered(extra);
+  const [a, b] = sectionText(text).split("### Adopted row #B");
+  assert.ok(a.includes("- Issue: #11\n"), a);
+  assert.ok(a.endsWith("- Question: no question recorded\n\n"), a);
+  assert.equal(b.includes("- Issue:"), false);
+  assert.ok(b.endsWith("- Question: no question recorded\n\n"), b);
+  planRoundTrip(text);
+});
+
+test("parse of a plan with an Adoption section returns an original brief that quotes plan-file headings unchanged", () => {
+  const originalBrief = [
+    "### #11",
+    "## End original brief",
+    "",
+    "## Issues",
+    "## Adoption",
+    "### #12",
+    "## End original brief",
+    "## Milestone description (Wave order)",
+    "",
+    "## Original brief",
+    "## Needs human input",
+    "",
+  ].join("\n");
+  const text = rendered({ ...ADOPTED, originalBrief });
+  assert.ok(text.includes(`## Original brief\n${originalBrief}## End original brief\n`));
+  assert.equal(planRoundTrip(text).originalBrief, originalBrief);
+});
+
+test("an Adoption heading quoted in the brief or a body of a plan with no section adds no adoption key", () => {
+  const issues = [{ tag: "#A", title: "First", labels: ["ui"], body: "## Adoption\n" }];
+  const parsed = planRoundTrip(rendered({ originalBrief: "## Adoption\nAdopted milestone: 7\n", issues }));
+  assert.equal("adoption" in parsed, false);
+});
+
+test("a render input with no adoption, or a null one, writes the same bytes and the fixtures parse with no adoption key", () => {
+  const plain = rendered({});
+  assert.equal(rendered({ adoption: null }), plain);
+  assert.equal(plain.includes("## Adoption"), false);
+  for (const name of ["full.md", "minimal.md"]) {
+    const { parsed, text } = roundTrip(name);
+    assert.equal(text, fixture(name), name);
+    assert.equal("adoption" in parsed, false, name);
+  }
+});
+
+test("a row with no entry, an entry with no row and a changed new title parse and render, changing only new-title lines", () => {
+  const text = rendered(ADOPTED);
+  const again = (edited) => {
+    const dir = temp("plan-file-");
+    const parsed = cli(["parse", put(dir, "plan.md", edited)]);
+    assert.equal(parsed.status, 0, parsed.stderr);
+    const out = cli(["render", put(dir, "in.json", parsed.stdout)]);
+    assert.equal(out.status, 0, out.stderr);
+    return out.stdout;
+  };
+  const edit = (from, to) => {
+    assert.ok(text.includes(from), from);
+    return text.replace(from, to);
+  };
+
+  const noEntry = edit(text.slice(text.indexOf("### Adopted row #C"), text.indexOf("### Adopted row #D")), "");
+  assert.equal(again(noEntry), noEntry);
+
+  const noRow = edit("### #C - Third   [logic]\nBody C\n\n", "");
+  const expected = noRow.replace("- New title: Third\n", "");
+  assert.equal(again(noRow), expected);
+  assert.equal(again(expected), expected);
+
+  assert.equal(again(edit("- New title: Third\n", "- New title: Stale\n")), text);
+  assert.equal(again(edit("- New title: Third\n", "")), text);
+});
+
+test("render of a malformed adoption value exits 2 naming the field and writes no file", () => {
+  const value = (extra) => ({ adoption: { ...ADOPTION, ...extra } });
+  const row = (extra) => value({ rows: [{ ...held("#A", 11), ...extra }] });
+  const cases = [
+    [{ adoption: "x" }, "adoption must be an object"],
+    [{ adoption: [] }, "adoption must be an object"],
+    [value({ milestoneNumber: 0 }), "adoption.milestoneNumber"],
+    [value({ milestoneNumber: "7" }), "adoption.milestoneNumber"],
+    [value({ outside: 3 }), "adoption.outside"],
+    [value({ outside: [3, 0] }), "adoption.outside[1]"],
+    [value({ rows: {} }), "adoption.rows"],
+    [value({ rows: [1] }), "adoption.rows[0]"],
+    [row({ tag: "A" }), "adoption.rows[0].tag"],
+    [value({ rows: [held("#A", 11), held("#A", 12)] }), "adoption.rows[1].tag"],
+    [row({ action: "drop" }), "adoption.rows[0].action"],
+    ...["keep", "rewrite", "split"].map((action) => [row({ action, number: null }), "adoption.rows[0].number"]),
+    [row({ number: 1.5 }), "adoption.rows[0].number"],
+    [value({ rows: [held("#A", 11), held("#B", 11)] }), "adoption.rows[1].number"],
+    [row({ title: null }), "adoption.rows[0].title"],
+    [row({ title: "" }), "adoption.rows[0].title"],
+    [row({ title: "two\nlines" }), "adoption.rows[0].title"],
+    [row({ digests: null }), "adoption.rows[0].digests"],
+    [row({ digests: { ...DIGESTS, title: "a".repeat(63) } }), "adoption.rows[0].digests.title"],
+    [row({ digests: { ...DIGESTS, body: "g".repeat(64) } }), "adoption.rows[0].digests.body"],
+    [row({ digests: { ...DIGESTS, labels: undefined } }), "adoption.rows[0].digests.labels"],
+    [row({ add: "ui" }), "adoption.rows[0].add"],
+    [row({ add: ["bug"] }), "adoption.rows[0].add[0]"],
+    [row({ remove: ["ui", "logic"] }), "adoption.rows[0].remove[1]"],
+    [row({ questions: "why" }), "adoption.rows[0].questions"],
+    [row({ questions: [3] }), "adoption.rows[0].questions[0]"],
+    [value({ rows: [fresh("#A", { of: "13" })] }), "adoption.rows[0].of"],
+    [value({ unheld: null }), "adoption.unheld"],
+    [value({ unheld: ["q"] }), "adoption.unheld[0]"],
+    [value({ unheld: [{ number: 0, question: "q" }] }), "adoption.unheld[0].number"],
+    [value({ unheld: [{ number: 3 }] }), "adoption.unheld[0].question"],
+    [{ ...GROUPED, adoption: ADOPTION }, "adoption must be absent when repos is non-empty"],
+  ];
+  const outDir = path.join(temp("plan-file-"), "out");
+  for (const [extra, needle] of cases) {
+    const { res } = renderInput(extra, ["--out-dir", outDir]);
+    assertExit2(res, needle);
+    assert.equal(fs.existsSync(outDir), false, needle);
+  }
+});
+
+test("parse of a malformed Adoption section exits 2 naming the field", () => {
+  const text = rendered(ADOPTED);
+  const cases = [
+    ["Adopted milestone: 7", "Adopted milestone: x", "adoption.milestoneNumber"],
+    ["Outside issues: #3, #4\n", "", "adoption.outside"],
+    ["Outside issues: #3, #4", "Outside issues: 3", "adoption.outside[0]"],
+    ["- Action: keep", "- Action: drop", "adoption.rows[0].action"],
+    ["- Issue: #11\n", "", "adoption.rows[0].number"],
+    ["- Issue: #12", "- Issue: #11", "adoption.rows[1].number"],
+    ["- Old title: Old 11\n", "", "adoption.rows[0].title"],
+    [`- Body digest: ${DIGESTS.body}`, "- Body digest: short", "adoption.rows[0].digests.body"],
+    ["- Labels added: ui", "- Labels added: bug", "adoption.rows[0].add[0]"],
+    ["- Labels removed: none\n", "", "adoption.rows[0].remove"],
+    ["- Questions: none\n", "", "adoption.rows[0].questions"],
+    ["### Adopted row #B", "### Adopted row #A", "adoption.rows[1].tag"],
+    ["- Action: new\n", "- Action: new\n- Issue: #20\n", "adoption"],
+    ["Outside issues: #3, #4\n", "Outside issues: #3, #4\nstray\n", "adoption"],
+  ];
+  for (const [from, to, needle] of cases) {
+    assert.ok(text.includes(from), from);
+    assertExit2(parseText(text.replace(from, to)), needle);
+  }
+  assertExit2(parseText(text.replace("## End original brief\n\n", "## End original brief\n")), "## End original brief");
+  const grouped = rendered(GROUPED).replace("## Original brief\n", "## Adoption\nAdopted milestone: 7\nOutside issues: none\n\n## Original brief\n");
+  assertExit2(parseText(grouped), "adoption must be absent when repos is non-empty");
+});

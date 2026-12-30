@@ -35,6 +35,8 @@ const DEPLOY_TAG = /^#[A-Za-z0-9]+$/;
 const LINK_CAP = 100;
 const APPLIED = ["ui", "risk:light", "risk:heavy"];
 const POSITIVE_INT = /^[1-9]\d*$/;
+const HEX64 = /^[0-9a-fA-F]{64}$/;
+const NO_QUESTION = "no question recorded";
 // The same query the driver's `loadFacts` reads, so one issue has one set of facts.
 const QUERY =
   "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){issue(number:$number){title body lastEditedAt editor{__typename login}}}}";
@@ -735,15 +737,27 @@ function resolveMilestone(plan, record, milestones, adopt) {
   );
 }
 
-// A plan file is undeployed when parse rejects it, its record is absent or unreadable or not clean, or a row that is neither parked, dropped nor dependent on one has no issue number.
-function isUndeployed(dir, name, slug) {
-  let plan;
+// A plan that adopts issues is written by the adopt skill only, because `create` would write it without the original-body comment or the check for later edits.
+function refuseAdoption(file, plan) {
+  if (plan.adoption !== undefined)
+    throw new DeployError(2, `deploy: ${fold(file)} adopts existing issues, so run /milestone-feeder:adopt`);
+}
+
+// The plan of a file, or null when parse rejects it, which the deploy of that file reports.
+function readablePlan(file) {
   try {
-    plan = parsePlanFile(path.join(dir, name));
+    return parsePlanFile(file);
   } catch (err) {
-    if (err instanceof DeployError) return true;
+    if (err instanceof DeployError) return null;
     throw err;
   }
+}
+
+// A plan file is undeployed when parse rejects it, its record is absent or unreadable or not clean, or a row that is neither parked, dropped nor dependent on one has no issue number. A plan that adopts issues is never listed, because `pending` feeds `create`.
+function isUndeployed(dir, name, slug) {
+  const plan = readablePlan(path.join(dir, name));
+  if (plan === null) return true;
+  if (plan.adoption !== undefined) return false;
   let record;
   try {
     record = readRecord(recordPath(slug));
@@ -766,6 +780,8 @@ module.exports = {
   PLAN_NAME,
   APPLIED,
   POSITIVE_INT,
+  HEX64,
+  NO_QUESTION,
   LINK_CAP,
   QUERY,
   BUG_LABEL,
@@ -822,5 +838,7 @@ module.exports = {
   loadPlan,
   crossRefs,
   resolveMilestone,
+  refuseAdoption,
+  readablePlan,
   isUndeployed,
 };

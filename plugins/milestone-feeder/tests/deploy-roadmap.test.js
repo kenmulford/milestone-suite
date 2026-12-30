@@ -43,7 +43,7 @@ function plan(i, count = 2, over = {}) {
 const planText = (p) =>
   worldPlanText(
     p.rows.map((r) => ({ ...r, body: r.marker === "parked" ? "" : r.body })),
-    { milestoneTitle: p.title, waves: p.waves },
+    { milestoneTitle: p.title, waves: p.waves, adoption: p.adoption },
   );
 
 function manifestText(plans, over = {}) {
@@ -562,6 +562,27 @@ test("pending lists a manifest with a receipt when a plan file it names is undep
   const unreceipted = scratch(plans);
   for (const p of plans) fs.writeFileSync(path.join(unreceipted.dir, ".milestone-feeder", `deploy-${p.slug}.json`), JSON.stringify(record(p)));
   assert.deepEqual(lines(pending(unreceipted).stdout).map(fold), [MANIFEST], "full records and no receipt is a run killed before the parent");
+});
+
+const ADOPTION = { milestoneNumber: 12, outside: [], rows: [], unheld: [] };
+
+test("a manifest that names a plan file with an adoption section exits 2 before the first milestone is deployed", () => {
+  const repo = scratch([plan(1), plan(2, 2, { adoption: ADOPTION })]);
+  const stub = newStub([]);
+  const out = deploy(repo, stub);
+  assert.equal(out.status, 2, out.stdout + out.stderr);
+  assert.equal(out.stdout, "");
+  assert.equal(out.stderr, "deploy: .milestone-feeder/plan-b.md adopts existing issues, so run /milestone-feeder:adopt\n");
+  assert.deepEqual(stub.calls(), []);
+  assert.equal(fs.existsSync(path.join(repo.dir, ".milestone-feeder", "deploy-a.json")), false);
+});
+
+test("pending lists no manifest that names a plan file with an adoption section, and none of its plan files", () => {
+  for (const plans of [[plan(1, 2, { adoption: ADOPTION }), plan(2)], [plan(1), plan(2, 2, { adoption: ADOPTION })]]) {
+    const out = pending(scratch(plans));
+    assert.equal(out.status, 0, out.stdout + out.stderr);
+    assert.equal(out.stdout, "");
+  }
 });
 
 test("pending lists no manifest whose name create refuses", () => {

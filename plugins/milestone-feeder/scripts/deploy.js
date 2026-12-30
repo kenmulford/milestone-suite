@@ -14,6 +14,8 @@ const {
   PLAN_NAME,
   APPLIED,
   POSITIVE_INT,
+  HEX64,
+  NO_QUESTION,
   LINK_CAP,
   QUERY,
   BUG_LABEL,
@@ -64,12 +66,11 @@ const {
   loadPlan,
   crossRefs,
   resolveMilestone,
+  refuseAdoption,
   isUndeployed,
 } = require("./lib/deploy-core.js");
 const { spawnTool } = require("./lib/spawn.js");
 const { normBody: norm, CARD_URL, oneLine, foldPath: fold, isObject, isRepoName } = require("./lib/text.js");
-
-const NO_QUESTION = "no question recorded";
 
 // ---- parked and skipped rows
 
@@ -157,6 +158,7 @@ const redLinesOf = (plan, parked, slug) =>
 
 function deployRun(file, adopt, context, warnings) {
   const loaded = loadPlan(file, context);
+  refuseAdoption(file, loaded.plan);
   if (loaded.repos !== undefined) return deployRepos(loaded, adopt, warnings);
   const { slug, plan, recordFile, parked } = loaded;
   const redLines = redLinesOf(plan, parked, slug);
@@ -369,8 +371,6 @@ function runReadBody(args) {
 }
 
 // ---- apply-body
-
-const HEX64 = /^[0-9a-fA-F]{64}$/;
 
 function parseApplyArgs(args) {
   const { flags, positionals } = parseFlags(args, { "--expect": { test: (v) => HEX64.test(v) } });

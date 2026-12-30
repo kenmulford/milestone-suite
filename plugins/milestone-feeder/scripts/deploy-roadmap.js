@@ -23,8 +23,10 @@ const {
   isUndeployed,
   missingLabels,
   parsePlanFile,
+  readablePlan,
   readRecord,
   recordPath,
+  refuseAdoption,
   sortRows,
   writeArgs,
   writeText,
@@ -164,6 +166,10 @@ function runRoadmapDeploy(file, adopt, deployPlan) {
     throw new DeployError(2, "deploy: Parent intro: hides the md-epic-order block, which the driver cannot read");
   checkConfig();
   const entries = roadmapEntries(manifest);
+  for (const entry of entries) {
+    const plan = readablePlan(entry.planFile);
+    if (plan !== null) refuseAdoption(entry.planFile, plan);
+  }
 
   const lists = [];
   const numbers = [];
@@ -209,7 +215,7 @@ function runRoadmapDeploy(file, adopt, deployPlan) {
   return 0;
 }
 
-// A manifest is undeployed when it has no receipt, a plan file it names is undeployed, or parse rejects it; every plan file it names is hidden from the list.
+// A manifest is undeployed when it has no receipt, a plan file it names is undeployed, or parse rejects it; every plan file it names is hidden from the list. One that names a plan that adopts issues is not listed, because its deploy refuses it.
 function pendingRoadmaps(dir, entries) {
   const open = [];
   const named = new Set();
@@ -223,6 +229,7 @@ function pendingRoadmaps(dir, entries) {
       continue;
     }
     let undeployed = manifest.parentIssue === undefined;
+    let adopts = false;
     for (const m of manifest.milestones) {
       const found = PLAN_PATH.exec(m.planFile);
       if (found === null) {
@@ -230,9 +237,10 @@ function pendingRoadmaps(dir, entries) {
         continue;
       }
       named.add(found[1]);
+      if (readablePlan(path.join(dir, found[1]))?.adoption !== undefined) adopts = true;
       if (!undeployed && isUndeployed(dir, found[1], PLAN_NAME.exec(found[1])[1])) undeployed = true;
     }
-    if (undeployed) open.push(name);
+    if (undeployed && !adopts) open.push(name);
   }
   return { open, named };
 }
